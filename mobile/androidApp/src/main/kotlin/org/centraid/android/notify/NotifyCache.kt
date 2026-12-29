@@ -56,8 +56,8 @@ internal object NotifyCache {
         .put("source_fingerprint", item.source_fingerprint)
         .put("open_url", item.open_url)
         .put("entity_id", item.entity_id)
-        .put("date_id", item.date_id)
-        .put("field_id", item.field_id)
+        .put("reminder_id", item.reminder_id)
+        .put("snooze_url", item.snooze_url)
         .put("owner_vault_id", item.owner_vault_id)
 
     private fun decodePending(obj: JSONObject): PendingNotification = PendingNotification(
@@ -75,8 +75,8 @@ internal object NotifyCache {
         source_fingerprint = obj.string("source_fingerprint"),
         open_url = obj.string("open_url"),
         entity_id = obj.string("entity_id"),
-        date_id = obj.string("date_id"),
-        field_id = obj.string("field_id"),
+        reminder_id = obj.string("reminder_id"),
+        snooze_url = obj.string("snooze_url"),
         owner_vault_id = obj.string("owner_vault_id"),
     )
 
@@ -89,7 +89,8 @@ internal object NotifyCache {
                     put(
                         JSONObject()
                             .put("verb", action.verb.value)
-                            .put("label", action.label),
+                            .put("label", action.label)
+                            .put("snooze", action.snooze),
                     )
                 }
             },
@@ -101,6 +102,7 @@ internal object NotifyCache {
             NotificationAction(
                 verb = NotificationVerb.fromValue(action.optInt("verb", 0)) ?: NotificationVerb.NOTIFICATION_VERB_UNSPECIFIED,
                 label = action.string("label"),
+                snooze = action.string("snooze"),
             )
         },
     )

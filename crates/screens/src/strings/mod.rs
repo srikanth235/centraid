@@ -147,6 +147,7 @@ pub mod reminders;
 pub mod room;
 pub mod settings;
 pub mod shared;
+pub mod snooze;
 pub mod tags;
 pub mod vault;
 

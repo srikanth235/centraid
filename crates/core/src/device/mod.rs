@@ -137,7 +137,7 @@ impl crate::handle::HandleState {
 
     fn device_write_effect(&self, key: &str) {
         match key {
-            DETAILS_KEY => self.notify_push(),
+            DETAILS_KEY | crate::notify::snooze::KEY => self.notify_push(),
             HIDDEN_CALENDARS_KEY => self.refresh_visible_widgets(),
             "settings.appearance" => self.events().invalidate("appearance"),
             "widget.today" => self.events().invalidate("widget.today"),

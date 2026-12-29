@@ -11,7 +11,6 @@ use crate::strings::{Locale, shared as words};
 const EN: Locale = Locale::En;
 const SHARE: &str = "item:share:";
 const DOWNLOAD: &str = "item:download:";
-const SNOOZE: &str = "item:snooze:";
 const TRASH_PERSON: &str = "item:trash-person:";
 const TRASH_THIS_PERSON: &str = "item:trash-this-person:";
 
@@ -48,9 +47,6 @@ pub fn handle(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
     if let Some(id) = tag.strip_prefix(SHARE) {
         return Some(hand_over(e, id));
     }
-    if let Some(id) = tag.strip_prefix(SNOOZE) {
-        return Some(an_hour_later(e, id));
-    }
     if let Some(id) = tag.strip_prefix(TRASH_PERSON) {
         return Some(super::people::trash(e, id, false));
     }
@@ -58,17 +54,6 @@ pub fn handle(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
         return Some(super::people::trash(e, id, true));
     }
     tag.strip_prefix(DOWNLOAD).map(|id| original(e, id))
-}
-
-fn an_hour_later(e: &mut Event<'_>, id: &str) -> Outcome {
-    let until = centraid_vault::clock::format_iso_ms(e.door.now_ms().saturating_add(3_600_000));
-    match e.door.act(&Act::new(
-        "alert.snooze",
-        json!({ "entity_id": id, "until": until }),
-    )) {
-        Ok(done) => Outcome::done(&done.sentence, done.undo),
-        Err(refused) => Outcome::refuse(&refused.0),
-    }
 }
 
 /// An occurrence is named `<event>/<its start>`.
@@ -105,7 +90,7 @@ fn original(e: &mut Event<'_>, id: &str) -> Outcome {
 
 #[must_use]
 pub fn snooze(id: &str) -> Handler {
-    Handler::Tag(format!("{SNOOZE}{id}"))
+    Handler::Open(super::snooze::route(id, None))
 }
 
 /// The menu of one thing, the same from its row and from its page: Share, Star, Tag, Link to…, its

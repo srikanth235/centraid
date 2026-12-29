@@ -1,16 +1,18 @@
 //! THE OUTBOX REPLAY (app-plane §9, D7): a shell writes a button press to its outbox before it
 //! dismisses the banner and sends it again, with the same id and key, until the core says it is
-//! settled. Done is `task.complete`; Snooze is `alert.snooze` an hour from the press. Both
+//! settled. Done is `task.complete`; a snooze is `alert.snooze` of that one alert, to the moment its
+//! choice gives when counted from the press. Both
 //! commands are idempotent, and a press already run under its id is reported as such and not run
 //! again, so a replay after a crash changes nothing.
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_vault::clock::format_iso_ms;
+use centraid_vault::time::FireZone;
 use serde_json::{Value, json};
 
+use super::snooze::Choice;
 use crate::device::{Checked, DeviceStore, StoreError};
 
-pub const SNOOZE_MS: i64 = 60 * 60 * 1000;
 const LEDGER_KEY: &str = "notify.applied";
 const LEDGER_MOST: usize = 200;
 
@@ -109,15 +111,17 @@ fn result(
     }
 }
 
-/// Run each press once.
+/// Run each press once. A snooze that names a time of day is read in `zone`.
 pub fn replay(
     presses: &[wire::NotifyPress],
     active_vault_id: &str,
     now_ms: i64,
+    zone: &str,
     runner: &dyn Runner,
     ledger: &dyn Ledger,
 ) -> Vec<wire::NotifyPressResult> {
     use wire::NotifyPressOutcome as O;
+    let zone = FireZone::named(zone).or_else(|_| FireZone::named("UTC"));
     presses
         .iter()
         .map(|press| {
@@ -145,24 +149,24 @@ pub fn replay(
                 Ok(wire::NotificationVerb::Done) => {
                     runner.run("task.complete", &json!({ "id": press.entity_id }), key)
                 }
-                Ok(wire::NotificationVerb::SnoozeHour) => {
-                    let Some(until) = press.at_ms.checked_add(SNOOZE_MS) else {
+                Ok(wire::NotificationVerb::Snooze) => {
+                    let until = Choice::of(&press.snooze)
+                        .zip(zone.as_ref().ok())
+                        .and_then(|(choice, zone)| choice.until(press.at_ms, zone))
+                        .filter(|until| *until > now_ms);
+                    let Some(until) = until else {
                         return settle(O::Expired, "");
                     };
-                    if until <= now_ms {
-                        return settle(O::Expired, "");
-                    }
-                    let mut input =
-                        json!({ "entity_id": press.entity_id, "until": format_iso_ms(until) });
-                    if !press.date_id.is_empty() {
-                        input["date_id"] = json!(press.date_id);
-                    }
-                    if !press.field_id.is_empty() {
-                        input["field_id"] = json!(press.field_id);
-                    }
+                    let input = json!({
+                        "entity_id": press.entity_id,
+                        "reminder_id": press.reminder_id,
+                        "until": format_iso_ms(until),
+                    });
                     runner.run("alert.snooze", &input, key)
                 }
-                Ok(wire::NotificationVerb::Open) => Ok(Ran::Done),
+                Ok(wire::NotificationVerb::Open | wire::NotificationVerb::SnoozeMore) => {
+                    Ok(Ran::Done)
+                }
                 _ => Ok(Ran::Declined(
                     crate::words::notify_invalid_button().to_owned(),
                 )),

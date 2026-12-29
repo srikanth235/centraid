@@ -6,6 +6,7 @@
 pub mod desired;
 pub mod outbox;
 pub mod scheduler;
+pub mod snooze;
 
 pub use desired::{Desired, Extra, Inputs, Words, categories, category_of, id_of};
 pub use outbox::{DeviceLedger, Ledger, MemoryLedger, Ran, Runner, replay};

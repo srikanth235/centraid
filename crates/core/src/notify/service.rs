@@ -9,6 +9,7 @@ use centraid_vault::CommandStatus;
 use super::desired::Words;
 use super::outbox::{self, Ran, Runner};
 use super::scheduler::{Said, Scheduler, watches};
+use super::snooze::Choices;
 use crate::error::Result;
 use crate::handle::HandleState;
 use crate::screens::ScreenCtx;
@@ -128,11 +129,20 @@ impl HandleState {
         }
     }
 
+    fn snooze_choices(&self) -> Choices {
+        let stored = self
+            .device()
+            .ok()
+            .and_then(|store| store.get(super::snooze::KEY).ok().flatten());
+        Choices::read(stored.as_deref())
+    }
+
     /// The set as it should be now, when it moved.
     fn notify_set(&self, service: &Service) -> Result<Option<wire::ScheduleNotifications>> {
         let now = ScreenCtx::now_ms(self).unwrap_or_default();
         let owner_vault_id = self.device_vault_id();
         service.scheduler.set_details(self.details_shown());
+        service.scheduler.set_snoozes(self.snooze_choices());
         self.with_vault(|vault| {
             if vault.self_id()?.is_none() {
                 return Err(crate::error::CoreError::Unpaired);
@@ -202,6 +212,7 @@ impl HandleState {
                     &presses.items,
                     &self.device_vault_id(),
                     now,
+                    &service.scheduler.zone(),
                     &Commands(self),
                     &outbox::DeviceLedger(&device),
                 );

@@ -60,9 +60,9 @@
 //!
 //! ## A snooze moves the alert, not the due (#1214 S9)
 //!
-//! A snooze is a `snooze` row `alert.snooze` writes ([`crate::commands::alert`]), and this module
-//! writes none. The database ends it: a changed due or rule, a changed lead and finishing a task
-//! each delete it by trigger.
+//! A snooze is an instant `alert.snooze` writes on one reminder ([`crate::commands::alert`]), and
+//! this module writes none. The database ends it: a changed due or rule, a changed lead and finishing
+//! a task each clear it by trigger.
 //!
 //! ## Priority is not iCalendar's
 //!

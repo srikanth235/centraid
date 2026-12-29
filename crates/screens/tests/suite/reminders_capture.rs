@@ -1511,7 +1511,7 @@ fn a_chips_cross_keeps_the_words_until_the_line_is_added_or_emptied() {
     let row = typed(&h, &row, 2, "Call all the guests every Monday 8am");
     let page = rendered(&row);
     assert!(
-        page.contains("Saved as “Call all the guests every Monday”. Today · "),
+        page.contains("Saved as “Call all the guests every Monday”. Tomorrow · "),
         "the words stay words while the line is typed: {page}"
     );
     let restored = open(&h, ROOM);
@@ -1527,4 +1527,23 @@ fn a_chips_cross_keeps_the_words_until_the_line_is_added_or_emptied() {
         "{}",
         rendered(&row)
     );
+}
+
+#[test]
+fn a_time_typed_alone_is_the_next_time_it_comes() {
+    let dir = tempfile::tempdir().expect("dir");
+    let h = phone(dir.path(), "typed-time");
+    let due = |words: &str, said: &str| {
+        let row = typed(&h, &open(&h, ROOM), 1, words);
+        let page = rendered(&row);
+        assert!(page.contains(said), "{words}: {page}");
+        added(&h, &row);
+        task(&h, words.split(' ').next().expect("a word"))
+            .due
+            .expect("a due")
+    };
+    assert_eq!(due("Run 10:01", "Today · "), "2026-11-26T10:01");
+    assert_eq!(due("Rest 10:00", "Tomorrow · "), "2026-11-27T10:00");
+    assert_eq!(due("Read 9:59", "Tomorrow · "), "2026-11-27T09:59");
+    assert_eq!(due("Pray 12am", "Tomorrow · "), "2026-11-27T00:00");
 }

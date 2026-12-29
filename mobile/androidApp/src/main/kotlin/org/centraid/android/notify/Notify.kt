@@ -47,11 +47,12 @@ internal object Notify {
     const val EXTRA_ID: String = "org.centraid.notify.ID"
     const val EXTRA_VERB: String = "org.centraid.notify.VERB"
     const val EXTRA_ENTITY_ID: String = "org.centraid.notify.ENTITY_ID"
-    const val EXTRA_DATE_ID: String = "org.centraid.notify.DATE_ID"
-    const val EXTRA_FIELD_ID: String = "org.centraid.notify.FIELD_ID"
+    const val EXTRA_REMINDER_ID: String = "org.centraid.notify.REMINDER_ID"
+    const val EXTRA_SNOOZE: String = "org.centraid.notify.SNOOZE"
     const val EXTRA_OPEN_URL: String = "org.centraid.notify.OPEN_URL"
     const val EXTRA_OWNER_VAULT_ID: String = "org.centraid.notify.OWNER_VAULT_ID"
     const val PENDING_CAP: Int = 50
+    const val BUTTON_CAP: Int = 3
     internal const val ANSWER_GRACE_MS: Long = 8_000L
     private const val EXTRA_FINGERPRINT: String = "org.centraid.notify.SOURCE_FINGERPRINT"
     private val NON_TASK_TARGET_CATEGORIES: Set<String> = setOf(
@@ -247,8 +248,8 @@ internal object Notify {
         notificationId: String,
         verb: Int,
         entityId: String = "",
-        dateId: String = "",
-        fieldId: String = "",
+        reminderId: String = "",
+        snooze: String = "",
         ownerVaultId: String = "",
     ): Boolean {
         val app = context.applicationContext
@@ -259,8 +260,8 @@ internal object Notify {
             notificationId = notificationId,
             verb = verb,
             entityId = entityId,
-            dateId = dateId,
-            fieldId = fieldId,
+            reminderId = reminderId,
+            snooze = snooze,
             ownerVaultId = ownerVaultId,
         )
     }
@@ -272,8 +273,8 @@ internal object Notify {
         notificationId: String,
         verb: Int,
         entityId: String = "",
-        dateId: String = "",
-        fieldId: String = "",
+        reminderId: String = "",
+        snooze: String = "",
         atMs: Long = System.currentTimeMillis(),
         ownerVaultId: String = "",
         replayTimeoutMs: Long = ANSWER_GRACE_MS,
@@ -282,8 +283,8 @@ internal object Notify {
             notificationId = notificationId,
             verb = verb,
             entityId = entityId,
-            dateId = dateId,
-            fieldId = fieldId,
+            reminderId = reminderId,
+            snooze = snooze,
             atMs = atMs,
             ownerVaultId = ownerVaultId,
         ) ?: return false
@@ -300,6 +301,7 @@ internal object Notify {
                     notify = NotifyRequest(
                         launched = NotifyLaunched(
                             pending_cap = org.centraid.android.kit.ChatDeviceFacts.debugOverride.pendingCap ?: PENDING_CAP,
+                            button_cap = BUTTON_CAP,
                             zone = TimeZone.getDefault().id,
                             locale = Locale.getDefault().toLanguageTag(),
                         ),
@@ -337,8 +339,8 @@ internal object Notify {
                 id = press.pressId,
                 verb = NotificationVerb.fromValue(press.verb) ?: NotificationVerb.NOTIFICATION_VERB_UNSPECIFIED,
                 entity_id = press.entityId,
-                date_id = press.dateId,
-                field_id = press.fieldId,
+                reminder_id = press.reminderId,
+                snooze = press.snooze,
                 at_ms = press.atMs,
                 key = press.pressId,
                 owner_vault_id = press.ownerVaultId,
@@ -453,6 +455,11 @@ internal object Notify {
                 .putExtra(EXTRA_VERB, NotificationVerb.NOTIFICATION_VERB_OPEN.value)
         }
 
+    /** The alert stays up behind the sheet: closing the sheet without choosing must not lose it. */
+    internal fun snoozeSheetIntentFor(app: Context, item: PendingNotification): Intent =
+        Intent(Intent.ACTION_VIEW, Uri.parse(item.snooze_url), app, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+
     internal fun buildNotification(app: Context, item: PendingNotification, record: ScheduleNotifications): Notification {
         val open = PendingIntent.getActivity(
             app,
@@ -476,19 +483,29 @@ internal object Notify {
             })
         if (item.thread_id.isNotEmpty()) builder.setGroup(item.thread_id)
         actionsFor(item, record.categories).forEach { action ->
-            val answered = PendingIntent.getBroadcast(
-                app,
-                NotifyPlan.requestCode(item.notification_id + "#" + action.verb.value),
-                Intent(app, NotifyActionReceiver::class.java)
-                    .setData(uriOf("verb", item.notification_id, action.verb.value.toString()))
-                    .putExtra(EXTRA_ID, item.notification_id)
-                    .putExtra(EXTRA_VERB, action.verb.value)
-                    .putExtra(EXTRA_ENTITY_ID, item.entity_id)
-                    .putExtra(EXTRA_DATE_ID, item.date_id)
-                    .putExtra(EXTRA_FIELD_ID, item.field_id)
-                    .putExtra(EXTRA_OWNER_VAULT_ID, item.owner_vault_id),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
+            val answered = if (action.verb == NotificationVerb.NOTIFICATION_VERB_SNOOZE_MORE) {
+                PendingIntent.getActivity(
+                    app,
+                    NotifyPlan.requestCode(item.notification_id + "#more"),
+                    snoozeSheetIntentFor(app, item),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+            } else {
+                val pressed = "${action.verb.value}${action.snooze}"
+                PendingIntent.getBroadcast(
+                    app,
+                    NotifyPlan.requestCode(item.notification_id + "#" + pressed),
+                    Intent(app, NotifyActionReceiver::class.java)
+                        .setData(uriOf("verb", item.notification_id, pressed))
+                        .putExtra(EXTRA_ID, item.notification_id)
+                        .putExtra(EXTRA_VERB, action.verb.value)
+                        .putExtra(EXTRA_ENTITY_ID, item.entity_id)
+                        .putExtra(EXTRA_REMINDER_ID, item.reminder_id)
+                        .putExtra(EXTRA_SNOOZE, action.snooze)
+                        .putExtra(EXTRA_OWNER_VAULT_ID, item.owner_vault_id),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+            }
             builder.addAction(
                 NotificationCompat.Action.Builder(0, action.label, answered).setAuthenticationRequired(false).build(),
             )

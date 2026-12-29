@@ -62,7 +62,7 @@ fn due(enabled: i64, last: Option<i64>, days: i64) -> Option<i64> {
     next.checked_mul(DAY_MS)?.checked_add(DAY_ALERT_MS)
 }
 
-/// An index pass for a single person, or a check for alerts moved by changes
+/// What a single person's alert has next, or a check for alerts moved by changes
 /// outside a person (such as a linked note or an event that has just started).
 /// Seek only the opted-in subset. The optional cap bounds the write pass.
 pub(super) fn changes(
@@ -135,7 +135,7 @@ pub(super) fn changes(
             until: None,
         });
         let held = row.get::<_, Option<String>>(6)?;
-        if held != fire.map(|f| f.space.key_of(f.at)) {
+        if person.is_some() || held != fire.map(|f| f.space.key_of(f.at)) {
             moved.push((row.get(0)?, crate::id::get_id(row, 1)?, fire));
             if moved.len() >= cap {
                 break;

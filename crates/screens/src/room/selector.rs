@@ -156,12 +156,18 @@ pub struct Sel {
     errors: Vec<RoomError>,
     rows: Vec<String>,
     pub(super) page_turns: BTreeMap<String, u32>,
+    alerting: BTreeSet<String>,
 }
 
 impl Sel {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Whether the item has an alert, as [`super::screen::Build::know_alerts`] found it.
+    pub(super) fn has_alert(&self, id: &str) -> bool {
+        self.alerting.contains(id)
     }
 
     /// Claim `id` for `handler` and return the id.
@@ -179,6 +185,10 @@ impl Sel {
         }
         self.handlers.insert(id.clone(), handler);
         id
+    }
+
+    pub(super) fn set_alerting(&mut self, ids: impl IntoIterator<Item = String>) {
+        self.alerting.extend(ids);
     }
 
     pub(super) fn retire_menu_items(&mut self, items: &[RoomMenuItem]) {

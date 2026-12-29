@@ -3,12 +3,14 @@
 
 use crate::common;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::Mutex;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::device::{Checked, MemoryStore};
 use centraid_core::notify::desired::{Extra, Inputs, desired};
+use centraid_core::notify::snooze::{Choice, Choices};
 use centraid_core::notify::{
     DeviceLedger, Ledger, MemoryLedger, Ran, Runner, Scheduler, Words, categories, replay,
 };
@@ -100,8 +102,12 @@ impl Words for English {
         "Done".to_owned()
     }
 
-    fn snooze_label(&self) -> String {
-        "Snooze".to_owned()
+    fn snooze(&self, choice: Choice) -> String {
+        choice.id()
+    }
+
+    fn snooze_more(&self) -> String {
+        "Snooze…".to_owned()
     }
 
     fn channel_name(&self) -> String {
@@ -296,7 +302,7 @@ fn an_event_notice_carries_its_place_and_a_task_or_a_bare_event_carries_none() {
                 .map_err(Into::into)
         })
         .unwrap();
-    let place_of = |reminder: &String| notices[reminder].notice.place.as_deref();
+    let place_of = |reminder: &String| notices[reminder].place.as_deref();
     assert_eq!(place_of(&reminders[0]), Some("Home"));
     assert_eq!(place_of(&reminders[1]), None);
     assert_eq!(place_of(&reminders[2]), None);
@@ -382,22 +388,24 @@ fn a_pending_snooze_stays_fixed_after_reopen_and_travel_while_local_alerts_move(
     );
     let before = world.set_in(&Scheduler::new(), NOW - 1, "UTC");
     assert_eq!(before.all.len(), 4);
-    let presses = [
+    let mut presses = [
         press(
             "delay",
             &owner,
-            wire::NotificationVerb::SnoozeHour,
+            wire::NotificationVerb::Snooze,
             &current,
             NOW,
         ),
         press("finish", &owner, wire::NotificationVerb::Done, &done, NOW),
     ];
+    presses[0].reminder_id = reminder_in(&before, &current);
     let ledger = MemoryLedger::default();
     let apply = |world: &World, now| {
         outcomes(&replay(
             &presses,
             &owner,
             now,
+            "UTC",
             &Real(&world.handle),
             &ledger,
         ))
@@ -495,25 +503,108 @@ fn a_floating_alert_moves_forward_by_the_gap_and_fires_once_at_the_earlier_fold(
 }
 
 #[test]
-fn done_is_on_a_task_alert_only_and_snooze_is_on_every_kind() {
-    let cats = categories(&English);
-    let verbs = |kind: &str| -> Vec<i32> {
-        cats.iter()
+fn done_is_on_a_task_alert_only_and_the_three_snoozes_are_on_every_kind() {
+    use wire::NotificationVerb as V;
+    let shown = |kind: &str, buttons: usize| -> Vec<(i32, String)> {
+        categories(&English, Choices::default(), buttons)
+            .into_iter()
             .find(|c| c.category_id == format!("alert.{kind}"))
             .unwrap()
             .actions
-            .iter()
-            .map(|a| a.verb)
+            .into_iter()
+            .map(|action| {
+                let named = match V::try_from(action.verb) {
+                    Ok(V::Snooze) => action.snooze,
+                    _ => action.label,
+                };
+                (action.verb, named)
+            })
             .collect()
     };
-    let (done, snooze) = (
-        wire::NotificationVerb::Done as i32,
-        wire::NotificationVerb::SnoozeHour as i32,
-    );
-    assert_eq!(verbs("task"), [done, snooze]);
-    for kind in ["event", "person", "locker_item"] {
-        assert_eq!(verbs(kind), [snooze], "{kind}");
+    let done = (V::Done as i32, "Done".to_owned());
+    let snooze = |id: &str| (V::Snooze as i32, id.to_owned());
+    let more = (V::SnoozeMore as i32, "Snooze…".to_owned());
+    let three = [snooze("10m"), snooze("60m"), snooze("tomorrow")];
+    assert_eq!(shown("task", 4)[0], done);
+    assert_eq!(shown("task", 4)[1..], three);
+    assert_eq!(shown("task", 3), [done, snooze("10m"), more]);
+    for kind in ["event", "person", "locker_item", "document"] {
+        assert_eq!(shown(kind, 4), three, "{kind}");
+        assert_eq!(shown(kind, 3), three, "{kind}");
     }
+}
+
+#[test]
+fn a_press_moves_the_alert_it_was_on_and_the_link_opens_that_alerts_sheet() {
+    use wire::NotifyPressOutcome as O;
+    let world = World::new();
+    let event = world.event(61, "2026-11-28T09:00:00.000Z");
+    world.remind(&event, 0);
+    world.remind(&event, 60);
+    let owner = world.vault_id();
+    let scheduler = Scheduler::new();
+    let before = world.set(&scheduler, NOW);
+    let start = before
+        .all
+        .iter()
+        .max_by_key(|each| each.fire_at_ms)
+        .expect("two alerts")
+        .clone();
+    assert_eq!(
+        start.snooze_url,
+        format!(
+            "centraid://open/event/{event}?owner_vault_id={owner}&snooze={}",
+            start.reminder_id
+        )
+    );
+    let mut tomorrow = press("p", &owner, wire::NotificationVerb::Snooze, &event, NOW);
+    tomorrow.reminder_id.clone_from(&start.reminder_id);
+    tomorrow.snooze = "tomorrow".to_owned();
+    let mut unknown = tomorrow.clone();
+    unknown.id = "q".to_owned();
+    unknown.key = "key-q".to_owned();
+    unknown.snooze = "someday".to_owned();
+    let now = NOW + 1000;
+    let ran = replay(
+        &[tomorrow, unknown],
+        &owner,
+        now,
+        "Asia/Kolkata",
+        &Real(&world.handle),
+        &MemoryLedger::default(),
+    );
+    assert_eq!(outcomes(&ran), [O::Applied as i32, O::Expired as i32]);
+    let after = world.set(&scheduler, now);
+    let fires = |set: &wire::ScheduleNotifications| -> BTreeMap<String, i64> {
+        set.all
+            .iter()
+            .map(|each| (each.reminder_id.clone(), each.fire_at_ms))
+            .collect()
+    };
+    let mut expected = fires(&before);
+    expected.insert(
+        start.reminder_id,
+        centraid_vault::clock::parse_iso_ms("2026-11-27T03:30:00.000Z").unwrap(),
+    );
+    assert_eq!(
+        fires(&after),
+        expected,
+        "09:00 the next day where the phone is"
+    );
+}
+
+#[test]
+fn choosing_another_snooze_sends_the_buttons_again() {
+    let world = World::new();
+    let event = world.event(62, "2026-11-28T09:00:00.000Z");
+    world.remind(&event, 0);
+    let scheduler = Scheduler::new();
+    let first = world.set(&scheduler, NOW);
+    assert!(world.again(&scheduler, NOW).is_none());
+    scheduler.set_snoozes(Choices::default().with(0, Choice::Minutes(5)));
+    let second = world.set(&scheduler, NOW);
+    assert_eq!(second.all, first.all);
+    assert_ne!(second.categories, first.categories);
 }
 
 #[test]
@@ -552,7 +643,7 @@ fn a_snoozed_birthday_is_held_again_at_its_snooze() {
     common::command(
         &world.handle,
         "alert.snooze",
-        &json!({ "entity_id": person, "date_id": date, "until": centraid_vault::clock::format_iso_ms(until) }),
+        &json!({ "entity_id": person, "reminder_id": reminder, "until": centraid_vault::clock::format_iso_ms(until) }),
         "s1",
     );
     let second = world.set(&scheduler, NOW);
@@ -721,6 +812,7 @@ fn production_notify_launch_advances_a_repeating_alert_before_reading_it() {
         wire::request::Kind::Notify(wire::NotifyRequest {
             kind: Some(wire::notify_request::Kind::Launched(wire::NotifyLaunched {
                 pending_cap: 64,
+                button_cap: 4,
                 zone: "UTC".to_owned(),
                 locale: "en".to_owned(),
             })),
@@ -774,6 +866,7 @@ fn device_details_setting_masks_on_launch_and_unmasks_after_a_put() {
         wire::request::Kind::Notify(wire::NotifyRequest {
             kind: Some(wire::notify_request::Kind::Launched(wire::NotifyLaunched {
                 pending_cap: 64,
+                button_cap: 4,
                 zone: "UTC".to_owned(),
                 locale: "en".to_owned(),
             })),
@@ -973,6 +1066,7 @@ fn the_platform_cap_is_filled_with_the_soonest_and_refilled_as_they_pass() {
     let scheduler = Scheduler::new();
     scheduler.launched(&wire::NotifyLaunched {
         pending_cap: 3,
+        button_cap: 4,
         zone: "UTC".into(),
         locale: "en".into(),
     });
@@ -1016,6 +1110,7 @@ fn a_full_cap_ends_with_reminders_paused_at_the_last_alert_held() {
     let scheduler = Scheduler::new();
     scheduler.launched(&wire::NotifyLaunched {
         pending_cap: 3,
+        button_cap: 4,
         zone: "UTC".into(),
         locale: "en".into(),
     });
@@ -1063,6 +1158,7 @@ fn past_floating_alerts_do_not_consume_the_future_pending_cap() {
     let scheduler = Scheduler::new();
     scheduler.launched(&wire::NotifyLaunched {
         pending_cap: 3,
+        button_cap: 4,
         zone: "UTC".into(),
         locale: "en".into(),
     });
@@ -1229,12 +1325,17 @@ fn press(
         id: id.to_owned(),
         verb: verb as i32,
         entity_id: entity.to_owned(),
-        date_id: String::new(),
-        field_id: String::new(),
+        reminder_id: String::new(),
+        snooze: "60m".to_owned(),
         at_ms,
         key: format!("key-{id}"),
         owner_vault_id: owner_vault_id.to_owned(),
     }
+}
+
+fn reminder_in(set: &wire::ScheduleNotifications, entity: &str) -> String {
+    let held = set.all.iter().find(|each| each.entity_id == entity);
+    held.expect("its alert").reminder_id.clone()
 }
 
 fn outcomes(results: &[wire::NotifyPressResult]) -> Vec<i32> {
@@ -1249,7 +1350,7 @@ fn replaying_the_outbox_is_idempotent() {
     let event = world.event(51, "2026-11-28T09:00:00.000Z");
     world.remind(&event, 0);
     let owner_vault_id = world.vault_id();
-    let presses = vec![
+    let mut presses = vec![
         press(
             "p1",
             &owner_vault_id,
@@ -1260,7 +1361,7 @@ fn replaying_the_outbox_is_idempotent() {
         press(
             "p2",
             &owner_vault_id,
-            wire::NotificationVerb::SnoozeHour,
+            wire::NotificationVerb::Snooze,
             &event,
             NOW,
         ),
@@ -1271,6 +1372,7 @@ fn replaying_the_outbox_is_idempotent() {
     let scheduler = Scheduler::new();
     let before = world.set(&scheduler, NOW);
     assert_eq!(before.all.len(), 2, "the task's alert and the event's");
+    presses[1].reminder_id = reminder_in(&before, &event);
 
     for invalid in [r#"{"v":2,"ids":["prior"]}"#, r#"{"v":1,"ids":[1]}"#] {
         let raw = MemoryStore::default();
@@ -1281,6 +1383,7 @@ fn replaying_the_outbox_is_idempotent() {
             &presses,
             &owner_vault_id,
             NOW,
+            "UTC",
             &runner,
             &DeviceLedger(&device),
         );
@@ -1295,6 +1398,7 @@ fn replaying_the_outbox_is_idempotent() {
         &presses,
         &owner_vault_id,
         NOW + 1000,
+        "UTC",
         &runner,
         &DeviceLedger(&device),
     );
@@ -1313,6 +1417,7 @@ fn replaying_the_outbox_is_idempotent() {
         &presses,
         &owner_vault_id,
         NOW + 2000,
+        "UTC",
         &runner,
         &DeviceLedger(&device),
     );
@@ -1322,6 +1427,7 @@ fn replaying_the_outbox_is_idempotent() {
         &presses,
         &owner_vault_id,
         NOW + 3000,
+        "UTC",
         &runner,
         &MemoryLedger::default(),
     );
@@ -1405,7 +1511,7 @@ fn a_snooze_pressed_long_ago_has_expired_and_a_press_on_a_missing_item_is_declin
     let old = press(
         "p1",
         &owner_vault_id,
-        wire::NotificationVerb::SnoozeHour,
+        wire::NotificationVerb::Snooze,
         &id(99),
         NOW - 3 * HOUR,
     );
@@ -1416,7 +1522,7 @@ fn a_snooze_pressed_long_ago_has_expired_and_a_press_on_a_missing_item_is_declin
         &id(98),
         NOW,
     );
-    let out = replay(&[old, gone], &owner_vault_id, NOW, &runner, &ledger);
+    let out = replay(&[old, gone], &owner_vault_id, NOW, "UTC", &runner, &ledger);
     assert_eq!(out[0].outcome, O::Expired as i32);
     assert_eq!(out[1].outcome, O::Expired as i32);
     assert!(
@@ -1889,6 +1995,7 @@ fn notify_launch_refreshes_widget_for_a_new_day_without_a_vault_commit() {
             wire::request::Kind::Notify(wire::NotifyRequest {
                 kind: Some(wire::notify_request::Kind::Launched(wire::NotifyLaunched {
                     pending_cap: 64,
+                    button_cap: 4,
                     zone: "UTC".to_owned(),
                     locale: "en".to_owned(),
                 })),
@@ -1921,6 +2028,7 @@ fn notify_launch_writes_both_widget_snapshots_with_no_commit() {
         wire::request::Kind::Notify(wire::NotifyRequest {
             kind: Some(wire::notify_request::Kind::Launched(wire::NotifyLaunched {
                 pending_cap: 64,
+                button_cap: 4,
                 zone: "UTC".to_owned(),
                 locale: "en".to_owned(),
             })),
@@ -1965,6 +2073,7 @@ fn notify_launch_on_a_core_without_a_vault_returns_rebootstrap_required() {
             kind: Some(wire::request::Kind::Notify(wire::NotifyRequest {
                 kind: Some(wire::notify_request::Kind::Launched(wire::NotifyLaunched {
                     pending_cap: 64,
+                    button_cap: 4,
                     zone: "UTC".to_owned(),
                     locale: "en".to_owned(),
                 })),

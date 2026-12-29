@@ -162,8 +162,6 @@ catalog! {
 
     plain alerts_title = ("Expiry alerts", "Expiry alerts");
     plain alerts_empty_body = ("An item shows here once its reminder is due.", "An item shows here once its reminder is due.");
-    plain alert_snooze = ("Snooze 1 hour", "Snooze 1 hour");
-    plain alert_snoozed = ("Alert snoozed for 1 hour", "Alert snoozed for 1 hour");
     plain alert_snoozed_meta = ("Snoozed", "Snoozed");
 
     plain type_login = ("Login", "Login");

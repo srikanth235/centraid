@@ -92,7 +92,6 @@ public enum KitWords {
     public static let VIEWER_UNREADABLE = "Couldn’t read this file. Share it to open it in another app."
     public static let VIEWER_CUT = "Only the start is shown. Share the file to get all of it."
     public static let SHARE_IN_FAILED_ONE = "Couldn’t add 1 shared item."
-    public static let SNOOZE = "Snooze"
     public static let TODAY = "Today"
     public static let TRASH_PURGE = "Delete forever"
     public static let TRASH_RESTORE = "Restore"

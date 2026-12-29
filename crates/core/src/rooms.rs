@@ -193,6 +193,9 @@ pub trait RoomCtx {
     /// The vault file cannot be opened for reading.
     fn reader(&self) -> Result<centraid_domain::read::Reader>;
 
+    /// Which of these items have an alert to snooze: one still to come, or one that just rang.
+    fn alerting(&self, ids: &[String]) -> Result<Vec<String>>;
+
     fn locker_unlocked(&self) -> bool;
 
     /// The ids of the live items whose password equals another item's, compared in memory under

@@ -1,5 +1,6 @@
 //! The one reader of what a reminder's line says after its title: a trailing day, time or repeat
-//! ("Gym every Monday 7am"). Quick add, the form's title and Home's Add all read through it.
+//! ("Gym every Monday 7am"). Quick add and the form's title read through it; words carried from
+//! Home's Add stay as typed.
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::civil::shift_day;
@@ -36,18 +37,23 @@ pub(super) struct TypedWhen {
     /// The day named, or the first one the repeat lands on.
     pub date: Option<String>,
     pub time: Option<String>,
+    /// The time named has gone by today, or is now.
+    pub passed: bool,
     pub rule: Option<String>,
     /// What was read, in the order it was typed.
     pub parts: Vec<Part>,
 }
 
 impl TypedWhen {
-    /// The due it says: a day, or a wall time on that day or on `today`.
-    pub fn due(&self, today: &str) -> Option<String> {
-        match (&self.date, &self.time) {
-            (day, Some(time)) => Some(format!("{}T{time}", day.as_deref().unwrap_or(today))),
-            (day, None) => day.clone(),
-        }
+    /// The due it says: the day it names, else the one `picked`. A time with neither is the next one
+    /// to come.
+    pub fn due(&self, picked: Option<&str>, today: &str) -> Option<String> {
+        let Some(time) = &self.time else {
+            return self.date.clone();
+        };
+        let day = self.date.as_deref().or(picked).map(str::to_owned);
+        let day = day.or_else(|| shift_day(today, i64::from(self.passed)))?;
+        Some(format!("{day}T{time}"))
     }
 
     pub fn phrase(&self, wanted: Kind) -> Option<&str> {
@@ -67,6 +73,7 @@ pub(super) fn read_when(line: &str, now: &str, kept: &[String]) -> TypedWhen {
             words: line.trim().to_owned(),
             date: None,
             time: None,
+            passed: false,
             rule: None,
             parts: Vec::new(),
         };
@@ -136,10 +143,10 @@ fn read(line: &str, now: &str, kept: &[String], repeats: bool) -> TypedWhen {
         );
     }
     title.splice(0..0, tokens[..end].iter().copied());
+    let passed = time
+        .as_deref()
+        .is_some_and(|time| format!("{today}T{time}").as_str() <= now);
     if let Some(rule) = &rule {
-        let passed = time
-            .as_deref()
-            .is_some_and(|time| format!("{today}T{time}").as_str() <= now);
         let from = shift_day(today, i64::from(passed));
         date = from.and_then(|from| first_day(rule, &from));
     }
@@ -147,6 +154,7 @@ fn read(line: &str, now: &str, kept: &[String], repeats: bool) -> TypedWhen {
         words: title.join(" "),
         date,
         time,
+        passed,
         rule,
         parts,
     }
@@ -484,7 +492,7 @@ mod tests {
 
     fn read_as(line: &str) -> Option<(String, String)> {
         let read = read(line);
-        let due = read.due("2026-11-27")?;
+        let due = read.due(None, "2026-11-27")?;
         Some((read.words, due))
     }
 
@@ -609,7 +617,7 @@ mod tests {
                 let read = read(&line);
                 assert_eq!(read.words, "Gym", "{line}");
                 assert_eq!(read.rule.as_deref(), Some(rule), "{line}");
-                assert_eq!(read.due("2026-11-27"), Some(due), "{line}");
+                assert_eq!(read.due(None, "2026-11-27"), Some(due), "{line}");
                 assert_eq!(read.phrase(Kind::Repeat), Some(typed), "{line}");
             }
         }
@@ -641,7 +649,7 @@ mod tests {
 
     #[test]
     fn a_repeat_starts_at_its_next_time_when_todays_has_passed() {
-        let first = |line| read_when(line, "2026-11-27T10:00", &[]).due("2026-11-27");
+        let first = |line| read_when(line, "2026-11-27T10:00", &[]).due(None, "2026-11-27");
         assert_eq!(
             first("Stretch every day 7am").as_deref(),
             Some("2026-11-28T07:00")
@@ -653,6 +661,35 @@ mod tests {
         assert_eq!(
             first("Gym every Friday 11am").as_deref(),
             Some("2026-11-27T11:00")
+        );
+    }
+
+    #[test]
+    fn a_time_alone_is_the_next_time_it_comes_and_a_day_typed_stands() {
+        let due = |line: &str, now: &str| {
+            read_when(line, now, &[])
+                .due(None, &now[..10])
+                .unwrap_or_default()
+        };
+        for (typed, now, next) in [
+            ("7am", "2026-11-27T06:59", "2026-11-27T07:00"),
+            ("7am", "2026-11-27T07:00", "2026-11-28T07:00"),
+            ("7am", "2026-11-27T07:01", "2026-11-28T07:00"),
+            ("23:59", "2026-11-27T23:58", "2026-11-27T23:59"),
+            ("23:59", "2026-11-27T23:59", "2026-11-28T23:59"),
+            ("12am", "2026-11-30T23:59", "2026-12-01T00:00"),
+            ("12am", "2026-12-01T00:00", "2026-12-02T00:00"),
+            ("today 9am", "2026-11-27T12:00", "2026-11-27T09:00"),
+            ("tomorrow 9am", "2026-11-27T12:00", "2026-11-28T09:00"),
+        ] {
+            assert_eq!(due(&format!("Gym {typed}"), now), next, "{typed} at {now}");
+        }
+        assert_eq!(
+            read_when("Gym 7am", "2026-11-27T19:46", &[])
+                .due(Some("2026-11-27"), "2026-11-27")
+                .as_deref(),
+            Some("2026-11-27T07:00"),
+            "a day picked stands too"
         );
     }
 

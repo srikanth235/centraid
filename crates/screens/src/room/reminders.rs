@@ -483,7 +483,6 @@ pub(super) fn task_menu<'a>(
     let state = TaskState {
         id: &task.id,
         done: task.status == "done",
-        due: task.due.is_some(),
         starred: task.starred_at.is_some(),
         section: task.section_id.as_deref(),
     };
@@ -494,7 +493,6 @@ pub(super) fn task_menu<'a>(
 struct TaskState<'a> {
     id: &'a str,
     done: bool,
-    due: bool,
     starred: bool,
     section: Option<&'a str>,
 }
@@ -508,10 +506,10 @@ fn menu_of<'a>(
     let TaskState {
         id,
         done,
-        due,
         starred,
         section,
     } = *task;
+    let alerting = sel.has_alert(id);
     let mut moves: Vec<wire::RoomMenuItem> = Vec::new();
     if !sections.is_empty() {
         let places = sections
@@ -545,7 +543,7 @@ fn menu_of<'a>(
             icon,
             Handler::Act(Act::new(act, json!({ "id": id }))),
         );
-    if !done && due {
+    if alerting {
         menu = menu.own(
             "snooze",
             &words::action_snooze(EN),
@@ -1132,6 +1130,7 @@ impl RoomScreen for SmartListPage {
                 filtered.extend(done_today.iter().filter(matches));
             }
             let marks = marks_of(b, &filtered);
+            b.know_alerts(filtered.iter().map(|task| task.id.clone()));
             let mut groups: [Vec<wire::RoomBlock>; 5] = Default::default();
             for task in &filtered {
                 let (day, time) =
@@ -1235,6 +1234,7 @@ impl RoomScreen for SmartListPage {
             funnel = Some(view::funnel(&mut b.sel, today_view, TODAY_VIEW));
             today_shown = Some(today_view);
         } else {
+            b.know_alerts(filtered.iter().map(|task| task.id.clone()));
             let rows: Vec<wire::RoomBlock> = filtered
                 .iter()
                 .map(|t| {
@@ -1380,6 +1380,7 @@ impl RoomScreen for InboxList {
         };
         let today = b.door.today();
         b.list(answer.rows.iter().map(|task| task.id.clone()));
+        b.know_alerts(answer.rows.iter().map(|task| task.id.clone()));
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let unstar = !picked.is_empty()
@@ -1734,9 +1735,6 @@ fn capture_add(
     }
     let read = typed::read_when(&typed, &e.door.now_local(), &staged::kept(e.ui));
     let mut input = json!({ "title": read.words });
-    if let Some(due) = read.due(&e.door.today()) {
-        input["due"] = json!(due);
-    }
     if let Some(rule) = &read.rule {
         input["rule"] = json!(rule);
     }
@@ -1744,7 +1742,7 @@ fn capture_add(
     {
         input["parent_id"] = json!(parent);
     }
-    staged::into_add(e, &mut input, &tags, landing);
+    staged::into_add(e, &mut input, &read, &tags, landing);
     if let Landing::Section(parent, section) = landing
         && input["parent_id"] == json!(parent)
     {
@@ -1895,6 +1893,7 @@ impl RoomScreen for TaskListDetail {
             .chain(drawn_done.iter().copied())
             .collect();
         b.list(listed.iter().map(|task| task.id.clone()));
+        b.know_alerts(listed.iter().map(|task| task.id.clone()));
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let unstar = !picked.is_empty()
@@ -2298,6 +2297,7 @@ impl RoomScreen for CatchUp {
             })
             .collect();
         self.ids = overdue.iter().map(|task| task.id.clone()).collect();
+        b.know_alerts(self.ids.iter().cloned());
         self.moves = overdue
             .iter()
             .filter_map(|task| move_to_today(b.door, task, &today))
@@ -3053,13 +3053,17 @@ impl RoomScreen for TaskDetailRoom {
             b.all(&reads::SECTIONS, &Args::new().text("list_id", list))
                 .unwrap_or_default()
         });
+        b.know_alerts(
+            std::iter::once(&self.id)
+                .chain(subtasks.iter().map(|sub| &sub.id))
+                .cloned(),
+        );
         let page_menu = menu_of(
             &mut b.sel,
             "menu",
             &TaskState {
                 id: &self.id,
                 done: is_done,
-                due: task.due.is_some(),
                 starred,
                 section: task.section_id.as_deref(),
             },
@@ -4189,8 +4193,7 @@ impl TaskForm {
         }
         let before = untouched.unwrap_or(held);
         let today = e.door.today();
-        let day = before.due.get(..10).unwrap_or(&today);
-        let mut due = read.due(day).unwrap_or_default();
+        let mut due = read.due(before.due.get(..10), &today).unwrap_or_default();
         if due.len() == 10
             && !before.all_day
             && let Some(time) = before.due.get(10..)
@@ -4722,6 +4725,7 @@ impl TaskForm {
             let subtasks = b
                 .all(&reads::SUBTASKS, &Args::new().text("task_id", &id))
                 .map_err(|error| error.0)?;
+            b.know_alerts(subtasks.iter().map(|sub| sub.id.clone()));
             let today = b.door.today();
             let mut rows: Vec<wire::RoomBlock> = subtasks
                 .iter()

@@ -137,8 +137,7 @@ enum Notifications {
     private static let idKey = "notification_id"
     private static let fingerprintKey = "notification_source_fingerprint"
     private static let entityIDKey = "notification_entity_id"
-    private static let dateIDKey = "notification_date_id"
-    private static let fieldIDKey = "notification_field_id"
+    private static let reminderIDKey = "notification_reminder_id"
     private static let channelIDKey = "notification_channel_id"
     private static let openURLKey = "notification_open_url"
     private static let ownerVaultIDKey = "owner_vault_id"
@@ -148,9 +147,9 @@ enum Notifications {
         activeOwner: UserDefaults.standard.string(forKey: activeOwnerKey)
     )
     static let pendingCap: UInt32 = 64
+    static let buttonCap: UInt32 = 4
     static let doneActionID = "done"
-    static let snoozeActionID = "snooze"
-    static let taskCategoryID = "alert.task"
+    private static let snoozeActionPrefix = "snooze:"
     static let eventCategoryID = "alert.event"
     static let personCategoryID = "alert.person"
     static let lockerItemCategoryID = "alert.locker_item"
@@ -381,11 +380,11 @@ enum Notifications {
         }
     }
 
-    static func actionIdentifier(for verb: Centraid_Core_V1_NotificationVerb) -> String {
-        switch verb {
+    static func actionIdentifier(for action: Centraid_Core_V1_NotificationAction) -> String {
+        switch action.verb {
         case .done: return doneActionID
-        case .snoozeHour: return snoozeActionID
-        default: return String(verb.rawValue)
+        case .snooze: return snoozeActionPrefix + action.snooze
+        default: return String(action.verb.rawValue)
         }
     }
 
@@ -396,44 +395,20 @@ enum Notifications {
         if identifier == doneActionID {
             return .done
         }
-        if identifier == snoozeActionID {
-            return .snoozeHour
+        if identifier.hasPrefix(snoozeActionPrefix) {
+            return .snooze
         }
         return Int(identifier).flatMap { Centraid_Core_V1_NotificationVerb(rawValue: $0) }
+    }
+
+    static func snooze(forActionIdentifier identifier: String) -> String {
+        identifier.hasPrefix(snoozeActionPrefix) ? String(identifier.dropFirst(snoozeActionPrefix.count)) : ""
     }
 
     static func notificationCategories(
         from categories: [Centraid_Core_V1_NotificationCategory]
     ) -> [UNNotificationCategory] {
-        var byID: [String: UNNotificationCategory] = [:]
-        var doneTitle = KitWords.DONE
-        var snoozeTitle = KitWords.SNOOZE
-
-        for item in categories {
-            for action in item.actions {
-                if action.verb == .done, !action.label.isEmpty { doneTitle = action.label }
-                if action.verb == .snoozeHour, !action.label.isEmpty { snoozeTitle = action.label }
-            }
-            byID[item.categoryID] = category(item)
-        }
-
-        let defaultSpecs: [(String, [UNNotificationAction])] = [
-            (
-                taskCategoryID,
-                [
-                    UNNotificationAction(identifier: doneActionID, title: doneTitle, options: []),
-                    UNNotificationAction(identifier: snoozeActionID, title: snoozeTitle, options: []),
-                ]
-            ),
-            (eventCategoryID, [UNNotificationAction(identifier: snoozeActionID, title: snoozeTitle, options: [])]),
-            (personCategoryID, [UNNotificationAction(identifier: snoozeActionID, title: snoozeTitle, options: [])]),
-            (lockerItemCategoryID, [UNNotificationAction(identifier: snoozeActionID, title: snoozeTitle, options: [])]),
-        ]
-
-        for (id, actions) in defaultSpecs where byID[id] == nil {
-            byID[id] = UNNotificationCategory(identifier: id, actions: actions, intentIdentifiers: [], options: [])
-        }
-        return byID.values.sorted { $0.identifier < $1.identifier }
+        categories.map(category).sorted { $0.identifier < $1.identifier }
     }
 
     private static func category(_ category: Centraid_Core_V1_NotificationCategory) -> UNNotificationCategory {
@@ -445,7 +420,7 @@ enum Notifications {
             .filter { canDone || $0.verb != .done }
             .map { action in
                 UNNotificationAction(
-                    identifier: actionIdentifier(for: action.verb),
+                    identifier: actionIdentifier(for: action),
                     title: action.label,
                     options: []
                 )
@@ -465,8 +440,7 @@ enum Notifications {
             idKey: item.notificationID,
             fingerprintKey: item.sourceFingerprint,
             entityIDKey: item.entityID,
-            dateIDKey: item.dateID,
-            fieldIDKey: item.fieldID,
+            reminderIDKey: item.reminderID,
             channelIDKey: item.channelID,
             openURLKey: item.openURL,
             ownerVaultIDKey: item.ownerVaultID,
@@ -506,8 +480,7 @@ enum Notifications {
         id: String,
         action: String,
         entityID: String = "",
-        dateID: String = "",
-        fieldID: String = "",
+        reminderID: String = "",
         openURL: String = "",
         ownerVaultID: String = ""
     ) async {
@@ -520,8 +493,8 @@ enum Notifications {
             notificationID: id,
             verb: verb.rawValue,
             entityID: entityID,
-            dateID: dateID,
-            fieldID: fieldID,
+            reminderID: reminderID,
+            snooze: snooze(forActionIdentifier: action),
             ownerVaultId: pressOwner
         ) else {
             NotificationStartupTrace.mark(.answerReturned, succeeded: false)
@@ -563,6 +536,7 @@ enum Notifications {
     @MainActor static func launch(core: any ScreenCore) async {
         var launched = Centraid_Core_V1_NotifyLaunched()
         launched.pendingCap = ChatDeviceFacts.debugOverride.pendingCap ?? pendingCap
+        launched.buttonCap = buttonCap
         launched.zone = TimeZone.current.identifier
         launched.locale = Locale.current.identifier
         var notifyReq = Centraid_Core_V1_NotifyRequest()
@@ -758,8 +732,7 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate, Se
         let action = response.actionIdentifier
         let userInfo = response.notification.request.content.userInfo
         let entityID = userInfo["notification_entity_id"] as? String ?? ""
-        let dateID = userInfo["notification_date_id"] as? String ?? ""
-        let fieldID = userInfo["notification_field_id"] as? String ?? ""
+        let reminderID = userInfo["notification_reminder_id"] as? String ?? ""
         let openURL = userInfo["notification_open_url"] as? String ?? ""
         let ownerVaultID = userInfo["owner_vault_id"] as? String ?? ""
         NotificationHandoff.perform(answer: {
@@ -767,8 +740,7 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate, Se
                 id: id,
                 action: action,
                 entityID: entityID,
-                dateID: dateID,
-                fieldID: fieldID,
+                reminderID: reminderID,
                 openURL: openURL,
                 ownerVaultID: ownerVaultID
             )

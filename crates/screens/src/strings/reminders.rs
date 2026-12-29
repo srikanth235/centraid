@@ -113,7 +113,6 @@ catalog! {
     plain status_completed = ("Completed", "Completed");
     plain status_reopened = ("Reopened", "Reopened");
     plain status_next_kept = ("Reopened. The next one stays, because you changed it.", "Reopened. The next one stays, because you changed it.");
-    plain status_snoozed = ("Snoozed 1 hour", "Snoozed 1 hour");
     plain error_title_required = ("Enter a title.", "Enter a title.");
     plain date_invalid = ("Enter a valid date.", "Enter a valid date.");
     plain error_not_found = ("This reminder is no longer here.", "This reminder is no longer here.");

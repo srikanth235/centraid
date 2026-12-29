@@ -109,7 +109,7 @@ SELECT d.rowid, d.entity_n, d.revision_seq, d.scope, d.title, d.facets,
 -- `fire_key`, the moment of its next firing, at every commit that touches the item, so the
 -- notification service reads "the next 48" off `alert_by_fire` whatever the vault's size. `timing`
 -- says how `fire_key` reads: 'fixed' is a UTC instant, 'floating' a wall clock. A repeating item holds
--- its NEXT firing and the launch and idle passes move it on. A snoozed task's one alert is its snooze.
+-- its NEXT firing and the launch and idle passes move it on. A snoozed one fires at its snooze.
 CREATE TABLE alert (
   reminder_id BLOB NOT NULL PRIMARY KEY CHECK (length(reminder_id) = 16),
   -- The owning entity's `n` (never reused, A18): a purge leaves no reminder to name, only the number.

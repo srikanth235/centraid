@@ -654,8 +654,15 @@ fn expiry_alerts_name_what_is_due_soonest_first_and_a_tap_opens_it() {
         .split_whitespace()
         .find_map(|word| word.strip_prefix('#'))
         .expect("a selector");
-    let snoozed = first(tap(&handle, alerts.instance, &format!("{row}/snooze")));
-    assert!(text(&snoozed).contains("Snoozed"), "{}", text(&snoozed));
+    let sheet = first(tap(&handle, alerts.instance, &format!("{row}/snooze")));
+    assert!(super::room_support::key_of(&sheet).starts_with(&format!("locker/snooze/{travel}/")));
+    assert!(sheet.room.as_ref().expect("a room").secure);
+    let snoozed = tap(&handle, sheet.instance, "snooze/tomorrow");
+    let snoozed = text(snoozed.shown.last().expect("the alerts again"));
+    assert!(
+        snoozed.contains("Alert snoozed until") && snoozed.contains(" · Snoozed"),
+        "{snoozed}"
+    );
     let opened = first(tap(&handle, alerts.instance, row));
     assert_eq!(
         super::room_support::key_of(&opened),

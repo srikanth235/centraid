@@ -188,7 +188,6 @@ catalog! {
     plain cancel_event_title = ("Cancel event?", "Cancel event?");
     plain cancel_event_body = ("Cancel “{title}”? It will be marked canceled. You can bring it back from its menu.", "Cancel “{title}”? It will be marked canceled. You can bring it back from its menu.");
     plain cancel_series_body = ("Every “{title}” is marked canceled. Bring it back from its menu.", "Every “{title}” is marked canceled. Bring it back from its menu.");
-    plain status_snoozed = ("Snoozed 1 hour", "Snoozed 1 hour");
     counted status_ics_imported = ("Imported 1 event", "Imported {n} events");
     plain status_ics_import_summary = ("Imported {imported}; skipped {skipped}", "Imported {imported}; skipped {skipped}");
     plain error_title_required = ("Enter a title.", "Enter a title.");

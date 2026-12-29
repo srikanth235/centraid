@@ -448,7 +448,7 @@ fn a_cancelled_day_and_a_one_day_override_are_honoured() {
 }
 
 #[test]
-fn a_repeating_task_holds_its_next_firing_and_a_snooze_is_its_one_alert() {
+fn a_repeating_task_holds_its_next_firing_and_a_snooze_moves_one_alert() {
     let w = World::new("alerts_task");
     let t = w.task(1, "2025-12-30T08:00", "floating", None, Some("FREQ=DAILY"));
     let early = w.remind(&t, 15);
@@ -459,7 +459,7 @@ fn a_repeating_task_holds_its_next_firing_and_a_snooze_is_its_one_alert() {
     assert_eq!(w.scratch.vault.advance_alerts().expect("advance"), 1);
     is(w.key(&at), "floating", "2026-01-02T08:00");
 
-    // A snooze: the task's one alert, on its smallest lead; the due stays.
+    // A snooze moves the alert that rings next; the other alert and the due stay.
     let s = w.task(2, "2026-03-01T09:00:00.000Z", "zoned", Some("UTC"), None);
     let (a, b) = (w.remind(&s, 15), w.remind(&s, 0));
     is(w.key(&a), "fixed", "2026-03-01T08:45:00.000Z");
@@ -467,8 +467,8 @@ fn a_repeating_task_holds_its_next_firing_and_a_snooze_is_its_one_alert() {
         "alert.snooze",
         json!({ "entity_id": s, "until": "2026-03-01T10:00:00Z" }),
     );
-    is(w.key(&b), "fixed", "2026-03-01T10:00:00.000Z");
-    assert!(w.key(&a).is_none(), "a snooze leaves the task one alert");
+    is(w.key(&a), "fixed", "2026-03-01T10:00:00.000Z");
+    is(w.key(&b), "fixed", "2026-03-01T09:00:00.000Z");
     let due: String = w
         .scratch
         .vault
@@ -481,12 +481,13 @@ fn a_repeating_task_holds_its_next_firing_and_a_snooze_is_its_one_alert() {
         })
         .expect("due");
     assert_eq!(due, "2026-03-01T09:00:00.000Z");
-    // A second snooze replaces the first.
+    // A second snooze of the same alert replaces the first.
     w.ok(
         "alert.snooze",
-        json!({ "entity_id": s, "until": "2026-03-01T11:00:00.000Z" }),
+        json!({ "entity_id": s, "reminder_id": a, "until": "2026-03-01T11:00:00.000Z" }),
     );
-    is(w.key(&b), "fixed", "2026-03-01T11:00:00.000Z");
+    is(w.key(&a), "fixed", "2026-03-01T11:00:00.000Z");
+    is(w.key(&b), "fixed", "2026-03-01T09:00:00.000Z");
     assert_eq!(w.snoozes(), 1);
     // Done: no alert and no snooze.
     w.sql(&format!(
@@ -525,7 +526,7 @@ fn a_snooze_moves_only_the_alert_it_names_for_every_kind_a_reminder_goes_on() {
         );
     };
 
-    snooze(json!({ "entity_id": person, "date_id": birthday, "until": until }));
+    snooze(json!({ "entity_id": person, "reminder_id": on_birthday, "until": until }));
     moved(&w, &on_birthday);
     for untouched in [&on_wedding, &on_event, &on_expiry] {
         assert_eq!(
@@ -537,7 +538,7 @@ fn a_snooze_moves_only_the_alert_it_names_for_every_kind_a_reminder_goes_on() {
             "{untouched}"
         );
     }
-    snooze(json!({ "entity_id": item, "field_id": expiry, "until": until }));
+    snooze(json!({ "entity_id": item, "reminder_id": on_expiry, "until": until }));
     moved(&w, &on_expiry);
     snooze(json!({ "entity_id": event, "until": until }));
     moved(&w, &on_event);
@@ -630,10 +631,14 @@ fn a_snooze_is_refused_where_there_is_no_alert_to_move() {
         let why = w.run("alert.snooze", input).expect_err("refused");
         assert!(why.contains(fragment), "`{why}` should say `{fragment}`");
     };
-    refused(json!({ "entity_id": bare, "until": until }), "no reminder");
     refused(
-        json!({ "entity_id": person, "until": until }),
-        "no reminder",
+        json!({ "entity_id": bare, "until": until }),
+        "no alert to snooze",
+    );
+    let anothers = w.remind(&bare, 0);
+    refused(
+        json!({ "entity_id": event, "reminder_id": anothers, "until": until }),
+        "no alert to snooze",
     );
     refused(
         json!({ "entity_id": note, "until": until }),
@@ -655,6 +660,21 @@ fn a_snooze_is_refused_where_there_is_no_alert_to_move() {
     w.ok("entity.trash", json!({ "id": event }));
     refused(json!({ "entity_id": event, "until": until }), "Trash");
     assert_eq!(w.snoozes(), 0);
+}
+
+#[test]
+fn a_snooze_that_names_no_alert_moves_the_one_that_just_rang_before_the_next() {
+    let w = World::new("alerts_snooze_rang");
+    let t = w.task(1, "2026-01-01T12:00:00.000Z", "zoned", Some("UTC"), None);
+    let (early, due, late) = (w.remind(&t, 270), w.remind(&t, 0), w.remind(&t, 180));
+    // The clock stands at 08:00: the first rang half an hour ago, the others are to come.
+    is(w.key(&early), "fixed", "2026-01-01T07:30:00.000Z");
+    let until = "2026-01-01T08:10:00.000Z";
+    w.ok("alert.snooze", json!({ "entity_id": t, "until": until }));
+    is(w.key(&early), "fixed", until);
+    is(w.key(&late), "fixed", "2026-01-01T09:00:00.000Z");
+    is(w.key(&due), "fixed", "2026-01-01T12:00:00.000Z");
+    assert_eq!(w.snoozes(), 1);
 }
 
 // ---------------------------------------------------------------------------------------------

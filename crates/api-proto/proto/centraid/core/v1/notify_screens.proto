@@ -26,18 +26,22 @@ enum NotificationVerb {
   NOTIFICATION_VERB_OPEN = 1;
   // Mark the task as done.
   NOTIFICATION_VERB_DONE = 2;
-  // Remind again in an hour.
-  NOTIFICATION_VERB_SNOOZE_HOUR = 3;
+  // Move this alert to the moment the action's `snooze` names.
+  NOTIFICATION_VERB_SNOOZE = 3;
   // Move the task to tomorrow.
   NOTIFICATION_VERB_TOMORROW = 4;
   // Reverse the action a receipt names.
   NOTIFICATION_VERB_UNDO = 5;
+  // Open the Snooze sheet for this alert (`PendingNotification.snooze_url`).
+  NOTIFICATION_VERB_SNOOZE_MORE = 6;
 }
 
 // One button, worded in the device's locale.
 message NotificationAction {
   NotificationVerb verb = 1;
   string label = 2;
+  // Which snooze the button is, sent back unread in `NotifyPress.snooze`.
+  string snooze = 3;
 }
 
 // A set of buttons a notification can carry (iOS `UNNotificationCategory`,
@@ -82,8 +86,9 @@ message PendingNotification {
   // Empty for a notice that names no item (the backup's, the paused one).
   string open_url = 12;
   string entity_id = 13;
-  string date_id = 14;
-  string field_id = 15;
+  string reminder_id = 14;
+  // What "Snooze…" opens: the Snooze sheet for this alert.
+  string snooze_url = 15;
   // Keep the wall time in the device's current zone when travelling.
   bool follows_device_zone = 17;
 }
@@ -180,6 +185,8 @@ message NotifyLaunched {
   // The member's zone and locale, as the phone says them.
   string zone = 2;
   string locale = 3;
+  // The most buttons the platform draws on a notification (iOS 4, Android 3).
+  uint32 button_cap = 4;
 }
 
 // One press of a notification's button, as a shell's outbox (D7) keeps it. A shell writes it
@@ -190,9 +197,10 @@ message NotifyPress {
   string id = 1;
   NotificationVerb verb = 2;
   string entity_id = 3;
-  string date_id = 4;
-  string field_id = 5;
-  // When the member pressed it, on the phone's clock: a snooze is an hour from here.
+  string reminder_id = 4;
+  // `NotificationAction.snooze` of the button pressed.
+  string snooze = 5;
+  // When the member pressed it, on the phone's clock: a snooze is counted from here.
   int64 at_ms = 6;
   string key = 7;
   // The vault that issued the notification. Empty or mismatched owners are never run on the

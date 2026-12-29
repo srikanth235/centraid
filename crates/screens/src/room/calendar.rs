@@ -1228,6 +1228,7 @@ fn event_menu<'a>(
         canceled,
         starred,
     } = *event;
+    let alerting = sel.has_alert(id);
     let page = format!("calendar/event/{id}");
     let mut menu = ItemMenu::new(sel, at, id)
         .share_by(item_menu::share(
@@ -1237,7 +1238,7 @@ fn event_menu<'a>(
         .tag()
         .link()
         .moves();
-    if !canceled {
+    if !canceled && alerting {
         menu = menu.own(
             "snooze",
             &words::action_snooze(EN),
@@ -2018,6 +2019,10 @@ impl RoomScreen for CalendarRoot {
             }
         }
         b.ui.list(list_ids);
+        b.know_alerts(list_rows.iter().map(|(_, _, what, ..)| match what {
+            Listed::Event { event, .. } => event.id.clone(),
+            Listed::Task(task) => task.id.clone(),
+        }));
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let selection = if list_view {
@@ -3316,6 +3321,7 @@ impl RoomScreen for EventDetailRoom {
             }
             _ => item_menu::to_trash(&self.id, true),
         };
+        b.know_alerts([self.id.clone()]);
         let page_menu = event_menu(
             &mut b.sel,
             "menu",
@@ -3600,19 +3606,19 @@ impl RoomScreen for EventDetailRoom {
                     blocks::still_row(&mut b.sel, &format!("alert/{}", a.id), &label).into_block()
                 })
                 .collect();
-            let snooze_btn = blocks::action(
-                &mut b.sel,
-                "alert/snooze",
-                &words::action_snooze(EN),
-                "Bell",
-                item_menu::snooze(&self.id),
-            );
-            content.push(
+            let mut section =
                 blocks::section(&mut b.sel, "section/alerts", &words::section_alerts(EN))
-                    .trailing(snooze_btn)
-                    .blocks(alert_rows)
-                    .into_block(),
-            );
+                    .blocks(alert_rows);
+            if b.sel.has_alert(&self.id) {
+                section = section.trailing(blocks::action(
+                    &mut b.sel,
+                    "alert/snooze",
+                    &words::action_snooze(EN),
+                    "Bell",
+                    item_menu::snooze(&self.id),
+                ));
+            }
+            content.push(section.into_block());
         }
 
         if !url_attachments.is_empty() {

@@ -72,6 +72,7 @@ pub mod selector;
 pub mod setup;
 pub mod shell;
 pub mod snapshot;
+pub mod snooze;
 mod tags;
 mod text_editor;
 pub(crate) mod timeline;

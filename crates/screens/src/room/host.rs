@@ -599,6 +599,10 @@ impl Door for CtxDoor<'_> {
         self.ctx.locker_unlocked()
     }
 
+    fn alerting(&self, ids: &[String]) -> std::result::Result<Vec<String>, Refused> {
+        self.ctx.alerting(ids).map_err(|error| Refused::of(&error))
+    }
+
     fn locker_shared_password_items(&self) -> std::result::Result<Vec<String>, Refused> {
         self.ctx
             .locker_shared_password_items()

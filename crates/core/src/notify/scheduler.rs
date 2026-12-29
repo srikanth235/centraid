@@ -1,4 +1,4 @@
-//! THE SCHEDULER (app-plane §9): one service over `reminder` and `snooze`. It keeps what a shell
+//! THE SCHEDULER (app-plane §9): one service over `reminder`. It keeps what a shell
 //! last said (its platform cap, its zone, what the OS permits and holds), what other producers
 //! want held (the backup's stale notices) and the set it last handed over, and answers each
 //! refresh with the whole desired set, or nothing when the set has not moved.
@@ -15,13 +15,15 @@ use centraid_vault::alerts::KEEP_PAST_MS;
 use centraid_vault::rusqlite::Connection;
 use centraid_vault::time::recurrence::parse_instant_ms;
 
-use super::desired::{self, DEFAULT_PENDING_CAP, Desired, Extra, Inputs, Words};
+use super::desired::{
+    self, DEFAULT_BUTTON_CAP, DEFAULT_PENDING_CAP, Desired, Extra, Inputs, Words,
+};
+use super::snooze::Choices;
 use crate::error::Result;
 
 /// The tables whose commits can move the set.
-const WATCHED: [&str; 14] = [
+const WATCHED: [&str; 13] = [
     "reminder",
-    "snooze",
     "task",
     "event",
     "person_date",
@@ -52,6 +54,7 @@ pub struct Said(Arc<Mutex<Phone>>);
 
 struct Phone {
     cap: usize,
+    buttons: usize,
     zone: String,
     locale: String,
     twelve: bool,
@@ -61,6 +64,7 @@ impl Default for Said {
     fn default() -> Self {
         Self(Arc::new(Mutex::new(Phone {
             cap: DEFAULT_PENDING_CAP,
+            buttons: DEFAULT_BUTTON_CAP,
             zone: "UTC".to_owned(),
             locale: String::new(),
             twelve: false,
@@ -78,6 +82,7 @@ impl Said {
 struct State {
     asking: bool,
     details: bool,
+    snoozes: Choices,
     offers: BTreeMap<String, Offer>,
     delivered: BTreeSet<String>,
     known: BTreeMap<String, i64>,
@@ -104,6 +109,7 @@ struct Pushed {
     all: Vec<wire::PendingNotification>,
     live: Vec<String>,
     cancel: Vec<String>,
+    categories: Vec<wire::NotificationCategory>,
     ask: bool,
 }
 
@@ -155,6 +161,9 @@ impl Scheduler {
             if launched.pending_cap > 0 {
                 phone.cap = launched.pending_cap as usize;
             }
+            if launched.button_cap > 0 {
+                phone.buttons = launched.button_cap as usize;
+            }
             if !launched.zone.is_empty() {
                 phone.zone.clone_from(&launched.zone);
             }
@@ -197,6 +206,11 @@ impl Scheduler {
     /// Show details on or off (the Settings row): a banner says only that one is due when off.
     pub fn set_details(&self, shown: bool) {
         self.lock().details = shown;
+    }
+
+    /// The three snoozes the member keeps on an alert (the Snooze sheet).
+    pub fn set_snoozes(&self, choices: Choices) {
+        self.lock().snoozes = choices;
     }
 
     /// A producer's word: its notices, and which of its delivered ones are still wanted. An empty
@@ -253,9 +267,9 @@ impl Scheduler {
         now_ms: i64,
         words: &dyn Words,
     ) -> Result<Option<wire::ScheduleNotifications>> {
-        let (zone, cap, twelve) = {
+        let (zone, cap, buttons, twelve) = {
             let phone = self.said.lock();
-            (phone.zone.clone(), phone.cap, phone.twelve)
+            (phone.zone.clone(), phone.cap, phone.buttons, phone.twelve)
         };
         let mut state = self.lock();
         let extras: Vec<Extra> = {
@@ -329,12 +343,14 @@ impl Scheduler {
             all,
             live,
             cancel: cancel.into_iter().collect(),
+            categories: desired::categories(words, state.snoozes, buttons),
             ask,
         };
         let same = state.last.as_ref().is_some_and(|last| {
             last.owner_vault_id == pushed.owner_vault_id
                 && last.all == pushed.all
                 && last.live == pushed.live
+                && last.categories == pushed.categories
                 && last.ask == pushed.ask
         });
         if same && pushed.cancel.is_empty() {
@@ -342,7 +358,7 @@ impl Scheduler {
         }
         let schedule = wire::ScheduleNotifications {
             all: pushed.all.clone(),
-            categories: desired::categories(words),
+            categories: pushed.categories.clone(),
             ask_permission: pushed.ask,
             channel_name: words.channel_name(),
             live_ids: pushed.live.clone(),

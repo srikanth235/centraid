@@ -2132,7 +2132,7 @@ reach = "manual: on a reminder tap Repeat, then choose Custom repeat"
 reach = "manual: in the Inbox tap New reminder and type “Gym every Monday 7am”"
 
 [ReminderSnooze]
-reach = "manual: not built yet (target)"
+reach = "manual: on a reminder with an alert tap More, then Snooze"
 
 [ReminderAlerts]
 reach = "manual: not built yet (target)"

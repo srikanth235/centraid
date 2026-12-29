@@ -225,8 +225,17 @@ pub(super) fn sentence(
         (_, "add" | "create" | "create_text" | "log" | "propose") => words::acted_added(EN),
         _ => words::acted_saved(EN),
     };
+    let when = if decl.command == "alert.snooze" {
+        super::snooze::at(door, &text(input, "until").unwrap_or_default())
+    } else {
+        String::new()
+    };
     fill(
         &template,
-        &[("what", &subject.what()), ("place", &subject.place())],
+        &[
+            ("what", &subject.what()),
+            ("place", &subject.place()),
+            ("when", &when),
+        ],
     )
 }

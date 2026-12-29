@@ -12,12 +12,13 @@
 //! buttons (the NotifyPaused board).
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_vault::alerts::{self, Alert, KEEP_PAST_MS, Notice, ResolvedAlert, Timing};
+use centraid_vault::alerts::{self, Alert, KEEP_PAST_MS, Notice, Timing};
 use centraid_vault::clock::format_iso_ms;
 use centraid_vault::rusqlite::Connection;
 use centraid_vault::time::recurrence::parse_instant_ms;
 use centraid_vault::time::zone::{FireZone, parse_wall_iso, wall_epoch, wall_from_epoch};
 
+use super::snooze::{Choice, Choices};
 use crate::device::open_url;
 use crate::error::{CoreError, Result};
 
@@ -30,6 +31,8 @@ pub const LIVE_CAP: usize = 64;
 const FLOATING_SPARE: usize = 64;
 /// What iOS keeps pending for one app; a shell that knows better says so at launch.
 pub const DEFAULT_PENDING_CAP: usize = 64;
+/// What iOS draws on one notification; a shell that draws fewer says so at launch.
+pub const DEFAULT_BUTTON_CAP: usize = 4;
 /// The slots of the cap kept for the backup's own notices.
 pub const EXTRA_RESERVE: usize = 2;
 
@@ -59,7 +62,10 @@ pub trait Words: Send + Sync + crate::device::widget::Words {
     /// Title and body of the notice that the cap is full: "Reminders paused".
     fn paused(&self) -> (String, String);
     fn done_label(&self) -> String;
-    fn snooze_label(&self) -> String;
+    /// A snooze as a button: "In 10 minutes".
+    fn snooze(&self, choice: Choice) -> String;
+    /// The button that opens the Snooze sheet: "Snooze…".
+    fn snooze_more(&self) -> String;
     fn channel_name(&self) -> String;
     fn backup_channel_name(&self) -> String;
 }
@@ -99,26 +105,46 @@ pub struct Desired {
     pub live: Vec<String>,
 }
 
-/// The actions every category carries.
+/// The actions every category carries: Done on a task's alert, then the member's three snoozes. A
+/// phone that draws fewer buttons gets the first of the three and the key to the sheet that holds
+/// them all.
 #[must_use]
-pub fn categories(words: &dyn Words) -> Vec<wire::NotificationCategory> {
+pub fn categories(
+    words: &dyn Words,
+    choices: Choices,
+    buttons: usize,
+) -> Vec<wire::NotificationCategory> {
     let done = wire::NotificationAction {
         verb: wire::NotificationVerb::Done as i32,
         label: words.done_label(),
+        snooze: String::new(),
     };
-    let snooze = wire::NotificationAction {
-        verb: wire::NotificationVerb::SnoozeHour as i32,
-        label: words.snooze_label(),
+    let snoozes = choices.all().map(|choice| wire::NotificationAction {
+        verb: wire::NotificationVerb::Snooze as i32,
+        label: words.snooze(choice),
+        snooze: choice.id(),
+    });
+    let more = wire::NotificationAction {
+        verb: wire::NotificationVerb::SnoozeMore as i32,
+        label: words.snooze_more(),
+        snooze: String::new(),
     };
     alerts::TARGET_KINDS
         .iter()
-        .map(|kind| wire::NotificationCategory {
-            category_id: category_of(kind),
-            actions: if *kind == "task" {
-                vec![done.clone(), snooze.clone()]
+        .map(|kind| {
+            let mut actions: Vec<_> = (*kind == "task")
+                .then(|| done.clone())
+                .into_iter()
+                .collect();
+            if actions.len() + snoozes.len() <= buttons {
+                actions.extend(snoozes.iter().cloned());
             } else {
-                vec![snooze.clone()]
-            },
+                actions.extend([snoozes[0].clone(), more.clone()]);
+            }
+            wire::NotificationCategory {
+                category_id: category_of(kind),
+                actions,
+            }
         })
         .collect()
 }
@@ -196,12 +222,11 @@ fn paused_of(fire: i64, zone: &FireZone, inputs: &Inputs<'_>) -> wire::PendingNo
 
 fn pending_of(
     alert: &Alert,
-    resolved: &ResolvedAlert,
+    notice: &Notice,
     fire: i64,
     zone: &FireZone,
     inputs: &Inputs<'_>,
 ) -> wire::PendingNotification {
-    let notice = &resolved.notice;
     let (title, body) = if notice.kind == "locker_item" {
         inputs.words.locker()
     } else if inputs.details {
@@ -230,8 +255,13 @@ fn pending_of(
         source_fingerprint: String::new(),
         open_url: open_url::link_owned(&notice.kind, &notice.entity_id, inputs.owner_vault_id),
         entity_id: notice.entity_id.clone(),
-        date_id: resolved.date_id.clone().unwrap_or_default(),
-        field_id: resolved.field_id.clone().unwrap_or_default(),
+        reminder_id: alert.reminder_id.clone(),
+        snooze_url: open_url::snooze_owned(
+            &notice.kind,
+            &notice.entity_id,
+            &alert.reminder_id,
+            inputs.owner_vault_id,
+        ),
     }
 }
 
@@ -319,8 +349,8 @@ pub fn desired(connection: &Connection, inputs: &Inputs<'_>) -> Result<Desired> 
         })?;
     let mut all = Vec::with_capacity(timed.len() + extras.len());
     for (fire, alert) in &timed {
-        if let Some(resolved) = notices.get(&alert.reminder_id) {
-            all.push(pending_of(alert, resolved, *fire, &zone, inputs));
+        if let Some(notice) = notices.get(&alert.reminder_id) {
+            all.push(pending_of(alert, notice, *fire, &zone, inputs));
         }
     }
     if overflows && let Some((last_held, _)) = timed.last() {

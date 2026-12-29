@@ -445,6 +445,14 @@ impl<'a> Build<'a> {
         Ok(visible)
     }
 
+    /// Learn which of `ids` have an alert, so that their menus offer Snooze.
+    pub(super) fn know_alerts(&mut self, ids: impl IntoIterator<Item = String>) {
+        self.watch(&["reminder"]);
+        let ids: Vec<String> = ids.into_iter().collect();
+        self.sel
+            .set_alerting(self.door.alerting(&ids).unwrap_or_default());
+    }
+
     pub(super) fn list(&mut self, ids: impl IntoIterator<Item = String>) {
         if self.off_page_picks.is_empty() && !self.unchecked_tail {
             self.ui.list(ids);

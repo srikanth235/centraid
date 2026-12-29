@@ -94,6 +94,7 @@ pub const DEVICE_KEYS: &[KeyDecl] = &[
     key("settings.appearance", "D8", Core, Device, Json(1)),
     key("settings.units", "D8", Core, Device, Json(1)),
     key("settings.details", "D8", Core, Device, Json(1)),
+    key("settings.snooze", "D8", Core, Device, Json(1)),
     key("settings.locker-lock", "D8", Core, Device, Json(1)),
     key("settings.app-icon", "D8", Core, Device, Json(1)),
     key("widget.today", "D6", Core, Device, Json(1)),

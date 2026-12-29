@@ -108,6 +108,7 @@ mod saved_values;
 mod search_rows;
 mod settings_export;
 mod share_items;
+mod snooze;
 mod tag_page;
 mod tag_picker;
 mod trash_pages;

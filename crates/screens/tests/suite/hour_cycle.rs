@@ -340,6 +340,7 @@ fn the_widget_and_a_notification_say_the_time_the_phone_keeps() {
     };
     notify(wire::notify_request::Kind::Launched(wire::NotifyLaunched {
         pending_cap: 64,
+        button_cap: 4,
         zone: "UTC".to_owned(),
         locale: "en".to_owned(),
     }));
@@ -376,6 +377,7 @@ fn the_widget_and_a_notification_say_the_time_the_phone_keeps() {
     let pending = wire::NotifyRequest {
         kind: Some(wire::notify_request::Kind::Launched(wire::NotifyLaunched {
             pending_cap: 64,
+            button_cap: 4,
             zone: "UTC".to_owned(),
             locale: "en".to_owned(),
         })),

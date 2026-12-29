@@ -78,6 +78,7 @@ pub fn registry_with(secrets: &VaultSecrets) -> Registry {
         .merge(super::home::registry())
         .merge(super::home_add::registry())
         .merge(super::setup::registry())
+        .merge(super::snooze::registry())
 }
 
 fn on_ios(door: &dyn super::door::Door) -> bool {

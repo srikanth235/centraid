@@ -26,6 +26,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -36,15 +37,20 @@ class NotifyActionsTest {
         label = "Done",
     )
     private val snoozeAction = NotificationAction(
-        verb = NotificationVerb.NOTIFICATION_VERB_SNOOZE_HOUR,
-        label = "Snooze",
+        verb = NotificationVerb.NOTIFICATION_VERB_SNOOZE,
+        label = "In 10 minutes",
+        snooze = "10m",
+    )
+    private val moreAction = NotificationAction(
+        verb = NotificationVerb.NOTIFICATION_VERB_SNOOZE_MORE,
+        label = "Snooze…",
     )
 
     @Test
-    fun taskAlertCarriesDoneAndSnoozeActions() {
+    fun taskAlertCarriesDoneItsFirstSnoozeAndTheSheet() {
         val app = RuntimeEnvironment.getApplication()
         val categories = listOf(
-            NotificationCategory(category_id = "alert.task", actions = listOf(doneAction, snoozeAction)),
+            NotificationCategory(category_id = "alert.task", actions = listOf(doneAction, snoozeAction, moreAction)),
         )
         val item = PendingNotification(
             notification_id = "alert|r1|2026-11-27T09:00",
@@ -53,13 +59,48 @@ class NotifyActionsTest {
             category_id = "alert.task",
             open_url = "centraid://open/task/0193-task",
             entity_id = "0193-task",
+            reminder_id = "0193-rem",
+            snooze_url = "centraid://open/task/0193-task?owner_vault_id=vault-a&snooze=0193-rem",
+            owner_vault_id = "vault-a",
         )
         val notification = Notify.buildNotification(
             app = app,
             item = item,
             record = ScheduleNotifications(all = listOf(item), categories = categories),
         )
-        assertEquals(listOf("Done", "Snooze"), notification.actions.map { it.title.toString() })
+        assertEquals(listOf("Done", "In 10 minutes", "Snooze…"), notification.actions.map { it.title.toString() })
+
+        val pressed = shadowOf(notification.actions[1].actionIntent).savedIntent
+        assertEquals("0193-rem", pressed.getStringExtra(Notify.EXTRA_REMINDER_ID))
+        assertEquals("10m", pressed.getStringExtra(Notify.EXTRA_SNOOZE))
+        val sheet = shadowOf(notification.actions[2].actionIntent)
+        assertTrue(sheet.isActivityIntent)
+        NotifyTaps.note(Intent(sheet.savedIntent))
+        val noted = NotifyTaps.takeDeepLink()
+        assertEquals(item.snooze_url, noted?.url)
+        assertTrue(NotifyTaps.mayOpen(checkNotNull(noted), "vault-a"))
+        assertFalse(NotifyTaps.mayOpen(noted, "vault-b"))
+    }
+
+    @Test
+    fun twoSnoozesOnOneAlertAreTwoPresses() {
+        val app = RuntimeEnvironment.getApplication()
+        val item = PendingNotification(notification_id = "alert|r9", title = "Dentist", category_id = "alert.event")
+        val later = snoozeAction.copy(label = "Tomorrow morning", snooze = "tomorrow")
+        val notification = Notify.buildNotification(
+            app = app,
+            item = item,
+            record = ScheduleNotifications(
+                all = listOf(item),
+                categories = listOf(
+                    NotificationCategory(category_id = "alert.event", actions = listOf(snoozeAction, later)),
+                ),
+            ),
+        )
+        assertEquals(
+            listOf("10m", "tomorrow"),
+            notification.actions.map { shadowOf(it.actionIntent).savedIntent.getStringExtra(Notify.EXTRA_SNOOZE) },
+        )
     }
 
     @Test
@@ -67,7 +108,7 @@ class NotifyActionsTest {
         val app = RuntimeEnvironment.getApplication()
         for (kind in listOf("event", "person", "locker_item")) {
             val categoryId = "alert.$kind"
-            // Even if a category erroneously includes Done, non-task reminder targets must only expose Snooze.
+            // Even if a category erroneously includes Done, non-task reminder targets must only expose its snoozes.
             val categories = listOf(
                 NotificationCategory(category_id = categoryId, actions = listOf(doneAction, snoozeAction)),
             )
@@ -85,7 +126,7 @@ class NotifyActionsTest {
             )
             assertEquals(
                 "kind $kind must only carry Snooze",
-                listOf("Snooze"),
+                listOf("In 10 minutes"),
                 notification.actions.map { it.title.toString() },
             )
         }
@@ -114,8 +155,7 @@ class NotifyActionsTest {
             notificationId = "alert|r1|2026-11-27T09:00",
             verb = NotificationVerb.NOTIFICATION_VERB_DONE.value,
             entityId = "0193-task",
-            dateId = "",
-            fieldId = "",
+            reminderId = "0193-rem",
             atMs = pressedAt,
             ownerVaultId = "vault-a",
         )
@@ -126,6 +166,7 @@ class NotifyActionsTest {
             order,
         )
         assertEquals("0193-task", replayedPress?.entityId)
+        assertEquals("0193-rem", replayedPress?.reminderId)
         assertEquals(NotificationVerb.NOTIFICATION_VERB_DONE.value, replayedPress?.verb)
         assertEquals(pressedAt, replayedPress?.atMs)
         assertEquals("vault-a", replayedPress?.ownerVaultId)
@@ -159,7 +200,7 @@ class NotifyActionsTest {
             cancelBanner = { cancelled = true },
             replay = { replayed = true },
             notificationId = "alert|r2|2026-11-27T10:00",
-            verb = NotificationVerb.NOTIFICATION_VERB_SNOOZE_HOUR.value,
+            verb = NotificationVerb.NOTIFICATION_VERB_SNOOZE.value,
             entityId = "0193-event",
         )
 

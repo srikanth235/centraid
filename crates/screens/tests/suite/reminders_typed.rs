@@ -142,3 +142,23 @@ fn words_carried_from_home_stay_words_and_a_repeat_typed_after_them_is_read() {
         )]
     );
 }
+
+#[test]
+fn a_time_typed_alone_in_the_title_is_the_next_time_it_comes() {
+    let dir = tempfile::tempdir().expect("dir");
+    let h = phone(dir.path(), "typed-title-time");
+    for (words, due) in [
+        ("Run 10:01", "2026-11-26T10:01"),
+        ("Rest 7am", "2026-11-27T07:00"),
+    ] {
+        let form = open(&h, "reminders/new", false);
+        change_text(&h, form.instance, "field/title", words);
+        tap(&h, form.instance, "form/save");
+        let title = words.split(' ').next().expect("a word");
+        assert!(
+            inbox(&h).contains(&(title.to_owned(), Some(due.to_owned()), None)),
+            "{words}: {:?}",
+            inbox(&h)
+        );
+    }
+}

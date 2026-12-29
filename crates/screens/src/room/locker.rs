@@ -3169,7 +3169,23 @@ impl RoomScreen for ExpiryAlertsRoom {
             )]
         } else {
             let now = centraid_vault::clock::format_iso_ms(b.door.now_ms());
-            alerts.sort_by(|a, b| (&a.expires_on, &a.title).cmp(&(&b.expires_on, &b.title)));
+            alerts.sort_by(|a, b| {
+                (&a.expires_on, &a.title, a.offset_min).cmp(&(
+                    &b.expires_on,
+                    &b.title,
+                    b.offset_min,
+                ))
+            });
+            let snoozed: BTreeSet<String> = alerts
+                .iter()
+                .filter(|alert| {
+                    alert
+                        .snoozed_until
+                        .as_ref()
+                        .is_some_and(|until| *until > now)
+                })
+                .map(|alert| alert.field_id.clone())
+                .collect();
             let mut shown = BTreeSet::new();
             alerts.retain(|alert| shown.insert(alert.field_id.clone()));
             let rows: Vec<wire::RoomBlock> = alerts
@@ -3182,8 +3198,8 @@ impl RoomScreen for ExpiryAlertsRoom {
                             vec![blocks::menu_item(
                                 &mut b.sel,
                                 &format!("alert/{}/snooze", a.id),
-                                &words::alert_snooze(EN),
-                                Handler::Tag(format!("snooze:{}:{}", a.item_id, a.field_id)),
+                                &crate::strings::snooze::title(EN),
+                                Handler::Open(super::snooze::locker_route(&a.item_id, &a.id)),
                             )],
                         )],
                         &mut b.sel,
@@ -3195,7 +3211,7 @@ impl RoomScreen for ExpiryAlertsRoom {
                         words::card_expires(EN)
                     };
                     let mut meta = fill(&said, &[("date", &date)]);
-                    if a.snoozed_until.as_ref().is_some_and(|until| *until > now) {
+                    if snoozed.contains(&a.field_id) {
                         meta = format!("{meta} · {}", words::alert_snoozed_meta(EN));
                     }
                     blocks::row(
@@ -3222,23 +3238,6 @@ impl RoomScreen for ExpiryAlertsRoom {
             .back(&mut b.sel, &words::title(EN))
             .ready(blocks_out)
             .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        let Some((item, field)) = tag
-            .strip_prefix("snooze:")
-            .and_then(|rest| rest.split_once(':'))
-        else {
-            return Outcome::default();
-        };
-        let until = centraid_vault::clock::format_iso_ms(e.door.now_ms() + 3_600_000);
-        match e.door.act(&Act::new(
-            "alert.snooze",
-            json!({ "entity_id": item, "field_id": field, "until": until }),
-        )) {
-            Ok(done) => Outcome::done(&words::alert_snoozed(EN), done.undo),
-            Err(refused) => Outcome::refuse(&refused.0),
-        }
     }
 }
 

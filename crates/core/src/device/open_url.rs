@@ -1,5 +1,6 @@
 //! THE DEEP LINK (app-plane §10, D4): `centraid://open/<kind>/<id>`. A notification, a widget and
-//! a shared link name an item this way and nothing else; no route rides in a payload.
+//! a shared link name an item this way and nothing else; no route rides in a payload. An alert's
+//! "Snooze…" adds `?snooze=<reminder id>`, which opens the Snooze sheet for that alert.
 
 use centraid_domain::KINDS;
 
@@ -12,6 +13,8 @@ pub struct Open {
     pub app: &'static str,
     /// Optional original vault identity carried by a Core-generated notification/widget URL.
     pub owner_vault_id: Option<String>,
+    /// The reminder whose alert the Snooze sheet is opened for.
+    pub snooze: Option<String>,
 }
 
 impl Open {
@@ -22,6 +25,14 @@ impl Open {
     }
 
     pub fn route_key(&self) -> Result<String, Refused> {
+        if let Some(reminder) = &self.snooze {
+            let sheet = if self.kind == "locker_item" {
+                "locker/snooze"
+            } else {
+                "snooze"
+            };
+            return Ok(format!("{sheet}/{}/{reminder}", self.id));
+        }
         if self.kind == "backup" && self.id.is_empty() {
             return Ok("backup".to_owned());
         }
@@ -56,12 +67,18 @@ impl Open {
 
     #[must_use]
     pub fn url(&self) -> String {
-        let suffix = self
-            .owner_vault_id
-            .as_deref()
-            .map_or_else(String::new, |owner| {
-                format!("?owner_vault_id={}", encode_query(owner))
-            });
+        let query: Vec<String> = [
+            ("owner_vault_id", &self.owner_vault_id),
+            ("snooze", &self.snooze),
+        ]
+        .into_iter()
+        .filter_map(|(name, value)| Some(format!("{name}={}", encode_query(value.as_deref()?))))
+        .collect();
+        let suffix = if query.is_empty() {
+            String::new()
+        } else {
+            format!("?{}", query.join("&"))
+        };
         if self.kind == "health" && self.id.is_empty() {
             return format!("centraid://open/health{suffix}");
         }
@@ -150,6 +167,7 @@ pub fn parse(url: &str) -> Result<Open, Refused> {
         (path, tail.split('#').next().unwrap_or_default())
     });
     let mut owner_vault_id = None;
+    let mut snooze = None;
     for pair in query.split('&').filter(|pair| !pair.is_empty()) {
         let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
         if key == "owner_vault_id" {
@@ -157,6 +175,11 @@ pub fn parse(url: &str) -> Result<Open, Refused> {
                 return Err(Refused::BadOwner);
             }
             owner_vault_id = Some(decode_query(value)?);
+        } else if key == "snooze" {
+            if snooze.is_some() || !is_id(value) {
+                return Err(Refused::BadId);
+            }
+            snooze = Some(value.to_owned());
         }
     }
     let rest = path.split('#').next().unwrap_or_default();
@@ -175,6 +198,7 @@ pub fn parse(url: &str) -> Result<Open, Refused> {
             id: String::new(),
             app: "health",
             owner_vault_id,
+            snooze: None,
         });
     }
     if kind == "backup" && id.is_empty() {
@@ -183,6 +207,7 @@ pub fn parse(url: &str) -> Result<Open, Refused> {
             id: String::new(),
             app: "backup",
             owner_vault_id,
+            snooze: None,
         });
     }
     let decl = KINDS
@@ -197,6 +222,7 @@ pub fn parse(url: &str) -> Result<Open, Refused> {
         id: id.to_owned(),
         app: decl.app,
         owner_vault_id,
+        snooze,
     })
 }
 
@@ -213,6 +239,15 @@ pub fn link_owned(kind: &str, id: &str, owner_vault_id: &str) -> String {
         "{}?owner_vault_id={}",
         link(kind, id),
         encode_query(owner_vault_id)
+    )
+}
+
+/// The link of an alert's "Snooze…": its item, and the reminder to move.
+#[must_use]
+pub fn snooze_owned(kind: &str, id: &str, reminder_id: &str, owner_vault_id: &str) -> String {
+    format!(
+        "{}&snooze={reminder_id}",
+        link_owned(kind, id, owner_vault_id)
     )
 }
 
@@ -253,6 +288,24 @@ mod tests {
     }
 
     #[test]
+    fn an_alerts_snooze_opens_the_sheet_and_lockers_opens_inside_locker() {
+        for (kind, route) in [
+            ("task", "snooze/item-1/alert-2"),
+            ("event", "snooze/item-1/alert-2"),
+            ("locker_item", "locker/snooze/item-1/alert-2"),
+        ] {
+            let link = snooze_owned(kind, "item-1", "alert-2", "vault-1");
+            let open = parse(&link).expect("a snooze link");
+            assert_eq!(open.route_key(), Ok(route.to_owned()));
+            assert_eq!(open.url(), link);
+        }
+        for bad in ["", "a/b", "A"] {
+            let link = format!("centraid://open/task/item-1?snooze={bad}");
+            assert_eq!(parse(&link), Err(Refused::BadId), "{link}");
+        }
+    }
+
+    #[test]
     fn routes_are_named_by_each_registered_detail_room() {
         for (kind, route) in [
             ("person", "person"),
@@ -277,6 +330,7 @@ mod tests {
                 id: "item-1".to_owned(),
                 app: "unused",
                 owner_vault_id: None,
+                snooze: None,
             };
             assert_eq!(open.route_key(), Ok(format!("{route}/item-1")));
         }

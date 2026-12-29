@@ -254,8 +254,9 @@ fn a_subtask_can_be_snoozed_from_its_parents_page() {
         let snooze = format!("sub/{child}/menu/snooze");
         assert!(drawn.contains(&snooze), "{key}: {drawn}");
         let after = last(send(&handle, &page, tap(&snooze)));
-        assert!(
-            after.room.as_ref().expect("a room").status_line.is_some(),
+        assert_eq!(
+            after.room.as_ref().expect("a room").key,
+            format!("snooze/{child}"),
             "{key}"
         );
     }

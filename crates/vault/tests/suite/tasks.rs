@@ -230,7 +230,7 @@ fn a_task_is_refused_what_a_sentence_says_and_the_database_holds_too() {
             "alert.snooze",
             json!({ "entity_id": id, "until": "2099-03-02T10:00:00Z" })
         )
-        .contains("no reminder")
+        .contains("has no alert to snooze")
     );
     // A task made with the id of another is refused, and an edit of a note is.
     assert!(
@@ -1019,8 +1019,15 @@ fn a_snooze_moves_the_alert_and_not_the_due_and_an_edit_of_the_due_ends_it() {
     );
     assert_eq!(
         fires(&w, &id),
-        [(0, "fixed".to_owned(), "2099-03-02T11:30:00.000Z".to_owned())],
-        "the task's one alert, on its smallest lead"
+        [
+            (0, "fixed".to_owned(), "2026-03-02T10:00:00.000Z".to_owned()),
+            (
+                60,
+                "fixed".to_owned(),
+                "2099-03-02T11:30:00.000Z".to_owned()
+            )
+        ],
+        "the alert that rings next moves, and the other stays"
     );
     assert_eq!(
         due(&w, &id).0.as_deref(),

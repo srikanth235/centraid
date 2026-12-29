@@ -1193,6 +1193,15 @@ impl crate::rooms::RoomCtx for HandleState {
         })
     }
 
+    fn alerting(&self, ids: &[String]) -> Result<Vec<String>> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::alerting(&*front, ids);
+        }
+        self.with_vault(|vault| {
+            Ok(vault.read(|connection| centraid_vault::alerts::alerting(connection, ids))?)
+        })
+    }
+
     fn locker_shared_password_items(&self) -> Result<Vec<String>> {
         if let Some(front) = self.foreground_if_shelved() {
             return crate::rooms::RoomCtx::locker_shared_password_items(&*front);

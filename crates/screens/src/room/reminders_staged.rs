@@ -273,18 +273,17 @@ pub(super) fn select_list(b: &mut Build<'_>, id: &str) {
 }
 
 impl Staged {
-    fn schedule(&self, today: &str, typed: Option<&str>, due_today: bool) -> Option<String> {
-        let day = (!self.due.is_empty())
-            .then_some(self.due.as_str())
-            .or_else(|| typed?.get(..10));
-        let time = (!self.remind.is_empty())
-            .then_some(self.remind.as_str())
-            .or_else(|| typed?.get(11..16));
-        if let Some(time) = time {
-            Some(format!("{}T{time}", day.unwrap_or(today)))
-        } else {
-            day.or_else(|| due_today.then_some(today))
-                .map(str::to_owned)
+    fn schedule(&self, today: &str, read: &TypedWhen, due_today: bool) -> Option<String> {
+        let picked = (!self.due.is_empty()).then_some(self.due.as_str());
+        let day = picked.or(read.date.as_deref());
+        let remind = (!self.remind.is_empty()).then_some(self.remind.as_str());
+        match (day, remind.or(read.time.as_deref())) {
+            (Some(day), Some(time)) => Some(format!("{day}T{time}")),
+            (None, Some(_)) if remind.is_none() => read.due(None, today),
+            (None, Some(time)) => Some(format!("{today}T{time}")),
+            (day, None) => day
+                .or_else(|| due_today.then_some(today))
+                .map(str::to_owned),
         }
     }
 }
@@ -385,11 +384,7 @@ pub(super) fn keys(
     }
     let typed = b.ui.fields.value(QUICK).unwrap_or("").to_owned();
     let today = b.door.today();
-    let due = staged.schedule(
-        &today,
-        read.due(&today).as_deref(),
-        matches!(landing, Landing::Today),
-    );
+    let due = staged.schedule(&today, read, matches!(landing, Landing::Today));
     let day = due
         .as_deref()
         .and_then(|due| due.get(..10))
@@ -899,14 +894,16 @@ pub(super) fn pick_hash(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
     Some(Outcome::default())
 }
 
-pub(super) fn into_add(e: &mut Event<'_>, add: &mut Value, tags: &[String], landing: Landing<'_>) {
+pub(super) fn into_add(
+    e: &mut Event<'_>,
+    add: &mut Value,
+    read: &TypedWhen,
+    tags: &[String],
+    landing: Landing<'_>,
+) {
     let staged = load(&mut e.ui.fields);
     let starred = matches!(landing, Landing::Starred);
-    if let Some(due) = staged.schedule(
-        &e.door.today(),
-        add["due"].as_str(),
-        matches!(landing, Landing::Today),
-    ) {
+    if let Some(due) = staged.schedule(&e.door.today(), read, matches!(landing, Landing::Today)) {
         add["due"] = json!(due);
     }
     if !matches!(landing, Landing::Subtask(_)) && !staged.list.is_empty() {

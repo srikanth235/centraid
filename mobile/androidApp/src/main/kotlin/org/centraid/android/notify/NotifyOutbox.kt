@@ -16,8 +16,8 @@ internal class NotifyOutbox(private val prefs: SharedPreferences) {
         val notificationId: String,
         val verb: Int,
         val entityId: String = "",
-        val dateId: String = "",
-        val fieldId: String = "",
+        val reminderId: String = "",
+        val snooze: String = "",
         val atMs: Long = 0L,
         val ownerVaultId: String = "",
     )
@@ -27,14 +27,14 @@ internal class NotifyOutbox(private val prefs: SharedPreferences) {
         verb: Int,
         pressId: String = UUID.randomUUID().toString(),
         entityId: String = "",
-        dateId: String = "",
-        fieldId: String = "",
+        reminderId: String = "",
+        snooze: String = "",
         atMs: Long = System.currentTimeMillis(),
         ownerVaultId: String = "",
         nowMs: Long = atMs,
     ): Press? = synchronized(recordLock) {
         if (pressId.isBlank()) return null
-        val press = Press(pressId, notificationId, verb, entityId, dateId, fieldId, atMs, ownerVaultId)
+        val press = Press(pressId, notificationId, verb, entityId, reminderId, snooze, atMs, ownerVaultId)
         val existing = bounded(read() ?: return null, nowMs).filterNot { it.pressId == pressId }
         val next = bounded(existing + press, nowMs)
         if (next.any { it.pressId == pressId } && write(next)) press else null
@@ -91,8 +91,8 @@ internal class NotifyOutbox(private val prefs: SharedPreferences) {
                             .put("notification_id", press.notificationId)
                             .put("verb", press.verb)
                             .put("entity_id", press.entityId)
-                            .put("date_id", press.dateId)
-                            .put("field_id", press.fieldId)
+                            .put("reminder_id", press.reminderId)
+                            .put("snooze", press.snooze)
                             .put("at_ms", press.atMs)
                             .put("owner_vault_id", press.ownerVaultId),
                     )
@@ -121,8 +121,8 @@ internal class NotifyOutbox(private val prefs: SharedPreferences) {
                 notificationId = obj.get("notification_id") as String,
                 verb = obj.get("verb") as Int,
                 entityId = obj.get("entity_id") as String,
-                dateId = obj.get("date_id") as String,
-                fieldId = obj.get("field_id") as String,
+                reminderId = obj.get("reminder_id") as String,
+                snooze = obj.get("snooze") as String,
                 atMs = atMs,
                 ownerVaultId = obj.get("owner_vault_id") as String,
             )

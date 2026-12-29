@@ -1330,9 +1330,8 @@ pub const ACTIONS: &[ActionDecl] = &[
         "snooze",
         "alert.snooze",
         &[
-            opt("date_id", Ty::Text),
             req("entity_id", Ty::Text),
-            opt("field_id", Ty::Text),
+            opt("reminder_id", Ty::Text),
             req("until", Ty::Text),
         ],
     )

@@ -185,8 +185,12 @@ impl Words for Catalogue {
         words::notify_done(self.locale)
     }
 
-    fn snooze_label(&self) -> String {
-        words::notify_snooze(self.locale)
+    fn snooze(&self, choice: centraid_core::notify::snooze::Choice) -> String {
+        super::snooze::offered(choice)
+    }
+
+    fn snooze_more(&self) -> String {
+        crate::strings::snooze::more(self.locale)
     }
 
     fn channel_name(&self) -> String {

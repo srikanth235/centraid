@@ -189,6 +189,12 @@ pub trait Door {
         let _ = path;
     }
 
+    /// Which of these items have an alert to snooze: one still to come, or one that just rang.
+    fn alerting(&self, ids: &[String]) -> Result<Vec<String>, Refused> {
+        let _ = ids;
+        Ok(Vec::new())
+    }
+
     fn locker_unlocked(&self) -> bool {
         false
     }
