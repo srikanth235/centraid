@@ -49,9 +49,11 @@ pub use commands::INLINE_ELIGIBLE;
 mod follow;
 mod guests;
 mod import_ics;
+mod new_alerts;
 pub mod reads;
 mod split;
 mod times;
+pub use new_alerts::new_event_alert;
 pub use split::rule_before;
 pub(crate) use times::moved_end;
 
@@ -66,6 +68,7 @@ use crate::time::rrule;
 pub fn definitions() -> Vec<crate::commands::CommandDefinition> {
     let mut definitions = commands::definitions();
     definitions.extend(import_ics::definitions());
+    definitions.extend(new_alerts::definitions());
     definitions
 }
 pub use follow::CHILD_ATTACHMENTS;
@@ -99,7 +102,7 @@ pub struct NewEvent<'a> {
     pub rule: Option<&'a str>,
     /// The calendar it is on; the vault's own when none is named.
     pub calendar_id: Option<&'a str>,
-    /// Minutes before it starts; a minute once. An event has no default alert.
+    /// Minutes before it starts; a minute once.
     pub reminders: &'a [i64],
     pub description: Option<&'a str>,
     /// What a person wrote for where (free text, D5).

@@ -2111,16 +2111,16 @@ reach = "manual: in Calendar tap View, then choose 3 days"
 reach = "manual: in Calendar with 3 days chosen, tap View"
 
 [EventMenuCopy]
-reach = "manual: not built yet (target)"
+reach = "manual: open an event, then tap More (or hold the event in a list)"
 
 [EventCopy]
-reach = "manual: not built yet (target)"
+reach = "manual: in an event's More menu choose Duplicate"
 
 [EventAlerts]
-reach = "manual: not built yet (target)"
+reach = "manual: in an event's editor tap Alerts"
 
 [CalendarAlertDefault]
-reach = "manual: not built yet (target)"
+reach = "manual: in Calendar's More tap Alerts for new events"
 
 [EventZone]
 reach = "manual: not built yet (target)"

@@ -9,7 +9,7 @@
 
 /// The verbs a member or the assistant intends. System verbs belong to services such as
 /// chat history and are never exposed to the assistant as actions.
-pub const ACTION_VERBS: [&str; 105] = [
+pub const ACTION_VERBS: [&str; 106] = [
     "add",
     "add_date",
     "add_guest",
@@ -100,6 +100,7 @@ pub const ACTION_VERBS: [&str; 105] = [
     "set_cover",
     "set_field",
     "set_loan",
+    "set_new_alerts",
     "set_opening",
     "set_passkey",
     "set_place",

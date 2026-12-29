@@ -80,6 +80,7 @@ vault.export_all,vault,export_all,,vault.export_all,one,,none,owner,handoff:owne
 event.propose,event,propose,,event.propose,one,home day person,pair:entity.trash,none,direct:create
 event.propose/ics,event,propose,ics,event.propose,one,home,pair:entity.trash,none,handoff:pick_file
 event.import_ics,event,import_ics,,event.import_ics,one,home,pair:entity.trash,none,handoff:pick_file
+event.set_new_alerts,event,set_new_alerts,,event.set_new_alerts,one,,pair:event.set_new_alerts,none,handoff:open
 event.add_guest,event,add_guest,,event.add_guest,one,,restore,none,direct:edit:guest
 event.edit,event,edit,,event.edit,one,,restore,none,direct:edit
 event.edit_occurrence,event,edit_occurrence,,event.edit_occurrence,one,,pair:event.edit_occurrence,none,direct:reschedule

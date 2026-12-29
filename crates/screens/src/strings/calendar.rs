@@ -141,6 +141,14 @@ catalog! {
     plain repeat_last_day_short = ("last day", "last day");
     counted repeat_occurrences = ("for 1 occurrence", "for {n} occurrences");
     plain alert_none = ("None", "None");
+    plain new_alerts_title = ("Alerts for new events", "Alerts for new events");
+    plain new_alerts_meta = ("What a new event starts with", "What a new event starts with");
+    plain new_alerts_timed = ("Events with a time", "Events with a time");
+    plain new_alerts_all_day = ("All-day events", "All-day events");
+    plain new_alerts_by_calendar = ("By calendar", "By calendar");
+    plain new_alerts_saved = ("Alerts for new events saved", "Alerts for new events saved");
+    plain new_alerts_same = ("Same as above", "Same as above");
+    plain new_alerts_note = ("New events start with this alert, and you can change it on any of them. Events you already have stay as they are.", "New events start with this alert, and you can change it on any of them. Events you already have stay as they are.");
     plain alert_at_start = ("At the start", "At the start");
     plain alert_on_the_day = ("On the day", "On the day");
     plain alerts_add_first = ("Add an alert", "Add an alert");

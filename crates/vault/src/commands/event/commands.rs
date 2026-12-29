@@ -127,6 +127,8 @@ fn references_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     Ok(None)
 }
 
+pub(super) const LEAD_OUT_OF_RANGE: &str = "Choose an alert time up to a year before.";
+
 /// Why the alerts a command states cannot go on an event of that timing which holds `held` now.
 fn leads_refusal(ctx: &CommandCtx<'_, '_>, timing: Semantics, held: usize) -> Option<String> {
     let leads = ctx.input.get("reminders").and_then(Json::as_array)?;
@@ -135,7 +137,7 @@ fn leads_refusal(ctx: &CommandCtx<'_, '_>, timing: Semantics, held: usize) -> Op
         .iter()
         .any(|lead| !lead.as_i64().is_some_and(|m| within.contains(&m)))
     {
-        return Some("Choose an alert time up to a year before.".to_owned());
+        return Some(LEAD_OUT_OF_RANGE.to_owned());
     }
     let most = held.max(crate::alerts::MAX_ALERTS);
     (leads.len() > most).then(|| format!("An event can have up to {most} alerts."))
@@ -431,7 +433,15 @@ struct ProposeInput {
 fn propose(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: ProposeInput = ctx.parse_input()?;
     let times = times(ctx, None).map_err(refused)?;
-    let reminders = input.reminders.unwrap_or_default();
+    let typed = ctx.input.get("arrived_via").is_none_or(Json::is_null);
+    let reminders = match input.reminders {
+        None if typed && ctx.input.get("reminders").is_none() => super::new_alerts::starting_leads(
+            ctx.connection(),
+            input.calendar_id.as_deref().unwrap_or(DEFAULT_CALENDAR_ID),
+            times.timing,
+        )?,
+        stated => stated.unwrap_or_default(),
+    };
     let attachments = input.attachments.unwrap_or_default();
     let rule = input.rule.as_deref().map(rrule::canonicalize);
     let id = found(
@@ -975,7 +985,7 @@ const PROPOSE_SCHEMA: &str = concat!(
     "travel_min": { "type": ["integer", "null"], "minimum": 0,
       "description": "Minutes of travel to allow before it starts." },
     "reminders": { "type": ["array", "null"], "items": { "type": "integer", "minimum": -899, "maximum": 525600 },
-      "description": "Minutes before it starts, one per alert. An all-day event counts back from 09:00 on its day, and takes a negative one for later that day. An event has no alert unless it is given one." },
+      "description": "Minutes before it starts, one per alert. An all-day event counts back from 09:00 on its day, and takes a negative one for later that day. An event typed without this starts with the alert the member chose for new events, or none." },
     "guests": "#,
     guests_schema!(),
     r#",

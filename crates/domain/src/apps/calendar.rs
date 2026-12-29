@@ -203,6 +203,24 @@ impl AlertRow {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewAlertRow {
+    /// Which kind of event the row is for; empty on a calendar's own row.
+    pub all_day: Option<bool>,
+    pub calendar_id: Option<String>,
+    pub offset_min: Option<i64>,
+}
+
+impl NewAlertRow {
+    pub(crate) fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            all_day: row.get("all_day")?,
+            calendar_id: opt_id(row, "calendar_id")?,
+            offset_min: row.get("offset_min")?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnoozeRow {
     pub until: String,
 }
@@ -627,6 +645,26 @@ pub const REMINDERS: Read<AlertRow> = read(
     AlertRow::of,
 );
 
+/// The alerts new events start with: one row per kind of event that has one (`all_day`), and one per
+/// calendar with its own (`calendar_id`), whose empty `offset_min` is none.
+pub const NEW_ALERTS: Read<NewAlertRow> = read(
+    ReadDecl {
+        name: "calendar.new_alerts",
+        shape: Shape::BoundedChild,
+        sql: "SELECT all_day, NULL AS calendar_id, offset_min FROM event_alert \
+                WHERE all_day IN (0, 1) \
+              UNION ALL \
+              SELECT NULL AS all_day, calendar_id, offset_min FROM calendar_alert \
+                WHERE calendar_id > x'' LIMIT 201",
+        params: &[],
+        reads: &["event_alert", "calendar_alert"],
+        across: &[],
+        bound: 200,
+        cursor: &[],
+    },
+    NewAlertRow::of,
+);
+
 pub const SNOOZE: Read<SnoozeRow> = read(
     ReadDecl {
         name: "calendar.snooze",
@@ -747,6 +785,7 @@ pub const READS: &[ReadDecl] = &[
     ATTACHMENTS.decl,
     GUESTS.decl,
     REMINDERS.decl,
+    NEW_ALERTS.decl,
     SNOOZE.decl,
     PERSON_DATES_ON_MD.decl,
     PERSON_DATES_FEB29.decl,

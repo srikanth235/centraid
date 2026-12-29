@@ -840,6 +840,21 @@ CREATE TRIGGER reminder_lead_change_clears_the_snooze AFTER UPDATE OF offset_min
 CREATE TRIGGER reminder_lead_removal_clears_the_snooze AFTER DELETE ON reminder
   BEGIN UPDATE reminder SET snoozed_until = NULL WHERE entity_id = old.entity_id AND ifnull(date_id, x'') = ifnull(old.date_id, x'') AND ifnull(field_id, x'') = ifnull(old.field_id, x'') AND snoozed_until IS NOT NULL; END;
 
+-- The alert a new event starts with, in minutes as `reminder.offset_min`. No row: no alert. An event
+-- that exists keeps what it has.
+CREATE TABLE event_alert (
+  all_day    INTEGER PRIMARY KEY CHECK (all_day IN (0,1)),
+  offset_min INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+
+-- A calendar's own alert for new events, which stands in for `event_alert` there. NULL is none.
+CREATE TABLE calendar_alert (
+  calendar_id   BLOB PRIMARY KEY CHECK (length(calendar_id) = 16),
+  calendar_kind TEXT GENERATED ALWAYS AS ('calendar') VIRTUAL,
+  offset_min    INTEGER,
+  FOREIGN KEY (calendar_id, calendar_kind) REFERENCES entity(id, kind) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+
 -- One-day overrides of a series (L4: "this and following" splits the series, so there is no scope
 -- and no future override). `timing` NULL is the series' timing; a zoned day of another timing names
 -- its zone.

@@ -197,6 +197,16 @@ const NON_LOOKUPS: &[(&str, Role)] = &[
     ),
     // Not an entity's state.
     (
+        "event_alert",
+        Role::Outside("the member's choice for new events, taken back by setting it again"),
+    ),
+    (
+        "calendar_alert",
+        Role::Outside(
+            "the member's choice for a calendar's new events, not the calendar's own state",
+        ),
+    ),
+    (
         "creation_place",
         Role::Outside(
             "private capture metadata: a removed location must not return with a revision",

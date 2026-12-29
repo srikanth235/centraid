@@ -108,6 +108,7 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
         "txn.categorize",
         "txn.link_transfer",
         "txn.unlink_transfer",
+        "event.set_new_alerts",
         "budget.set",
         "budget.set_carry",
         "checkpoint.record",

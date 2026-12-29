@@ -46,6 +46,7 @@ event.export_ics
 event.import_ics
 event.propose
 event.respond
+event.set_new_alerts
 event.split
 flag.clear
 flag.set

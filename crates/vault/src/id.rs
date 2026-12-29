@@ -329,6 +329,7 @@ pub fn is_id_column(table: &str, column: &str) -> bool {
             | ("money_repeat_term", "repeat_id" | "category_id")
             | ("money_repeat_day", "repeat_id" | "txn_id" | "other_id")
             | ("budget", "category_id")
+            | ("calendar_alert", "calendar_id")
             | ("account", "loan_paying_id")
             | (
                 "loan_payment",

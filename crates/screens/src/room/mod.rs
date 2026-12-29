@@ -47,6 +47,7 @@ pub(crate) mod money_metrics;
 pub(crate) mod more;
 mod moving;
 mod naming;
+mod new_alerts;
 pub mod notes;
 pub mod notify_words;
 pub(crate) mod organize;

@@ -1105,6 +1105,105 @@ fn an_all_day_event_can_alert_later_on_its_day_until_it_gets_a_time() {
 }
 
 #[test]
+fn a_new_event_starts_with_the_alert_chosen_for_its_kind_or_its_calendar() {
+    let w = World::new("event_new_alerts");
+    let calendar = |title: &str| {
+        w.ok(
+            "container.create",
+            json!({ "kind": "calendar", "title": title }),
+        )["id"]
+            .as_str()
+            .expect("an id")
+            .to_owned()
+    };
+    let (work, school, quiet) = (calendar("Work"), calendar("School"), calendar("Quiet"));
+    let leads = |id: &str| {
+        w.strings(
+            "SELECT CAST(offset_min AS TEXT) FROM reminder WHERE entity_id = ?1",
+            &[id],
+        )
+    };
+    let timed = json!({ "title": "Call", "starts": "2099-03-05T10:00", "timing": "floating" });
+    let day = json!({ "title": "Fair", "starts": "2099-03-05", "timing": "all-day" });
+    let on = |mut input: Value, calendar: &str| {
+        input["calendar_id"] = json!(calendar);
+        input
+    };
+    let before = event(&w, timed.clone());
+    let chosen = json!({ "timed": 30, "all_day": 1440, "calendars": [
+        { "calendar_id": work, "offset_min": 10 },
+        { "calendar_id": school, "offset_min": 2880 },
+        { "calendar_id": quiet, "offset_min": null },
+    ] });
+    let done = w.ok("event.set_new_alerts", chosen.clone());
+    assert_eq!(
+        done["replaced"],
+        json!({ "timed": null, "all_day": null, "calendars": [] })
+    );
+    assert!(
+        leads(&before).is_empty(),
+        "an event that exists keeps what it has"
+    );
+    for (input, lead) in [
+        (timed.clone(), vec!["30"]),
+        (day.clone(), vec!["1440"]),
+        (on(timed.clone(), &work), vec!["10"]),
+        (on(day.clone(), &work), vec!["1440"]),
+        (on(timed.clone(), &school), vec!["2880"]),
+        (on(day.clone(), &school), vec!["2880"]),
+        (on(timed.clone(), &quiet), vec![]),
+        (on(day, &quiet), vec![]),
+    ] {
+        assert_eq!(leads(&event(&w, input.clone())), lead, "{input}");
+    }
+    let mut stated = timed.clone();
+    stated["reminders"] = json!([]);
+    assert!(leads(&event(&w, stated)).is_empty());
+    let mut arrived = timed.clone();
+    arrived["arrived_via"] = json!("ics");
+    arrived["arrived_label"] = json!("trip.ics");
+    assert!(leads(&event(&w, arrived)).is_empty());
+
+    assert_eq!(w.ok("event.set_new_alerts", chosen)["changed"], false);
+    let undone = w.ok("event.set_new_alerts", done["replaced"].clone());
+    assert_eq!(undone["changed"], true);
+    assert!(leads(&event(&w, timed)).is_empty());
+}
+
+#[test]
+fn a_default_alert_out_of_range_or_for_a_calendar_that_is_gone_is_refused() {
+    let w = World::new("event_new_alerts_refused");
+    let gone = event(
+        &w,
+        json!({ "title": "Not a calendar", "starts": "2099-03-05T10:00", "timing": "floating" }),
+    );
+    let own = |id: &str| json!({ "calendar_id": id, "offset_min": 10 });
+    let said = w.refused(
+        "event.set_new_alerts",
+        json!({ "timed": null, "all_day": null, "calendars": [own(&gone)] }),
+    );
+    assert!(said.contains("That calendar is no longer here."), "{said}");
+    let work = w.ok(
+        "container.create",
+        json!({ "kind": "calendar", "title": "Work" }),
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    w.refused(
+        "event.set_new_alerts",
+        json!({ "timed": null, "all_day": null, "calendars": [own(&work), own(&work)] }),
+    );
+    w.ok(
+        "event.set_new_alerts",
+        json!({ "timed": null, "all_day": -180, "calendars": [own(&work)] }),
+    );
+    w.ok("entity.trash", json!({ "id": work }));
+    w.ok("entity.purge", json!({ "id": work }));
+    assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM calendar_alert", &[]), 0);
+}
+
+#[test]
 fn a_series_day_that_is_skipped_or_moved_moves_the_alert() {
     let w = World::new("event_series_alert");
     let id = event(

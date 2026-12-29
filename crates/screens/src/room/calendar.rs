@@ -16,6 +16,7 @@ use super::first;
 use super::form::{self, Explicit, Save};
 use super::frame::{self, room};
 use super::item_menu::{self, ItemMenu};
+use super::new_alerts::{NEW_ALERTS, NewAlerts, NewAlertsRoom};
 use super::notify_words;
 use super::reminders::{LIST_ICONS as STYLE_ICONS, color_options};
 use super::repeat_sheet::{Heard, RepeatSheet};
@@ -91,6 +92,7 @@ pub fn registry() -> Registry {
             Some(Box::new(QuickAddRoom::default()) as Box<dyn RoomScreen>)
         }))
         .exact(NEW_CALENDAR, || Box::new(NewCalendarForm::default()))
+        .exact(NEW_ALERTS, || Box::new(NewAlertsRoom::default()))
         .exact(IMPORT_ICS, || Box::new(ImportIcsRoom::default()))
         .exact(
             super::reminders::CALENDAR_TODAY,
@@ -413,6 +415,14 @@ fn calendar_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
         ),
     ];
     let more_items = vec![
+        super::more::row(
+            sel,
+            "more/new-alerts",
+            &words::new_alerts_title(EN),
+            &words::new_alerts_meta(EN),
+            "Bell",
+            Handler::Open(NEW_ALERTS.to_owned()),
+        ),
         super::more::row(
             sel,
             "more/import-ics",
@@ -3277,8 +3287,9 @@ impl RoomScreen for EventDetailRoom {
             Ok(answer) => answer.rows,
             Err(error) => return event_detail_failed(b, &self.key(), &error.0),
         };
-        let alerts = match b.run(&reads::REMINDERS, &Args::new().text("event_id", &self.id)) {
-            Ok(answer) => answer.rows,
+        let alerts: Vec<_> = match b.run(&reads::REMINDERS, &Args::new().text("event_id", &self.id))
+        {
+            Ok(answer) => answer.rows.into_iter().rev().collect(),
             Err(error) => return event_detail_failed(b, &self.key(), &error.0),
         };
         let snooze = match b.run(&reads::SNOOZE, &Args::new().text("id", &self.id)) {
@@ -4282,6 +4293,8 @@ struct EventForm {
     rule: Option<String>,
     /// The alerts to save, in the order they sound.
     alerts: Vec<i64>,
+    /// What new events start with, read once when a new event's form opens.
+    new_alerts: NewAlerts,
     alert_sheet: Option<AlertSheet>,
     busy: bool,
     travel: String,
@@ -4558,6 +4571,11 @@ impl RoomScreen for QuickAddRoom {
                         .unwrap_or_default(),
                     Err(refused) => return Outcome::refuse(&refused.0),
                 };
+                match NewAlerts::read(e.door) {
+                    Ok(read) => form.new_alerts = read,
+                    Err(refused) => return Outcome::refuse(&refused.0),
+                }
+                form.start_alerts();
                 let ends = if form.all_day {
                     quick.starts.clone()
                 } else {
@@ -5240,6 +5258,7 @@ impl EventForm {
             repeat: "none".to_owned(),
             rule: None,
             alerts: Vec::new(),
+            new_alerts: NewAlerts::default(),
             alert_sheet: None,
             busy: true,
             travel: "none".to_owned(),
@@ -5260,8 +5279,18 @@ impl EventForm {
     fn new_event(day: Option<String>) -> Self {
         Self {
             initial_day: day,
-            alerts: vec![10],
             ..Self::blank()
+        }
+    }
+
+    /// Whether the alerts are the event's own, and not yet the ones a new event starts with.
+    fn keeps_alerts(&self) -> bool {
+        self.editing_id.is_some() || self.copying.is_some() || self.reminders_changed
+    }
+
+    fn start_alerts(&mut self) {
+        if !self.keeps_alerts() {
+            self.alerts = self.new_alerts.starting(&self.calendar_id, self.all_day);
         }
     }
 
@@ -5437,7 +5466,7 @@ impl EventForm {
             "all_day": self.all_day,
             "repeat": self.repeat,
             "rule": self.rule,
-            "alerts": self.alerts,
+            "alerts": self.reminders_changed.then_some(&self.alerts),
             "busy": self.busy,
             "travel": self.travel,
             "zone": self.zone,
@@ -5749,6 +5778,7 @@ impl RoomScreen for EventForm {
                     if let Some(leads) = fields.get("alerts").and_then(Value::as_array) {
                         self.alerts =
                             longest_first(leads.iter().filter_map(Value::as_i64).collect());
+                        self.reminders_changed = true;
                     }
                     self.rule = text("rule").map(str::to_owned);
                     if let Some(busy) = fields.get("busy").and_then(Value::as_bool) {
@@ -5773,6 +5803,16 @@ impl RoomScreen for EventForm {
                 {
                     self.calendar_id.clone_from(&first.id);
                 }
+                match NewAlerts::read(b.door) {
+                    Ok(read) => self.new_alerts = read,
+                    Err(error) => {
+                        return room(wire::RoomKind::Editor, &self.key())
+                            .title(&words::add_event(EN))
+                            .failed(&mut b.sel, &error.0, &shared::kit_retry(EN))
+                            .build();
+                    }
+                }
+                self.start_alerts();
                 self.loaded_values = self.values(&b.ui.fields);
                 self.loaded = true;
             }
@@ -6212,11 +6252,14 @@ impl RoomScreen for EventForm {
                         }
                         self.starts_changed = true;
                         self.ends_changed = true;
-                        let alerts = alert_sheet::for_timing(&self.alerts, *on);
-                        self.reminders_changed |= alerts != self.alerts;
-                        self.alerts = alerts;
+                        if self.keeps_alerts() {
+                            let alerts = alert_sheet::for_timing(&self.alerts, *on);
+                            self.reminders_changed |= alerts != self.alerts;
+                            self.alerts = alerts;
+                        }
                     }
                     self.all_day = *on;
+                    self.start_alerts();
                     mind_order(&e.ui.fields, self.all_day, &mut self.ends_error);
                 }
                 self.save_draft(e);
@@ -6225,6 +6268,7 @@ impl RoomScreen for EventForm {
             "calendar_id" => {
                 if let Input::Option(opt) = input {
                     opt.clone_into(&mut self.calendar_id);
+                    self.start_alerts();
                 }
                 self.save_draft(e);
                 Outcome::default()
@@ -6609,9 +6653,7 @@ impl RoomScreen for EventForm {
                 }
                 let leads = &self.alerts;
                 if self.editing_id.is_none() {
-                    if !leads.is_empty() {
-                        payload.insert("reminders".to_owned(), json!(leads));
-                    }
+                    payload.insert("reminders".to_owned(), json!(leads));
                 } else if self.reminders_changed {
                     payload.insert(
                         "reminders".to_owned(),
@@ -7239,7 +7281,7 @@ mod day_alert_tests {
     use crate::room::door::CycleDoor;
 
     #[test]
-    fn an_all_day_alert_sounds_on_the_day_and_a_new_event_warns_ten_minutes_before() {
+    fn an_all_day_alert_sounds_on_the_day_and_a_new_event_has_none_until_one_is_chosen() {
         assert_eq!(event_lead(&CycleDoor(H24), 0, true), "On the day, 09:00");
         assert_eq!(event_lead(&CycleDoor(H12), 0, true), "On the day, 9:00 AM");
         assert_eq!(event_lead(&CycleDoor(H24), 10, true), "On the day, 08:50");
@@ -7252,7 +7294,7 @@ mod day_alert_tests {
             "The day before, 23:00"
         );
         assert_eq!(event_lead(&CycleDoor(H24), 0, false), "At the start");
-        assert_eq!(EventForm::new_event(None).alerts, [10]);
+        assert!(EventForm::new_event(None).alerts.is_empty());
     }
 }
 

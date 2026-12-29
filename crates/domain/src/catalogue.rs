@@ -1183,6 +1183,18 @@ pub const ACTIONS: &[ActionDecl] = &[
     .hand(Handoff::PickFile),
     act(
         "event",
+        "set_new_alerts",
+        "event.set_new_alerts",
+        &[
+            req("timed", Ty::Int),
+            req("all_day", Ty::Int),
+            req("calendars", Ty::List),
+        ],
+    )
+    .pair("event.set_new_alerts")
+    .hand(Handoff::Open),
+    act(
+        "event",
         "add_guest",
         "event.add_guest",
         &[

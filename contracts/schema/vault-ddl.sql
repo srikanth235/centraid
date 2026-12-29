@@ -622,6 +622,14 @@ CREATE TABLE budget (
   FOREIGN KEY (category_id, category_kind) REFERENCES entity(id, kind) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
 
+-- table calendar_alert on calendar_alert
+CREATE TABLE calendar_alert (
+  calendar_id   BLOB PRIMARY KEY CHECK (length(calendar_id) = 16),
+  calendar_kind TEXT GENERATED ALWAYS AS ('calendar') VIRTUAL,
+  offset_min    INTEGER,
+  FOREIGN KEY (calendar_id, calendar_kind) REFERENCES entity(id, kind) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+
 -- table checkpoint on checkpoint
 CREATE TABLE checkpoint (
   account_id    BLOB NOT NULL REFERENCES account(id) ON DELETE CASCADE CHECK (length(account_id) = 16),
@@ -817,6 +825,12 @@ CREATE TABLE event (
   CHECK (CASE timing WHEN 'zoned' THEN strftime('%Y-%m-%dT%H:%M:%fZ', starts) IS starts WHEN 'floating' THEN strftime('%Y-%m-%dT%H:%M', starts) IS starts ELSE date(starts) IS starts END),
   CHECK (ends IS NULL OR CASE timing WHEN 'zoned' THEN strftime('%Y-%m-%dT%H:%M:%fZ', ends) IS ends WHEN 'floating' THEN strftime('%Y-%m-%dT%H:%M', ends) IS ends ELSE date(ends) IS ends END)
 ) STRICT;
+
+-- table event_alert on event_alert
+CREATE TABLE event_alert (
+  all_day    INTEGER PRIMARY KEY CHECK (all_day IN (0,1)),
+  offset_min INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
 
 -- table event_attachment on event_attachment
 CREATE TABLE event_attachment (

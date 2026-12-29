@@ -16,6 +16,7 @@ mod calendar_duplicate;
 mod calendar_header;
 mod calendar_ics_import;
 mod calendar_inline;
+mod calendar_new_alerts;
 mod calendar_pages;
 mod calendar_quick_add;
 mod calendar_series;
