@@ -603,10 +603,40 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(health.1, "sample")
     }
 
+    private func contactsRead(
+        askPermission: Bool,
+        authorization: () -> CNAuthorizationStatus,
+        request: () async -> Void,
+        read: (Bool) async -> String?
+    ) async -> (grant: Centraid_Core_V1_FollowGrant, inputJSON: String) {
+        await RoomStore.checkedStoreRead(
+            .with { $0.system = "contacts"; $0.askPermission = askPermission },
+            access: { system in
+                XCTAssertEqual(system, "contacts")
+                return RoomStore.followGrant(authorization())
+            },
+            snapshot: { attempt in
+                await RoomStore.readContacts(
+                    askPermission: attempt.askPermission, authorization: authorization,
+                    request: { await request(); return true }, read: read
+                )
+            }
+        )
+    }
+
+    func testContactsAbandonAReadWhenTheConnectionStopsDuringAPrompt() async {
+        let result = await RoomStore.readContacts(
+            askPermission: true, authorization: { .notDetermined }, request: { false },
+            read: { _ in XCTFail("A disconnected prompt cannot start a read"); return nil }
+        )
+        XCTAssertEqual(result.0, .cancelled)
+        XCTAssertTrue(result.1.isEmpty)
+    }
+
     @available(iOS 18.0, *)
     func testContactsInitialLimitedChoiceNeverReportsACompleteRead() async {
         var status = CNAuthorizationStatus.notDetermined
-        let answer = await RoomStore.checkedContactsSnapshot(
+        let answer = await contactsRead(
             askPermission: true,
             authorization: { status },
             request: { status = .limited },
@@ -623,7 +653,7 @@ final class RoomStoreTests: XCTestCase {
     func testContactsRescanWhenAccessNarrowsAndDiscardRevokedData() async {
         var status = CNAuthorizationStatus.authorized
         var reads: [Bool] = []
-        let limited = await RoomStore.checkedContactsSnapshot(
+        let limited = await contactsRead(
             askPermission: false,
             authorization: { status },
             request: { XCTFail("A refresh cannot request permission") },
@@ -636,7 +666,7 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(reads, [true, false])
         XCTAssertEqual(limited.grant, .limited)
         XCTAssertEqual(limited.inputJSON, "selected")
-        let revoked = await RoomStore.checkedContactsSnapshot(
+        let revoked = await contactsRead(
             askPermission: false,
             authorization: { status },
             request: { XCTFail("A refresh cannot request permission") },
@@ -653,7 +683,7 @@ final class RoomStoreTests: XCTestCase {
     func testContactsRepeatedScopeChangesDiscardBothReads() async {
         var status = CNAuthorizationStatus.limited
         var reads: [Bool] = []
-        let answer = await RoomStore.checkedContactsSnapshot(
+        let answer = await contactsRead(
             askPermission: false,
             authorization: { status },
             request: { XCTFail("A refresh cannot request permission") },

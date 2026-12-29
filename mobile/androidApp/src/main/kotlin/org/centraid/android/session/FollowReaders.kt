@@ -80,34 +80,21 @@ internal object FollowReaders {
         refs: List<String>,
         previousRef: String? = null,
     ): String = withContext(Dispatchers.IO) {
-        require(read.folder_cursors.size <= 1) { "Core must select one current-vault folder cursor per read" }
-        require(read.ask_permission || refs.isEmpty() || read.folder_cursors.isNotEmpty()) {
-            "Core did not select a current-vault folder cursor"
+        val cursor = if (read.ask_permission) {
+            val picked = refs.single()
+            require(read.folder_cursors.isEmpty() && picked !in read.folder_refs)
+            ShellFolderCursor(ref = picked)
+        } else {
+            require(previousRef == null)
+            read.folder_cursors.single().also { require(it.ref in refs) }
         }
-        // While asking, `refs` is the folder just picked: it is read beside the one core selected.
-        val added = if (read.ask_permission) {
-            refs.filterNot { picked -> read.folder_cursors.any { it.ref == picked } }
-        } else emptyList()
-        require(previousRef == null || added.size == 1) { "A prior folder identity requires one newly picked folder" }
-        val cursors = read.folder_cursors + added.map { ShellFolderCursor(ref = it) }
-        val snapshots = JSONArray()
-        val trees = mutableSetOf<Uri>()
-        for (cursor in cursors) {
-            val ref = cursor.ref
-            require(read.ask_permission || ref in refs) { "Core selected a folder outside this vault's active refs" }
-            val tree = FollowFolderGrants.resolve(core, ref) ?: error("the folder grant is unavailable")
-            trees += tree
-            require(context.contentResolver.persistedUriPermissions.any { it.uri == tree && it.isReadPermission }) {
-                "the folder is no longer shared"
-            }
-            snapshots.put(fileSnapshot(context, core, tree, cursor, previousRef?.takeIf { ref in added }))
-        }
-        // A cached walk can finish after a grant is withdrawn, without opening another file.
-        if (trees.isNotEmpty()) {
-            val held = context.contentResolver.persistedUriPermissions.filter { it.isReadPermission }.map { it.uri }
-            require(held.containsAll(trees)) { "a folder was disconnected during the read" }
-        }
-        JSONObject().put("snapshots", snapshots).toString()
+        val ref = cursor.ref
+        val tree = FollowFolderGrants.resolve(core, ref) ?: error("the folder grant is unavailable")
+        fun shared() = context.contentResolver.persistedUriPermissions.any { it.uri == tree && it.isReadPermission }
+        require(shared()) { "the folder is no longer shared" }
+        val snapshot = fileSnapshot(context, core, tree, cursor, previousRef)
+        require(shared()) { "the folder was disconnected during the read" }
+        JSONObject().put("snapshots", JSONArray().put(snapshot)).toString()
     }
 
     private suspend fun fileSnapshot(
@@ -127,7 +114,6 @@ internal object FollowReaders {
             folderWalkCache.remove(walkKey)
             throw failure
         }
-        val savedCursor = FileFollowPaging.resume(walk, request.cursor)
         if (!walk.complete) {
             folderWalkCache.remove(walkKey)
             return fileSnapshotEnvelope(
@@ -150,7 +136,7 @@ internal object FollowReaders {
                 )
             }
             else -> {
-                val page = importFilePage(context, core, tree, walk, savedCursor)
+                val page = importFilePage(context, core, tree, walk, FileFollowPaging.resume(walk, request.cursor))
                 if (!page.hasMore || !page.walkComplete) folderWalkCache.remove(walkKey)
                 val verified = if (!page.hasMore && page.walkComplete) walkFolder(context, tree) else null
                 fileSnapshotEnvelope(
@@ -175,21 +161,17 @@ internal object FollowReaders {
         walk: FolderWalk,
         current: FileImportCursor,
     ): FileImportPage {
-        val rowsById = walk.files.associateBy(FolderEntry::externalId)
         val retryingDeferred = current.retryDeferred
-        val candidates = if (retryingDeferred) {
-            current.deferred.mapNotNull(rowsById::get)
-        } else {
-            walk.files.filter { it.externalId > current.after }
-        }
+        val candidates = if (retryingDeferred) current.deferred else current.next until walk.files.size
         // A page can run out of bytes partway through a retry. Keep every unvisited file owed.
         val remainingDeferred = current.deferred.toMutableList()
         val records = JSONArray()
-        var cursorAfter = current.after
+        var next = current.next
         var spentBytes = 0L
         var stagedCount = 0
         var blockedByCursorBudget = false
-        for (entry in candidates) {
+        for (index in candidates) {
+            val entry = walk.files[index]
             if (stagedCount >= MAX_FOLLOW_FILES_PER_PAGE) {
                 break
             }
@@ -198,11 +180,11 @@ internal object FollowReaders {
                 break
             }
             if (entry.size > available) {
-                if (!rememberDeferred(remainingDeferred, entry.externalId)) {
+                if (!rememberDeferred(remainingDeferred, index)) {
                     blockedByCursorBudget = true
                     break
                 }
-                if (!retryingDeferred) cursorAfter = entry.externalId
+                if (!retryingDeferred) next = index + 1
                 continue
             }
 
@@ -241,20 +223,20 @@ internal object FollowReaders {
             }
             val handle = staged?.first?.let { (it as? Stage.Outcome.Staged)?.handle }
             if (handle == null) {
-                if (!rememberDeferred(remainingDeferred, entry.externalId)) {
+                if (!rememberDeferred(remainingDeferred, index)) {
                     blockedByCursorBudget = true
                     break
                 }
-                if (!retryingDeferred) cursorAfter = entry.externalId
+                if (!retryingDeferred) next = index + 1
                 continue
             }
             val actualBytes = handle.byte_size
             if (actualBytes > available) {
-                if (!rememberDeferred(remainingDeferred, entry.externalId)) {
+                if (!rememberDeferred(remainingDeferred, index)) {
                     blockedByCursorBudget = true
                     break
                 }
-                if (!retryingDeferred) cursorAfter = entry.externalId
+                if (!retryingDeferred) next = index + 1
                 continue
             }
             val fields = JSONObject()
@@ -270,20 +252,19 @@ internal object FollowReaders {
                 .put("fields", fields))
             spentBytes += actualBytes
             stagedCount++
-            if (retryingDeferred) remainingDeferred.remove(entry.externalId) else cursorAfter = entry.externalId
+            if (retryingDeferred) remainingDeferred.remove(index) else next = index + 1
         }
 
-        val hasUnvisited = walk.files.any { it.externalId > cursorAfter }
+        val hasUnvisited = next < walk.files.size
         val deferredComplete = remainingDeferred.isEmpty() && !blockedByCursorBudget
-        val advanced = cursorAfter > current.after || remainingDeferred.size < current.deferred.size
+        val advanced = next > current.next || remainingDeferred.size < current.deferred.size
         val hasMore = hasUnvisited && advanced
-        val next = FileImportCursor(
-            fingerprint = walk.fingerprint,
-            after = cursorAfter,
+        val updated = FileImportCursor(
+            next = next,
             deferred = remainingDeferred,
             retryDeferred = !hasMore && !deferredComplete,
         )
-        val encoded = FileFollowPaging.checkpoint(walk, next)
+        val encoded = FileFollowPaging.checkpoint(walk, updated)
         return FileImportPage(
             records = records,
             cursor = encoded,
@@ -292,7 +273,7 @@ internal object FollowReaders {
         )
     }
 
-    private fun rememberDeferred(deferred: MutableList<String>, id: String): Boolean {
+    private fun rememberDeferred(deferred: MutableList<Int>, id: Int): Boolean {
         if (id in deferred) return true
         if (deferred.size >= FileFollowPaging.MAX_DEFERRED_IDS) return false
         deferred += id
@@ -319,7 +300,6 @@ internal object FollowReaders {
             .put("origin", origin)
             .put("records", records)
             .put("complete", !proof && !hasMore && complete && verified != null)
-        // A newly picked folder has no Core-owned walk yet, even alongside a known folder.
         if (request.phase == ShellFolderReadPhase.SHELL_FOLDER_READ_PHASE_UNSPECIFIED) {
             if (previousRef != null) origin.put("previous_ref", previousRef)
             if (hasMore && stable && cursor.isNotEmpty() && cursor != request.cursor) snapshot.put("has_more", true)

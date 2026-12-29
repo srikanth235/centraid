@@ -229,10 +229,14 @@ internal class ShellEffects(
                             }
                         }
                     }
-                    if (picked == null) FollowGrant.FOLLOW_GRANT_UNAVAILABLE else {
-                        folderRefs = listOfNotNull(picked.ref.takeUnless { it in read.folder_refs })
-                        previousFolder = picked.previousRef
-                        FollowGrant.FOLLOW_GRANT_GRANTED
+                    when {
+                        picked == null -> FollowGrant.FOLLOW_GRANT_UNAVAILABLE
+                        picked.ref in read.folder_refs -> FollowGrant.FOLLOW_GRANT_CANCELLED
+                        else -> {
+                            folderRefs = listOf(picked.ref)
+                            previousFolder = picked.previousRef
+                            FollowGrant.FOLLOW_GRANT_GRANTED
+                        }
                     }
                 }
                 else -> FollowGrant.FOLLOW_GRANT_GRANTED

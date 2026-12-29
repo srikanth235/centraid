@@ -9,53 +9,25 @@ import java.util.LinkedHashMap
 
 /** Persisted native content-page cursor. Core owns the independent source-ID proof pages. */
 internal data class FileImportCursor(
-    val fingerprint: String = "",
-    val after: String = "",
-    val deferred: List<String> = emptyList(),
+    val next: Int = 0,
+    val deferred: List<Int> = emptyList(),
     val retryDeferred: Boolean = false,
-)
+) {
+    fun validFor(walk: FolderWalk): Boolean =
+        walk.complete && walk.fingerprint.isNotBlank() && next in 0..walk.files.size &&
+            deferred.size <= FileFollowPaging.MAX_DEFERRED_IDS && deferred.all { it in 0 until next } &&
+            deferred.distinct().size == deferred.size && (!retryDeferred || deferred.isNotEmpty())
+}
 
 internal object FileFollowPaging {
     const val MAX_CURSOR_BYTES = 4096
     const val MAX_DEFERRED_IDS = 32
 
-    fun decode(encoded: String): FileImportCursor {
-        if (encoded.isEmpty()) return FileImportCursor()
-        require(encoded.toByteArray(Charsets.UTF_8).size <= MAX_CURSOR_BYTES) { "file cursor is oversized" }
-        val json = try {
-            JSONObject(encoded)
-        } catch (failure: org.json.JSONException) {
-            throw IllegalArgumentException("invalid file cursor", failure)
-        }
-        require(json.optInt("v", -1) == 1) { "unsupported file cursor version" }
-        val after = json.optString("after")
-        require(after.isEmpty() || safeRelativePath(after)) { "invalid file cursor path" }
-        val deferredArray = json.optJSONArray("deferred") ?: JSONArray()
-        require(deferredArray.length() <= MAX_DEFERRED_IDS) { "file cursor debt is oversized" }
-        val deferred = buildList {
-            for (index in 0 until deferredArray.length()) {
-                val id = deferredArray.getString(index)
-                require(safeRelativePath(id)) { "invalid deferred file ID" }
-                add(id)
-            }
-        }.distinct()
-        return FileImportCursor(
-            fingerprint = json.optString("fingerprint"),
-            after = after,
-            deferred = deferred,
-            retryDeferred = json.optBoolean("retry_deferred", false),
-        )
-    }
-
-    fun encode(cursor: FileImportCursor): String {
-        if (cursor.fingerprint.isEmpty() && cursor.after.isEmpty() && cursor.deferred.isEmpty()) return ""
-        require(cursor.deferred.size <= MAX_DEFERRED_IDS) { "file cursor debt is oversized" }
-        require(cursor.after.isEmpty() || safeRelativePath(cursor.after)) { "invalid file cursor path" }
-        require(cursor.deferred.all(::safeRelativePath)) { "invalid deferred file ID" }
+    fun checkpoint(walk: FolderWalk, cursor: FileImportCursor): String {
+        require(cursor.validFor(walk)) { "invalid file cursor for this walk" }
         val encoded = JSONObject()
-            .put("v", 1)
-            .put("fingerprint", cursor.fingerprint)
-            .put("after", cursor.after)
+            .put("fingerprint", walk.fingerprint)
+            .put("next", cursor.next)
             .put("deferred", JSONArray(cursor.deferred))
             .put("retry_deferred", cursor.retryDeferred)
             .toString()
@@ -63,38 +35,23 @@ internal object FileFollowPaging {
         return encoded
     }
 
-    // Up to 32 deferred names and the last path can each be as long as the
-    // entire cursor. Positions are valid only in the same complete, sorted walk.
-    fun checkpoint(walk: FolderWalk, cursor: FileImportCursor): String {
-        require(walk.complete && cursor.fingerprint == walk.fingerprint)
-        fun position(id: String): String {
-            require(safeRelativePath(id))
-            val index = walk.files.binarySearchBy(id, selector = FolderEntry::externalId)
-            require(index >= 0) { "file cursor path is outside the walk" }
-            return index.toString()
-        }
-        return encode(cursor.copy(
-            fingerprint = "positions:" + walk.fingerprint,
-            after = cursor.after.takeIf(String::isNotEmpty)?.let(::position).orEmpty(),
-            deferred = cursor.deferred.map(::position),
-        ))
-    }
-
     fun resume(walk: FolderWalk, token: String): FileImportCursor {
-        val cursor = decode(token)
-        if (!walk.complete || cursor.fingerprint != "positions:" + walk.fingerprint) {
-            return FileImportCursor(fingerprint = walk.fingerprint)
+        val start = FileImportCursor()
+        if (!walk.complete || token.isEmpty() || token.toByteArray(Charsets.UTF_8).size > MAX_CURSOR_BYTES) return start
+        val json = try {
+            JSONObject(token)
+        } catch (_: org.json.JSONException) {
+            return start
         }
-        fun path(position: String): String {
-            val entry = position.toIntOrNull()?.let(walk.files::getOrNull)
-            require(entry != null && safeRelativePath(entry.externalId)) { "invalid file cursor position" }
-            return entry.externalId
-        }
-        return cursor.copy(
-            fingerprint = walk.fingerprint,
-            after = cursor.after.takeIf(String::isNotEmpty)?.let(::path).orEmpty(),
-            deferred = cursor.deferred.map(::path),
+        if (json.opt("fingerprint") != walk.fingerprint) return start
+        val pending = json.optJSONArray("deferred") ?: return start
+        if (pending.length() > MAX_DEFERRED_IDS) return start
+        val cursor = FileImportCursor(
+            next = json.opt("next") as? Int ?: return start,
+            deferred = List(pending.length()) { pending.opt(it) as? Int ?: return start },
+            retryDeferred = json.opt("retry_deferred") as? Boolean ?: return start,
         )
+        return cursor.takeIf { it.validFor(walk) } ?: start
     }
 
     fun gonePage(knownIds: List<String>, currentIds: Set<String>, walkComplete: Boolean): List<String> =
@@ -123,6 +80,10 @@ internal object FileFollowPaging {
                 }
                 val name = child.name
                 if (name.isBlank() || name.startsWith(".")) return true
+                if ('/' in name) {
+                    complete = false
+                    return false
+                }
                 val relativePath = directory.prefix + name
                 val fingerprintRow = listOf(
                     relativePath,
@@ -165,9 +126,6 @@ internal object FileFollowPaging {
             estimatedBytes = metadataBytes + entries * 128L,
         )
     }
-
-    private fun safeRelativePath(path: String): Boolean =
-        path.isNotBlank() && !path.startsWith('/') && path.split('/').none { it == ".." || it.isEmpty() }
 
     private fun fingerprint(rows: List<String>): String {
         val digest = MessageDigest.getInstance("SHA-256")

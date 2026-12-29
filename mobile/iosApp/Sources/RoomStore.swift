@@ -1222,8 +1222,17 @@ final class RoomStore: ObservableObject {
         switch read.system {
         case "camera_roll": return await cameraRollSnapshot(read: read, pending: pending)
         case "contacts":
-            let result = await Self.contactsSnapshot(askPermission: read.askPermission, core: core, pending: pending)
-            return (result.grant, result.inputJSON)
+            return await Self.readContacts(
+                askPermission: read.askPermission,
+                authorization: { CNContactStore.authorizationStatus(for: .contacts) },
+                request: {
+                    _ = try? await CNContactStore().requestAccess(for: .contacts)
+                    return await pending.check()
+                },
+                read: { complete in
+                    await Self.contactsRecordsJSON(core: core, complete: complete, on: Self.snapshots)
+                }
+            )
         case "calendar":
             let result = await Self.calendarSnapshot(
                 pending: pending,
@@ -1569,49 +1578,27 @@ final class RoomStore: ObservableObject {
 
     private static let snapshots = BlockingIO("native-snapshots")
 
-    private static func contactsSnapshot(
-        askPermission: Bool,
-        core: any ScreenCore,
-        pending: PendingStoreRead
-    ) async -> (grant: Centraid_Core_V1_FollowGrant, inputJSON: String) {
-        await checkedContactsSnapshot(
-            askPermission: askPermission,
-            authorization: { CNContactStore.authorizationStatus(for: .contacts) },
-            request: {
-                _ = try? await CNContactStore().requestAccess(for: .contacts)
-                _ = await pending.check()
-            },
-            read: { complete in
-                guard !pending.stale else { return nil }
-                return await contactsRecordsJSON(core: core, complete: complete, on: snapshots)
-            }
-        )
-    }
-
-    static func checkedContactsSnapshot(
+    static func readContacts(
         askPermission: Bool,
         authorization: () -> CNAuthorizationStatus,
-        request: () async -> Void,
+        request: () async -> Bool,
         read: (Bool) async -> String?
-    ) async -> (grant: Centraid_Core_V1_FollowGrant, inputJSON: String) {
+    ) async -> (Centraid_Core_V1_FollowGrant, String) {
         if askPermission && authorization() == .notDetermined {
-            await request()
+            guard await request() else { return (.cancelled, "") }
         }
-        var grant = followGrant(authorization())
-        for _ in 0..<2 {
-            guard !Task.isCancelled else { return (.cancelled, "") }
-            guard grant == .granted || grant == .limited else { break }
-            let json = await read(grant == .granted)
-            guard !Task.isCancelled else { return (.cancelled, "") }
-            let current = followGrant(authorization())
-            if current == grant {
-                guard let json else { return (.unavailable, "") }
-                return (grant, json)
+        guard !Task.isCancelled else { return (.cancelled, "") }
+        let grant = followGrant(authorization())
+        switch grant {
+        case .granted, .limited:
+            guard let json = await read(grant == .granted) else {
+                let current = followGrant(authorization())
+                return (current == .refused || current == .restricted ? current : .unavailable, "")
             }
-            grant = current
+            return (grant, json)
+        case .refused, .restricted: return (grant, "")
+        default: return (.unavailable, "")
         }
-        if grant == .refused || grant == .restricted { return (grant, "") }
-        return (.unavailable, "")
     }
 
     private static func contactsRecordsJSON(core: any ScreenCore, complete: Bool, on worker: isolated BlockingIO) async -> String? {
@@ -2074,38 +2061,37 @@ final class RoomStore: ObservableObject {
     private func filesSnapshot(
         read: Centraid_Core_V1_ShellStoreRead, pending: PendingStoreRead
     ) async -> (grant: Centraid_Core_V1_FollowGrant, inputJSON: String) {
-        var added: [FileGrantStore.Grant] = []
-        if read.askPermission {
-            let picked = await withCheckedContinuation { continuation in
-                FilePerformer.pickFolders { continuation.resume(returning: $0) }
-            }
-            guard await pending.check() else { return (.cancelled, "") }
-            if picked.isEmpty { return (.cancelled, "") }
-            var selection = FileGrantStore.Selection(active: read.folderRefs)
-            for url in picked {
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                do {
-                    guard let grant = try await selection.pick(url, lookup: deviceGet) else { continue }
-                    guard let stored = FileGrantStore.encode(grant),
-                          await pending.check(),
-                          await devicePut("grant.\(grant.ref)", value: stored)
-                    else { throw CocoaError(.fileWriteUnknown) }
-                    pending.stagedFileGrant(grant.ref)
-                    added.append(grant)
-                } catch {
-                    return (.unavailable, "")
-                }
-            }
-        }
-        var snapshots: [[String: Any]] = []
-        if let cursor = read.folderCursors.first {
-            guard read.folderRefs.contains(cursor.ref),
+        if !read.askPermission {
+            guard read.folderCursors.count == 1, let cursor = read.folderCursors.first,
+                  read.folderRefs.contains(cursor.ref),
                   let snapshot = await existingFileFolderSnapshot(cursor, pending: pending) else {
                 return (Task.isCancelled ? .cancelled : .unavailable, "")
             }
-            snapshots.append(snapshot)
+            return Self.encodeSnapshots([snapshot])
         }
+        let picked = await withCheckedContinuation { continuation in
+            FilePerformer.pickFolders { continuation.resume(returning: $0) }
+        }
+        guard await pending.check() else { return (.cancelled, "") }
+        var selection = FileGrantStore.Selection(active: read.folderRefs)
+        var added: [FileGrantStore.Grant] = []
+        for url in picked {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            do {
+                guard let grant = try await selection.pick(url, lookup: deviceGet) else { continue }
+                guard let stored = FileGrantStore.encode(grant),
+                      await pending.check(),
+                      await devicePut("grant.\(grant.ref)", value: stored)
+                else { throw CocoaError(.fileWriteUnknown) }
+                pending.stagedFileGrant(grant.ref)
+                added.append(grant)
+            } catch {
+                return (.unavailable, "")
+            }
+        }
+        guard !added.isEmpty else { return (.cancelled, "") }
+        var snapshots: [[String: Any]] = []
         for grant in added {
             guard await pending.check(),
                   let snapshot = await newFileFolderSnapshot(grant, pending: pending),
@@ -2114,7 +2100,6 @@ final class RoomStore: ObservableObject {
             }
             snapshots.append(snapshot)
         }
-        guard !snapshots.isEmpty else { return (.unavailable, "") }
         return Self.encodeSnapshots(snapshots)
     }
 
@@ -4006,7 +3991,7 @@ final class RoomStore: ObservableObject {
         }
     }
 
-    private static func followGrant(_ status: CNAuthorizationStatus) -> Centraid_Core_V1_FollowGrant {
+    static func followGrant(_ status: CNAuthorizationStatus) -> Centraid_Core_V1_FollowGrant {
         if #available(iOS 18.0, *), status == .limited { return .limited }
         switch status {
         case .authorized: return .granted

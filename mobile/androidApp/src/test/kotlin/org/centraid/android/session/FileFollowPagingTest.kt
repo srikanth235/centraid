@@ -106,18 +106,6 @@ class FileFollowPagingTest {
     }
 
     @Test
-    fun fileCursorRoundTripsContentPositionAndBoundedDeferredDebt() {
-        val expected = FileImportCursor(
-            fingerprint = "a".repeat(64),
-            after = "Folder/next.pdf",
-            deferred = listOf("Folder/cloud-only.pdf", "Folder/oversized.mov"),
-            retryDeferred = true,
-        )
-
-        assertEquals(expected, FileFollowPaging.decode(FileFollowPaging.encode(expected)))
-    }
-
-    @Test
     fun longPathsAndAllDeferredSlotsFitWithoutLosingTheRetryPosition() {
         val files = (0..FileFollowPaging.MAX_DEFERRED_IDS).map { i ->
             val name = ("資料/".repeat(40) + "é".repeat(250) + "-$i.pdf")
@@ -126,37 +114,46 @@ class FileFollowPagingTest {
         val tree = walk.copy(fingerprint = "c".repeat(64), files = files)
         for (retry in listOf(true, false)) {
             val cursor = FileImportCursor(
-                fingerprint = tree.fingerprint,
-                after = files.last().externalId,
-                deferred = files.dropLast(1).map(FolderEntry::externalId),
+                next = files.size,
+                deferred = files.indices.toList().dropLast(1),
                 retryDeferred = retry,
             )
-            assertThrows(IllegalArgumentException::class.java) { FileFollowPaging.encode(cursor) }
             val token = FileFollowPaging.checkpoint(tree, cursor)
             assertTrue(token.toByteArray().size <= FileFollowPaging.MAX_CURSOR_BYTES)
+            assertFalse(token.contains(".pdf"))
             assertEquals(cursor, FileFollowPaging.resume(tree, token))
-            val changed = tree.copy(fingerprint = "a".repeat(64), files = files.drop(1))
-            assertEquals(FileImportCursor(fingerprint = changed.fingerprint), FileFollowPaging.resume(changed, token))
-            assertThrows(IllegalArgumentException::class.java) {
-                FileFollowPaging.resume(tree.copy(files = files.drop(1)), token)
+            for (changed in listOf(
+                tree.copy(fingerprint = "a".repeat(64)),
+                tree.copy(files = files.drop(1)),
+                tree.copy(complete = false),
+            )) {
+                assertEquals(FileImportCursor(), FileFollowPaging.resume(changed, token))
             }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            FileFollowPaging.checkpoint(tree, FileImportCursor(next = files.size, deferred = files.indices.toList()))
         }
     }
 
     @Test
-    fun corruptOversizedOrTraversalCursorsFailClosed() {
-        assertThrows(IllegalArgumentException::class.java) { FileFollowPaging.decode("not-json") }
-        assertThrows(IllegalArgumentException::class.java) {
-            FileFollowPaging.decode("x".repeat(FileFollowPaging.MAX_CURSOR_BYTES + 1))
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            FileFollowPaging.decode("é".repeat(FileFollowPaging.MAX_CURSOR_BYTES / 2 + 1))
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            FileFollowPaging.encode(FileImportCursor(after = "../outside.pdf"))
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            FileFollowPaging.encode(FileImportCursor(deferred = (0..FileFollowPaging.MAX_DEFERRED_IDS).map { "file-$it.pdf" }))
+    fun unreadablePositionsRestartAtTheFirstFileWithoutTrustingAnyDebt() {
+        val files = (1..3).map { FolderEntry("$it.pdf", "$it", "$it.pdf", "application/pdf", 0, 0) }
+        val tree = walk.copy(files = files)
+        val cursor = FileImportCursor(next = 2, deferred = listOf(0))
+        val valid = FileFollowPaging.checkpoint(tree, cursor)
+        assertEquals(cursor, FileFollowPaging.resume(tree, valid))
+        for (bad in listOf(
+            "", "not-json", valid.dropLast(1),
+            "x".repeat(FileFollowPaging.MAX_CURSOR_BYTES + 1),
+            "é".repeat(FileFollowPaging.MAX_CURSOR_BYTES / 2 + 1),
+            valid.replace("\"next\":2", "\"next\":4"),
+            valid.replace("\"next\":2", "\"next\":1.7"),
+            valid.replace("[0]", "[-1]"),
+            valid.replace("[0]", "[2]"),
+            valid.replace("[0]", "[0,0]"),
+            valid.replace("[0]", "[\"../outside.pdf\"]"),
+        )) {
+            assertEquals(FileImportCursor(), FileFollowPaging.resume(tree, bad))
         }
     }
 

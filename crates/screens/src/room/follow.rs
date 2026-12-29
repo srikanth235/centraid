@@ -306,14 +306,10 @@ pub fn items(b: &mut Build<'_>, system: &str) -> Vec<wire::RoomMenuItem> {
     let tag = |verb: &str| Handler::Tag(format!("follow:{verb}:{system}"));
     let mut rows = Vec::new();
     let blocked = wire::FollowGrant::try_from(status.blocked).unwrap_or_default();
-    if blocked == wire::FollowGrant::Unavailable {
+    if blocked == wire::FollowGrant::Unavailable && system != "files" {
         rows.push(wire::RoomMenuItem {
             selector_id: b.sel.anchor(format!("more/follow-{slug}")),
-            label: if system == "files" {
-                words::files_unavailable_row(EN)
-            } else {
-                with_store(words::unavailable_row(EN))
-            },
+            label: with_store(words::unavailable_row(EN)),
             ..wire::RoomMenuItem::default()
         });
     } else if let Some(state) = blocked_state(blocked) {
@@ -365,9 +361,9 @@ pub fn items(b: &mut Build<'_>, system: &str) -> Vec<wire::RoomMenuItem> {
                 tag("enrol")
             },
         );
-        row.secondary = if system == "files" {
-            // Docs has a separate Connected folders row. Keep this one as
-            // the picker, even after a folder has been connected.
+        row.secondary = if blocked == wire::FollowGrant::Unavailable {
+            words::files_unavailable_row(EN)
+        } else if system == "files" {
             partial(&status, system).unwrap_or_else(|| {
                 fill(&words::connect_meta(EN), &[("items", &items_word(system))])
             })

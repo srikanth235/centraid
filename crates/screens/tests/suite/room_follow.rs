@@ -1378,7 +1378,7 @@ fn reminders_that_the_phone_does_not_have_say_so_and_are_never_read() {
 }
 
 #[test]
-fn unavailable_sources_are_status_rows_in_more_and_photos_collections() {
+fn unavailable_sources_are_status_rows_except_the_folder_picker() {
     use wire::room_block::Kind;
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
@@ -1409,10 +1409,12 @@ fn unavailable_sources_are_status_rows_in_more_and_photos_collections() {
                 .flat_map(|s| &s.items)
                 .find(|item| item.selector_id == id)
                 .unwrap();
-            assert!(!item.enabled && !item.chevron, "{root} {item:?}");
             if system == "files" {
-                assert_eq!(item.label, "Can’t read folders right now");
+                assert!(item.enabled && item.chevron, "{root} {item:?}");
+                assert_eq!(item.label, "Choose a folder");
+                assert_eq!(item.secondary, "Can’t read folders right now");
             } else {
+                assert!(!item.enabled && !item.chevron, "{root} {item:?}");
                 assert!(
                     item.label.ends_with("isn’t on this phone"),
                     "{root} {item:?}"
@@ -1529,7 +1531,7 @@ fn docs_keeps_one_folder_list_and_a_separate_picker_after_connecting() {
 }
 
 #[test]
-fn choosing_another_folder_keeps_the_first_and_finishes_its_pending_read() {
+fn choosing_another_folder_keeps_the_first_without_hiding_its_incomplete_read() {
     use wire::FollowGrant::Granted;
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
@@ -1551,33 +1553,18 @@ fn choosing_another_folder_keeps_the_first_and_finishes_its_pending_read() {
             .contains("Only part of the folder was readable")
     );
 
-    // The picker returns the new folder alongside the existing folder's metadata walk.
     shell.tap("Choose a folder");
     let picker = shell.pump().remove(0);
-    let cursor = &read_of(&picker).folder_cursors[0];
-    let existing = |complete: bool| {
-        json!({
-            "origin":folder("Taxes"), "records":[], "complete":complete,
-            "walk_id":cursor.walk_id, "walk_complete":true, "walk_fingerprint":"unchanged",
-            "has_more":false, "gone":[]
-        })
-    };
+    assert!(read_of(&picker).folder_cursors.is_empty());
     let added = shell.answer(
         &picker,
         Granted,
-        json!({"snapshots":[
-            existing(false), {"origin":folder("Books"), "records":[], "complete":true}
-        ]}),
+        json!({"snapshots":[{"origin":folder("Books"), "records":[], "complete":true}]}),
     );
     assert!(!added.declined && !added.stale, "{added:?}");
-    let pass = shell.pump().remove(0);
-    assert!(!read_of(&pass).ask_permission);
-    assert_eq!(read_of(&pass).folder_cursors[0].walk_id, cursor.walk_id);
-    let done = shell.answer(&pass, Granted, json!({"snapshots":[existing(true)]}));
-    assert!(!done.declined && !done.stale, "{done:?}");
     assert!(shell.pump().is_empty());
     assert!(
-        !shell
+        shell
             .rendered()
             .contains("Only part of the folder was readable")
     );
@@ -1596,7 +1583,7 @@ fn a_new_folder_finishes_its_second_page_without_leaving_docs() {
 }
 
 #[test]
-fn a_second_folder_finishes_its_second_page_alongside_an_existing_read() {
+fn a_second_folder_finishes_its_second_page_without_reading_the_first() {
     check_picked_folder(Some("archive"));
 }
 
@@ -1666,6 +1653,7 @@ fn check_picked_folder(previous: Option<&str>) {
         assert_eq!(request.ask_permission, round == 0);
         let mut snapshots = Vec::new();
         for cursor in &request.folder_cursors {
+            assert_eq!(cursor.r#ref, "reports");
             let importing = cursor.phase() == Import;
             let mut records = Vec::new();
             let mut next = cursor.cursor.as_str();
@@ -2783,7 +2771,7 @@ fn grants_alone_do_not_reconnect_and_a_late_reply_cannot_undo_disconnection() {
         let dir = tempfile::tempdir().unwrap();
         let handle = phone(dir.path());
         let mut shell = Shell::new(&handle);
-        let snapshot = match system {
+        let mut snapshot = match system {
             "camera_roll" => json!({
                 "origin":{"ref":"camera","label":"Library","cursor":"next"},
                 "records":[], "complete":true, "has_more":false
@@ -2794,7 +2782,11 @@ fn grants_alone_do_not_reconnect_and_a_late_reply_cannot_undo_disconnection() {
             }
             _ => json!({"origin":{"ref":system,"label":"Phone"},"records":[],"complete":false}),
         };
-        for _ in 0..2 {
+        for round in 0..2 {
+            if system == "files" && round == 1 {
+                snapshot["origin"]["previous_ref"] = json!("/Documents/Local");
+                snapshot["origin"]["ref"] = json!("new-grant");
+            }
             if system != "files" {
                 assert_eq!(observe(&shell, system, Granted).asked, 0);
             }
@@ -2825,7 +2817,12 @@ fn grants_alone_do_not_reconnect_and_a_late_reply_cannot_undo_disconnection() {
             assert_eq!(read_of(&pending).system, system);
             assert!(!read_of(&pending).ask_permission);
             if system == "files" {
-                assert_eq!(read_of(&pending).folder_refs, ["/Documents/Local"]);
+                let reference = if round == 0 {
+                    "/Documents/Local"
+                } else {
+                    "new-grant"
+                };
+                assert_eq!(read_of(&pending).folder_refs, [reference]);
             }
             let stopped = shell.verb(Stop, system);
             assert!(!stopped.declined, "{system} {stopped:?}");

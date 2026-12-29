@@ -468,14 +468,8 @@ fn a_new_files_grant_can_only_replace_a_retired_one_for_this_device_and_folder()
         ));
     };
 
-    refuse(rotated.clone());
     f.ok("follow.stop", json!({"system":"files","ref":"/Documents"}));
-    for (key, value) in [
-        ("ref", "/Documents"),
-        ("device_id", "phone-2"),
-        ("previous_ref", "unknown"),
-        ("fills", folder.as_str()),
-    ] {
+    for (key, value) in [("ref", "/Documents"), ("fills", folder.as_str())] {
         let mut invalid = rotated.clone();
         invalid[key] = json!(value);
         refuse(invalid);
@@ -519,4 +513,53 @@ fn a_new_files_grant_can_only_replace_a_retired_one_for_this_device_and_folder()
         1
     );
     refuse(rotated);
+}
+
+#[test]
+fn an_unusable_folder_hint_never_takes_over_an_existing_origin() {
+    for reason in ["active", "unknown", "other-phone", "trashed", "purged"] {
+        let f = Follow::new(reason);
+        let original = f.pass(FILES, folder_origin(), &[], false);
+        let original_id = original["origin"].as_str().unwrap();
+        let home: String = f.one("SELECT fills FROM origin WHERE id = ?1", &[original_id]);
+        if reason != "active" {
+            f.ok("follow.stop", json!({"system":"files","ref":"/Documents"}));
+        }
+        if matches!(reason, "trashed" | "purged") {
+            f.ok("entity.trash", json!({"id":home}));
+            if reason == "purged" {
+                f.ok("entity.purge", json!({"id":home}));
+            }
+        }
+        let previous = if reason == "unknown" {
+            "not-here"
+        } else {
+            "/Documents"
+        };
+        let phone = if reason == "other-phone" {
+            "phone-2"
+        } else {
+            "phone-1"
+        };
+        let picked = json!({"ref":"new-grant", "previous_ref":previous, "label":"Documents", "device_id":phone});
+        let fresh = f.pass(FILES, picked, &[("one", file("Report.pdf", 'a'))], false);
+        let id = fresh["origin"].as_str().unwrap();
+        assert_ne!(id, original_id, "{reason}");
+        let new_home: String = f.one("SELECT fills FROM origin WHERE id = ?1", &[id]);
+        assert_ne!(home, new_home, "{reason}");
+        assert_eq!(
+            f.one::<String>(
+                "SELECT parent_id FROM entity WHERE id = ?1",
+                &[&f.by_title("document", "Report.pdf")]
+            ),
+            new_home
+        );
+        if reason != "purged" {
+            assert_eq!(
+                f.one::<String>("SELECT ref FROM origin WHERE id = ?1", &[original_id]),
+                "/Documents",
+                "{reason}"
+            );
+        }
+    }
 }
