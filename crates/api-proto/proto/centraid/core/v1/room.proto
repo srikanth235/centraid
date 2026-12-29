@@ -1176,6 +1176,8 @@ message RoomMoment {
   // moment as it is spoken, or what the row says while it holds none.
   string day_label = 6;
   string time_label = 7;
+  // Initial picker position for an empty field, in the same format as value.
+  string suggested_value = 8;
 }
 
 message RoomToggle {

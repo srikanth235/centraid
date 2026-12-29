@@ -7,7 +7,7 @@ use centraid_domain::read::Args;
 use serde_json::{Value, json};
 
 use crate::promise_support::{command, last, open, phone, read, rendered, send, tap, text_change};
-use crate::room_support::{key_of, status_of};
+use crate::room_support::{change_moment, key_of, status_of};
 
 fn event(h: &Handle, key: &str, fields: Value) -> String {
     let mut row = json!({"title":"Walk","starts":"2027-01-02T10:00","timing":"floating"});
@@ -22,6 +22,192 @@ fn event(h: &Handle, key: &str, fields: Value) -> String {
 
 fn one(h: &Handle, id: &str) -> calendar::EventDetail {
     read(h, &calendar::BY_ID, &Args::new().text("id", id)).remove(0)
+}
+
+fn end_field(shown: &RoomShown) -> &wire::RoomMoment {
+    blocks(shown)
+        .iter()
+        .find_map(|block| {
+            let wire::room_block::Kind::Form(form) = block.kind.as_ref()? else {
+                return None;
+            };
+            let field = form.fields.iter().find(|f| f.selector_id == "field/ends")?;
+            match field.input.as_ref()? {
+                wire::room_field::Input::Moment(moment) => Some(moment),
+                _ => None,
+            }
+        })
+        .unwrap_or_else(|| panic!("missing end picker on {}", rendered(shown)))
+}
+
+fn suggested_end(shown: &RoomShown) -> &str {
+    let end = end_field(shown);
+    assert!(end.value.is_empty(), "{}", rendered(shown));
+    assert!(end.day_label.is_empty() && end.time_label.is_empty());
+    assert_eq!(end.display, "Set end");
+    &end.suggested_value
+}
+
+#[test]
+fn an_end_is_suggested_without_being_saved_and_can_be_removed_again() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let h = phone(dir.path(), "optional-end");
+    let id = event(&h, "walk", json!({}));
+    let route = format!("calendar/event/{id}/edit");
+    let mut expected = one(&h, &id);
+    assert_eq!(expected.ends, None);
+    let form = open(&h, &route);
+    assert_eq!(suggested_end(&form), "2027-01-02T11:00");
+    assert_eq!(one(&h, &id), expected);
+    send(&h, &form, text_change("field/title", 1, "Walk home"));
+    send(&h, &form, tap("form/save"));
+    expected.title = "Walk home".to_owned();
+    assert_eq!(one(&h, &id), expected);
+
+    let form = open(&h, &route);
+    let selected = last(change_moment(
+        &h,
+        form.instance,
+        "field/ends",
+        suggested_end(&form),
+    ));
+    assert_eq!(end_field(&selected).value, "2027-01-02T11:00");
+    assert!(end_field(&selected).suggested_value.is_empty());
+    assert!(end_field(&selected).clearable);
+    assert_eq!(one(&h, &id), expected);
+    let cleared = last(change_moment(&h, form.instance, "field/ends", ""));
+    assert_eq!(suggested_end(&cleared), "2027-01-02T11:00");
+    assert_eq!(one(&h, &id), expected);
+    send(&h, &cleared, tap("form/save"));
+    assert_eq!(one(&h, &id), expected);
+
+    let form = open(&h, &route);
+    let selected = last(change_moment(
+        &h,
+        form.instance,
+        "field/ends",
+        suggested_end(&form),
+    ));
+    send(&h, &selected, tap("form/save"));
+    expected.ends = Some("2027-01-02T11:00".to_owned());
+    assert_eq!(one(&h, &id), expected);
+
+    let form = open(&h, &route);
+    assert_eq!(end_field(&form).value, "2027-01-02T11:00");
+    assert!(end_field(&form).clearable);
+    let cleared = last(change_moment(&h, form.instance, "field/ends", ""));
+    assert_eq!(suggested_end(&cleared), "2027-01-02T11:00");
+    assert_eq!(one(&h, &id), expected);
+    send(&h, &cleared, tap("form/save"));
+    expected.ends = None;
+    assert_eq!(one(&h, &id), expected);
+    assert_eq!(suggested_end(&open(&h, &route)), "2027-01-02T11:00");
+}
+
+#[test]
+fn moving_the_start_recomputes_the_suggestion_without_adding_an_end() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let h = phone(dir.path(), "moving-start");
+    let id = event(&h, "late", json!({}));
+    let route = format!("calendar/event/{id}/edit");
+    let form = open(&h, &route);
+    let changed = last(change_moment(
+        &h,
+        form.instance,
+        "field/starts",
+        "2027-12-31T23:35",
+    ));
+    assert_eq!(suggested_end(&changed), "2028-01-01T00:35");
+    send(&h, &changed, tap("form/save"));
+    let saved = one(&h, &id);
+    assert_eq!(saved.starts, "2027-12-31T23:35");
+    assert_eq!(saved.ends, None);
+    assert_eq!(suggested_end(&open(&h, &route)), "2028-01-01T00:35");
+}
+
+#[test]
+fn an_all_day_end_is_inclusive_and_zoned_ends_are_an_elapsed_hour_later() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let h = phone(dir.path(), "end-clocks");
+    for (key, fields, wall, saved) in [
+        (
+            "day",
+            json!({"starts":"2028-02-29","timing":"all-day"}),
+            "2028-02-29",
+            "2028-02-29",
+        ),
+        (
+            "gap",
+            json!({"starts":"2027-03-14T06:30:00.000Z","timing":"zoned","zone":"America/New_York"}),
+            "2027-03-14T03:30",
+            "2027-03-14T07:30:00.000Z",
+        ),
+        (
+            "fold",
+            json!({"starts":"2027-11-07T05:45:00.000Z","timing":"zoned","zone":"America/New_York"}),
+            "2027-11-07T01:45",
+            "2027-11-07T06:45:00.000Z",
+        ),
+    ] {
+        let id = event(&h, key, fields);
+        let mut expected = one(&h, &id);
+        let route = format!("calendar/event/{id}/edit");
+        let form = open(&h, &route);
+        assert_eq!(suggested_end(&form), wall, "{key}");
+        let picked = last(change_moment(&h, form.instance, "field/ends", wall));
+        send(&h, &picked, tap("form/save"));
+        expected.ends = Some(saved.to_owned());
+        assert_eq!(one(&h, &id), expected, "{key}");
+        assert_eq!(end_field(&open(&h, &route)).value, wall);
+    }
+}
+
+#[test]
+fn setting_an_end_for_one_occurrence_does_not_add_an_end_to_the_series() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let h = phone(dir.path(), "end-once");
+    let id = event(
+        &h,
+        "night",
+        json!({
+            "starts":"2027-01-02T23:35:00.000Z","timing":"zoned","zone":"UTC","rule":"FREQ=WEEKLY"
+        }),
+    );
+    let series = one(&h, &id);
+    let key = "2027-01-09T23:35:00";
+    let route = format!("calendar/event/{id}/occurrence/{key}/edit");
+    let form = open(&h, &route);
+    let overrides = || {
+        read(
+            &h,
+            &calendar::OCCURRENCE_BY_KEY,
+            &Args::new()
+                .text("series_id", &id)
+                .text("original_start", key),
+        )
+    };
+    assert_eq!(suggested_end(&form), "2027-01-10T00:35");
+    let picked = last(change_moment(
+        &h,
+        form.instance,
+        "field/ends",
+        suggested_end(&form),
+    ));
+    assert!(overrides().is_empty());
+    send(&h, &picked, tap("form/save"));
+    let rows = overrides();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].starts.as_deref(), Some("2027-01-09T23:35:00.000Z"));
+    assert_eq!(rows[0].ends.as_deref(), Some("2027-01-10T00:35:00.000Z"));
+    assert_eq!(one(&h, &id), series);
+
+    let form = open(&h, &route);
+    assert!(end_field(&form).clearable);
+    let cleared = last(change_moment(&h, form.instance, "field/ends", ""));
+    assert_eq!(suggested_end(&cleared), "2027-01-10T00:35");
+    send(&h, &cleared, tap("form/save"));
+    assert_eq!(suggested_end(&open(&h, &route)), "2027-01-10T00:35");
+    assert_eq!(one(&h, &id), series);
 }
 
 #[test]
@@ -63,6 +249,7 @@ fn changing_one_link_keeps_the_occurrence_across_the_repeated_hour() {
     );
     let key = "2027-11-07T01:45:00";
     let form = open(&h, &format!("calendar/event/{id}/occurrence/{key}/edit"));
+    assert!(!end_field(&form).clearable);
     let drawn = rendered(&form);
     assert!(
         drawn.contains("T01:45") && drawn.contains("T01:30"),
@@ -413,6 +600,76 @@ fn only_a_members_own_solo_event_can_be_changed_inline() {
     }
 }
 
+fn refresh_event(h: &Handle, key: &str, fields: Value) -> (String, String) {
+    command(
+        h,
+        "follow.calendar",
+        json!({
+            "origin":{"ref":"calendar:phone","label":"Phone","device_id":"phone"},
+            "records":[{"external_id":"shared","device_id":"phone","fields":fields}],
+            "complete":true
+        }),
+        key,
+    );
+    let origin = read(
+        h,
+        &entity::ORIGIN_CURSOR,
+        &Args::new()
+            .text("system", "calendar")
+            .text("ref", "calendar:phone"),
+    )
+    .remove(0);
+    let source = read(
+        h,
+        &entity::SOURCE_ENTITY,
+        &Args::new()
+            .text("origin", &origin.id)
+            .text("external_id", "shared"),
+    )
+    .remove(0);
+    (source.entity_id, origin.fills.expect("phone calendar"))
+}
+
+#[test]
+fn calendar_refresh_keeps_a_local_end_or_clear_while_updating_an_untouched_location() {
+    for clear in [false, true] {
+        let dir = tempfile::tempdir().expect("dir");
+        let h = phone(dir.path(), "calendar-local-end");
+        let refresh = |version: u32| {
+            let mut fields = json!({
+                "title":"Walk", "starts":"2027-05-11T12:00", "timing":"floating",
+                "location": format!("Room {version}")
+            });
+            if clear || version > 1 {
+                fields["ends"] = json!(format!("2027-05-11T{:02}:00", 13 + version));
+            }
+            refresh_event(&h, &format!("read-{version}"), fields).0
+        };
+        let id = refresh(1);
+        assert_eq!(one(&h, &id).ends.is_some(), clear);
+        let form = open(&h, &format!("calendar/event/{id}/edit"));
+        let value = if clear {
+            None
+        } else {
+            Some("2027-05-11T13:00")
+        };
+        let changed = last(change_moment(
+            &h,
+            form.instance,
+            "field/ends",
+            value.unwrap_or_default(),
+        ));
+        send(&h, &changed, tap("form/save"));
+        assert_eq!(one(&h, &id).ends.as_deref(), value);
+        for version in 2..=4 {
+            assert_eq!(refresh(version), id);
+            let saved = one(&h, &id);
+            assert_eq!(saved.location, Some(format!("Room {version}")));
+            assert_eq!(saved.ends.as_deref(), value);
+        }
+    }
+}
+
 #[test]
 fn imports_phone_events_and_local_events_in_followed_calendars_keep_the_full_form() {
     let dir = tempfile::tempdir().expect("dir");
@@ -428,39 +685,13 @@ fn imports_phone_events_and_local_events_in_followed_calendars_keep_the_full_for
     );
     let id = imported["created_items"][0]["id"].as_str().unwrap();
     assert_form_only(&h, &page(&h, id));
-    command(
+    let (source, calendar) = refresh_event(
         &h,
-        "follow.calendar",
-        json!({
-            "origin":{"ref":"calendar:phone","label":"Phone","device_id":"phone"},
-            "records":[{"external_id":"shared","device_id":"phone","fields":{
-                "title":"Public holiday","starts":"2027-01-02T09:00","timing":"floating"
-            }}],"complete":true
-        }),
         "follow",
+        json!({"title":"Public holiday","starts":"2027-01-02T09:00","timing":"floating"}),
     );
-    let origin = read(
-        &h,
-        &entity::ORIGIN_CURSOR,
-        &Args::new()
-            .text("system", "calendar")
-            .text("ref", "calendar:phone"),
-    )
-    .remove(0);
-    let source = read(
-        &h,
-        &entity::SOURCE_ENTITY,
-        &Args::new()
-            .text("origin", &origin.id)
-            .text("external_id", "shared"),
-    )
-    .remove(0);
-    assert_form_only(&h, &page(&h, &source.entity_id));
-    let id = event(
-        &h,
-        "local",
-        json!({"calendar_id":origin.fills.expect("phone calendar")}),
-    );
+    assert_form_only(&h, &page(&h, &source));
+    let id = event(&h, "local", json!({"calendar_id":calendar}));
     assert_form_only(&h, &page(&h, &id));
 }
 

@@ -271,6 +271,17 @@ impl Field {
         self
     }
 
+    #[must_use]
+    pub fn suggest_moment(mut self, value: Option<String>) -> Self {
+        if let Some(I::Moment(moment)) = &mut self.0.input
+            && moment.value.is_empty()
+            && let Some(value) = value
+        {
+            moment.suggested_value = value;
+        }
+        self
+    }
+
     /// Let the member take a date away again.
     #[must_use]
     pub fn removable(mut self) -> Self {

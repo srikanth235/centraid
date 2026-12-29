@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
@@ -129,6 +130,70 @@ class RoomInteractionParityTest {
         rule.onNodeWithTag("due-time").performClick()
         rule.onNodeWithText(KitWords.DONE).performClick()
         assertEquals(listOf("2026-12-12T18:00"), changes.map { it.moment })
+    }
+
+    private fun showEnd(moment: RoomMoment, modifier: Modifier = Modifier): List<RoomChange> {
+        val changes = mutableListOf<RoomChange>()
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                RoomFieldView(RoomField(selector_id = "ends", label = "Ends (UTC)", moment = moment), {}, changes::add, modifier)
+            }
+        }
+        return changes
+    }
+
+    @Test
+    fun narrowEndFieldKeepsItsLabelAboveTheDateTimeAndClearButton() {
+        val end = RoomMoment(
+            kind = RoomMomentKind.ROOM_MOMENT_KIND_DAY_TIME,
+            value_ = "2027-04-03T18:40",
+            day_label = "3 Apr 2027",
+            time_label = "6:40 PM",
+            clearable = true,
+        )
+        showEnd(end, Modifier.width(240.dp))
+        rule.onNodeWithContentDescription("Ends (UTC), ${KitWords.REMOVE_DATE}").assertIsDisplayed()
+        val label = rule.onNodeWithText("Ends (UTC)").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        for (key in listOf("day", "time", "clear")) {
+            val bounds = rule.onNodeWithTag("ends-$key").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue(label.bottom <= bounds.top)
+        }
+    }
+
+    @Test
+    fun suggestedEndStaysBlankUntilBothPickersAreConfirmed() {
+        val end = RoomMoment(
+            kind = RoomMomentKind.ROOM_MOMENT_KIND_DAY_TIME,
+            display = "Set end",
+            suggested_value = "2027-04-02T00:35",
+        )
+        val changes = showEnd(end)
+        rule.onNodeWithText("Set end").performClick()
+        rule.onNodeWithText(KitWords.CANCEL).performClick()
+        rule.onNodeWithText("Set end").performClick()
+        rule.onNodeWithText(KitWords.DONE).performClick()
+        rule.onNodeWithText(KitWords.CANCEL).performClick()
+        rule.onNodeWithText("Set end").performClick()
+        rule.onNodeWithText(KitWords.DONE).performClick()
+        assertTrue(changes.isEmpty())
+        rule.onNodeWithText(KitWords.DONE).performClick()
+        assertEquals(listOf(RoomChange(selector_id = "ends", seq = 1, moment = end.suggested_value)), changes)
+    }
+
+    @Test
+    fun existingEndTakesPrecedenceOverTheSuggestedDayAndClock() {
+        val end = RoomMoment(
+            kind = RoomMomentKind.ROOM_MOMENT_KIND_DAY_TIME,
+            value_ = "2027-04-03T18:40",
+            day_label = "3 Apr 2027",
+            time_label = "6:40 PM",
+            suggested_value = "2027-04-02T00:35",
+        )
+        val changes = showEnd(end)
+        rule.onNodeWithTag("ends-day").performClick()
+        rule.onNodeWithText(KitWords.DONE).performClick()
+        rule.onNodeWithText(KitWords.DONE).performClick()
+        assertEquals(listOf(end.value_), changes.map { it.moment })
     }
 
     @Test

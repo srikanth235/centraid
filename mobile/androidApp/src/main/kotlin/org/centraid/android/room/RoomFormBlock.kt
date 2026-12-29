@@ -600,7 +600,7 @@ private fun RoomMomentField(
                 }
             }
             if (moment.clearable && moment.value_.isNotEmpty()) {
-                IconKey("X", KitWords.DISMISS, "${field.selector_id}-clear", bordered = false) {
+                IconKey("X", "${field.label}, ${KitWords.REMOVE_DATE}", "${field.selector_id}-clear", bordered = false) {
                     seq += 1L
                     onChange(RoomChange(selector_id = field.selector_id, seq = seq, moment = ""))
                 }
@@ -613,11 +613,12 @@ private fun RoomMomentField(
             KitText(field.label, KitType.Row, Surface.ink)
             Keys()
         } else {
-            Row(
+            FlowRow(
                 Modifier.fillMaxWidth().heightIn(min = KitGeometry.ROW_MIN),
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                KitText(field.label, KitType.Row, Surface.ink, Modifier.weight(1f).padding(end = 12.dp))
+                KitText(field.label, KitType.Row, Surface.ink, Modifier.padding(end = 12.dp))
                 Keys()
             }
         }
@@ -627,15 +628,17 @@ private fun RoomMomentField(
     }
 
     val dayTime = moment.kind == RoomMomentKind.ROOM_MOMENT_KIND_DAY_TIME
-    val valueDay = moment.value_.take(10).takeIf { it.length == 10 && it[4] == '-' }
-    val valueTime = moment.value_.substringAfter('T', moment.value_)
+    val initial = moment.value_.ifEmpty { moment.suggested_value }
+    val initialDay = initial.take(10).takeIf { it.length == 10 && it[4] == '-' }
+    val initialTime = initial.substringAfter('T')
+    val valueDay = initialDay.takeIf { moment.value_.isNotEmpty() }
     fun send(value: String) {
         seq += 1L
         onChange(RoomChange(selector_id = field.selector_id, seq = seq, moment = value))
     }
 
     if (showDate) {
-        val state = rememberDatePickerState(initialSelectedDateMillis = valueDay?.let { dayFormat().parse(it)?.time })
+        val state = rememberDatePickerState(initialSelectedDateMillis = initialDay?.let { dayFormat().parse(it)?.time })
         AccentPickers {
         DatePickerDialog(
             onDismissRequest = { showDate = false },
@@ -667,8 +670,8 @@ private fun RoomMomentField(
             showTime = false
         }
         val timeState = rememberTimePickerState(
-            initialHour = valueTime.take(2).toIntOrNull()?.coerceIn(0, 23) ?: 9,
-            initialMinute = valueTime.drop(3).take(2).toIntOrNull()?.coerceIn(0, 59) ?: 0,
+            initialHour = initialTime.take(2).toIntOrNull()?.coerceIn(0, 23) ?: 9,
+            initialMinute = initialTime.drop(3).take(2).toIntOrNull()?.coerceIn(0, 59) ?: 0,
             is24Hour = android.text.format.DateFormat.is24HourFormat(LocalContext.current),
         )
         AccentPickers {

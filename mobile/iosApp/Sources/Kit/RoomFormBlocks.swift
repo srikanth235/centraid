@@ -691,53 +691,70 @@ private struct RoomMomentField: View {
         onChange(sync.nextSeq(), RoomMomentCodec.encode(next, kind: moment.kind, zone: moment.zone))
     }
 
-    private func chipFace(_ words: String, ink: Color) -> some View {
-        Text(words)
-            .kitType(.row)
-            .foregroundStyle(ink)
-            .padding(.horizontal, 12)
-            .frame(minHeight: CentraidGeometry.targetMinCoarse - 8)
-            .background(Surface.fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    private func setEmptyMoment() {
+        if moment.suggestedValue.isEmpty {
+            send(Date())
+        } else {
+            onChange(sync.nextSeq(), moment.suggestedValue)
+        }
+    }
+
+    private func chipFace(_ words: String, ink: Color, @ViewBuilder control: () -> some View) -> some View {
+        ZStack {
+            Text(words)
+                .kitType(.row)
+                .foregroundStyle(ink)
+                .padding(.horizontal, 12)
+                .accessibilityHidden(true)
+            control()
+        }
+        .frame(minHeight: CentraidGeometry.targetMinCoarse - 8)
+        .background(Surface.fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .frame(minHeight: CentraidGeometry.targetMinCoarse)
+        .contentShape(Rectangle())
     }
 
     private func momentChip(_ words: String, components: DatePickerComponents, suffix: String) -> some View {
-        chipFace(words, ink: Surface.ink)
-            .overlay {
-                DatePicker("", selection: selection, displayedComponents: components)
-                    .labelsHidden()
-                    .colorMultiply(.clear)
-                    .accessibilityLabel("\(label), \(words)")
-                    .accessibilityIdentifier("\(selectorID)-\(suffix)")
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        chipFace(words, ink: Surface.ink) {
+            DatePicker("", selection: selection, displayedComponents: components)
+                .datePickerStyle(.compact)
+                .labelsHidden()
+                .fixedSize()
+                .colorMultiply(.clear)
+                .accessibilityLabel("\(label), \(words)")
+                .accessibilityIdentifier("\(selectorID)-\(suffix)")
+        }
     }
 
-    private var keys: some View {
-        let layout = dynamicTypeSize >= Theme.reflowSize ? AnyLayout(KitWrapLayout()) : AnyLayout(HStackLayout(spacing: 8))
-        return layout {
-            if moment.value.isEmpty {
-                Button { send(Date()) } label: {
-                    chipFace(moment.display.isEmpty ? KitWords.setMoment(label: label) : moment.display, ink: Surface.meta)
+    @ViewBuilder private var keys: some View {
+        if moment.value.isEmpty {
+            Button(action: setEmptyMoment) {
+                chipFace(moment.display.isEmpty ? KitWords.setMoment(label: label) : moment.display, ink: Surface.meta) {
+                    EmptyView()
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(label), \(moment.display)")
-                .accessibilityIdentifier(selectorID)
             }
-            if !moment.dayLabel.isEmpty {
-                momentChip(moment.dayLabel, components: [.date], suffix: "day")
-            }
-            if !moment.timeLabel.isEmpty {
-                momentChip(moment.timeLabel, components: [.hourAndMinute], suffix: "time")
-            }
-            if moment.clearable, !moment.value.isEmpty {
-                KitIconKey(
-                    iconKey: "X",
-                    label: KitWords.DISMISS,
-                    identifier: "\(selectorID)-clear",
-                    action: { onChange(sync.nextSeq(), "") }
-                )
-            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(label), \(moment.display)")
+            .accessibilityIdentifier(selectorID)
         }
+        if !moment.dayLabel.isEmpty {
+            momentChip(moment.dayLabel, components: [.date], suffix: "day")
+        }
+        if !moment.timeLabel.isEmpty {
+            momentChip(moment.timeLabel, components: [.hourAndMinute], suffix: "time")
+        }
+        if moment.clearable, !moment.value.isEmpty {
+            KitIconKey(
+                iconKey: "X",
+                label: "\(label), \(KitWords.REMOVE_DATE)",
+                identifier: "\(selectorID)-clear",
+                action: { onChange(sync.nextSeq(), "") }
+            )
+        }
+    }
+
+    private var keyRow: some View {
+        HStack(spacing: 8) { keys }.fixedSize()
     }
 
     private var name: some View {
@@ -746,18 +763,29 @@ private struct RoomMomentField: View {
             .foregroundStyle(Surface.ink)
     }
 
+    private var stacked: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            name
+            ViewThatFits(in: .horizontal) {
+                keyRow
+                VStack(alignment: .leading, spacing: 8) { keys }
+            }
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if dynamicTypeSize >= Theme.reflowSize {
-                name
-                keys
+                stacked
             } else {
-                HStack(spacing: 8) {
-                    name
-                    Spacer(minLength: 8)
-                    keys
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 0) {
+                        name.fixedSize()
+                        Spacer(minLength: 8)
+                        keyRow
+                    }
+                    stacked
                 }
-                .frame(minHeight: CentraidGeometry.targetMinCoarse)
             }
             if !error.isEmpty {
                 Text(error)
