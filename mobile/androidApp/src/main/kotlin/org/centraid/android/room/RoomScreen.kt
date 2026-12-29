@@ -634,7 +634,7 @@ private fun RoomStandardLayout(
                                         Modifier.padding(bottom = 8.dp)
                                     },
                                     onCanvas = onCanvas,
-                                    bringIntoViewBottomInset = with(density) { (footerHeightPx + if (capturing) messageHeightPx else 0).toDp() } + if (capturing) CAPTURE_CLEARANCE else 0.dp,
+                                    bringIntoViewBottomInset = with(density) { footerHeightPx.toDp() },
                                 )
                             }
                         }

@@ -43,9 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.remember
@@ -166,8 +164,6 @@ internal fun RoomFormBlock(
 ) {
     val capture = form.fields.firstOrNull()?.info_selector_id == "capture/info"
     val cards = form.fields.any { it.icon != null }
-    var notesHeight by remember { mutableIntStateOf(0) }
-    val notesInset = with(LocalDensity.current) { notesHeight.toDp() }
     Column(
         modifier
             .fillMaxWidth()
@@ -196,8 +192,8 @@ internal fun RoomFormBlock(
                     field = field,
                     onTap = onTap,
                     onChange = onChange,
-                    modifier = if (isNotes) Modifier.padding(start = captureWords(), bottom = 12.dp).onSizeChanged { notesHeight = it.height } else Modifier,
-                    bringIntoViewBottomInset = bringIntoViewBottomInset + if (capture && index == 0) notesInset + 8.dp else 0.dp,
+                    modifier = if (isNotes) Modifier.padding(start = captureWords(), bottom = 12.dp) else Modifier,
+                    bringIntoViewBottomInset = if (capture) null else bringIntoViewBottomInset,
                 )
             }
         }
@@ -304,7 +300,7 @@ internal fun RoomFieldView(
     onTap: (String) -> Unit,
     onChange: (RoomChange) -> Unit,
     modifier: Modifier = Modifier,
-    bringIntoViewBottomInset: Dp = 0.dp,
+    bringIntoViewBottomInset: Dp? = 0.dp,
 ) {
     val accessory = field.accessory
     if (accessory == null || field.isAnswered() || field.secret != null) {
@@ -352,7 +348,7 @@ private fun RoomFieldBody(
     onTap: (String) -> Unit,
     onChange: (RoomChange) -> Unit,
     modifier: Modifier = Modifier,
-    bringIntoViewBottomInset: Dp = 0.dp,
+    bringIntoViewBottomInset: Dp? = 0.dp,
 ) {
     when {
         field.text != null -> RoomTextField(

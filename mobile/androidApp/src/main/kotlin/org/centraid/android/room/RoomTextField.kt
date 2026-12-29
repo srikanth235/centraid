@@ -181,7 +181,7 @@ internal fun RoomTextField(
     onChange: (RoomChange) -> Unit,
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
-    bringIntoViewBottomInset: Dp = 0.dp,
+    bringIntoViewBottomInset: Dp? = 0.dp,
     editingSession: InlineEditing.Session? = null,
     finish: (() -> Unit)? = null,
 ) {
@@ -212,9 +212,9 @@ internal fun RoomTextField(
         }
     }
     var fieldSize by remember(field.selector_id) { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
-    val bottomInsetPx = with(LocalDensity.current) { bringIntoViewBottomInset.toPx() }
+    val bottomInsetPx = with(LocalDensity.current) { bringIntoViewBottomInset?.toPx() }
     LaunchedEffect(focused, field.note, fieldValue.text.isEmpty(), imeBottom, fieldSize, bottomInsetPx) {
-        if (focused) {
+        if (focused && bottomInsetPx != null) {
             androidx.compose.runtime.withFrameNanos { }
             reveal.bringIntoView(
                 Rect(
