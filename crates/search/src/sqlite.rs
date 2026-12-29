@@ -4,7 +4,9 @@ use crate::{
     Answer, EachRequest, MAX_MATCH_ROWS, MatchedIn, Principal, Search, SearchError, SearchRequest,
     Target,
 };
-use centraid_domain::spelling::{eligible, near_words_close, rank_order, try_correct_words};
+use centraid_domain::spelling::{
+    eligible, near_words_close, rank_order, try_correct_words, within_one,
+};
 use centraid_vault::{
     index::{SEARCHABLE, kind_mask},
     model::Kind,
@@ -709,7 +711,8 @@ impl<'a> SqliteDoor<'a> {
     ) -> Result<Option<String>, SearchError> {
         let mask = kinds.iter().fold(0, |m, k| m | kind_mask(*k));
         try_correct_words(query, |folded| {
-            if !eligible(folded) || folded.chars().take(65).count() > 64 {
+            let letters = folded.chars().take(65).count();
+            if !eligible(folded) || letters > 64 {
                 return Ok(None);
             }
             let docs = self
@@ -732,16 +735,23 @@ impl<'a> SqliteDoor<'a> {
                 .into_iter()
                 .filter(|(word, _)| word.chars().take(65).count() <= 64)
                 .collect::<Vec<_>>();
-            let near: HashSet<_> = near_words_close(folded, raw.iter().map(|(w, _)| w.as_str()))
+            // A rare whole word may be a typo, but only compare it to other whole words.
+            // Otherwise "Hill" is one edit from "Will" and starts matching "Willowfield".
+            let candidates = raw.iter().filter(|(word, _)| {
+                docs == 0
+                    || (letters.abs_diff(word.chars().count()) <= 1 && within_one(folded, word))
+            });
+            let near: HashSet<_> = near_words_close(folded, candidates.map(|(w, _)| w.as_str()))
                 .into_iter()
                 .collect();
             let mut accepted: Vec<_> = raw
                 .iter()
                 .filter(|(w, d)| {
                     *d > docs
+                        && !w.starts_with(folded)
                         && (near.contains(w.as_str())
-                            || (folded.chars().count() >= 8 && distance(folded, w) <= 2)
-                            || (w.contains(folded) && !w.starts_with(folded)))
+                            || (letters >= 8 && distance(folded, w) <= 2)
+                            || (docs == 0 && w.contains(folded)))
                 })
                 .collect();
             accepted.sort_by(|a, b| rank_order((&a.0, a.1), (&b.0, b.1)));

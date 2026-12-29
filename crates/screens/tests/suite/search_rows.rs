@@ -454,6 +454,28 @@ fn a_corrected_search_says_so_under_the_title_and_nowhere_else() {
 }
 
 #[test]
+fn a_rare_reminder_word_is_not_replaced_by_another_titles_prefix() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "exact-reminder-search");
+    for name in ["Hill", "Tree", "Bell", "Lane", "Aqua"] {
+        command(
+            &handle,
+            "task.add",
+            json!({ "title": format!("Willowfield {name}") }),
+            name,
+        );
+    }
+    for key in ["reminders", "home"] {
+        for query in ["Willowfield Hill", "Hill"] {
+            let found = searched(&handle, key, query).replace(['⟦', '⟧'], "");
+            assert!(found.contains("Willowfield Hill"), "{key}: {found}");
+            assert!(!found.contains("Including results"), "{key}: {found}");
+            assert!(!found.contains("Willowfield Tree"), "{key}: {found}");
+        }
+    }
+}
+
+#[test]
 fn a_search_takes_the_filter_and_the_plus_away_in_every_app() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "search-keys");

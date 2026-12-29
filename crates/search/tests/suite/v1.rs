@@ -293,6 +293,41 @@ fn home_scopes_app_nouns_with_literal_fallback_and_groups_older_apps() {
 }
 
 #[test]
+fn a_rare_whole_word_is_not_replaced_by_a_similar_prefix_of_a_common_title() {
+    let f = Fixture::new();
+    let willow = f.note("Willowfield Hill", "");
+    for place in ["Tree", "Aqua", "Bell", "Lane"] {
+        f.note(&format!("Willowfield {place}"), "");
+    }
+    let river = f.note("River Hill", "");
+    f.note("River Willowfield", "");
+    for (query, id) in [
+        ("Willowfield Hill", &willow),
+        ("River Hill", &river),
+        ("notes River Hill", &river),
+        ("WILLOWFIELD HÍLL", &willow),
+    ] {
+        let batch = f.home(query);
+        assert_eq!(batch.corrected, "", "{query}");
+        assert_eq!(batch.page.rows.len(), 1, "{query}");
+        assert_eq!(&batch.page.rows[0].id, id, "{query}");
+    }
+}
+
+#[test]
+fn a_rare_whole_word_is_not_expanded_to_a_common_word_containing_it() {
+    let f = Fixture::new();
+    let screen = f.note("Desk screen", "");
+    for title in ["Desk supplies", "Travel supplies"] {
+        f.note(title, "sunscreen");
+    }
+    let batch = f.home("Desk screen");
+    assert_eq!(batch.corrected, "");
+    assert_eq!(batch.page.rows.len(), 1);
+    assert_eq!(batch.page.rows[0].id, screen);
+}
+
+#[test]
 fn corrected_home_groups_rank_literal_hits_first_and_share_each_apps_slots() {
     let f = Fixture::new();
     let literal = f.note("Satrun", "Travel");
