@@ -1,4 +1,4 @@
-//! Adjust date and time: the member changes the moment a photo was taken. The photo keeps its
+//! Change date and time: the member changes the moment a photo was taken. The photo keeps its
 //! earlier moment as an earlier version; Places and Around this follow the new one.
 
 use centraid_api_proto::core_v1 as wire;
@@ -16,14 +16,14 @@ use crate::strings::{photos as words, shared};
 
 const FIELD: &str = "when";
 
-pub(super) struct AdjustWhen {
+pub(super) struct ChangeWhen {
     id: String,
     photos: Vec<reads::SelectedPhoto>,
     original: String,
     error: Option<String>,
 }
 
-impl AdjustWhen {
+impl ChangeWhen {
     pub(super) fn new(id: String) -> Self {
         Self {
             id,
@@ -47,7 +47,7 @@ fn instant_at_offset(wall: &str, offset_min: i64) -> Option<String> {
     Some(centraid_vault::clock::format_iso_ms(ms))
 }
 
-impl RoomScreen for AdjustWhen {
+impl RoomScreen for ChangeWhen {
     fn key(&self) -> String {
         format!("photos/photo/{}/when", self.id)
     }
@@ -125,7 +125,7 @@ impl RoomScreen for AdjustWhen {
     }
 }
 
-impl AdjustWhen {
+impl ChangeWhen {
     fn save(&mut self, e: &mut Event<'_>) -> Outcome {
         let wall =
             e.ui.fields

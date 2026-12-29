@@ -15,7 +15,7 @@ use super::{EN, taken_wall};
 use crate::kit::civil;
 use crate::strings::{photos as words, shared};
 
-pub(super) const ROUTE: &str = "photos/on-this-day/";
+pub(in crate::room) const ROUTE: &str = "photos/on-this-day/";
 const DAY_MS: i64 = 86_400_000;
 const YEARS_BACK: i32 = 30;
 /// The most photos one past day shows.
@@ -141,11 +141,16 @@ impl RoomScreen for DayPage {
             Err(err) => {
                 return room(wire::RoomKind::PushedPage, &self.key())
                     .title(&title)
-                    .back(&mut b.sel, &words::collections_title(EN))
+                    .back_from(b, &words::collections_title(EN))
                     .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                     .build();
             }
         };
+        let mut line = civil::long(EN, &self.day, &today);
+        if !tiles.is_empty() {
+            let videos = tiles.iter().filter(|tile| tile.form == "video").count();
+            line = format!("{line} · {}", gallery::counted(tiles.len(), videos));
+        }
         let content = if tiles.is_empty() {
             vec![blocks::empty(
                 glyph("Image", "photos"),
@@ -163,8 +168,8 @@ impl RoomScreen for DayPage {
         };
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&title)
-            .subtitle(&civil::long(EN, &self.day, &today))
-            .back(&mut b.sel, &words::collections_title(EN))
+            .subtitle(&line)
+            .back_from(b, &words::collections_title(EN))
             .ready(content)
             .build()
     }

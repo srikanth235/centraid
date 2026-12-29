@@ -1628,16 +1628,12 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     );
                 }
                 if let Some(info) = &viewer.info {
-                    out.line(
-                        depth + 2,
-                        "info",
-                        &[("when", q(&info.when_line)), ("file", q(&info.file_name))],
-                    );
+                    out.line(depth + 2, "info", &[("file", q(&info.file_name))]);
                     if let Some(field) = &info.caption {
                         field_of(out, depth + 3, field);
                     }
-                    if let Some(adjust) = &info.adjust {
-                        action_of(out, depth + 3, "adjust", adjust);
+                    if let Some(taken) = &info.taken {
+                        photo_fact(out, depth + 3, "taken", taken);
                     }
                     if let Some(camera) = &info.camera {
                         out.line(
@@ -1653,20 +1649,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                         );
                     }
                     for fact in &info.facts {
-                        let glyph = q(&fact.icon);
-                        out.line(
-                            depth + 3,
-                            "fact",
-                            &[
-                                ("", sel(&fact.selector_id)),
-                                ("sym", glyph),
-                                ("label", q(&fact.label)),
-                                ("value", q(&fact.value)),
-                            ],
-                        );
-                        for link in &fact.links {
-                            action_of(out, depth + 4, "link", link);
-                        }
+                        photo_fact(out, depth + 3, "fact", fact);
                     }
                     if let Some(tags) = &info.tags {
                         tags_of(out, depth + 3, tags);
@@ -1982,6 +1965,23 @@ fn spans_of(out: &mut Out, depth: usize, spans: &[wire::RoomRichSpan]) {
         if let Some(menu) = &span.menu {
             menu_of(out, depth + 1, menu);
         }
+    }
+}
+
+fn photo_fact(out: &mut Out, depth: usize, name: &str, fact: &wire::RoomPhotoFact) {
+    let glyph = q(&fact.icon);
+    out.line(
+        depth,
+        name,
+        &[
+            ("", sel(&fact.selector_id)),
+            ("sym", glyph),
+            ("label", q(&fact.label)),
+            ("value", q(&fact.value)),
+        ],
+    );
+    for link in &fact.links {
+        action_of(out, depth + 1, "link", link);
     }
 }
 

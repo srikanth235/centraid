@@ -2003,25 +2003,24 @@ message RoomPhotoViewer {
   string original_error = 21;
 }
 
-// The panel under the photo when Info is open: the caption field, the capture line with its
-// Adjust link, the file name and the camera card. `RoomPhotoViewer.details` follows (the place
+// The panel under the photo when Info is open: the caption field, the card that says when it was
+// taken, the file name and the camera card. `RoomPhotoViewer.details` follows (the place
 // card, albums, tags, links).
 message RoomPhotoInfo {
   // The one "Add a caption" text field; each edit renames the photo's caption.
   RoomField caption = 1;
-  // "Friday · 30 Mar 2018 · 12:14".
-  string when_line = 2;
-  // "Adjust", at the line's trailing edge; opens the adjust-date sheet.
-  RoomAction adjust = 3;
-  string file_name = 4;
-  RoomPhotoCamera camera = 5;
+  // When it was taken, in a card of its own, with Change.
+  RoomPhotoFact taken = 2;
+  string file_name = 3;
+  RoomPhotoCamera camera = 4;
   // Place and Albums, then the tags, in one white card under the camera card.
-  repeated RoomPhotoFact facts = 6;
-  RoomTags tags = 7;
+  repeated RoomPhotoFact facts = 5;
+  RoomTags tags = 6;
 }
 
-// One row of the details card: a small glyph, a grey label over the value, and plain links under
-// it (Place: Change, Remove, Copy exact location).
+// One row of the details card: a small glyph, a grey label over the value, and plain ink links: one
+// stands at the trailing edge (Taken: Change), several go under the value (Place: Change, Remove,
+// Copy exact location).
 message RoomPhotoFact {
   string icon = 1;
   string label = 2;

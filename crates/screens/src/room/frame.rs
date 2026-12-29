@@ -438,12 +438,16 @@ impl Frame {
             }
             return self.filter(sel, menu, filters, ui);
         }
-        let select = super::blocks::menu_item(
+        let mut select = super::blocks::menu_item(
             sel,
             "filter/select",
             &crate::strings::shared::menu_select(crate::strings::Locale::En),
             Handler::SelectMode(true),
         );
+        let mut rows = menu.sections.iter().flat_map(|section| &section.items);
+        if !menu.sections.is_empty() && rows.all(|row| !row.icon.is_empty()) {
+            select = super::blocks::iconed_item(select, "CheckCircle");
+        }
         if searching {
             // Search spans the app. Keep selection available and restore the list controls on close.
             let accessibility_label = select.label.clone();

@@ -23,7 +23,6 @@ catalog! {
     plain verb_info = ("Info", "Info");
     plain caption_field = ("Add a caption", "Add a caption");
     plain verb_edit = ("Edit", "Edit");
-    plain verb_send_copy = ("Send a copy", "Send a copy");
     plain verb_archive = ("Archive", "Archive");
     plain verb_unarchive = ("Unarchive", "Unarchive");
     plain shelf_archived = ("Archived", "Archived");
@@ -62,12 +61,10 @@ catalog! {
     plain section_utilities = ("Utilities", "Utilities");
     plain count_empty = ("Empty", "Empty");
     plain section_places = ("Places", "Places");
-    plain section_photos = ("Photos", "Photos");
     plain on_this_day = ("On this day", "On this day");
     counted years_ago = ("A year ago", "{n} years ago");
     plain scrub_a11y = ("Scrub by date", "Scrub by date");
-    plain selection_send_copies = ("Send copies", "Send copies");
-    plain send_copies_too_big = ("A send carries up to {size}. Choose fewer photos.", "A send carries up to {size}. Choose fewer photos.");
+    plain send_copies_too_big = ("You can share up to {size} at a time. Choose fewer photos.", "You can share up to {size} at a time. Choose fewer photos.");
     plain section_events = ("Events", "Events");
     plain section_workouts = ("Workouts", "Workouts");
     plain section_touches = ("Catch-ups", "Catch-ups");
@@ -108,7 +105,7 @@ catalog! {
     plain menu_slideshow = ("Slideshow", "Slideshow");
     plain menu_add_to_album = ("Add to album", "Add to album");
     plain menu_remove_from_album = ("Remove from album", "Remove from album");
-    plain menu_set_place = ("Adjust location", "Adjust location");
+    plain menu_set_place = ("Change location", "Change location");
     plain menu_download = ("Download original", "Download original");
     plain menu_rename = ("Rename", "Rename");
     plain menu_merge = ("Merge", "Merge");
@@ -120,10 +117,10 @@ catalog! {
     plain chip_shutter = ("1/{n} s", "1/{n} s");
     plain chip_shutter_long = ("{s} s", "{s} s");
     plain chip_iso = ("ISO {n}", "ISO {n}");
-    plain when_adjust = ("Adjust", "Adjust");
+    plain change = ("Change", "Change");
     plain spec_megapixels = ("{n} MP", "{n} MP");
     plain chip_ev = ("{n} ev", "{n} ev");
-    plain when_title = ("Adjust date and time", "Adjust date and time");
+    plain when_title = ("Change date and time", "Change date and time");
     plain when_first = ("Earliest photo", "Earliest photo");
     plain when_shift = ("The other photos move by the same amount.", "The other photos move by the same amount.");
     plain when_changed = ("Dates and times changed", "Dates and times changed");
@@ -134,7 +131,6 @@ catalog! {
     plain when_invalid = ("Enter a valid date and time.", "Enter a valid date and time.");
     plain fact_albums = ("Albums", "Albums");
     plain fact_tags = ("Tags", "Tags");
-    plain place_change = ("Change", "Change");
     plain place_remove = ("Remove", "Remove");
     plain place_copy_exact = ("Copy exact location", "Copy exact location");
     plain place_copied = ("Exact location copied", "Exact location copied");

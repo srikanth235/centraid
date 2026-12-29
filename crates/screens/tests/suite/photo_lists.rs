@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::photo_delete_choice::{open_on, stage_from_library};
 use super::photo_info_card::TINY_PNG;
 use super::promise_support::{
-    command, last, open, phone, push, read, rendered, send, stage_bytes, tap, text_change,
+    clock, command, last, open, phone, push, read, rendered, send, stage_bytes, tap, text_change,
 };
 use super::search_rows::{searched, searched_from};
 
@@ -779,6 +779,150 @@ fn a_list_counts_its_videos_apart() {
 }
 
 #[test]
+fn a_place_a_day_and_a_tag_give_the_count_under_the_title_and_nowhere_else() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "photo-one-count");
+    let ids = four(&handle);
+    let place = made(&handle, "place.add", json!({ "title": "Goa" }), "place");
+    command(
+        &handle,
+        "photo.set_place",
+        json!({ "id": ids[0], "place_id": place }),
+        "at",
+    );
+    command(
+        &handle,
+        "tag.add",
+        json!({ "ids": [ids[0], ids[3]], "label": "trip" }),
+        "tag",
+    );
+    let tag = read(&handle, &centraid_domain::apps::notes::TAGS, &Args::new())
+        .into_iter()
+        .find(|tag| tag.title == "trip")
+        .expect("the tag")
+        .id;
+    for (route, count) in [
+        (format!("photos/place/{place}"), "1 photo"),
+        ("photos/on-this-day/2026-03-01".to_owned(), "2 photos"),
+        (format!("notes/tag/{tag}/in/photos"), "2 photos"),
+    ] {
+        open(&handle, "photos");
+        let shown = push(&handle, &route);
+        let header = shown.room.as_ref().and_then(|room| room.header.as_ref());
+        let line = &header.expect("a header").subtitle;
+        assert!(line.ends_with(count), "{route}: {line}");
+        let page = rendered(&shown);
+        assert_eq!(page.matches(count).count(), 1, "{page}");
+        assert!(!page.contains("heading=\"Photos\""), "{page}");
+    }
+}
+
+#[test]
+fn the_photo_on_home_opens_the_day_it_names_or_the_library_and_back_returns_home() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "photo-home");
+    let today = centraid_vault::clock::Clock::now_text(&*clock());
+    let past = format!("2024{}", &today[4..10]);
+    photo(&handle, "Plain", "2026-02-02T10:00:00.000Z", json!({}));
+    let opened = |handle: &Handle| {
+        let home = open(handle, "home");
+        last(send(handle, &home, tap("tile/photos")))
+    };
+    assert_eq!(key_of(&opened(&handle)), "photos");
+
+    let then = photo(&handle, "Then", &format!("{past}T10:00:00.000Z"), json!({}));
+    let day = opened(&handle);
+    assert_eq!(key_of(&day), format!("photos/on-this-day/{past}"));
+    assert_eq!(tiles(&day), [then]);
+    let back = day
+        .room
+        .as_ref()
+        .and_then(|room| room.header.as_ref()?.back.as_ref())
+        .expect("a way back");
+    let home = last(send(&handle, &day, tap(&back.selector_id)));
+    assert_eq!(key_of(&home), "home");
+}
+
+#[test]
+fn a_photo_s_menu_leaves_out_what_its_bar_holds() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "photo-menu");
+    let ids = four(&handle);
+    open(&handle, "photos");
+    let shown = push(&handle, &format!("photos/photo/{}", ids[0]));
+    let viewer = viewer(&shown);
+    let bar: Vec<&str> = viewer
+        .toolbar
+        .iter()
+        .filter_map(|verb| Some(&*verb.action.as_ref()?.label))
+        .collect();
+    let menu: Vec<&str> = viewer
+        .menu
+        .iter()
+        .flat_map(|menu| &menu.sections)
+        .flat_map(|section| &section.items)
+        .map(|item| &*item.label)
+        .collect();
+    assert_eq!(bar.first(), Some(&"Share"), "{bar:?}");
+    assert!(menu.contains(&"Change location"), "{menu:?}");
+    for label in ["Share", "Star", "Move to trash", "Trash"] {
+        assert!(!menu.contains(&label), "{label} is in {menu:?}");
+    }
+}
+
+#[test]
+fn the_details_give_the_date_once_with_change_beside_it() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "photo-taken");
+    let ids = four(&handle);
+    open(&handle, "photos");
+    let shown = push(&handle, &format!("photos/photo/{}", ids[2]));
+    let shown = last(send(&handle, &shown, tap("viewer/verb/info")));
+    let info = viewer(&shown).info.as_ref().expect("details");
+    let taken = info.taken.as_ref().expect("a date");
+    assert_eq!(taken.label, "Taken");
+    assert!(taken.value.starts_with("Saturday 9 May"), "{}", taken.value);
+    let [change] = &taken.links[..] else {
+        panic!("one way to change it: {:?}", taken.links);
+    };
+    assert_eq!(change.label, "Change");
+    let when = last(send(&handle, &shown, tap(&change.selector_id)));
+    assert_eq!(key_of(&when), format!("photos/photo/{}/when", ids[2]));
+    assert!(rendered(&when).contains("Change date and time"));
+}
+
+#[test]
+fn both_keys_at_the_top_of_the_library_open_menus_with_icons() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "photo-top-keys");
+    four(&handle);
+    let shown = open(&handle, "photos");
+    let header = shown
+        .room
+        .as_ref()
+        .and_then(|room| room.header.as_ref())
+        .expect("a header");
+    let filter = header
+        .filter
+        .as_ref()
+        .and_then(|filter| filter.menu.as_ref());
+    let menus: Vec<&wire::RoomMenu> = header
+        .keys
+        .iter()
+        .filter_map(|key| key.menu.as_ref())
+        .chain(filter)
+        .collect();
+    assert_eq!(menus.len(), 2);
+    for item in menus
+        .iter()
+        .flat_map(|menu| &menu.sections)
+        .flat_map(|section| &section.items)
+    {
+        assert!(!item.icon.is_empty(), "{} has no icon", item.label);
+    }
+}
+
+#[test]
 fn utilities_open_from_the_library_and_collection_actions_do_not_duplicate() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "library-utilities");
@@ -1071,11 +1215,11 @@ fn a_copy_leaves_its_location_out_unless_the_member_puts_it_in() {
     );
     open(&handle, "photos");
     let shown = push(&handle, &format!("photos/photo/{plain}"));
-    let (_, share) = shared(&send(&handle, &shown, tap("viewer/menu/share"))).expect("sent");
+    let (_, share) = shared(&send(&handle, &shown, tap("viewer/verb/send"))).expect("sent");
     assert!(share.items[0].strip_location);
 
     let shown = push(&handle, &format!("photos/photo/{placed}"));
-    let asked = send(&handle, &shown, tap("viewer/menu/share"));
+    let asked = send(&handle, &shown, tap("viewer/verb/send"));
     assert!(shared(&asked).is_none(), "the choice comes first");
     let sheet = last(asked);
     let line = |shown: &wire::RoomShown| {

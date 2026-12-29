@@ -1,5 +1,5 @@
-//! The panel Info opens under the photo: the caption field, when it was taken with its Adjust
-//! link, the file name and the camera card.
+//! The panel Info opens under the photo: the caption field, when it was taken, the file name and the
+//! camera card.
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::photos as reads;
@@ -8,9 +8,10 @@ use centraid_domain::read::Args;
 use super::super::blocks;
 use super::super::form;
 use super::super::organize;
+use super::super::said;
 use super::super::screen::Build;
 use super::super::selector::Handler;
-use super::{EN, camera, exact_location, format_bytes, format_name};
+use super::{EN, camera, exact_location, format_bytes, format_name, long_day};
 use crate::strings::{fill, photos as words};
 
 pub(super) const CAPTION: &str = "caption";
@@ -83,7 +84,7 @@ fn place_fact(
         link(
             b,
             "fact/place/change",
-            &words::place_change(EN),
+            &words::change(EN),
             Handler::Open(format!("photos/photo/{id}/place")),
         ),
         link(
@@ -180,14 +181,18 @@ pub(super) fn build(
         facts,
         tags,
         caption: Some(caption),
-        when_line: super::super::said::wall(EN, b.door, local),
-        adjust: Some(blocks::action(
-            &mut b.sel,
-            "fact/when",
-            &words::when_adjust(EN),
-            "Pencil",
-            Handler::Open(format!("photos/photo/{id}/when")),
-        )),
+        taken: Some(wire::RoomPhotoFact {
+            icon: "Calendar".to_owned(),
+            label: words::fact_taken(EN),
+            value: said::with_time(EN, long_day(b.door, local), b.door.clock_at(local)),
+            links: vec![link(
+                b,
+                "fact/when",
+                &words::change(EN),
+                Handler::Open(format!("photos/photo/{id}/when")),
+            )],
+            ..Default::default()
+        }),
         file_name: camera.file_name,
         camera: Some(wire::RoomPhotoCamera {
             model: camera.model,

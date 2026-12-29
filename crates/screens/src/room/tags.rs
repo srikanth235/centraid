@@ -343,7 +343,10 @@ impl RoomScreen for TagInApp {
             let scope = super::photos::gallery::Scope::Tag(self.id.clone());
             let next = ("section/items/more", "section/items");
             return match super::photos::photos_in(b, &scope, self.loaded, next) {
-                Ok(grid) => page.ready(vec![grid]).build(),
+                Ok(photos) => page
+                    .subtitle(&format!("{title} · {}", photos.count))
+                    .ready(photos.content)
+                    .build(),
                 Err(refused) => page
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
                     .build(),

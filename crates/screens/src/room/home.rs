@@ -482,7 +482,7 @@ impl Home {
         counts: Option<&BTreeMap<String, usize>>,
     ) -> wire::RoomWidget {
         let handler = Handler::Open(PHOTOS.to_owned());
-        let widget = self.widget(
+        let mut widget = self.widget(
             b,
             "photos",
             "photos",
@@ -524,10 +524,19 @@ impl Home {
             return self.unknown(widget);
         };
         let (ids, caption) = match self.on_this_day(b) {
-            Some((year, ids)) => (
-                ids,
-                fill(&home_words::tile_photos_this_day(EN), &[("year", &year)]),
-            ),
+            Some((day, ids)) => {
+                widget.selector_id = b.sel.rebind(
+                    "tile/photos",
+                    Handler::Open(format!("{}{day}", super::photos::on_this_day::ROUTE)),
+                );
+                (
+                    ids,
+                    fill(
+                        &home_words::tile_photos_this_day(EN),
+                        &[("year", &day[..4])],
+                    ),
+                )
+            }
             None => (
                 newest
                     .rows
@@ -569,8 +578,8 @@ impl Home {
         let this_year: i32 = today.get(..4)?.parse().ok()?;
         let month_day = today.get(5..10)?.to_owned();
         for year in (this_year - ON_THIS_DAY_YEARS..this_year).rev() {
-            let Some(epoch_day) = crate::kit::civil::epoch_day_of(&format!("{year}-{month_day}"))
-            else {
+            let day = format!("{year}-{month_day}");
+            let Some(epoch_day) = crate::kit::civil::epoch_day_of(&day) else {
                 continue;
             };
             let args = Args::new()
@@ -583,15 +592,14 @@ impl Home {
                 .filter(|photo| {
                     photo.taken_at.as_deref().is_some_and(|taken| {
                         let local = super::photos::taken_wall(b.door, taken, photo.offset_min);
-                        local.get(..4) == Some(&year.to_string())
-                            && local.get(5..10) == Some(&month_day)
+                        local.get(..10) == Some(&day)
                     })
                 })
                 .take(PHOTO_CELLS)
                 .map(|photo| (photo.id, photo.title))
                 .collect();
             if !found.is_empty() {
-                return Some((year.to_string(), found));
+                return Some((day, found));
             }
         }
         None
