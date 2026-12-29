@@ -1,7 +1,8 @@
-//! The editor (PhotoEditor, PhotoEditAdjust, PhotoEditFilters): one plan the tools share, held here
+//! The editor (PhotoEditor, PhotoEditAdjust, PhotoEditFilters, PhotoEditDraw): one plan the tools share, held here
 //! until Save, which asks the phone to draw it from the original and adds what it drew as a new photo
 //! edited from this one. Nothing is written before that, and the original never is.
 
+mod draw;
 mod looks;
 
 use centraid_api_proto::core_v1 as wire;
@@ -14,7 +15,7 @@ use super::super::frame::room;
 use super::super::mint_uuid_v7;
 use super::super::screen::{Build, Event, Input, Outcome, RoomScreen};
 use super::super::selector::{Handler, Sel};
-use super::edit::frame::Ratio;
+use super::edit::frame::{Crop, Placing, Ratio};
 use super::edit::steps::Steps;
 use super::edit::{Original, Plan};
 use super::{EN, original_at, send::MAX_BYTES, stored};
@@ -42,16 +43,18 @@ enum Tool {
     Crop,
     Adjust,
     Filters,
+    Draw,
 }
 
 impl Tool {
-    const PHOTO: [Self; 3] = [Self::Crop, Self::Adjust, Self::Filters];
+    const PHOTO: [Self; 4] = [Self::Crop, Self::Adjust, Self::Filters, Self::Draw];
 
     fn id(self) -> &'static str {
         match self {
             Self::Crop => "crop",
             Self::Adjust => "adjust",
             Self::Filters => "filters",
+            Self::Draw => "draw",
         }
     }
 
@@ -60,6 +63,7 @@ impl Tool {
             Self::Crop => words::edit_crop(EN),
             Self::Adjust => words::edit_adjust(EN),
             Self::Filters => words::edit_filters(EN),
+            Self::Draw => words::edit_draw(EN),
         }
     }
 
@@ -68,6 +72,7 @@ impl Tool {
             Self::Crop => "Crop",
             Self::Adjust => "Sliders",
             Self::Filters => "Filters",
+            Self::Draw => "Pencil",
         }
     }
 }
@@ -83,6 +88,7 @@ pub(super) struct PhotoEditor {
     plan: Plan,
     tool: Tool,
     looks: looks::Looks,
+    draw: draw::Draw,
     /// The original without its colours, for as long as the member asks to see it.
     comparing: bool,
     /// What the vault and the phone say of the original; `None` before the first drawing.
@@ -98,6 +104,7 @@ impl PhotoEditor {
             plan: Plan::default(),
             tool: Tool::Crop,
             looks: looks::Looks::default(),
+            draw: draw::Draw::default(),
             comparing: false,
             original: None,
             measured: None,
@@ -123,7 +130,12 @@ impl PhotoEditor {
         self.plan.changes(&self.original.unwrap_or_default())
     }
 
+    fn placing(&self, crop: Crop) -> Placing {
+        crop.placing(self.original.and_then(|original| original.size))
+    }
+
     fn save(&mut self, e: &mut Event<'_>) -> Outcome {
+        self.draw.leave(&mut self.plan.drawing);
         let photo = match stored(e.door, &self.id) {
             Ok(photo) => photo,
             Err(why) => return Outcome::refuse(&why),
@@ -171,6 +183,7 @@ impl PhotoEditor {
                 crop_w_milli,
                 crop_h_milli,
                 colours: Some(self.plan.colours()),
+                drawing: self.drawn(crop),
                 job_id: job,
                 out_width,
                 out_height,
@@ -243,6 +256,21 @@ impl PhotoEditor {
             stage.stage = wire::RoomPhotoStage::Crop as i32;
             stage.hint = words::edit_crop_hint(EN);
             stage.colours = Some(self.plan.colours());
+            let whole = Crop {
+                frame: Some((0, 0, 1000, 1000)),
+                ..crop
+            };
+            stage.drawing = self.drawn(whole);
+            return blocks::photo_crop(stage);
+        }
+        if self.tool == Tool::Draw {
+            stage.stage = wire::RoomPhotoStage::Draw as i32;
+            stage.hint = self.draw.hint();
+            stage.colours = Some(self.plan.colours());
+            stage.drawing = Some(
+                self.draw
+                    .stage(self.plan.drawing.now(), &self.placing(crop)),
+            );
             return blocks::photo_crop(stage);
         }
         stage.stage = wire::RoomPhotoStage::Finished as i32;
@@ -252,6 +280,7 @@ impl PhotoEditor {
         } else {
             self.plan.colours()
         });
+        stage.drawing = (!self.comparing).then(|| self.drawn(crop)).flatten();
         let compare = if self.comparing {
             words::edit_compare_back(EN)
         } else {
@@ -266,6 +295,13 @@ impl PhotoEditor {
         ));
         self.looks.dress(&mut stage, &self.plan, self.comparing);
         blocks::photo_crop(stage)
+    }
+
+    fn drawn(&self, crop: Crop) -> Option<wire::RoomPhotoDrawing> {
+        let drawing = self.plan.drawing.now();
+        drawing
+            .drawn()
+            .then(|| drawing.sent(&self.placing(crop), None, true))
     }
 
     fn crop_blocks(&self, b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
@@ -348,6 +384,7 @@ impl PhotoEditor {
             Tool::Crop => able(&self.plan.crop),
             Tool::Adjust => able(&self.plan.adjust),
             Tool::Filters => able(&self.plan.look),
+            Tool::Draw => able(&self.plan.drawing),
         };
         let mut undo = blocks::action(
             sel,
@@ -401,6 +438,7 @@ impl PhotoEditor {
             Tool::Crop => go(&mut self.plan.crop, back),
             Tool::Adjust => go(&mut self.plan.adjust, back),
             Tool::Filters => go(&mut self.plan.look, back),
+            Tool::Draw => go(&mut self.plan.drawing, back),
         }
     }
 }
@@ -445,6 +483,7 @@ impl RoomScreen for PhotoEditor {
             Tool::Crop => self.crop_blocks(b),
             Tool::Adjust => self.looks.adjust(&mut b.sel, &self.plan),
             Tool::Filters => self.looks.filters(&mut b.sel, &self.plan, &photo),
+            Tool::Draw => self.draw.blocks(b, self.plan.drawing.now()),
         });
         content.push(self.history(&mut b.sel));
         content.push(blocks::footer(&if self.saving.is_some() {
@@ -499,6 +538,12 @@ impl RoomScreen for PhotoEditor {
         if let Some(outcome) = self.looks.on(&mut self.plan, tag, input) {
             return outcome;
         }
+        if self.tool == Tool::Draw {
+            let placing = self.placing(*self.plan.crop.now());
+            if let Some(outcome) = self.draw.on(&mut self.plan.drawing, &placing, tag, input) {
+                return outcome;
+            }
+        }
         let size = self.original.and_then(|original| original.size);
         match (tag, input) {
             ("stage", Input::Canvas(Canvas::PhotoCrop(sent))) => {
@@ -521,6 +566,7 @@ impl RoomScreen for PhotoEditor {
                     .strip_prefix("tool:")
                     .and_then(|id| Tool::PHOTO.into_iter().find(|tool| tool.id() == id))
                 {
+                    self.draw.leave(&mut self.plan.drawing);
                     self.tool = tool;
                 }
             }

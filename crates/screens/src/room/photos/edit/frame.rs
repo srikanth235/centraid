@@ -1,4 +1,4 @@
-//! The crop.
+//! The crop, and where a place on the upright original lands in the finished frame.
 
 use centraid_api_proto::core_v1 as wire;
 
@@ -145,6 +145,27 @@ impl Crop {
         };
         (side(w, width), side(h, height))
     }
+
+    pub fn placing(self, size: Option<Size>) -> Placing {
+        let (width, height) = size.map_or((1.0, 1.0), |(w, h)| (f64::from(w), f64::from(h)));
+        let turned = if self.quarters % 2 == 1 {
+            (height, width)
+        } else {
+            (width, height)
+        };
+        let (x, y, w, h) = self.milli(size);
+        let angle = f64::from(self.straighten).to_radians();
+        Placing {
+            long: width.max(height),
+            turned,
+            flip: self.flip,
+            quarters: self.quarters % 4,
+            angle,
+            grow: angle.abs().cos()
+                + angle.abs().sin() * (turned.0 / turned.1).max(turned.1 / turned.0),
+            crop: [x, y, w, h].map(|milli| f64::from(milli) / 1000.0),
+        }
+    }
 }
 
 fn held((width, height): Size) -> Size {
@@ -155,6 +176,71 @@ fn held((width, height): Size) -> Size {
     let scale = (MAX_PHOTO_PIXELS as f64 / pixels as f64).sqrt();
     let side = |side: u32| ((f64::from(side) * scale).floor() as u32).max(1);
     (side(width), side(height))
+}
+
+pub(in crate::room::photos) type Place = (f64, f64);
+
+/// Takes a place between the upright original and the finished frame, each 0 to 1 across and down.
+#[derive(Debug, Clone, Copy)]
+pub(in crate::room::photos) struct Placing {
+    long: f64,
+    turned: (f64, f64),
+    flip: bool,
+    quarters: u32,
+    angle: f64,
+    grow: f64,
+    crop: [f64; 4],
+}
+
+impl Placing {
+    pub fn finished(&self, (mut x, mut y): Place) -> Place {
+        if self.flip {
+            x = 1.0 - x;
+        }
+        for _ in 0..self.quarters {
+            (x, y) = (1.0 - y, x);
+        }
+        let (across, down) = ((x - 0.5) * self.turned.0, (y - 0.5) * self.turned.1);
+        let (sin, cos) = self.angle.sin_cos();
+        let turned = (
+            (across * cos - down * sin) * self.grow / self.turned.0 + 0.5,
+            (across * sin + down * cos) * self.grow / self.turned.1 + 0.5,
+        );
+        let [left, top, width, height] = self.crop;
+        ((turned.0 - left) / width, (turned.1 - top) / height)
+    }
+
+    pub fn original(&self, (x, y): Place) -> Place {
+        let [left, top, width, height] = self.crop;
+        let across = (x * width + left - 0.5) * self.turned.0 / self.grow;
+        let down = (y * height + top - 0.5) * self.turned.1 / self.grow;
+        let (sin, cos) = self.angle.sin_cos();
+        let mut x = (across * cos + down * sin) / self.turned.0 + 0.5;
+        let mut y = (down * cos - across * sin) / self.turned.1 + 0.5;
+        for _ in 0..self.quarters {
+            (x, y) = (y, 1.0 - x);
+        }
+        if self.flip {
+            x = 1.0 - x;
+        }
+        (x, y)
+    }
+
+    /// How long a length of one longer side of the original is, in longer sides of the finished frame.
+    pub fn scale(&self) -> f64 {
+        let [_, _, width, height] = self.crop;
+        self.long * self.grow / (self.turned.0 * width).max(self.turned.1 * height)
+    }
+
+    /// The upright original in units of its longer side, for measuring on it.
+    pub fn square(&self, (x, y): Place) -> Place {
+        let (width, height) = if self.quarters % 2 == 1 {
+            (self.turned.1, self.turned.0)
+        } else {
+            self.turned
+        };
+        (x * width / self.long, y * height / self.long)
+    }
 }
 
 #[cfg(test)]
@@ -253,5 +339,40 @@ mod tests {
         let (width, height) = Crop::default().saved((8064, 6048), false);
         assert!(u64::from(width) * u64::from(height) <= MAX_PHOTO_PIXELS);
         assert_eq!((width, height), (5656, 4242));
+    }
+
+    #[test]
+    fn a_place_goes_to_the_finished_frame_and_back() {
+        let near = |a: Place, b: Place| (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9;
+        for quarters in 0..4 {
+            for flip in [false, true] {
+                for straighten in [-15, 0, 7] {
+                    let crop = Crop {
+                        quarters,
+                        flip,
+                        straighten,
+                        frame: Some((100, 200, 500, 300)),
+                        ..Crop::default()
+                    };
+                    let placing = crop.placing(Some((4000, 3000)));
+                    for place in [(0.0, 0.0), (0.3, 0.8), (1.2, -0.4)] {
+                        let there = placing.finished(place);
+                        assert!(near(placing.original(there), place), "{crop:?}");
+                    }
+                }
+            }
+        }
+        let turned = Crop {
+            quarters: 1,
+            ..Crop::default()
+        };
+        let placing = turned.placing(Some((400, 300)));
+        assert!(near(placing.finished((0.0, 0.0)), (1.0, 0.0)));
+        assert!(near(placing.finished((1.0, 0.0)), (1.0, 1.0)));
+        let flipped = Crop {
+            flip: true,
+            ..Crop::default()
+        };
+        assert!(near(flipped.placing(None).finished((0.2, 0.3)), (0.8, 0.3)));
     }
 }

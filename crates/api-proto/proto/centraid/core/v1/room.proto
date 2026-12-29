@@ -399,9 +399,9 @@ message RoomPhotoColours {
   bool unchanged = 3;
 }
 
-// Places and lengths are in ten-thousandths of the finished frame, so nothing is mapped on the
-// phone: across is of its width, down is of its height, and a width or a size is of its longer side.
-// A mark can lie partly outside, and is clipped there.
+// Places and lengths are in ten-thousandths of the finished frame (of the whole turned frame on the
+// crop stage), so nothing is mapped on the phone: across is of its width, down is of its height, and a
+// width or a size is of its longer side. A mark can lie partly outside, and is clipped there.
 message RoomPhotoDrawing {
   // In the order they are drawn.
   repeated RoomPhotoMark marks = 1;
@@ -423,7 +423,8 @@ message RoomPhotoMark {
   string id = 1;
   // 0xRRGGBB, sRGB.
   uint32 rgb = 2;
-  // A stroke that crosses itself is no darker there.
+  // Mixed with what is under it on 8-bit sRGB as it is encoded. A stroke that crosses itself is no
+  // darker there.
   uint32 opacity_percent = 3;
   oneof kind {
     RoomPhotoStroke stroke = 4;
@@ -2634,7 +2635,8 @@ message RoomVideoTrimmed {
   bool moving = 3;
 }
 
-// Places are in ten-thousandths of the finished frame, as in `RoomPhotoDrawing`.
+// Sent once, when the finger lifts; the phone draws the way there. Places are in ten-thousandths of the
+// finished frame, as in `RoomPhotoDrawing`.
 message RoomPhotoDrawn {
   oneof kind {
     RoomPhotoPath draw = 1;
@@ -2642,7 +2644,9 @@ message RoomPhotoDrawn {
     RoomPhotoPath erase = 2;
     // With the text tool: chooses `mark_id`, or puts new words here when it is empty.
     RoomPhotoPoint tap = 3;
+    // Puts the centre of the chosen mark here.
     RoomPhotoPoint move = 4;
+    // Words only.
     RoomPhotoResized resize = 5;
   }
 }

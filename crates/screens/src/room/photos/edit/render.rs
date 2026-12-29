@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 
 use super::auto::{self, Fix};
 use super::colour::{Filter, Slide};
-use super::frame::Ratio;
+use super::drawing::{DrawTool, Drawing, Ink};
+use super::frame::{Crop, Ratio};
 use super::{Original, Plan};
 
 const PATH: &str = concat!(
@@ -224,6 +225,151 @@ fn plans() -> Vec<(&'static str, Plan)> {
     ]
 }
 
+/// Where places on the upright original land, which a phone's own geometry must agree with.
+fn places() -> Vec<Value> {
+    let size = (400, 300);
+    let crops = [
+        Crop {
+            straighten: 10,
+            ..Crop::default()
+        },
+        Crop {
+            quarters: 1,
+            straighten: -15,
+            ..Crop::default()
+        },
+        Crop {
+            quarters: 2,
+            flip: true,
+            straighten: 4,
+            frame: Some((100, 200, 600, 500)),
+            ..Crop::default()
+        },
+    ];
+    crops
+        .into_iter()
+        .map(|crop| {
+            let placing = crop.placing(Some(size));
+            let (x, y, w, h) = crop.milli(Some(size));
+            let places = [(0.5, 0.5), (0.3, 0.3), (0.7, 0.4), (0.4, 0.8)].map(|from| {
+                let to = placing.finished(from);
+                [from.0, from.1, to.0, to.1].map(|share| (share * 10_000.0_f64).round() as i64)
+            });
+            json!({
+                "width": size.0,
+                "height": size.1,
+                "flip_horizontal": crop.flip,
+                "quarters": crop.quarters,
+                "straighten": crop.straighten,
+                "crop": [x, y, w, h],
+                "places": places,
+            })
+        })
+        .collect()
+}
+
+fn from_line((x, y): (f64, f64), points: &[(f64, f64)]) -> f64 {
+    let ends = points
+        .iter()
+        .zip(points.iter().skip(1).chain(points.last()));
+    ends.map(|(a, b)| {
+        let (across, down) = (b.0 - a.0, b.1 - a.1);
+        let length = across * across + down * down;
+        let along = if length == 0.0 {
+            0.0
+        } else {
+            (((x - a.0) * across + (y - a.1) * down) / length).clamp(0.0, 1.0)
+        };
+        (x - a.0 - along * across).hypot(y - a.1 - along * down)
+    })
+    .fold(f64::INFINITY, f64::min)
+}
+
+/// Lines over one flat colour, and the pixels that are surely inside or outside each of them.
+fn drawn() -> Value {
+    let (width, height) = (1000_u32, 600_u32);
+    let flat = [90, 120, 150];
+    let mut plan = Plan::default();
+    plan.adjust
+        .change(|adjust| adjust.sliders.set(Slide::Brightness, 50));
+    let placing = Crop::default().placing(Some((width, height)));
+    let mut drawing = Drawing::default();
+    for (tool, ink, points) in [
+        (DrawTool::Pen, Ink::Red, vec![1000, 2000, 9000, 2000]),
+        (
+            DrawTool::Marker,
+            Ink::Yellow,
+            vec![2000, 1000, 2000, 9000, 5000, 9000, 5000, 5000, 500, 5000],
+        ),
+        (DrawTool::Marker, Ink::Blue, vec![8000, 8000]),
+        (DrawTool::Pen, Ink::White, vec![9000, 6000, 12_000, 6000]),
+    ] {
+        drawing
+            .line(tool, ink, &points, &placing)
+            .expect("room")
+            .expect("a line");
+    }
+    let sent = drawing.sent(&placing, None, true);
+    let (across, down) = (f64::from(width), f64::from(height));
+    let mut samples = Vec::new();
+    for y in (0..height).step_by(20) {
+        for x in (0..width).step_by(20) {
+            let mut pixel = coloured(flat, &plan.colours()).map(f64::from);
+            let mut sure = true;
+            let mut inside = false;
+            for mark in &sent.marks {
+                let Some(wire::room_photo_mark::Kind::Stroke(stroke)) = &mark.kind else {
+                    continue;
+                };
+                let points: Vec<_> = stroke
+                    .points
+                    .chunks(2)
+                    .map(|at| {
+                        (
+                            f64::from(at[0]) / 10_000.0 * across,
+                            f64::from(at[1]) / 10_000.0 * down,
+                        )
+                    })
+                    .collect();
+                let away = from_line((f64::from(x) + 0.5, f64::from(y) + 0.5), &points);
+                let half = f64::from(stroke.width) / 10_000.0 * across.max(down) / 2.0;
+                sure &= (away - half).abs() >= 0.75;
+                if away < half {
+                    inside = true;
+                    let share = f64::from(mark.opacity_percent) / 100.0;
+                    for (channel, shift) in pixel.iter_mut().zip([16, 8, 0]) {
+                        let ink = f64::from((mark.rgb >> shift) & 0xff);
+                        *channel += (ink - *channel) * share;
+                    }
+                }
+            }
+            if sure && (inside || (x + y) % 200 == 0) {
+                let rgb = pixel.map(|level| level.round() as u8);
+                samples.push(json!([x, y, hex(&rgb)]));
+            }
+        }
+    }
+    json!({
+        "width": width,
+        "height": height,
+        "original": hex(&flat),
+        "colours": colours_json(&plan.colours()),
+        "marks": sent.marks.iter().map(|mark| {
+            let Some(wire::room_photo_mark::Kind::Stroke(stroke)) = &mark.kind else {
+                unreachable!("only lines are drawn here")
+            };
+            json!({
+                "rgb": format!("{:06x}", mark.rgb),
+                "opacity_percent": mark.opacity_percent,
+                "width": stroke.width,
+                "points": stroke.points,
+            })
+        }).collect::<Vec<_>>(),
+        "most_difference": 1,
+        "samples": samples,
+    })
+}
+
 fn case(name: &str, plan: &Plan, picture: &Picture) -> Value {
     let crop = *plan.crop.now();
     let original = Original {
@@ -261,7 +407,7 @@ fn contract() -> Value {
     let picture = picture();
     let counts = brightness_counts(&picture);
     json!({
-        "about": "Made by crates/screens/src/room/photos/edit/render.rs. Pixels are RRGGBB, 8-bit sRGB as encoded, top row first. RoomPhotoColours in room.proto states the steps. A still photo must match exactly; a video frame, or a preview drawn on the graphics chip, may differ by `most_difference_on_the_graphics_chip` in each of red, green and blue.",
+        "about": "Made by crates/screens/src/room/photos/edit/render.rs. Pixels are RRGGBB, 8-bit sRGB as encoded, top row first. RoomPhotoColours in room.proto states the steps. `geometry` lists places on the upright original and where they land in the finished frame, across and down in ten-thousandths; a phone may be one pixel away. `drawing` gives lines over one flat colour and the pixels surely inside or outside them. A still photo must match exactly; a video frame, or a preview drawn on the graphics chip, may differ by `most_difference_on_the_graphics_chip` in each of red, green and blue.",
         "most_difference_on_the_graphics_chip": 1,
         "picture": picture.json(),
         "brightness_counts": counts
@@ -270,6 +416,8 @@ fn contract() -> Value {
             .filter(|(_, count)| **count > 0)
             .map(|(level, count)| json!([level, count]))
             .collect::<Vec<_>>(),
+        "geometry": places(),
+        "drawing": drawn(),
         "cases": plans()
             .iter()
             .map(|(name, plan)| case(name, plan, &picture))
@@ -282,7 +430,13 @@ fn written(value: &Value, depth: usize) -> String {
     let pad = "  ".repeat(depth + 1);
     let end = "  ".repeat(depth);
     match value {
-        Value::Array(items) if items.iter().all(Value::is_number) => value.to_string(),
+        Value::Array(items)
+            if items
+                .iter()
+                .all(|item| item.is_number() || (items.len() == 3 && items[0].is_number())) =>
+        {
+            value.to_string()
+        }
         Value::Array(items) => {
             let lines: Vec<_> = items
                 .iter()
@@ -322,6 +476,18 @@ fn every_case_but_the_first_changes_the_picture() {
         let same = render(&picture, &plan).rows() == picture.rows();
         assert_eq!(same, name == "nothing changed", "{name}");
     }
+}
+
+#[test]
+fn the_sampled_pixels_show_every_line_and_the_photo_beside_them() {
+    let samples = drawn()["samples"].clone();
+    let colours: std::collections::BTreeSet<_> = samples
+        .as_array()
+        .expect("samples")
+        .iter()
+        .map(|sample| sample[2].to_string())
+        .collect();
+    assert_eq!(colours.len(), 6, "{colours:?}");
 }
 
 #[test]

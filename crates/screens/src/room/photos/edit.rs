@@ -3,6 +3,7 @@
 
 pub(super) mod auto;
 pub(super) mod colour;
+pub(super) mod drawing;
 pub(super) mod frame;
 pub(super) mod steps;
 
@@ -12,6 +13,7 @@ mod render;
 use centraid_api_proto::core_v1 as wire;
 
 use colour::{Filter, Sliders};
+use drawing::Drawing;
 use frame::{Crop, Size};
 use steps::Steps;
 
@@ -52,6 +54,7 @@ pub(super) struct Plan {
     pub crop: Steps<Crop>,
     pub adjust: Steps<Adjust>,
     pub look: Steps<Look>,
+    pub drawing: Steps<Drawing>,
 }
 
 impl Plan {
@@ -60,6 +63,7 @@ impl Plan {
         self.crop.change(|now| *now = Crop::default());
         self.adjust.change(|now| *now = Adjust::default());
         self.look.change(|now| *now = Look::default());
+        self.drawing.change(|now| *now = Drawing::default());
     }
 
     pub fn colours(&self) -> wire::RoomPhotoColours {
@@ -72,11 +76,14 @@ impl Plan {
         *self.crop.now() != Crop::default()
             || *self.adjust.now() != Adjust::default()
             || *self.look.now() != Look::default()
+            || *self.drawing.now() != Drawing::default()
     }
 
     /// Whether what is saved would look different from the original.
     pub fn changes(&self, original: &Original) -> bool {
-        self.crop.now().changes(original.size) || !self.colours().unchanged
+        self.crop.now().changes(original.size)
+            || !self.colours().unchanged
+            || self.drawing.now().drawn()
     }
 }
 

@@ -554,3 +554,241 @@ fn a_filter_shows_every_other_filter_over_the_adjusted_photo() {
         assert_ne!(before.colours, after.colours, "{}", after.label);
     }
 }
+
+mod draw {
+    use wire::room_photo_drawn::Kind as Drawn;
+    use wire::room_photo_mark::Kind as Mark;
+
+    use super::*;
+    use crate::promise_support::text_change;
+
+    impl Editor {
+        fn drawing(name: &str) -> Self {
+            let mut editor = Self::new(name);
+            editor.tap("edit/tool/draw");
+            editor
+        }
+
+        fn drawn(&mut self, kind: Drawn) -> wire::RoomResponse {
+            self.canvas(
+                "edit/crop",
+                Canvas::PhotoDrawn(wire::RoomPhotoDrawn { kind: Some(kind) }),
+            )
+        }
+
+        fn line(&mut self, points: &[i32]) -> wire::RoomResponse {
+            self.drawn(Drawn::Draw(wire::RoomPhotoPath {
+                points: points.to_vec(),
+            }))
+        }
+
+        fn marks(&self) -> Vec<wire::RoomPhotoMark> {
+            self.stage()
+                .drawing
+                .map(|drawing| drawing.marks)
+                .unwrap_or_default()
+        }
+
+        fn say(&mut self, words: &str) {
+            let field = self
+                .blocks()
+                .into_iter()
+                .find_map(|block| match block {
+                    wire::room_block::Kind::Form(form) => Some(form.fields[0].clone()),
+                    _ => None,
+                })
+                .expect("a field for the words");
+            self.seq += 1;
+            self.send(text_change(&field.selector_id, self.seq, words));
+        }
+    }
+
+    fn stroke(mark: &wire::RoomPhotoMark) -> &wire::RoomPhotoStroke {
+        match &mark.kind {
+            Some(Mark::Stroke(stroke)) => stroke,
+            other => panic!("not a line: {other:?}"),
+        }
+    }
+
+    fn words(mark: &wire::RoomPhotoMark) -> &wire::RoomPhotoWords {
+        match &mark.kind {
+            Some(Mark::Words(words)) => words,
+            other => panic!("not words: {other:?}"),
+        }
+    }
+
+    fn at(mark_id: &str, x: i32, y: i32) -> wire::RoomPhotoPoint {
+        wire::RoomPhotoPoint {
+            mark_id: mark_id.to_owned(),
+            x,
+            y,
+        }
+    }
+
+    #[test]
+    fn a_line_and_words_are_saved_where_they_were_put() {
+        let mut editor = Editor::drawing("draw-save");
+        let pen = editor.stage().drawing.and_then(|drawing| drawing.pen);
+        assert_eq!(pen.as_ref().map(|pen| pen.rgb), Some(0x00d9_3a2b));
+        editor.line(&[1000, 1000, 9000, 1000]);
+        editor.tap("edit/draw/marker");
+        editor.choose("edit/draw/ink", "yellow");
+        editor.line(&[1000, 5000, 9000, 5000]);
+        editor.tap("edit/draw/text");
+        assert!(editor.stage().drawing.is_some_and(|it| it.pen.is_none()));
+        editor.drawn(Drawn::Tap(at("", 2500, 2500)));
+        editor.say("First sun!");
+        assert!(editor.marks()[2].selected);
+
+        editor.tap("edit/tool/crop");
+        editor.canvas(
+            "edit/crop",
+            Canvas::PhotoCrop(wire::RoomPhotoCropped {
+                crop_x_milli: 0,
+                crop_y_milli: 0,
+                crop_w_milli: 500,
+                crop_h_milli: 500,
+                straighten: 0,
+            }),
+        );
+        let whole = editor.marks();
+        assert_eq!(stroke(&whole[0]).points, [1000, 1000, 9000, 1000]);
+        let plan = editor.save().plan;
+        let marks = plan.drawing.expect("the drawing").marks;
+        assert_eq!(marks.len(), 3);
+        assert_eq!(stroke(&marks[0]).points, [2000, 2000, 18_000, 2000]);
+        assert_eq!(marks[1].rgb, 0x00f2_b01e);
+        assert!(marks[1].opacity_percent < 100);
+        let title = words(&marks[2]);
+        assert_eq!(
+            (title.text.as_str(), title.x, title.y),
+            ("First sun!", 5000, 5000)
+        );
+        assert!(marks.iter().all(|mark| !mark.selected));
+    }
+
+    #[test]
+    fn everything_can_be_done_without_a_finger_on_the_photo() {
+        let mut editor = Editor::drawing("draw-keys");
+        editor.tap("edit/draw/add");
+        assert!(editor.text().contains("Chosen: Red pen line"));
+        editor.tap("edit/draw/text");
+        editor.tap("edit/draw/add");
+        assert!(editor.text().contains("Chosen: Red text, still empty"));
+        editor.say("Harbour");
+        editor.choose("edit/draw/ink", "blue");
+        let before = words(&editor.marks()[1]).clone();
+        for key in ["left", "up", "up", "bigger"] {
+            editor.tap(&format!("edit/draw/{key}"));
+        }
+        let after = words(&editor.marks()[1]).clone();
+        assert_eq!((after.x, after.y), (before.x - 200, before.y - 400));
+        assert!(after.size > before.size);
+        editor.tap("edit/draw/smaller");
+        assert_eq!(words(&editor.marks()[1]).size, before.size);
+        assert!(editor.text().contains("Chosen: Blue text, “Harbour”"));
+
+        editor.tap("edit/draw/next");
+        assert!(editor.text().contains("Chosen: Red pen line"));
+        editor.tap("edit/draw/right");
+        assert_eq!(stroke(&editor.marks()[0]).points, [3700, 5000, 6700, 5000]);
+        editor.tap("edit/draw/remove");
+        assert_eq!(editor.marks().len(), 1);
+        editor.tap("edit/undo");
+        assert_eq!(editor.marks().len(), 2);
+        editor.tap("edit/draw/next");
+        editor.say("Harbour at dusk");
+        assert_eq!(words(&editor.marks()[1]).text, "Harbour at dusk");
+    }
+
+    #[test]
+    fn words_are_moved_resized_and_edited_until_save_and_undone_one_step_at_a_time() {
+        let mut editor = Editor::drawing("draw-words");
+        editor.tap("edit/draw/text");
+        editor.drawn(Drawn::Tap(at("", 5000, 5000)));
+        editor.say("Fir");
+        editor.say("First sun");
+        let id = editor.marks()[0].id.clone();
+        editor.drawn(Drawn::Move(at(&id, 3000, 4000)));
+        editor.drawn(Drawn::Resize(wire::RoomPhotoResized {
+            mark_id: id.clone(),
+            size: 1500,
+        }));
+        editor.say("First sun!");
+        let now = words(&editor.marks()[0]).clone();
+        assert_eq!(
+            (now.text.as_str(), now.x, now.y, now.size),
+            ("First sun!", 3000, 4000, 1500)
+        );
+        editor.tap("edit/undo");
+        assert_eq!(words(&editor.marks()[0]).text, "First sun");
+        editor.tap("edit/undo");
+        editor.tap("edit/undo");
+        let now = words(&editor.marks()[0]).clone();
+        assert_eq!((now.x, now.y), (5000, 5000));
+        editor.tap("edit/undo");
+        assert!(editor.marks().is_empty(), "adding and typing is one step");
+        editor.tap("edit/redo");
+        assert_eq!(words(&editor.marks()[0]).text, "First sun");
+        editor.drawn(Drawn::Tap(at(&id, 5000, 5000)));
+        editor.say("Last sun");
+        assert_eq!(editor.marks().len(), 1);
+        assert_eq!(words(&editor.marks()[0]).text, "Last sun");
+    }
+
+    #[test]
+    fn words_nobody_wrote_are_never_kept() {
+        let mut editor = Editor::drawing("draw-empty");
+        editor.tap("edit/draw/text");
+        editor.tap("edit/draw/add");
+        assert_eq!(editor.marks().len(), 1);
+        assert!(!editor.can_save());
+        editor.drawn(Drawn::Tap(at("", 1000, 1000)));
+        assert_eq!(editor.marks().len(), 1, "the empty ones made room");
+        editor.tap("edit/draw/pen");
+        assert!(editor.marks().is_empty());
+        assert!(!editor.action("edit/undo").enabled);
+        editor.tap("edit/draw/text");
+        editor.tap("edit/draw/add");
+        editor.tap("edit/tool/crop");
+        editor.tap("edit/flip");
+        assert!(editor.save().plan.drawing.is_none());
+    }
+
+    #[test]
+    fn a_full_drawing_says_so_and_offers_no_pen() {
+        let mut editor = Editor::drawing("draw-full");
+        for step in 0..200 {
+            let answer = editor.line(&[step * 40, 1000, step * 40, 2000]);
+            assert!(!said(&answer).contains("The drawing is full"), "{step}");
+        }
+        assert!(editor.stage().drawing.is_some_and(|it| it.pen.is_none()));
+        let answer = editor.line(&[0, 0, 100, 100]);
+        assert!(said(&answer).contains("The drawing is full"), "{answer:?}");
+        let answer = editor.tap("edit/draw/add");
+        assert!(said(&answer).contains("The drawing is full"), "{answer:?}");
+        assert_eq!(editor.marks().len(), 200);
+        editor.tap("edit/draw/eraser");
+        editor.drawn(Drawn::Erase(wire::RoomPhotoPath {
+            points: vec![0, 1500, 60, 1500],
+        }));
+        assert!(editor.marks().len() < 200);
+        editor.tap("edit/draw/pen");
+        assert!(editor.stage().drawing.is_some_and(|it| it.pen.is_some()));
+        editor.line(&[0, 0, 100, 100]);
+        assert!(editor.marks().len() < 200);
+    }
+
+    #[test]
+    fn the_original_is_seen_without_the_drawing() {
+        let mut editor = Editor::drawing("draw-compare");
+        editor.line(&[1000, 1000, 9000, 1000]);
+        editor.tap("edit/tool/adjust");
+        assert_eq!(editor.marks().len(), 1);
+        editor.tap("edit/compare");
+        assert!(editor.marks().is_empty());
+        editor.tap("edit/compare");
+        assert_eq!(editor.marks().len(), 1);
+        assert!(editor.can_save(), "a drawing alone is a change");
+    }
+}

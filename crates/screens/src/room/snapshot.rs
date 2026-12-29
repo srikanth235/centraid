@@ -1894,6 +1894,44 @@ fn photo_crop_of(out: &mut Out, depth: usize, crop: &wire::RoomPhotoCrop) {
     if let Some(compare) = &crop.compare {
         action_of(out, depth + 1, "compare", compare);
     }
+    if let Some(drawing) = &crop.drawing {
+        drawing_of(out, depth + 1, drawing);
+    }
+}
+
+fn drawing_of(out: &mut Out, depth: usize, drawing: &wire::RoomPhotoDrawing) {
+    let tool = match drawing.tool() {
+        wire::RoomPhotoDrawTool::Unspecified => String::new(),
+        tool => lower(tool.as_str_name(), "ROOM_PHOTO_DRAW_TOOL_"),
+    };
+    out.line(
+        depth,
+        "drawing",
+        &[("tool", tool), ("pen", set(drawing.pen.is_some()))],
+    );
+    for mark in &drawing.marks {
+        let (name, at) = match mark.kind.as_ref() {
+            Some(wire::room_photo_mark::Kind::Stroke(stroke)) => (
+                "stroke",
+                format!("{}*{}", stroke.width, stroke.points.len() / 2),
+            ),
+            Some(wire::room_photo_mark::Kind::Words(words)) => {
+                ("words", format!("{}@{},{}", words.size, words.x, words.y))
+            }
+            None => continue,
+        };
+        out.line(
+            depth + 1,
+            name,
+            &[
+                ("", q(&mark.a11y_label)),
+                ("at", at),
+                ("rgb", rgb_of(mark.rgb)),
+                ("opacity", num(mark.opacity_percent)),
+                ("selected", set(mark.selected)),
+            ],
+        );
+    }
 }
 
 fn choice_of(out: &mut Out, depth: usize, head: &str, choice: &wire::RoomChoice) {
