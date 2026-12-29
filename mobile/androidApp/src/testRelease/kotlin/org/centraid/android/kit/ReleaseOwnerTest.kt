@@ -7,6 +7,7 @@ import centraid.core.v1.OwnerChecked
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -23,6 +24,12 @@ class ReleaseOwnerTest {
             DevOwner.read(asked, seed)
             assertFalse(DevOwner.present)
         }
+    }
+
+    @Test
+    fun aReleaseBuildNeverTakesTheDemoSeed() {
+        assertNull(DevOwner.readSeed(Intent().putExtra("org.centraid.DEV_SEED", "ab")))
+        assertNull(DevOwner.seed)
     }
 
     @Test

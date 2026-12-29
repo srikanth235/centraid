@@ -13,6 +13,7 @@ use zeroize::Zeroizing;
 const MARKER: &str = ".sqlcipher";
 
 static ROOTS: Mutex<BTreeMap<PathBuf, Weak<DbKey>>> = Mutex::new(BTreeMap::new());
+static CONVERTING: Mutex<()> = Mutex::new(());
 
 pub struct Protection {
     root: PathBuf,
@@ -75,6 +76,9 @@ impl Protection {
 
     /// The demo seeder and the test fixtures write plain SQLite; a member's vault is never plain.
     pub fn encrypt_samples(&self) -> Result<()> {
+        let _one_at_a_time = CONVERTING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         for entry in fs::read_dir(&self.root)? {
             let entry = entry?;
             if entry.file_type()?.is_dir() {

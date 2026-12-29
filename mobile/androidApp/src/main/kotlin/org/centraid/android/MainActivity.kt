@@ -160,16 +160,11 @@ public class MainActivity : FragmentActivity() {
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             placeDemoVaults()
         }
-        // Demo vaults placed above for debug builds.
         // THE DEMO VAULT'S SEED, HANDED TO A DEBUG BUILD AT LAUNCH (#1047 W2):
         // `mobile/scripts/demo-vault.sh android` starts the activity with the public 24 demo
-        // words' seed as an extra, and the shelf stores it where a real seed lives. A build that is
-        // not debuggable never reads the extra.
-        val devSeed = if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
-            intent?.getStringExtra(DEV_SEED_EXTRA)?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
-        } else {
-            null
-        }
+        // words' seed as an extra, and the shelf stores it where a real seed lives. The release
+        // source set's `DevOwner` never reads the extra.
+        val devSeed = org.centraid.android.kit.DevOwner.readSeed(intent)
         // A restored task brings its first launch's extras back; only a fresh launch may turn this on.
         if (savedInstanceState == null) org.centraid.android.kit.DevOwner.read(intent, devSeed)
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
@@ -194,7 +189,7 @@ public class MainActivity : FragmentActivity() {
                 val damaged by AppSession.damaged.collectAsStateWithLifecycle()
                 val unopened by AppSession.unopened.collectAsStateWithLifecycle()
                 val session by produceState<AppSession.Open?>(null, reopens) {
-                    val opened = withContext(NonCancellable) { AppSession.acquire(applicationContext, devSeed) }
+                    val opened = withContext(NonCancellable) { AppSession.acquire(applicationContext) }
                     if (opened == null) return@produceState
                     AppSession.unpin()
                     try {
@@ -286,8 +281,6 @@ public class MainActivity : FragmentActivity() {
     }
 
     private companion object {
-        /** The launch extra a debug build reads its demo seed from. */
-        const val DEV_SEED_EXTRA: String = "org.centraid.DEV_SEED"
         const val UI_TEST_RUN_EXTRA: String = "centraidUiTestRun"
         const val DEV_ROOM_EXTRA: String = "org.centraid.DEV_ROOM"
         const val DEV_EVENTS_EXTRA: String = "org.centraid.DEV_EVENTS"

@@ -2,6 +2,7 @@ package org.centraid.android.session
 
 import android.content.Context
 import centraid.core.v1.Room
+import org.centraid.android.kit.DevOwner
 import org.centraid.android.kit.OwnerPrompt
 import org.centraid.android.kit.DocumentTextIndex
 import android.database.ContentObserver
@@ -275,11 +276,6 @@ internal object AppSession {
         reopenCount.value += 1
     }
 
-    /**
-     * The session, opened on first use; null when the core would not open (said in the log, and
-     * the screen stays on its ground). [devSeedHex] is a debug build's demo seed, read only by the
-     * open that actually happens.
-     */
     /** A debug build's UI test run ([UiTestShelf]), set before the first open. */
     @Volatile
     var uiTestRun: String? = null
@@ -319,9 +315,13 @@ internal object AppSession {
         rooms.tabs.first { tabs -> tabs[rooms.activeTab.value]?.room?.let { it.loading == null } == true }
     }
 
-    suspend fun acquire(context: Context, devSeedHex: String? = null): Open? = withContext(serial) {
+    /**
+     * The session, opened on first use; null when the core would not open (said in the log, and
+     * the screen stays on its ground).
+     */
+    suspend fun acquire(context: Context): Open? = withContext(serial) {
         lock.withLock {
-            val open = state.value ?: open(context.applicationContext, devSeedHex)?.also { state.value = it }
+            val open = state.value ?: open(context.applicationContext)?.also { state.value = it }
             if (open != null) holders += 1
             open
         }
@@ -414,13 +414,13 @@ internal object AppSession {
         scope.coroutineContext[Job]?.invokeOnCompletion { resolver.unregisterContentObserver(observer) }
     }
 
-    private suspend fun open(context: Context, devSeedHex: String?): Open? {
+    private suspend fun open(context: Context): Open? {
         val restoring = restoreDamagedNext
         restoreDamagedNext = false
         val shelf = uiTestRun?.let { UiTestShelf.of(context.filesDir, context.cacheDir, it) } ?: context.filesDir
         val configuration = CoreConfiguration.shelf(
             shelf.absolutePath,
-            devSeedHex,
+            DevOwner.seed,
             restoreDamaged = restoring,
         )
         val core = when (

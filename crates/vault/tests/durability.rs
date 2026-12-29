@@ -882,3 +882,31 @@ fn a_protected_shelf_holds_no_plain_database_and_reopens_only_with_its_secret() 
         })
         .unwrap();
 }
+
+#[test]
+fn two_openers_of_one_sample_both_find_it_encrypted_and_whole() {
+    use centraid_vault::file::protection::Protection;
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let path = home.join("vault.db");
+    let vault = Vault::create(&path).unwrap();
+    vault.found("Orchids", "Me").unwrap();
+    vault.finish().unwrap();
+    let guard = Protection::mount(dir.path(), [41; 32]).unwrap();
+    let together = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                together.wait();
+                guard.encrypt_samples().unwrap();
+                assert!(Vault::probe_shelf_entry(&path).unwrap().is_some());
+            });
+        }
+    });
+    assert!(
+        !std::fs::read(&path)
+            .unwrap()
+            .starts_with(b"SQLite format 3")
+    );
+}

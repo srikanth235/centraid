@@ -36,6 +36,13 @@ class DevOwnerTest {
     }
 
     @Test
+    fun aLaunchesSeedStaysForWhoeverOpensTheVaultFirst() {
+        assertEquals("ab", DevOwner.readSeed(Intent().putExtra("org.centraid.DEV_SEED", " AB ")))
+        assertEquals(null, DevOwner.readSeed(Intent()))
+        assertEquals("ab", DevOwner.seed)
+    }
+
+    @Test
     fun theOwnerCheckPassesOnlyWhileTheSwitchIsOn() = runTest {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         suspend fun outcome() = OwnerPrompt.check(context, OwnerCheck(ask = true)).owner_checked?.outcome
