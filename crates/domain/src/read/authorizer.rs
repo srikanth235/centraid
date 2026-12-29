@@ -323,7 +323,22 @@ impl Policy {
     #[must_use]
     pub fn of(read: &ReadDecl) -> Self {
         Self {
-            allowed: Arc::new(read.tables().map(str::to_owned).collect()),
+            allowed: Arc::new(
+                read.tables()
+                    .filter(|table| {
+                        *table != "cycle_day"
+                            || [
+                                crate::apps::health::cycle::DAYS.decl,
+                                crate::apps::health::cycle::PERIODS.decl,
+                                crate::apps::health::TRASH_NAMES.decl,
+                                crate::apps::health::TRASHED_NAME.decl,
+                            ]
+                            .iter()
+                            .any(|allowed| allowed.name == read.name && allowed.sql == read.sql)
+                    })
+                    .map(str::to_owned)
+                    .collect(),
+            ),
             seen: Arc::default(),
         }
     }

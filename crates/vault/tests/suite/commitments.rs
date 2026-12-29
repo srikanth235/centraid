@@ -1223,6 +1223,11 @@ const TEXT: &[(&str, &str, Text)] = &[
         "rule",
         Text::Not("the schedule in recurrence notation"),
     ),
+    (
+        "cycle_day",
+        "note",
+        Text::Not("the member searches private notes only in Health"),
+    ),
     ("txn", "memo", Text::Found),
     ("txn", "check_number", Text::Found),
     ("txn_split", "memo", Text::Found),

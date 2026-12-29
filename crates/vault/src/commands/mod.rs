@@ -60,6 +60,7 @@ pub mod concept;
 pub mod contact_point;
 pub mod container;
 pub mod csv;
+pub mod cycle;
 pub mod document;
 pub mod document_portable;
 pub mod edge;
@@ -559,6 +560,7 @@ impl Registry {
             health_portable::definitions,
             history::definitions,
             medicine::definitions,
+            cycle::definitions,
             measurement::definitions,
             locker::definitions,
             goal::definitions,
@@ -682,6 +684,7 @@ const CALLER_MINTED_ID_COMMANDS: &[&str] = &[
     "account.add",
     "category.add",
     "container.create",
+    "cycle_day.add",
     "document.add",
     "document.create_text",
     "event.propose",

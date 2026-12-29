@@ -16,6 +16,8 @@ concept.merge
 container.create
 container.move
 container.style
+cycle_day.add
+cycle_day.edit
 derivative.drop
 derivative.write
 document.add

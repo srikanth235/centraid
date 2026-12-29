@@ -214,3 +214,152 @@ fn medicine_times_travel_and_use_the_vault_gap_and_fold_rules() {
         "2026-10-31T20:00:00.000Z"
     );
 }
+
+fn cycle_save(world: &World, day: &str, flow: &str) -> String {
+    world.made("cycle_day.add",json!({"id":world.vault.ids().next(),"day":day,"bleeding":flow,"feelings":["tired","calm"],"note":"Private marker"}))
+}
+
+#[test]
+fn periods_come_from_live_consecutive_days_and_need_two_complete_intervals() {
+    use centraid_domain::apps::health::cycle::{DAYS, PERIODS, day_number, estimate};
+    let world = World::new("private-cycles");
+    let reader = world.reader();
+    let today = "2026-06-07";
+    let periods = || {
+        reader
+            .run(&PERIODS, &Args::new().day("today", today))
+            .unwrap()
+            .rows
+    };
+    let source = cycle_save(&world, "2026-04-01", "light");
+    let middle = cycle_save(&world, "2026-04-02", "heavy");
+    cycle_save(&world, "2026-04-03", "medium");
+    cycle_save(&world, "2026-04-10", "none");
+    cycle_save(&world, "2026-04-29", "medium");
+    let two = periods();
+    assert_eq!(two.len(), 2);
+    assert_eq!(two[1].first, "2026-04-01");
+    assert_eq!(two[1].last, "2026-04-03");
+    assert!(estimate(&two, today).is_none());
+    cycle_save(&world, "2026-06-01", "light");
+    cycle_save(&world, "2026-06-10", "light");
+    let three = periods();
+    assert_eq!(three.len(), 3);
+    assert_eq!(day_number(&three, today), Some(7));
+    let forecast = estimate(&three, today).unwrap();
+    assert_eq!(forecast.whole_cycles, 2);
+    assert_eq!(forecast.earliest, "2026-06-29");
+    assert_eq!(forecast.latest, "2026-07-04");
+    world.ok("entity.trash", json!({"id":middle}));
+    assert_eq!(periods().len(), 4);
+    let discarded = reader
+        .run(&centraid_domain::apps::health::TRASH_NAMES, &Args::new())
+        .unwrap()
+        .rows;
+    assert_eq!(discarded[0].title, "2026-04-02");
+    world.ok("entity.restore", json!({"id":middle}));
+    assert_eq!(periods(), three);
+    let entries = || {
+        reader
+            .run(
+                &DAYS,
+                &Args::new()
+                    .day("from_day", "2026-04-01")
+                    .day("to_day", "2026-04-28")
+                    .text("query", "private"),
+            )
+            .unwrap()
+            .rows
+    };
+    assert_eq!(entries().len(), 4);
+    let edit =
+        json!({"id":source,"expected_rev":entries()[3].rev,"day":"2026-04-01","bleeding":"none"});
+    world.ok("cycle_day.edit", edit.clone());
+    refused(&world, "cycle_day.edit", edit);
+    assert_eq!(entries().len(), 3);
+    world.ok("history.undo", json!({"id":source}));
+    assert_eq!(entries().len(), 4);
+    refused(
+        &world,
+        "cycle_day.add",
+        json!({"id":world.vault.ids().next(),"day":"2026-04-01","bleeding":"heavy"}),
+    );
+    refused(
+        &world,
+        "cycle_day.add",
+        json!({"id":world.vault.ids().next(),"day":"2026-02-29","bleeding":"none"}),
+    );
+}
+
+#[test]
+fn cycle_estimate_uses_at_most_six_intervals_and_never_averages_a_running_interval() {
+    use centraid_domain::apps::health::cycle::{Period, estimate};
+    let today = "2026-08-18";
+    let mut periods: Vec<_> = (0..=6)
+        .map(|i| {
+            let first = centraid_domain::civil::shift_day("2026-08-01", -28 * i).unwrap();
+            Period {
+                last: first.clone(),
+                first,
+            }
+        })
+        .collect();
+    periods.push(Period {
+        first: "2025-10-10".into(),
+        last: "2025-10-14".into(),
+    });
+    let result = estimate(&periods, today).unwrap();
+    assert_eq!(result.whole_cycles, 6);
+    assert_eq!(result.usual_days, 28);
+    assert_eq!(result.earliest, result.latest);
+    assert_eq!(result.latest, "2026-08-29");
+}
+
+#[test]
+fn cycle_data_is_confined_to_health_when_there_is_no_explicit_question() {
+    use centraid_domain::{
+        apps::{entity, health::cycle},
+        chat_query,
+        read::ReadError,
+    };
+    use centraid_vault::{index, model::Kind};
+    let world = World::new("cycle-privacy");
+    let id = cycle_save(&world, "2026-01-01", "heavy");
+    cycle_save(&world, "2026-01-29", "light");
+    cycle_save(&world, "2026-02-26", "medium");
+    let reader = world.reader();
+    assert!(
+        reader
+            .run(&entity::LIVE_COUNTS_BY_KIND, &Args::new())
+            .unwrap()
+            .rows
+            .iter()
+            .all(|row| row.kind != "cycle_day")
+    );
+    assert!(
+        world
+            .vault
+            .read(|db| index::text_of(db, &id, Kind::CycleDay))
+            .unwrap()
+            .is_none()
+    );
+    assert!(chat_query::kind("cycle_day").is_err());
+    for name in [
+        "home.details",
+        "widget.details",
+        "search.details",
+        "chat.details",
+    ] {
+        let mut declared = cycle::DAYS.decl;
+        declared.name = name;
+        assert!(
+            matches!(reader.inspect(&declared), Err(ReadError::Refused { .. })),
+            "{name}"
+        );
+    }
+    let periods = reader
+        .run(&cycle::PERIODS, &Args::new().day("today", "2026-03-01"))
+        .unwrap()
+        .rows;
+    assert!(cycle::estimate(&periods, "2026-03-01").is_some());
+}

@@ -52,6 +52,12 @@ CREATE UNIQUE INDEX contact_point_preferred ON contact_point(person_id, kind) WH
 -- index contact_point_unique on contact_point
 CREATE UNIQUE INDEX contact_point_unique ON contact_point(person_id, kind, normalized, coalesce(label, ''));
 
+-- index cycle_bleeding on cycle_day
+CREATE INDEX cycle_bleeding ON cycle_day(ordinal) WHERE bleeding <> 'none';
+
+-- index cycle_by_bleeding on cycle_day
+CREATE INDEX cycle_by_bleeding ON cycle_day(bleeding, bleeding_domain);
+
 -- index derivative_by_out on derivative
 CREATE INDEX derivative_by_out ON derivative(out) WHERE out IS NOT NULL;
 
@@ -331,6 +337,9 @@ CREATE UNIQUE INDEX origin_one_per_home ON origin(fills) WHERE fills IS NOT NULL
 
 -- index origin_system_by_fills on origin_system
 CREATE INDEX origin_system_by_fills ON origin_system(fills_kind) WHERE fills_kind IS NOT NULL;
+
+-- index period_days on cycle_day
+CREATE INDEX period_days ON cycle_day(day) WHERE bleeding <> 'none';
 
 -- index person_by_avatar on person
 CREATE INDEX person_by_avatar ON person(avatar) WHERE avatar IS NOT NULL;
@@ -617,6 +626,20 @@ CREATE TABLE creation_place (
   lat_e2       INTEGER NOT NULL CHECK (lat_e2 BETWEEN -9000 AND 9000),
   lon_e2       INTEGER NOT NULL CHECK (lon_e2 BETWEEN -18000 AND 18000),
   FOREIGN KEY (entity_id, entity_kind) REFERENCES entity(id, kind) ON DELETE CASCADE
+) STRICT;
+
+-- table cycle_day on cycle_day
+CREATE TABLE cycle_day (
+  id         BLOB PRIMARY KEY CHECK (length(id) = 16),
+  kind       TEXT GENERATED ALWAYS AS ('cycle_day') VIRTUAL,
+  day        TEXT NOT NULL UNIQUE CHECK (date(day) IS day),
+  ordinal    INTEGER GENERATED ALWAYS AS (CAST(strftime('%s',day) AS INTEGER) / 86400) VIRTUAL,
+  bleeding   TEXT NOT NULL,
+  bleeding_domain TEXT GENERATED ALWAYS AS ('cycle_bleeding') VIRTUAL,
+  feelings   TEXT NOT NULL CHECK (json_valid(feelings) AND json_type(feelings) = 'array' AND json_array_length(feelings) <= 8),
+  note       TEXT CHECK (note IS NULL OR length(note) <= 4096),
+  FOREIGN KEY (bleeding, bleeding_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
+  FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
 ) STRICT;
 
 -- table derivative on derivative

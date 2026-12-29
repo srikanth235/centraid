@@ -1,5 +1,6 @@
 //! Health: workouts and readings.
 
+pub mod cycle;
 pub mod gym;
 pub mod medicine;
 
@@ -600,16 +601,17 @@ pub const TRASH_NAMES: Read<TrashedHealth> = read(
     ReadDecl {
         name: "health.trash_names",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, e.title, r.metric, r.value, r.value2, m.unit, k.title AS workout_kind, \
+        sql: "SELECT e.id, coalesce(c.day, e.title) AS title, r.metric, r.value, r.value2, m.unit, k.title AS workout_kind, \
                      a.starts, a.offset_min, e.deleted_at, e.n \
               FROM entity e INDEXED BY entity_trashed \
               LEFT JOIN reading r ON r.id = e.id LEFT JOIN health_metric m ON m.code = r.metric \
+              LEFT JOIN cycle_day c INDEXED BY sqlite_autoindex_cycle_day_1 ON c.id = e.id \
               LEFT JOIN activity a ON a.id = e.id LEFT JOIN entity k ON k.id = a.type_id \
               WHERE e.deleted_at IS NOT NULL AND e.trashed_by IS NULL \
-                AND e.kind IN ('reading', 'medicine', 'workout') AND (e.deleted_at, e.n) < (:a, :b) \
+                AND e.kind IN ('reading', 'cycle_day', 'medicine', 'workout') AND (e.deleted_at, e.n) < (:a, :b) \
               ORDER BY e.deleted_at DESC, e.n DESC LIMIT :n",
         params: &[],
-        reads: &["reading", "health_metric", "activity"],
+        reads: &["reading", "health_metric", "activity", "cycle_day"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[desc_int("deleted_at", "a"), desc_int("n", "b")],
@@ -621,14 +623,15 @@ pub const TRASHED_NAME: Read<TrashedHealth> = read(
     ReadDecl {
         name: "health.trashed_name",
         shape: Shape::BoundedChild,
-        sql: "SELECT e.id, e.title, r.metric, r.value, r.value2, m.unit, k.title AS workout_kind, \
+        sql: "SELECT e.id, coalesce(c.day, e.title) AS title, r.metric, r.value, r.value2, m.unit, k.title AS workout_kind, \
                      a.starts, a.offset_min, e.deleted_at, e.n \
               FROM entity e \
               LEFT JOIN reading r ON r.id = e.id LEFT JOIN health_metric m ON m.code = r.metric \
+              LEFT JOIN cycle_day c INDEXED BY sqlite_autoindex_cycle_day_1 ON c.id = e.id \
               LEFT JOIN activity a ON a.id = e.id LEFT JOIN entity k ON k.id = a.type_id \
               WHERE e.id = :id AND +e.deleted_at IS NOT NULL ORDER BY e.n LIMIT 2",
         params: &[param("id", ParamTy::Id)],
-        reads: &["reading", "health_metric", "activity"],
+        reads: &["reading", "health_metric", "activity", "cycle_day"],
         across: &["entity"],
         bound: 1,
         cursor: &[],
@@ -674,7 +677,10 @@ pub const WORKOUT_KIND_USE: Read<WorkoutKindUse> = read(
     WorkoutKindUse::of,
 );
 
-pub const TRASH: Read<Trashed> = trash!("health.trash", "'workout', 'medicine', 'reading'");
+pub const TRASH: Read<Trashed> = trash!(
+    "health.trash",
+    "'workout', 'cycle_day', 'medicine', 'reading'"
+);
 
 /// One day's figure of one metric as an assistant preview keeps it.
 #[derive(Debug, Clone, PartialEq)]
@@ -758,6 +764,8 @@ pub const READS: &[ReadDecl] = &[
     METRIC_TREND.decl,
     METRIC_SPAN.decl,
     medicine::DAY.decl,
+    cycle::DAYS.decl,
+    cycle::PERIODS.decl,
     gym::SESSION.decl,
     gym::RUNNING.decl,
     gym::USED.decl,
@@ -804,6 +812,14 @@ pub const KINDS: &[KindDecl] = &[
         "health",
         "medicine",
         "medicines",
+        Trash::Listed("health.trash"),
+    )
+    .exports(Export::Within("workout")),
+    KindDecl::new(
+        "cycle_day",
+        "health",
+        "cycle day",
+        "cycle days",
         Trash::Listed("health.trash"),
     )
     .exports(Export::Within("workout")),

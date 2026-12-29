@@ -628,6 +628,46 @@ mod tests {
     }
 
     #[test]
+    fn a_cycle_entry_changes_neither_widget() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let vault = Vault::create(dir.path().join("vault.db")).expect("vault");
+        vault.found("Test", "Owner").expect("found");
+        let registry = Registry::with_system_commands().expect("registry");
+        let now = 1_795_773_600_000;
+        let snapshot = || {
+            vault
+                .read(|connection| {
+                    Ok((
+                        health(connection, now, "UTC", "private", true, &TestWords)
+                            .expect("health widget"),
+                        today(
+                            connection,
+                            now,
+                            "UTC",
+                            "private",
+                            &TestWords,
+                            false,
+                            &BTreeSet::new(),
+                        )
+                        .expect("today widget"),
+                    ))
+                })
+                .expect("read widgets")
+        };
+        let before = snapshot();
+        for day in ["2026-09-30", "2026-10-28", "2026-11-25", "2026-11-27"] {
+            let written = commit(
+                &vault,
+                &registry,
+                "cycle_day.add",
+                json!({"id":vault.ids().next(),"day":day,"bleeding":"light","note":"Private marker"}),
+            );
+            assert_eq!(written.status, centraid_vault::CommandStatus::Executed);
+        }
+        assert_eq!(snapshot(), before);
+    }
+
+    #[test]
     fn freshness_deadline_is_the_next_local_midnight_across_dst() {
         let zone = FireZone::named("America/New_York").expect("zone");
         let now = centraid_vault::time::recurrence::parse_instant_ms("2026-03-08T12:00:00.000Z")

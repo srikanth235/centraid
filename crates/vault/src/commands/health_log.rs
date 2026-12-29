@@ -141,12 +141,32 @@ pub(crate) fn export(connection: &Connection) -> Result<Vec<u8>> {
         };
         write_record(&mut bytes, "medicine", json!(record))?;
     }
+
+    let mut statement = connection.prepare(
+        "SELECT c.id,c.day,c.bleeding,c.feelings,c.note FROM cycle_day c
+         JOIN entity e ON e.id=c.id WHERE e.deleted_at IS NULL ORDER BY c.day",
+    )?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        write_record(
+            &mut bytes,
+            "cycle",
+            json!({
+                "id":crate::id::get_id(row,0)?,
+                "day":row.get::<_,String>(1)?,
+                "bleeding":row.get::<_,String>(2)?,
+                "feelings":column::<Vec<String>>(row,"feelings")?,
+                "note":row.get::<_,Option<String>>(4)?
+            }),
+        )?;
+    }
     Ok(bytes)
 }
 
 fn import(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     let command = match ctx.required_str("kind")? {
         "gym" => "workout.add",
+        "cycle" => "cycle_day.add",
         "medicine" => return parse::<super::medicine::Record>(&ctx.input["input"])?.create(ctx),
         _ => {
             return Err(VaultError::Refused {
@@ -162,7 +182,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
         "health.import",
         "health",
         r#"{"type":"object","required":["kind","input"],"additionalProperties":false,"properties":{
-          "kind":{"enum":["gym","medicine"]},"input":{"type":"object"}
+          "kind":{"enum":["gym","medicine","cycle"]},"input":{"type":"object"}
         }}"#,
         Idempotency::Once,
         &[],

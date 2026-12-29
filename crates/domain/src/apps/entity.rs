@@ -290,7 +290,7 @@ pub const LIVE_COUNTS_BY_KIND: Read<Held> = read(
         sql: concat!(
             "SELECT e.kind AS kind, count(*) AS count ",
             live_member_rows!(),
-            " AND e.kind > '' GROUP BY e.kind"
+            " AND e.kind > '' AND e.kind <> 'cycle_day' GROUP BY e.kind"
         ),
         params: &[],
         reads: &["entity", "note"],

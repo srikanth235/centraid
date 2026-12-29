@@ -237,6 +237,9 @@ pub fn host_row(
         Kind::Medicine => {
             db.execute("INSERT INTO medicine(id) VALUES (?1)", [key])?;
         }
+        Kind::CycleDay => {
+            db.execute("INSERT INTO cycle_day(id,day,bleeding,feelings) SELECT ?1,date('2026-01-01','+'||count(*)||' days'),'light','[]' FROM cycle_day", [key])?;
+        }
         Kind::Reading => {
             db.execute("INSERT INTO reading(id,person_id,metric,at,value) SELECT ?, self_id,'weight_kg',1,1 FROM vault", [key])?;
         }

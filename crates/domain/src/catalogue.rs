@@ -2283,6 +2283,34 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        "cycle_day",
+        "add",
+        "cycle_day.add",
+        &[
+            mint_req("id"),
+            req("day", Ty::Text),
+            req("bleeding", Ty::OneOf(&["none", "light", "medium", "heavy"])),
+            opt("feelings", Ty::List),
+            opt("note", Ty::NullableText),
+        ],
+    )
+    .pair("entity.trash")
+    .hand(Handoff::Open),
+    act(
+        "cycle_day",
+        "edit",
+        "cycle_day.edit",
+        &[
+            req("id", Ty::Text),
+            req("expected_rev", Ty::Int),
+            req("day", Ty::Text),
+            req("bleeding", Ty::OneOf(&["none", "light", "medium", "heavy"])),
+            opt("feelings", Ty::List),
+            opt("note", Ty::NullableText),
+        ],
+    )
+    .hand(Handoff::Open),
+    act(
         "workout",
         "add",
         "workout.add",
@@ -2316,7 +2344,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "import",
         "health.import",
         &[
-            req("kind", Ty::OneOf(&["gym", "medicine"])),
+            req("kind", Ty::OneOf(&["gym", "medicine", "cycle"])),
             req("input", Ty::Object),
         ],
     )

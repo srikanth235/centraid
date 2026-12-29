@@ -1133,6 +1133,22 @@ CREATE TABLE medicine_dose (
 CREATE INDEX dose_by_status ON medicine_dose(status, status_domain);
 CREATE INDEX doses_taken ON medicine_dose(medicine_id, day) WHERE status = 'taken';
 
+CREATE TABLE cycle_day (
+  id         BLOB PRIMARY KEY CHECK (length(id) = 16),
+  kind       TEXT GENERATED ALWAYS AS ('cycle_day') VIRTUAL,
+  day        TEXT NOT NULL UNIQUE CHECK (date(day) IS day),
+  ordinal    INTEGER GENERATED ALWAYS AS (CAST(strftime('%s',day) AS INTEGER) / 86400) VIRTUAL,
+  bleeding   TEXT NOT NULL,
+  bleeding_domain TEXT GENERATED ALWAYS AS ('cycle_bleeding') VIRTUAL,
+  feelings   TEXT NOT NULL CHECK (json_valid(feelings) AND json_type(feelings) = 'array' AND json_array_length(feelings) <= 8),
+  note       TEXT CHECK (note IS NULL OR length(note) <= 4096),
+  FOREIGN KEY (bleeding, bleeding_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
+  FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX cycle_by_bleeding ON cycle_day(bleeding, bleeding_domain);
+CREATE INDEX cycle_bleeding ON cycle_day(ordinal) WHERE bleeding <> 'none';
+CREATE INDEX period_days ON cycle_day(day) WHERE bleeding <> 'none';
+
 -- One figure per person, day and metric. `stated_value` is what the health store last reported;
 -- `manual_value` is an explicit member override ("Set daily total") that stays until cleared
 -- ("Use phone's value"). `value` is `COALESCE(manual_value, stated_value)`.
@@ -1846,6 +1862,7 @@ INSERT INTO entity_kind (code, linkable, may_be_top, may_be_named, may_be_unname
   ('tag',0,1,1,1), ('category',0,1,1,1), ('workout_kind',0,1,1,1), ('touch_kind',0,1,1,1), ('relation',0,1,1,1),
   ('notebook',0,1,1,1), ('folder',0,1,1,0), ('album',0,1,1,0), ('list',0,1,1,1), ('task_list',0,1,1,1),
   ('medicine',0,1,1,0),
+  ('cycle_day',0,1,0,1),
   ('calendar',0,1,1,1);
 
 -- Where each kind may sit. A concept's parent is of its own kind.
@@ -1875,6 +1892,7 @@ INSERT INTO vocab (domain, code) VALUES
   ('exercise_muscle','arms'), ('exercise_muscle','back'), ('exercise_muscle','chest'),
   ('exercise_muscle','core'), ('exercise_muscle','legs'), ('exercise_muscle','shoulders'), ('exercise_muscle','full_body'),
   ('dose_status','taken'), ('dose_status','skipped'),
+  ('cycle_bleeding','none'), ('cycle_bleeding','light'), ('cycle_bleeding','medium'), ('cycle_bleeding','heavy'),
   ('container_kind','notebook'), ('container_kind','folder'), ('container_kind','album'),
   ('container_kind','list'), ('container_kind','task_list'), ('container_kind','calendar'),
   ('palette','blue'), ('palette','mustard'), ('palette','violet'), ('palette','petrol'),
