@@ -977,6 +977,18 @@ pub fn prose(text: &str) -> wire::RoomBlock {
     }))
 }
 
+/// What Locker just made, large in a card of its own.
+#[must_use]
+pub fn made(text: &str) -> wire::RoomBlock {
+    block(B::Prose(wire::RoomProse {
+        text: text.to_owned(),
+        centred: true,
+        carded: true,
+        strong: true,
+        ..Default::default()
+    }))
+}
+
 #[must_use]
 pub fn placeholder_card(text: &str) -> wire::RoomBlock {
     block(B::Prose(wire::RoomProse {

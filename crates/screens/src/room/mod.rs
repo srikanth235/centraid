@@ -40,6 +40,7 @@ pub(crate) mod link_picker;
 pub(crate) mod location;
 pub mod locker;
 mod locker_import;
+mod locker_make;
 mod locker_scan;
 pub mod locker_tiles;
 pub mod mention;

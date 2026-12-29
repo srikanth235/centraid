@@ -153,6 +153,26 @@ pub fn toggle(sel: &mut Sel, name: &str, label: &str, on: bool) -> Field {
     )
 }
 
+/// A whole number between two ends.
+pub fn slider(
+    sel: &mut Sel,
+    name: &str,
+    label: &str,
+    value: u32,
+    range: &std::ops::RangeInclusive<u32>,
+) -> Field {
+    field(
+        sel,
+        name,
+        label,
+        I::Slider(wire::RoomSlider {
+            value: value.into(),
+            least: (*range.start()).into(),
+            most: (*range.end()).into(),
+        }),
+    )
+}
+
 /// A row with a chevron that opens (`on`) the fields after it in place.
 pub fn disclosure(sel: &mut Sel, name: &str, label: &str, on: bool) -> Field {
     field(

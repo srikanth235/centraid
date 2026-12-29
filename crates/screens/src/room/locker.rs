@@ -17,7 +17,7 @@ use super::item_menu::{self, ItemMenu};
 use super::locker_import as import;
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::selector::{Act, Handler, Sel};
-use super::locker_scan as scan;
+use super::{locker_make as make, locker_scan as scan};
 use crate::strings::{
     Locale, calendar, fill, home as home_words, locker as words, naming, people, shared,
 };
@@ -152,6 +152,7 @@ pub fn registry() -> Registry {
                 dirty: false,
             })
         })
+        .exact(make::MAKE, || Box::new(make::Make::new()))
         .exact(ALERTS, || Box::new(ExpiryAlertsRoom))
         .exact(EXPORT, || Box::new(LockerExport))
         .exact(import::CHOOSE, || Box::new(import::ChooseFile::default()))
@@ -1837,6 +1838,8 @@ struct LockerItemForm {
     drawing: bool,
     gen_length: u32,
     gen_symbols: bool,
+    /// What the Generate sheet answered, until the form is drawn next.
+    made: Option<Zeroizing<String>>,
     /// Secret fields whose text Rust put there, and whether it is shown as it arrives.
     given: BTreeMap<String, bool>,
 }
@@ -2053,6 +2056,7 @@ impl LockerItemForm {
             drawing: false,
             gen_length: crate::kit::password::DEFAULT_LENGTH,
             gen_symbols: true,
+            made: None,
             given: BTreeMap::new(),
         }
     }
@@ -2885,6 +2889,11 @@ impl RoomScreen for LockerItemForm {
             let now_ms = b.door.now_ms();
             self.retype(&mut b.ui.fields, now_ms, &next);
         }
+        if let Some(made) = self.made.take() {
+            b.ui.fields.reset("password", made.as_str());
+            self.given.insert("password".to_owned(), true);
+            self.dirty = true;
+        }
         let new = self.id.is_none();
         let (entries, lead) = self.entries(b);
         let rows = self
@@ -2936,6 +2945,8 @@ impl RoomScreen for LockerItemForm {
             let id = mint_uuid_v7(door.now_ms());
             self.added.push(AddedField::new(id, kind, name));
             self.dirty = true;
+        } else if let Some(made) = answer.strip_prefix(make::MADE) {
+            self.made = Some(Zeroizing::new(made.to_owned()));
         }
     }
 
@@ -2943,6 +2954,9 @@ impl RoomScreen for LockerItemForm {
         match (tag, input) {
             ("type", _) => return Outcome::push(&format!("{PICK_TYPE}{}", self.item_type)),
             ("item:save", _) => return self.save(e),
+            ("gen:make", _) if e.door.can(wire::RoomShellCan::Slider) => {
+                return Outcome::push(make::MAKE);
+            }
             ("gen:make", _) => {
                 self.draw(e);
                 return Outcome::default();
