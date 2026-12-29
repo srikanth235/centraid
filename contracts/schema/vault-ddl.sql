@@ -134,6 +134,9 @@ CREATE INDEX event_attachment_by_event ON event_attachment(event_id, position, i
 -- index event_by_availability on event
 CREATE INDEX event_by_availability ON event(availability, id);
 
+-- index event_by_location on event
+CREATE INDEX event_by_location ON event(location, lat, lon, id) WHERE lat IS NOT NULL AND location IS NOT NULL;
+
 -- index event_by_place on event
 CREATE INDEX event_by_place        ON event(place_id, starts DESC, id DESC) WHERE place_id IS NOT NULL;
 
@@ -474,6 +477,10 @@ CREATE INDEX task_by_done      ON task(status, done_at, id);
 -- index task_by_due on task
 CREATE INDEX task_by_due       ON task(status, due, id);
 
+-- index task_by_location on task
+CREATE INDEX task_by_location  ON task(location_name, location_lat, location_lon, id, status)
+  WHERE location_lat IS NOT NULL AND location_name IS NOT NULL;
+
 -- index task_by_scheduled on task
 CREATE INDEX task_by_scheduled ON task(scheduled_on, id) WHERE scheduled_on IS NOT NULL;
 
@@ -501,6 +508,10 @@ CREATE INDEX task_open_by_priority ON task(priority_order, due_order, id) WHERE 
 -- index task_open_rules on task
 CREATE INDEX task_open_rules ON task(due, id)
   WHERE status = 'open' AND rule IS NOT NULL AND due IS NOT NULL;
+
+-- index task_rings_at_a_place on task
+CREATE INDEX task_rings_at_a_place ON task(due IS NULL, due, id DESC)
+  WHERE status = 'open' AND location_proximity IS NOT NULL;
 
 -- index task_section_by_list on task_section
 CREATE INDEX task_section_by_list ON task_section(list_id, position, id);
@@ -1643,6 +1654,7 @@ CREATE TABLE task (
   location_lon       REAL CHECK (location_lon IS NULL OR location_lon BETWEEN -180 AND 180),
   location_radius_m  REAL CHECK (location_radius_m IS NULL OR location_radius_m > 0),
   location_proximity TEXT CHECK (location_proximity IS NULL OR location_proximity IN ('enter','leave')),
+  place_snoozed_until INTEGER CHECK (place_snoozed_until IS NULL OR place_snoozed_until >= 0),
   description        TEXT,
   position           REAL NOT NULL DEFAULT 0,
   section_id         BLOB REFERENCES task_section(id) ON DELETE SET NULL CHECK (section_id IS NULL OR length(section_id) = 16),
@@ -2291,6 +2303,14 @@ CREATE TRIGGER task_one_level_of_subtasks_on_update BEFORE UPDATE OF parent_id O
         OR EXISTS (SELECT 1 FROM entity c JOIN home_shape h ON h.kind = c.kind AND h.home_kind = c.parent_kind AND h.shallow = 1
                     WHERE c.parent_id = new.id))
   BEGIN SELECT RAISE(ABORT, 'a subtask cannot have subtasks of its own'); END;
+
+-- trigger task_place_edit_clears_its_snooze on task
+CREATE TRIGGER task_place_edit_clears_its_snooze
+  AFTER UPDATE OF location_lat, location_lon, location_radius_m, location_proximity, status ON task
+  WHEN old.place_snoozed_until IS NOT NULL AND (new.status <> 'open'
+    OR new.location_lat IS NOT old.location_lat OR new.location_lon IS NOT old.location_lon
+    OR new.location_radius_m IS NOT old.location_radius_m OR new.location_proximity IS NOT old.location_proximity)
+  BEGIN UPDATE task SET place_snoozed_until = NULL WHERE id = new.id; END;
 
 -- trigger task_section_is_its_lists on task
 CREATE TRIGGER task_section_is_its_lists BEFORE INSERT ON task

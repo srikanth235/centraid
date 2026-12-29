@@ -736,6 +736,7 @@ CREATE TABLE event (
   CHECK (CASE timing WHEN 'zoned' THEN strftime('%Y-%m-%dT%H:%M:%fZ', starts) IS starts WHEN 'floating' THEN strftime('%Y-%m-%dT%H:%M', starts) IS starts ELSE date(starts) IS starts END),
   CHECK (ends IS NULL OR CASE timing WHEN 'zoned' THEN strftime('%Y-%m-%dT%H:%M:%fZ', ends) IS ends WHEN 'floating' THEN strftime('%Y-%m-%dT%H:%M', ends) IS ends ELSE date(ends) IS ends END)
 ) STRICT;
+CREATE INDEX event_by_location ON event(location, lat, lon, id) WHERE lat IS NOT NULL AND location IS NOT NULL;
 CREATE INDEX event_by_start        ON event(starts, id);
 CREATE INDEX event_by_zone         ON event(zone, starts DESC) WHERE zone IS NOT NULL;
 CREATE INDEX event_by_rule         ON event(starts, id) WHERE rule IS NOT NULL;
@@ -1052,6 +1053,7 @@ CREATE TABLE task (
   location_lon       REAL CHECK (location_lon IS NULL OR location_lon BETWEEN -180 AND 180),
   location_radius_m  REAL CHECK (location_radius_m IS NULL OR location_radius_m > 0),
   location_proximity TEXT CHECK (location_proximity IS NULL OR location_proximity IN ('enter','leave')),
+  place_snoozed_until INTEGER CHECK (place_snoozed_until IS NULL OR place_snoozed_until >= 0),
   description        TEXT,
   position           REAL NOT NULL DEFAULT 0,
   section_id         BLOB REFERENCES task_section(id) ON DELETE SET NULL CHECK (section_id IS NULL OR length(section_id) = 16),
@@ -1079,6 +1081,10 @@ CREATE INDEX task_by_scheduled ON task(scheduled_on, id) WHERE scheduled_on IS N
 CREATE INDEX task_by_series    ON task(series_id, due, id) WHERE series_id IS NOT NULL;
 CREATE INDEX task_by_section   ON task(section_id, position, id) WHERE section_id IS NOT NULL;
 CREATE INDEX task_by_anchor    ON task(anchor, id);
+CREATE INDEX task_rings_at_a_place ON task(due IS NULL, due, id DESC)
+  WHERE status = 'open' AND location_proximity IS NOT NULL;
+CREATE INDEX task_by_location  ON task(location_name, location_lat, location_lon, id, status)
+  WHERE location_lat IS NOT NULL AND location_name IS NOT NULL;
 -- A section is one of the list the task sits in; a task that leaves that list leaves the section.
 CREATE TRIGGER task_section_is_its_lists BEFORE INSERT ON task
   WHEN new.section_id IS NOT NULL AND NOT EXISTS (
@@ -1096,6 +1102,12 @@ CREATE TRIGGER task_leaves_its_section_with_its_list AFTER UPDATE OF parent_id O
 CREATE TRIGGER task_edit_clears_its_snooze AFTER UPDATE OF due, rule, status ON task
   WHEN new.due IS NOT old.due OR new.rule IS NOT old.rule OR (new.status IS NOT old.status AND new.status <> 'open')
   BEGIN UPDATE reminder SET snoozed_until = NULL WHERE entity_id = new.id AND snoozed_until IS NOT NULL; END;
+CREATE TRIGGER task_place_edit_clears_its_snooze
+  AFTER UPDATE OF location_lat, location_lon, location_radius_m, location_proximity, status ON task
+  WHEN old.place_snoozed_until IS NOT NULL AND (new.status <> 'open'
+    OR new.location_lat IS NOT old.location_lat OR new.location_lon IS NOT old.location_lon
+    OR new.location_radius_m IS NOT old.location_radius_m OR new.location_proximity IS NOT old.location_proximity)
+  BEGIN UPDATE task SET place_snoozed_until = NULL WHERE id = new.id; END;
 -- D2: a reminder counts back from a due, so a task with none holds none: one is not made on a task
 -- without a due, and clearing the due takes the task's reminders with it. (Neither names a kind: the
 -- row is the task's own, found by its key.)

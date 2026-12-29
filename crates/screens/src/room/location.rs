@@ -197,6 +197,7 @@ impl RoomScreen for Connection {
                     "location:consent",
                     Kind::CurrentLocation(wire::ShellCurrentLocation {
                         ask_permission: true,
+                        ..Default::default()
                     }),
                 )
             }
@@ -257,9 +258,7 @@ pub(super) fn capture(door: &dyn Door, done: &Done, saved: Outcome) -> Outcome {
     }
     saved.and_effect(
         &format!("{CAPTURE}{id}"),
-        Kind::CurrentLocation(wire::ShellCurrentLocation {
-            ask_permission: false,
-        }),
+        Kind::CurrentLocation(wire::ShellCurrentLocation::default()),
     )
 }
 
@@ -280,16 +279,14 @@ impl Pending {
         effect: &wire::ShellEffect,
         pending: &mut BTreeMap<u64, String>,
     ) {
-        if !matches!(effect.kind.as_ref(), Some(Kind::CurrentLocation(request)) if !request.ask_permission)
-        {
-            return;
-        }
-        let Some(tag) = pending.remove(&effect.effect_id) else {
-            return;
-        };
-        let Some(id) = tag.strip_prefix(CAPTURE) else {
+        let Some(id) = pending
+            .get(&effect.effect_id)
+            .and_then(|tag| tag.strip_prefix(CAPTURE))
+            .map(str::to_owned)
+        else {
             return;
         };
+        pending.remove(&effect.effect_id);
         let Some(consent) = consent(door) else { return };
         let requested = door.now_ms();
         self.0.retain(|_, c| fresh(requested, c.requested));
@@ -299,7 +296,7 @@ impl Pending {
                 Capture {
                     owner: door.vault_id(),
                     consent,
-                    id: id.to_owned(),
+                    id,
                     requested,
                 },
             );

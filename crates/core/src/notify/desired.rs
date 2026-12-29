@@ -10,6 +10,11 @@
 //! asks sounds at 09:00 on its day until it is answered, unless a bill reminder already covers the
 //! day.
 //!
+//! A PLACE ALERT has no moment: the phone's own system watches the place, so the item carries the
+//! place and no time, takes its slot before the timed ones, and stays wanted until its reminder is
+//! done, trashed or moved. A phone watches only so many; the first of them in the vault's order are
+//! held and the rest wait.
+//!
 //! WHEN THE CAP CANNOT HOLD EVERY ALERT, the last slot is "Reminders paused": it sounds with the
 //! last alert held, so the member learns reminders have stopped before one is missed; opening
 //! Centraid refills the cap. It is the only notification Centraid sends about itself and has no
@@ -18,6 +23,7 @@
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::money::repeats::{self, Repeat};
 use centraid_vault::alerts::birthdays;
+use centraid_vault::alerts::places::{self, PlaceAlert};
 use centraid_vault::alerts::{self, Alert, DAY_ALERT_TIME, KEEP_PAST_MS, Notice, Timing};
 use centraid_vault::clock::format_iso_ms;
 use centraid_vault::rusqlite::Connection;
@@ -39,8 +45,12 @@ const FLOATING_SPARE: usize = 64;
 pub const DEFAULT_PENDING_CAP: usize = 64;
 /// What iOS draws on one notification; a shell that draws fewer says so at launch.
 pub const DEFAULT_BUTTON_CAP: usize = 4;
+/// The places iOS watches for one app; a shell that knows better says so at launch.
+pub const DEFAULT_PLACE_CAP: usize = 20;
 /// The slots of the cap kept for notices that are no item's reminder: the backup's, and Health's.
 pub const EXTRA_RESERVE: usize = 4;
+
+const AT_A_PLACE: &str = "place:";
 
 pub const THREAD_REMINDERS: &str = "reminders";
 pub const THREAD_CALENDAR: &str = "calendar";
@@ -74,6 +84,8 @@ pub trait Words: Send + Sync + crate::device::widget::Words {
     /// sounds, not the day it was scheduled. `twelve` is the phone's 12-hour setting: the time reads
     /// `9:00 AM` and not `09:00`.
     fn alert(&self, notice: &Notice, zone: &str, fire_ms: i64, twelve: bool) -> (String, String);
+    /// Title and body of a place alert: the reminder, and "You’ve arrived at Corner Market".
+    fn at_place(&self, place: &PlaceAlert) -> (String, String);
     /// Title and body when the member keeps details off: it says only that one is due.
     fn private(&self, kind: &str) -> (String, String);
     fn payment(&self, repeat: &Repeat) -> (String, String);
@@ -124,6 +136,8 @@ pub struct Inputs<'a> {
     pub twelve: bool,
     /// The most notifications the platform keeps pending, extras included.
     pub cap: usize,
+    /// The most places the platform watches.
+    pub place_cap: usize,
     pub details: bool,
     pub words: &'a dyn Words,
     pub extras: &'a [Extra],
@@ -290,6 +304,25 @@ pub fn id_of(owner_vault_id: &str, reminder_id: &str, fire_key: &str) -> String 
     format!("alert|{owner_vault_id}|{reminder_id}|{fire_key}")
 }
 
+/// The stable id of a reminder's place alert: a place, a way or a snooze that
+/// changes is another alert, so the one already rung comes down.
+#[must_use]
+pub fn place_id_of(owner_vault_id: &str, place: &PlaceAlert) -> String {
+    let way = if place.leave { "leave" } else { "enter" };
+    let snooze = place.snoozed_until.unwrap_or_default();
+    let key = format!(
+        "{AT_A_PLACE}{},{},{},{way},{snooze}",
+        place.lat, place.lon, place.radius_m
+    );
+    id_of(owner_vault_id, &place.task_id, &key)
+}
+
+/// Whether an alert id is a place's, which no moment ends.
+#[must_use]
+pub fn rings_at_a_place(id: &str) -> bool {
+    fire_key_of(id).is_some_and(|key| key.starts_with(AT_A_PLACE))
+}
+
 /// The fire key an alert id carries.
 #[must_use]
 pub fn fire_key_of(id: &str) -> Option<&str> {
@@ -377,6 +410,7 @@ fn pending_of(
             inputs.owner_vault_id,
         ),
         reminder_id,
+        place: None,
     }
 }
 
@@ -407,6 +441,38 @@ fn payment_of(
         entity_id: id.clone(),
         reminder_id: asked.day.clone(),
         snooze_url: open_url::snooze_owned(PAYMENT_KIND, id, &asked.day, inputs.owner_vault_id),
+        ..wire::PendingNotification::default()
+    }
+}
+
+fn place_of(place: &PlaceAlert, inputs: &Inputs<'_>) -> wire::PendingNotification {
+    let (title, body) = if inputs.details {
+        inputs.words.at_place(place)
+    } else {
+        inputs.words.private("task")
+    };
+    wire::PendingNotification {
+        notification_id: place_id_of(inputs.owner_vault_id, place),
+        owner_vault_id: inputs.owner_vault_id.to_owned(),
+        title,
+        body,
+        category_id: category_of("task"),
+        thread_id: THREAD_REMINDERS.to_owned(),
+        open_url: open_url::link_owned("task", &place.task_id, inputs.owner_vault_id),
+        entity_id: place.task_id.clone(),
+        reminder_id: place.task_id.clone(),
+        snooze_url: open_url::snooze_owned(
+            "task",
+            &place.task_id,
+            &place.task_id,
+            inputs.owner_vault_id,
+        ),
+        place: Some(wire::PendingPlace {
+            lat: place.lat,
+            lon: place.lon,
+            radius_m: place.radius_m,
+            leave: place.leave,
+        }),
         ..wire::PendingNotification::default()
     }
 }
@@ -467,7 +533,16 @@ pub fn desired(connection: &Connection, inputs: &Inputs<'_>) -> Result<Desired> 
         .filter(|extra| extra.fire_at_ms >= now)
         .take(EXTRA_RESERVE)
         .collect();
-    let room = inputs.cap.saturating_sub(extras.len());
+    let watched = places::watched(
+        connection,
+        inputs
+            .place_cap
+            .min(inputs.cap.saturating_sub(extras.len())),
+    )
+    .map_err(|error| CoreError::Invariant {
+        context: format!("the place alerts will not read: {error}"),
+    })?;
+    let room = inputs.cap.saturating_sub(extras.len() + watched.len());
     let wall_now = wall_epoch(zone.zoned_parts(now));
     let ahead = alerts::next(
         connection,
@@ -554,6 +629,7 @@ pub fn desired(connection: &Connection, inputs: &Inputs<'_>) -> Result<Desired> 
             .iter()
             .map(|extra| extra_of(extra, &zone, inputs.owner_vault_id)),
     );
+    all.extend(watched.iter().map(|place| place_of(place, inputs)));
     all.sort_by(|a, b| (a.fire_at_ms, &a.notification_id).cmp(&(b.fire_at_ms, &b.notification_id)));
 
     let recent = alerts::recent(

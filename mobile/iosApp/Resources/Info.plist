@@ -65,7 +65,7 @@
 	<key>NSLocationDefaultAccuracyReduced</key>
 	<true/>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>While Centraid is open, it can save your approximate location with new items such as notes and scans in your vault.</string>
+	<string>Centraid can remind you when you arrive at a place or leave it, and can save your approximate location with new items in your vault.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Centraid listens while you dictate a question to Chat, and the words are made on this phone and never leave it.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

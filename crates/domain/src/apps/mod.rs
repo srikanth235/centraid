@@ -13,6 +13,7 @@ pub mod connected;
 pub mod docs;
 pub mod entity;
 pub mod health;
+pub mod known_places;
 pub mod locker;
 pub mod money;
 pub mod notes;
@@ -244,6 +245,7 @@ pub const READS: &[ReadDecl] = crate::concat_slices!(
     docs::READS,
     entity::READS,
     health::READS,
+    known_places::READS,
     locker::READS,
     money::READS,
     notes::READS,

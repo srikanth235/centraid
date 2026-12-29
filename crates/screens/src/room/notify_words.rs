@@ -4,6 +4,7 @@ use centraid_api_proto::core_v1 as wire;
 use centraid_core::notify::Words;
 use centraid_domain::apps::money::repeats::Repeat;
 use centraid_vault::alerts::Notice;
+use centraid_vault::alerts::places::PlaceAlert;
 use centraid_vault::time::recurrence::parse_instant_ms;
 use centraid_vault::time::zone::FireZone;
 
@@ -150,6 +151,10 @@ impl Words for Catalogue {
         };
         let when = self.when(notice, zone, fire_ms, HourCycle::of(twelve));
         let body = match notice.kind.as_str() {
+            "task" if notice.crossing.is_some() => super::reminder_place::rang(
+                notice.place.as_deref(),
+                notice.crossing.as_deref() == Some("leave"),
+            ),
             "event" | "task" => when,
             "medicine" if notice.what.is_none() => {
                 crate::strings::health::medicine_low(self.locale)
@@ -175,6 +180,16 @@ impl Words for Catalogue {
                     })
             }
         };
+        (title, body)
+    }
+
+    fn at_place(&self, place: &PlaceAlert) -> (String, String) {
+        let title = if place.title.trim().is_empty() {
+            words::notify_untitled(self.locale)
+        } else {
+            place.title.clone()
+        };
+        let body = super::reminder_place::rang(place.name.as_deref(), place.leave);
         (title, body)
     }
 
@@ -285,6 +300,15 @@ pub(super) fn day_only_lead(minutes: i64, cycle: HourCycle) -> String {
     }
 }
 
+/// How a reminder's alert reads, on a day with a time or with none.
+pub(super) fn task_lead(minutes: i64, day_only: bool, cycle: HourCycle) -> String {
+    if day_only {
+        day_only_lead(minutes, cycle)
+    } else {
+        lead(minutes, &reminders::alert_at_due_time(Locale::En))
+    }
+}
+
 /// The day such an alert sounds, counted from the item's own, and its time.
 pub(super) fn day_minute(minutes: i64) -> (i64, String) {
     let at = centraid_vault::alerts::DAY_LEAD_MIN - minutes;
@@ -372,6 +396,7 @@ mod tests {
             what: None,
             note: None,
             place: place.map(str::to_owned),
+            crossing: None,
             offset_min: 0,
         }
     }

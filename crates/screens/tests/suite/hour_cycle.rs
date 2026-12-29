@@ -343,6 +343,7 @@ fn the_widget_and_a_notification_say_the_time_the_phone_keeps() {
         button_cap: 4,
         zone: "UTC".to_owned(),
         locale: "en".to_owned(),
+        ..Default::default()
     }));
     let widget_lines = || -> Vec<String> {
         let store = handle.device().expect("device store");
@@ -380,6 +381,7 @@ fn the_widget_and_a_notification_say_the_time_the_phone_keeps() {
             button_cap: 4,
             zone: "UTC".to_owned(),
             locale: "en".to_owned(),
+            ..Default::default()
         })),
     };
     let wire::response::Kind::Notify(answer) = handle

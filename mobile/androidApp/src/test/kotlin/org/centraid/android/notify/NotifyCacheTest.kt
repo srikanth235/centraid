@@ -5,6 +5,7 @@ import centraid.core.v1.NotificationAnswered
 import centraid.core.v1.NotificationCategory
 import centraid.core.v1.NotificationVerb
 import centraid.core.v1.PendingNotification
+import centraid.core.v1.PendingPlace
 import centraid.core.v1.ScheduleNotifications
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -39,6 +40,7 @@ class NotifyCacheTest {
                     reminder_id = "reminder-1",
                     snooze_url = "centraid://open/task/1?snooze=reminder-1",
                     owner_vault_id = "vault-a",
+                    place = PendingPlace(lat = 12.97, lon = 77.59, radius_m = 150.0, leave = true),
                 ),
             ),
             categories = listOf(

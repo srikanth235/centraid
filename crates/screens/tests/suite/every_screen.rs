@@ -118,6 +118,7 @@ impl RoomCtx for Ctx<'_> {
         free fn opening(&self) -> bool;
         read fn reader(&self) -> Result<centraid_domain::read::Reader>;
         read fn alerting(&self, ids: &[String]) -> Result<Vec<String>>;
+        read fn place_turn(&self, task_id: &str) -> Result<centraid_vault::alerts::places::Turn>;
         free fn locker_unlocked(&self) -> bool;
         read fn locker_shared_password_items(&self) -> Result<Vec<String>>;
         free fn locker_epoch(&self) -> u64;

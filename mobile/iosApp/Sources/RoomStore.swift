@@ -1162,7 +1162,10 @@ final class RoomStore: ObservableObject {
         request.start { [weak self] outcome in
             guard let self else { return }
             self.locationRequests[effect.effectID] = nil
-            self.answer(effect, instance: instance, outcome: outcome, quiet: purpose != .connect)
+            let asked = purpose == .connect || purpose == .precise
+            self.answer(effect, instance: instance, outcome: outcome, quiet: !asked)
+            guard purpose == .connect else { return }
+            Task { await Notifications.launch(core: self.core) }
         }
     }
 
@@ -3297,7 +3300,8 @@ final class RoomStore: ObservableObject {
                 }
             }
         case .currentLocation(let location)?:
-            requestLocation(location.askPermission ? .connect : .read, effect: effect, instance: instance)
+            let read: CurrentLocationRequest.Purpose = location.precise ? .precise : .read
+            requestLocation(location.askPermission ? .connect : read, effect: effect, instance: instance)
         case .permissionStatus(let permission)?:
             var grant = Centraid_Core_V1_ShellGrant()
             switch permission.kind {

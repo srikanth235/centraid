@@ -1202,6 +1202,67 @@ fn what_the_phone_holds_the_phone_alerts_until_the_member_changes_it_or_it_is_go
     assert_eq!(before, w.dump());
 }
 
+#[test]
+fn a_reminder_the_phones_own_app_rings_at_its_place_is_left_to_it_until_the_member_changes_it() {
+    use centraid_vault::alerts::places::{self, Turn};
+    let w = World::new("alerts_phone_place");
+    let list = w.ok(
+        "container.create",
+        json!({ "kind": "task_list", "title": "Errands" }),
+    )["id"]
+        .as_str()
+        .expect("a list")
+        .to_owned();
+    let follow = |records: Value| {
+        w.ok(
+            "follow.reminders",
+            json!({
+                "origin": { "ref": "rem", "label": "Errands", "device_id": "phone", "fills": list },
+                "complete": true, "records": records,
+            }),
+        )
+    };
+    follow(
+        json!([{ "external_id": "r1", "device_id": "phone", "fields": {
+            "title": "Post the parcel",
+            "structured_location": { "title": "Post office", "lat": 40.7128, "lon": -74, "radius_m": 100, "proximity": "enter" },
+        }}]),
+    );
+    let read = |most: usize| {
+        w.scratch
+            .vault
+            .read(|c| Ok(places::watched(c, most)))
+            .expect("reads")
+            .expect("places")
+    };
+    let id: String = w
+        .scratch
+        .vault
+        .read(|c| {
+            Ok(c.query_row("SELECT id FROM task", [], |row| {
+                centraid_vault::id::get_id(row, 0)
+            })?)
+        })
+        .expect("the followed reminder");
+    let turn = |most: usize| {
+        w.scratch
+            .vault
+            .read(|c| Ok(places::turn(c, &id, most)))
+            .expect("reads")
+            .expect("a turn")
+    };
+    assert!(read(20).is_empty());
+    assert_eq!(turn(20), Turn::Phones);
+    w.ok(
+        "task.edit",
+        json!({ "id": id, "location_name": "Post office", "location_lat": 40.7128,
+                "location_lon": -74, "location_radius_m": 300, "location_proximity": "enter" }),
+    );
+    assert_eq!(read(20).len(), 1, "changed here, so it rings from here");
+    assert_eq!(turn(20), Turn::Ours);
+    assert_eq!(turn(0), Turn::Waits(0));
+}
+
 // ---------------------------------------------------------------------------------------------
 // A LONG EVENT KEEPS ITS BANNER: a one-off row outlives its firing by two days, and while the
 // event is running; it goes when the event has ended.

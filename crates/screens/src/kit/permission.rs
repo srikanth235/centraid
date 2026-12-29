@@ -166,6 +166,8 @@ pub struct AlertFacts {
     /// The same for the backup channel.
     pub backup_channel_off: bool,
     pub backup_channel: String,
+    /// Whether an alert at a place can ring; `None` while the phone has not answered yet.
+    pub location: Option<wire::LocationAccess>,
 }
 
 /// What a screen shows about alerts: the sentence, and the label of the button under it.
@@ -186,6 +188,9 @@ impl AlertFacts {
             channel: scheduled.channel_shown.clone(),
             backup_channel_off: scheduled.backup_channel_off,
             backup_channel: scheduled.backup_channel_shown.clone(),
+            location: wire::LocationAccess::try_from(scheduled.location)
+                .ok()
+                .filter(|access| *access != wire::LocationAccess::Unspecified),
         }
     }
 

@@ -13,6 +13,8 @@ use super::first;
 use super::form::{self, Explicit, Save};
 use super::frame::{self, room};
 use super::item_menu::{self, ItemMenu};
+use super::notify_words::task_lead;
+use super::reminder_place::{self, Heard as PlaceHeard, Place, PlaceSheet};
 use super::reminders_filter::{self as filter, Fits};
 use super::reminders_staged as staged;
 use super::reminders_typed as typed;
@@ -24,7 +26,10 @@ use super::selector::{Act, Handler, Sel};
 use super::zone_sheet::{self, ZoneSheet};
 use crate::kit::civil;
 use crate::kit::zones;
-use crate::strings::{Locale, fill, home as home_words, people, reminders as words, shared};
+use crate::strings::{
+    Locale, fill, home as home_words, people, reminder_place as place_words, reminders as words,
+    shared,
+};
 
 pub const REMINDERS: &str = "reminders";
 pub const NEW_LIST: &str = "reminders/lists/new";
@@ -3241,7 +3246,7 @@ impl RoomScreen for TaskDetailRoom {
             Handler::Open(format!("reminders/task/{}/edit/repeat", self.id)),
         );
         facts.push(repeat);
-        let lead = |minutes: i64| alert_label(minutes, time.is_empty(), b.door.hour_cycle());
+        let lead = |minutes: i64| task_lead(minutes, time.is_empty(), b.door.hour_cycle());
         facts.push(blocks::fact(
             &words::field_alert(EN),
             &alerts
@@ -3280,14 +3285,18 @@ impl RoomScreen for TaskDetailRoom {
                 text,
             ));
         }
-        if let Some(place) = format_task_location(&task) {
-            facts.push(blocks::fact(&words::fact_location(EN), &place, text));
+        let place = Place::of(&task);
+        if !place.is_none() {
+            facts.push(blocks::fact(&place_words::title(EN), &place.says(), text));
         }
         if let Some(url) = task.url.as_deref().filter(|s| !s.is_empty()) {
             facts.push(blocks::fact(&words::field_url(EN), url, text));
         }
         if !is_done && !alerts.is_empty() {
             content.extend(super::notify_words::alert_off(b));
+        }
+        if !is_done && place.rings() {
+            content.extend(reminder_place::will_not_ring(b, Some(&self.id)));
         }
         facts.extend(add_notes);
         content.push(blocks::inline_facts(facts));
@@ -3498,7 +3507,9 @@ impl RoomScreen for TaskDetailRoom {
         {
             return due.choose(e.door, &self.id, picked, true);
         }
-        if let Some(outcome) = super::notify_words::alert_settings(tag) {
+        if let Some(outcome) =
+            super::notify_words::alert_settings(tag).or_else(|| reminder_place::answer(tag))
+        {
             return outcome;
         }
         if let Some(outcome) = super::attachments::on(e, tag, input, &self.id) {
@@ -3741,29 +3752,6 @@ pub(super) fn priority_label(p: i64) -> String {
     }
 }
 
-fn format_task_location(task: &centraid_domain::apps::reminders::TaskDetail) -> Option<String> {
-    let name = task
-        .location_name
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .or_else(|| {
-            let (lat, lon) = (task.location_lat?, task.location_lon?);
-            Some(format!("{lat:.4}, {lon:.4}"))
-        })?;
-    let mut parts = vec![name];
-    match task.location_proximity.as_deref() {
-        Some("enter") => parts.push(words::proximity_enter(EN)),
-        Some("leave") => parts.push(words::proximity_leave(EN)),
-        _ => {}
-    }
-    if let Some(radius) = task.location_radius_m.filter(|r| *r > 0.0) {
-        parts.push(format!("{} m", radius.round() as i64));
-    }
-    Some(parts.join(" · "))
-}
-
 pub(super) fn contains_date_word(text: &str) -> bool {
     const WEEKDAYS: &[&str] = &[
         "monday",
@@ -3908,6 +3896,7 @@ const REPEATS: [(&str, &str); 5] = [
 
 /// Alert leads in minutes before the due.
 const ALERTS: [i64; 6] = [0, 5, 15, 30, 60, 1440];
+const DAY_ALERTS: [i64; 4] = [0, 1440, 2 * 1440, 7 * 1440];
 
 fn repeat_choice(rule: Option<&str>, anchor: RecurrenceAnchor) -> String {
     match rule {
@@ -3939,33 +3928,18 @@ fn repeat_label(code: &str) -> String {
     }
 }
 
-/// A lead as the member reads it. A reminder for a day with no time sounds at the vault's day alert
-/// time, so its "at due time" is "On the day, 09:00".
-pub(super) fn alert_label(minutes: i64, day_only: bool, cycle: civil::HourCycle) -> String {
-    match minutes {
-        0 if day_only => fill(
-            &words::alert_on_the_day(EN),
-            &[(
-                "time",
-                &civil::time_for(EN, centraid_vault::alerts::DAY_ALERT_TIME, cycle),
-            )],
-        ),
-        0 => words::alert_at_due_time(EN),
-        n if n > 0 && n % 10_080 == 0 => words::alert_weeks_before(EN, n.unsigned_abs() / 10_080),
-        n if n > 0 && n % 1440 == 0 => words::alert_days_before(EN, n.unsigned_abs() / 1440),
-        n if n > 0 && n % 60 == 0 => words::alert_hours_before(EN, n.unsigned_abs() / 60),
-        n => words::alert_minutes_before(EN, u64::try_from(n).unwrap_or(0)),
-    }
-}
-
 /// An alert menu: None, the presets, and the loaded lead when it is none of them.
-fn alert_options(selected: &str, day_only: bool, cycle: civil::HourCycle) -> Vec<wire::RoomOption> {
+fn alert_menu(selected: &str, day_only: bool, cycle: civil::HourCycle) -> Vec<wire::RoomOption> {
     let mut options = vec![blocks::option(
         "none",
         &words::alert_none(EN),
         selected == "none",
     )];
-    let mut leads: Vec<i64> = ALERTS.to_vec();
+    let mut leads = if day_only {
+        DAY_ALERTS.to_vec()
+    } else {
+        ALERTS.to_vec()
+    };
     if let Ok(own) = selected.parse::<i64>()
         && !leads.contains(&own)
     {
@@ -3975,7 +3949,7 @@ fn alert_options(selected: &str, day_only: bool, cycle: civil::HourCycle) -> Vec
         let code = lead.to_string();
         options.push(blocks::option(
             &code,
-            &alert_label(lead, day_only, cycle),
+            &task_lead(lead, day_only, cycle),
             selected == code,
         ));
     }
@@ -3983,16 +3957,7 @@ fn alert_options(selected: &str, day_only: bool, cycle: civil::HourCycle) -> Vec
 }
 
 /// The new reminder's text fields, as the form and its draft name them.
-const TASK_TEXTS: [&str; 8] = [
-    "title",
-    "due",
-    "url",
-    "notes",
-    "location_name",
-    "location_lat",
-    "location_lon",
-    "location_radius_m",
-];
+const TASK_TEXTS: [&str; 4] = ["title", "due", "url", "notes"];
 const TASK_DRAFT: &str = "task";
 
 #[derive(Clone, PartialEq, Eq)]
@@ -4056,9 +4021,9 @@ struct TaskForm {
     alert2: String,
     loaded_alerts: Vec<i64>,
     more: bool,
-    location_proximity: String,
-    loaded_location: (String, String, String, String, String),
-    location_error: Option<String>,
+    place: Place,
+    loaded_place: Place,
+    place_sheet: Option<PlaceSheet>,
 }
 
 impl TaskForm {
@@ -4102,9 +4067,9 @@ impl TaskForm {
             alert2: "none".to_owned(),
             loaded_alerts: Vec::new(),
             more: false,
-            location_proximity: String::new(),
-            loaded_location: Default::default(),
-            location_error: None,
+            place: Place::default(),
+            loaded_place: Place::default(),
+            place_sheet: None,
         }
     }
 
@@ -4165,7 +4130,6 @@ impl TaskForm {
             ("repeat", &self.repeat),
             ("alert", &self.alert),
             ("alert2", &self.alert2),
-            ("location_proximity", &self.location_proximity),
         ] {
             held.insert(name.to_owned(), json!(value));
         }
@@ -4174,6 +4138,7 @@ impl TaskForm {
         held.insert("rule".to_owned(), json!(self.rule));
         held.insert("anchor".to_owned(), json!(self.anchor.as_str()));
         held.insert("kept".to_owned(), json!(self.kept));
+        held.insert("place".to_owned(), self.place.draft());
         self.drafted = super::draft::write(e.door, TASK_DRAFT, &Value::Object(held));
     }
 
@@ -4190,7 +4155,6 @@ impl TaskForm {
             ("repeat", &mut self.repeat),
             ("alert", &mut self.alert),
             ("alert2", &mut self.alert2),
-            ("location_proximity", &mut self.location_proximity),
         ] {
             if let Some(held) = text(name) {
                 held.clone_into(value);
@@ -4204,6 +4168,7 @@ impl TaskForm {
             .get("kept")
             .and_then(|kept| serde_json::from_value(kept.clone()).ok())
             .unwrap_or_default();
+        self.place = Place::of_draft(&held["place"]);
         let read = self.read_title(b.door, &b.ui.fields);
         self.from_title = (!read.parts.is_empty()).then(|| FromTitle {
             said: [read.date, read.time, read.rule],
@@ -4300,6 +4265,9 @@ impl TaskForm {
         payload: &Map<String, Value>,
         confirmed: bool,
     ) -> Option<Outcome> {
+        if self.place.rings() && payload.contains_key("location_proximity") {
+            e.door.want_alerts();
+        }
         if !payload.contains_key("due") && !payload.contains_key("reminders") {
             return None;
         }
@@ -4355,7 +4323,7 @@ impl TaskForm {
             self.anchor.as_str().to_owned(),
             self.alert.clone(),
             self.alert2.clone(),
-            self.location_proximity.clone(),
+            self.place.draft().to_string(),
         ]);
         values
     }
@@ -4436,25 +4404,8 @@ impl TaskForm {
             .unwrap_or_else(|| if self.all_day { "auto" } else { "none" }.to_owned());
         self.alert2 = leads.next().unwrap_or_else(|| "none".to_owned());
         self.loaded_alerts = alerts.iter().map(|a| a.offset_min).collect();
-        let loc_name = task.location_name.as_deref().unwrap_or("");
-        let loc_lat = task.location_lat.map(|v| v.to_string()).unwrap_or_default();
-        let loc_lon = task.location_lon.map(|v| v.to_string()).unwrap_or_default();
-        let loc_radius = task
-            .location_radius_m
-            .map(|v| v.to_string())
-            .unwrap_or_default();
-        b.ui.fields.get_or("location_name", loc_name);
-        b.ui.fields.get_or("location_lat", &loc_lat);
-        b.ui.fields.get_or("location_lon", &loc_lon);
-        b.ui.fields.get_or("location_radius_m", &loc_radius);
-        self.location_proximity = task.location_proximity.clone().unwrap_or_default();
-        self.loaded_location = (
-            loc_name.to_owned(),
-            loc_lat,
-            loc_lon,
-            loc_radius,
-            self.location_proximity.clone(),
-        );
+        self.place = Place::of(&task);
+        self.loaded_place = self.place.clone();
         let in_list = match &task.parent_id {
             Some(pid) => b
                 .run(&entity_reads::META_BY_ID, &Args::new().text("id", pid))
@@ -4653,103 +4604,8 @@ impl TaskForm {
                 payload.insert(key.to_owned(), Value::Null);
             }
         }
-        let loc_name =
-            e.ui.fields
-                .value("location_name")
-                .unwrap_or("")
-                .trim()
-                .to_owned();
-        let loc_lat_s =
-            e.ui.fields
-                .value("location_lat")
-                .unwrap_or("")
-                .trim()
-                .to_owned();
-        let loc_lon_s =
-            e.ui.fields
-                .value("location_lon")
-                .unwrap_or("")
-                .trim()
-                .to_owned();
-        let loc_radius_s =
-            e.ui.fields
-                .value("location_radius_m")
-                .unwrap_or("")
-                .trim()
-                .to_owned();
-        let loc_state = (
-            loc_name.clone(),
-            loc_lat_s.clone(),
-            loc_lon_s.clone(),
-            loc_radius_s.clone(),
-            self.location_proximity.clone(),
-        );
-        if loc_state != self.loaded_location {
-            if loc_lat_s.is_empty() != loc_lon_s.is_empty() {
-                self.location_error = Some(words::location_coords_pair(EN));
-                return None;
-            }
-            let lat = if loc_lat_s.is_empty() {
-                None
-            } else if let Some(v) = crate::kit::typed::number(&loc_lat_s) {
-                Some(v)
-            } else {
-                self.location_error = Some(words::location_invalid_number(EN));
-                return None;
-            };
-            let lon = if loc_lon_s.is_empty() {
-                None
-            } else if let Some(v) = crate::kit::typed::number(&loc_lon_s) {
-                Some(v)
-            } else {
-                self.location_error = Some(words::location_invalid_number(EN));
-                return None;
-            };
-            let radius = if loc_radius_s.is_empty() {
-                None
-            } else if let Some(v) = crate::kit::typed::number(&loc_radius_s) {
-                if v <= 0.0 {
-                    self.location_error = Some(words::location_radius_positive(EN));
-                    return None;
-                }
-                Some(v)
-            } else {
-                self.location_error = Some(words::location_invalid_number(EN));
-                return None;
-            };
-            if (radius.is_some() || !self.location_proximity.is_empty()) && lat.is_none() {
-                self.location_error = Some(words::location_coords_required(EN));
-                return None;
-            }
-            self.location_error = None;
-            payload.insert(
-                "location_name".to_owned(),
-                if loc_name.is_empty() {
-                    Value::Null
-                } else {
-                    Value::String(loc_name)
-                },
-            );
-            payload.insert(
-                "location_lat".to_owned(),
-                lat.map_or(Value::Null, |v| json!(v)),
-            );
-            payload.insert(
-                "location_lon".to_owned(),
-                lon.map_or(Value::Null, |v| json!(v)),
-            );
-            payload.insert(
-                "location_radius_m".to_owned(),
-                radius.map_or(Value::Null, |v| json!(v)),
-            );
-            payload.insert(
-                "location_proximity".to_owned(),
-                if self.location_proximity.is_empty() {
-                    Value::Null
-                } else {
-                    Value::String(self.location_proximity.clone())
-                },
-            );
+        if self.place != self.loaded_place {
+            self.place.send(&mut payload);
         }
         Some(payload)
     }
@@ -4877,75 +4733,41 @@ impl TaskForm {
 
     fn more_fields(&self, b: &mut Build<'_>) -> Vec<wire::RoomField> {
         let hint = words::field_add_value(EN);
-        let mut fields = Vec::new();
-        let rows = [
-            (
-                "url",
-                words::field_url(EN),
-                wire::RoomTextKind::Url,
-                MAX_TEXT,
-            ),
-            (
-                "location_name",
-                words::field_location_name(EN),
-                wire::RoomTextKind::Line,
-                MAX_TEXT,
-            ),
-            (
-                "location_lat",
-                words::field_location_lat(EN),
-                wire::RoomTextKind::Line,
-                32,
-            ),
-            (
-                "location_lon",
-                words::field_location_lon(EN),
-                wire::RoomTextKind::Line,
-                32,
-            ),
-            (
-                "location_radius_m",
-                words::field_location_radius(EN),
-                wire::RoomTextKind::Line,
-                32,
-            ),
-        ];
-        for (name, label, kind, max) in rows {
-            let mut field = form::text(&mut b.sel, &mut b.ui.fields, name, &label, kind, "", max);
-            if name == "location_name"
-                && let Some(err) = &self.location_error
-            {
-                field = field.error(err);
-            }
-            fields.push(field.row(&hint).build());
-        }
-        fields.push(
-            form::choice(
-                &mut b.sel,
-                "location_proximity",
-                &words::field_location_proximity(EN),
-                wire::RoomChoiceStyle::Menu,
-                vec![
-                    blocks::option(
-                        "",
-                        &words::proximity_none(EN),
-                        self.location_proximity.is_empty(),
-                    ),
-                    blocks::option(
-                        "enter",
-                        &words::proximity_enter(EN),
-                        self.location_proximity == "enter",
-                    ),
-                    blocks::option(
-                        "leave",
-                        &words::proximity_leave(EN),
-                        self.location_proximity == "leave",
-                    ),
-                ],
-            )
-            .build(),
+        let url = form::text(
+            &mut b.sel,
+            &mut b.ui.fields,
+            "url",
+            &words::field_url(EN),
+            wire::RoomTextKind::Url,
+            "",
+            MAX_TEXT,
         );
-        fields
+        vec![url.row(&hint).build()]
+    }
+
+    fn place_field(&self, b: &mut Build<'_>) -> wire::RoomField {
+        let says = if self.place.is_none() {
+            String::new()
+        } else {
+            self.place.says()
+        };
+        let mut place = form::item_pick(
+            &mut b.sel,
+            "place",
+            &place_words::title(EN),
+            &says,
+            &place_words::noun(EN),
+        );
+        if self.place.rings()
+            && let Some((line, open)) =
+                reminder_place::note(b, (!self.is_new()).then_some(&self.editing_id))
+        {
+            place = place.note(&line);
+            if let Some(open) = open {
+                place = place.accessory(open);
+            }
+        }
+        place.build()
     }
 }
 
@@ -4985,6 +4807,9 @@ impl RoomScreen for TaskForm {
             return sheet.room(b, &self.key());
         }
         let key = self.key();
+        if let Some(sheet) = &mut self.place_sheet {
+            return sheet.room(b, &key);
+        }
         if let Some(sheet) = &mut self.zone_sheet {
             return sheet.room(b, &key);
         }
@@ -5068,7 +4893,7 @@ impl RoomScreen for TaskForm {
                 "alert",
                 &words::field_alert(EN),
                 wire::RoomChoiceStyle::Menu,
-                alert_options(self.first_alert(), self.all_day, b.door.hour_cycle()),
+                alert_menu(self.first_alert(), self.all_day, b.door.hour_cycle()),
             );
             if self.all_day && self.first_alert() != "none" {
                 alert = alert.hint(&fill(
@@ -5092,12 +4917,13 @@ impl RoomScreen for TaskForm {
                         "alert2",
                         &words::field_alert_second(EN),
                         wire::RoomChoiceStyle::Menu,
-                        alert_options(&self.alert2, self.all_day, b.door.hour_cycle()),
+                        alert_menu(&self.alert2, self.all_day, b.door.hour_cycle()),
                     )
                     .build(),
                 );
             }
         }
+        fields.push(self.place_field(b));
         if !self.is_subtask {
             fields.push(self.list_field(b, &lists));
         }
@@ -5189,6 +5015,20 @@ impl TaskForm {
         if let Some(outcome) = super::notify_words::alert_settings(tag) {
             return outcome;
         }
+        if tag == "place" {
+            self.place_sheet = Some(PlaceSheet::open(&self.place, &mut e.ui.fields));
+            return Outcome::default();
+        }
+        if let Some(heard) = PlaceSheet::on(&mut self.place_sheet, e, tag, input) {
+            return match heard {
+                PlaceHeard::Open(outcome) => *outcome,
+                PlaceHeard::Closed => Outcome::default(),
+                PlaceHeard::Place(place) => {
+                    self.place = place;
+                    Outcome::default()
+                }
+            };
+        }
         if let Some(heard) = RepeatSheet::on(&mut self.sheet, e, tag, input) {
             return match heard {
                 Heard::Open(outcome) => *outcome,
@@ -5268,7 +5108,7 @@ impl TaskForm {
                     at.as_deref(),
                 )
             }
-            "parent_id" | "priority" | "repeat" | "alert" | "alert2" | "location_proximity" => {
+            "parent_id" | "priority" | "repeat" | "alert" | "alert2" => {
                 if let Input::Option(opt) = input {
                     match tag {
                         "parent_id" if opt == PICK_NEW_LIST => return Outcome::push(PICK_NEW_LIST),
@@ -5278,10 +5118,6 @@ impl TaskForm {
                         "repeat" => {
                             self.anchor = RecurrenceAnchor::Scheduled;
                             self.set_repeat(e, opt, None);
-                        }
-                        "location_proximity" => {
-                            self.location_error = None;
-                            opt.clone_into(&mut self.location_proximity);
                         }
                         "alert" => {
                             opt.clone_into(&mut self.alert);
@@ -5366,46 +5202,8 @@ impl TaskForm {
                     Err(refused) => Outcome::refuse(&refused.0),
                 }
             }
-            _ => {
-                if matches!(
-                    tag,
-                    "location_name" | "location_lat" | "location_lon" | "location_radius_m"
-                ) {
-                    self.location_error = None;
-                }
-                Outcome::default()
-            }
+            _ => Outcome::default(),
         }
-    }
-}
-
-#[cfg(test)]
-mod day_alert_tests {
-    use super::{alert_label, alert_options};
-    use crate::kit::civil;
-
-    #[test]
-    fn a_reminder_with_no_time_sounds_on_the_day_at_nine() {
-        let h24 = civil::HourCycle::H24;
-        assert_eq!(alert_label(0, true, h24), "On the day, 09:00");
-        assert_eq!(
-            alert_label(0, true, civil::HourCycle::H12),
-            "On the day, 9:00 AM"
-        );
-        assert_eq!(alert_label(0, false, h24), "At due time");
-        assert_eq!(alert_label(60, true, h24), "1 hour before");
-        assert_eq!(alert_label(90, false, h24), "90 min before");
-        assert_eq!(alert_label(120, false, h24), "2 hours before");
-        assert_eq!(alert_label(1440, true, h24), "1 day before");
-        assert_eq!(alert_label(4320, true, h24), "3 days before");
-        assert_eq!(alert_label(10_080, true, h24), "1 week before");
-        assert_eq!(alert_label(20_160, true, h24), "2 weeks before");
-        let labels: Vec<String> = alert_options("0", true, civil::HourCycle::H24)
-            .into_iter()
-            .filter(|option| option.selected)
-            .map(|option| option.label)
-            .collect();
-        assert_eq!(labels, ["On the day, 09:00"]);
     }
 }
 

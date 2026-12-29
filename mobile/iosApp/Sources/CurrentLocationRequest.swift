@@ -3,7 +3,7 @@ import UIKit
 
 @MainActor
 final class CurrentLocationRequest: NSObject, @MainActor CLLocationManagerDelegate {
-    enum Purpose { case status, connect, read }
+    enum Purpose { case status, connect, read, precise }
     typealias Outcome = Centraid_Core_V1_ShellEffectResult.OneOf_Outcome
     private typealias Grant = Centraid_Core_V1_FollowGrant
     private static let services = BlockingIO("location-services")
@@ -17,11 +17,29 @@ final class CurrentLocationRequest: NSObject, @MainActor CLLocationManagerDelega
     init(
         _ purpose: Purpose,
         manager: CLLocationManager = CLLocationManager(),
-        foreground: @escaping () -> Bool = { UIApplication.shared.applicationState == .active }
+        foreground: (() -> Bool)? = nil
     ) {
         self.purpose = purpose
         self.manager = manager
-        self.foreground = foreground
+        // The system's own question leaves the app inactive for a moment after its answer.
+        self.foreground = foreground ?? {
+            let state = UIApplication.shared.applicationState
+            return state == .active || (purpose == .precise && state == .inactive)
+        }
+    }
+
+    /// Whether an alert at a place can ring. A phone that gives only the rough location rings none.
+    static func placeAccess(
+        manager: CLLocationManager = CLLocationManager(),
+        servicesEnabled: () async -> Bool = CurrentLocationRequest.systemEnabled
+    ) async -> Centraid_Core_V1_LocationAccess {
+        guard await servicesEnabled() else { return .switchedOff }
+        switch manager.authorizationStatus {
+        case .notDetermined: return .notAsked
+        case .authorizedAlways, .authorizedWhenInUse:
+            return manager.accuracyAuthorization == .fullAccuracy ? .granted : .imprecise
+        default: return .denied
+        }
     }
 
     private static func systemEnabled() async -> Bool {
@@ -55,8 +73,10 @@ final class CurrentLocationRequest: NSObject, @MainActor CLLocationManagerDelega
             waitForReply(.seconds(90))
             manager.delegate = self
             manager.requestWhenInUseAuthorization()
-        case .read where access == .granted:
-            manager.desiredAccuracy = kCLLocationAccuracyReduced
+        case .read where access == .granted, .precise where access == .granted:
+            if purpose == .precise { waitForReply(.seconds(20)) }
+            manager.desiredAccuracy = purpose == .precise
+                ? kCLLocationAccuracyNearestTenMeters : kCLLocationAccuracyReduced
             manager.delegate = self
             manager.requestLocation()
         default:
@@ -78,7 +98,8 @@ final class CurrentLocationRequest: NSObject, @MainActor CLLocationManagerDelega
         guard reply != nil else { return }
         let access = grant
         switch purpose {
-        case .connect where access == .unspecified, .read where access == .granted: return
+        case .connect where access == .unspecified: return
+        case .read where access == .granted, .precise where access == .granted: return
         default: finishGrant(access)
         }
     }
@@ -95,7 +116,7 @@ final class CurrentLocationRequest: NSObject, @MainActor CLLocationManagerDelega
         guard reply != nil else { return }
         guard foreground() else { return cancel() }
         guard grant == .granted else { return finishGrant(grant) }
-        guard purpose == .read, let latest, let position = Self.position(latest, now: Date()) else {
+        guard purpose != .connect, let latest, let position = Self.position(latest, now: Date()) else {
             return unavailable()
         }
         finish(.position(position))
@@ -142,7 +163,7 @@ final class CurrentLocationRequest: NSObject, @MainActor CLLocationManagerDelega
         probe?.cancel()
         if manager.delegate != nil {
             manager.delegate = nil
-            if purpose == .read { manager.stopUpdatingLocation() }
+            if purpose != .connect { manager.stopUpdatingLocation() }
         }
         completion(outcome)
     }

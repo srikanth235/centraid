@@ -1953,16 +1953,18 @@ private struct RoutedSheetDetents: ViewModifier {
 }
 
 extension Centraid_Core_V1_Room {
-    /// A sheet of photographs, or whose form holds more than a couple of fields, opens at the large size, as the boards draw it.
+    /// A sheet of photographs, or whose forms hold more than a couple of fields, opens at the large size, as the boards draw it.
     var opensTall: Bool {
         guard kind == .sheet || kind == .editor, case .ready(let ready)? = state else { return false }
-        return ready.blocks.contains { block in
+        var fields = 0
+        for block in ready.blocks {
             switch block.kind {
-            case .photoGrid?, .photoCircle?: true
-            case .form(let form)?: form.fields.count + form.repeats.count > 2
-            default: false
+            case .photoGrid?, .photoCircle?: return true
+            case .form(let form)?: fields += form.fields.count + form.repeats.count
+            default: break
             }
         }
+        return fields > 2
     }
 }
 

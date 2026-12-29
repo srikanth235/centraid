@@ -646,6 +646,12 @@ impl Door for CtxDoor<'_> {
         self.ctx.alerting(ids).map_err(|error| Refused::of(&error))
     }
 
+    fn place_turn(&self, task_id: &str) -> centraid_vault::alerts::places::Turn {
+        self.ctx
+            .place_turn(task_id)
+            .unwrap_or(centraid_vault::alerts::places::Turn::Ours)
+    }
+
     fn locker_shared_password_items(&self) -> std::result::Result<Vec<String>, Refused> {
         self.ctx
             .locker_shared_password_items()

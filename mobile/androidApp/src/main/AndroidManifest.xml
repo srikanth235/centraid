@@ -41,9 +41,14 @@
          (`PhotoAccessRemedy`); a reader then asks for the unredacted bytes
          with `MediaStore.setRequireOriginal`. -->
     <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
+    <!-- Where the phone is: roughly, for what a new item saves, and precisely and all the time only for
+         a reminder that rings at a place. Asked when the member turns the first on or chooses a place. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-feature android:name="android.hardware.location" android:required="false" />
     <uses-feature android:name="android.hardware.location.network" android:required="false" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <!-- The camera, for pair.laptop's scan of the laptop's square (#1047 E6), Docs' Scan and Photos'
          Take a photo, asked for when the member taps one of them. Not required: a phone without a
          camera pairs by paste and hides the rest. -->
@@ -285,6 +290,9 @@
         <!-- Notification receivers (`notify/`). None is exported. -->
         <receiver
             android:name="org.centraid.android.notify.NotifyAlarmReceiver"
+            android:exported="false" />
+        <receiver
+            android:name="org.centraid.android.notify.NotifyPlaceReceiver"
             android:exported="false" />
         <receiver
             android:name="org.centraid.android.notify.NotifyActionReceiver"

@@ -123,6 +123,7 @@ impl Due {
             what: Some("birthday".to_owned()),
             note: None,
             place: None,
+            crossing: None,
             offset_min: lead,
         };
         (alert, notice)

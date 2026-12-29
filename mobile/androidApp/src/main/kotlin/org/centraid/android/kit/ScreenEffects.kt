@@ -106,7 +106,7 @@ internal fun HostScreenEffects(
     val view = LocalView.current
     val asks = session.uiAsks
     asks.permission.Host(ActivityResultContracts.RequestPermission())
-    asks.media.Host(ActivityResultContracts.RequestMultiplePermissions())
+    asks.permissions.Host(ActivityResultContracts.RequestMultiplePermissions())
     asks.file.Host(ActivityResultContracts.OpenDocument())
     asks.files.Host(ActivityResultContracts.OpenMultipleDocuments())
     asks.photos.Host(ActivityResultContracts.PickMultipleVisualMedia(20))
@@ -142,7 +142,7 @@ internal fun HostScreenEffects(
             context.has(Manifest.permission.CAMERA) || asks.permission.ask(Manifest.permission.CAMERA)
 
         override suspend fun askMedia() {
-            withContext(Dispatchers.Main) { asks.media.ask(mediaPermissions()) }
+            withContext(Dispatchers.Main) { asks.permissions.ask(mediaPermissions()) }
         }
 
         override suspend fun followCameraRoll(askPermission: Boolean): centraid.core.v1.FollowGrant {
@@ -176,6 +176,9 @@ internal fun HostScreenEffects(
 
         override suspend fun ask(permission: String): Boolean =
             withContext(Dispatchers.Main) { asks.permission.ask(permission) }
+
+        override suspend fun askAny(permissions: List<String>): Boolean =
+            withContext(Dispatchers.Main) { asks.permissions.ask(permissions.toTypedArray()) }.containsValue(true)
 
         override suspend fun performShell(effect: ShellEffect): ShellEffectResult = withContext(Dispatchers.Main) {
             when {

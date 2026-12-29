@@ -1,6 +1,8 @@
 package org.centraid.android.session
 
+import android.Manifest.permission.ACCESS_BACKGROUND_LOCATION
 import android.Manifest.permission.ACCESS_COARSE_LOCATION
+import android.Manifest.permission.ACCESS_FINE_LOCATION
 import android.app.AppOpsManager
 import android.location.Location
 import android.location.LocationManager
@@ -10,6 +12,7 @@ import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import centraid.core.v1.FollowGrant
+import centraid.core.v1.LocationAccess
 import centraid.core.v1.ShellCurrentLocation
 import centraid.core.v1.ShellPosition
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -19,6 +22,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.centraid.android.kit.EffectReason
+import org.centraid.android.notify.NotifyStore
+import org.centraid.android.notify.PlaceWatch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Before
@@ -43,7 +48,7 @@ class CurrentLocationTest {
         phone.setLocationEnabled(true)
         phone.setProviderEnabled(FUSED_PROVIDER, true)
         phone.setProviderEnabled(NETWORK_PROVIDER, true)
-        shadowOf(context).denyPermissions(ACCESS_COARSE_LOCATION)
+        shadowOf(context).denyPermissions(ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION, ACCESS_BACKGROUND_LOCATION)
     }
 
     private fun allow() = shadowOf(context).grantPermissions(ACCESS_COARSE_LOCATION)
@@ -63,7 +68,7 @@ class CurrentLocationTest {
     @Test
     fun connectingAsksForCoarseOnlyAndNeverObtainsAPosition() = runTest {
         val result = currentLocation(context, connect, foreground) { permission ->
-            assertEquals(ACCESS_COARSE_LOCATION, permission)
+            assertEquals(listOf(ACCESS_COARSE_LOCATION), permission)
             allow()
             true
         }
@@ -72,6 +77,32 @@ class CurrentLocationTest {
         assertEquals(result, currentLocation(context, connect, foreground) { error("Already granted") })
         assertEquals(FollowGrant.FOLLOW_GRANT_GRANTED, existingStoreGrant(context, "location"))
         assertEquals(0, phone.locationUpdateListeners.size)
+    }
+
+    @Test
+    fun aPlaceAsksForThePreciseLocationAndThenByItselfForAllTheTime() = runTest {
+        fun access() = PlaceWatch.access(context, NotifyStore(context).placeAsked())
+        val asked = mutableListOf<List<String>>()
+        var pages = 0
+        suspend fun ask(always: Boolean) = currentLocation(
+            context,
+            ShellCurrentLocation(ask_permission = true, precise = true, always = always),
+            foreground,
+            openSettings = { pages += 1 },
+        ) { wanted ->
+            asked += wanted
+            if (ACCESS_FINE_LOCATION in wanted) shadowOf(context).grantPermissions(*wanted.toTypedArray())
+            ACCESS_FINE_LOCATION in wanted
+        }
+        assertEquals(LocationAccess.LOCATION_ACCESS_NOT_ASKED, access())
+        assertEquals(FollowGrant.FOLLOW_GRANT_GRANTED, ask(always = false).grant?.grant)
+        assertEquals(LocationAccess.LOCATION_ACCESS_WHILE_OPEN, access())
+        ask(always = true)
+        ask(always = true)
+        assertEquals(listOf(listOf(ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION), listOf(ACCESS_BACKGROUND_LOCATION)), asked)
+        assertEquals("a question refused once is asked on the phone's own page", 1, pages)
+        shadowOf(context).grantPermissions(ACCESS_BACKGROUND_LOCATION)
+        assertEquals(LocationAccess.LOCATION_ACCESS_GRANTED, access())
     }
 
     @Test

@@ -12,6 +12,8 @@ final class CurrentLocationRequestTests: XCTestCase {
         var onRead: ((Manager) -> Void)?
 
         override var authorizationStatus: CLAuthorizationStatus { access }
+        var accuracy = CLAccuracyAuthorization.fullAccuracy
+        override var accuracyAuthorization: CLAccuracyAuthorization { accuracy }
 
         override func requestWhenInUseAuthorization() {
             asks += 1
@@ -93,6 +95,39 @@ final class CurrentLocationRequestTests: XCTestCase {
         XCTAssertEqual(expired, .grant(.with { $0.grant = .unspecified }))
         XCTAssertEqual(manager.reads, 1)
         XCTAssertEqual(manager.asks, 0)
+    }
+
+    func testAPlaceIsReadToWithinMetresAndNeverAsks() async {
+        let manager = Manager()
+        let unasked = await perform(.precise, manager)
+        XCTAssertEqual(unasked, .grant(.with { $0.grant = .unspecified }))
+        manager.access = .authorizedWhenInUse
+        manager.onRead = { $0.returnLocation() }
+        let reply = await perform(.precise, manager)
+        guard case .position = reply else { return XCTFail("Expected a position") }
+        XCTAssertEqual(manager.desiredAccuracy, kCLLocationAccuracyNearestTenMeters)
+        XCTAssertEqual(manager.stops, 1)
+        XCTAssertEqual(manager.asks, 0)
+    }
+
+    func testAPlaceAlertNeedsServicesAccessAndThePreciseLocation() async {
+        let manager = Manager()
+        func access(on: Bool = true) async -> Centraid_Core_V1_LocationAccess {
+            await CurrentLocationRequest.placeAccess(manager: manager, servicesEnabled: { on })
+        }
+        let unasked = await access()
+        XCTAssertEqual(unasked, .notAsked)
+        manager.access = .authorizedWhenInUse
+        let precise = await access()
+        XCTAssertEqual(precise, .granted)
+        manager.accuracy = .reducedAccuracy
+        let rough = await access()
+        XCTAssertEqual(rough, .imprecise)
+        manager.access = .denied
+        let refused = await access()
+        XCTAssertEqual(refused, .denied)
+        let off = await access(on: false)
+        XCTAssertEqual(off, .switchedOff)
     }
 
     func testRevocationOrLeavingTheForegroundDiscardsAnIncomingFix() async {

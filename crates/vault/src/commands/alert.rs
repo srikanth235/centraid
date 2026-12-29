@@ -53,6 +53,11 @@ fn reminder_of(ctx: &CommandCtx<'_, '_>, kind: Kind) -> Result<Option<(String, O
             None => return Ok(None),
         }
     };
+    if alert == entity_id && kind == Kind::Task {
+        return Ok(
+            alerts::places::snoozed_until(connection, entity_id)?.map(|_| (alert.clone(), None))
+        );
+    }
     let (reminder, dose) = alerts::named(&alert);
     if let Some((day, slot)) = &dose
         && alerts::recorded(connection, crate::id::parse_id_bytes(entity_id)?, day, slot)?
@@ -138,6 +143,12 @@ fn snooze(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let moved = moved(ctx, found.kind)?
         .ok_or_else(|| refused(format!("“{}” has no alert to snooze", found.title)))?;
     match moved {
+        Moved::Reminder(reminder, _) if reminder == entity_id => {
+            ctx.connection().execute(
+                "UPDATE task SET place_snoozed_until = ?2 WHERE id = ?1",
+                rusqlite::params![crate::id::parse_id_bytes(entity_id)?, until_ms],
+            )?;
+        }
         Moved::Reminder(reminder, dose_day) => {
             ctx.connection().execute(
                 "UPDATE reminder SET snoozed_until = ?2, snoozed_day = ?3 WHERE id = ?1",
@@ -164,7 +175,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
           "additionalProperties": false,
           "properties": {
             "entity_id": { "type": "string", "minLength": 1 },
-            "reminder_id": { "type": "string", "minLength": 1, "description": "The alert to move: a reminder, or the birthday that one choice alerts for. Without it, the one that rang last or rings next." },
+            "reminder_id": { "type": "string", "minLength": 1, "description": "The alert to move: a reminder, the birthday that one choice alerts for, or a task's own id for the alert at its place. Without it, the one that rang last or rings next." },
             "until": { "type": "string", "minLength": 1, "description": "A UTC instant: the alert sounds again then." }
           }
         }"#,

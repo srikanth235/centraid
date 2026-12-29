@@ -53,6 +53,9 @@ internal object Notify {
     const val EXTRA_OWNER_VAULT_ID: String = "org.centraid.notify.OWNER_VAULT_ID"
     const val PENDING_CAP: Int = 50
     const val BUTTON_CAP: Int = 3
+
+    /** Android names no limit of its own, so a place may take any of the slots. */
+    const val PLACE_CAP: Int = PENDING_CAP
     internal const val ANSWER_GRACE_MS: Long = 8_000L
     private const val EXTRA_FINGERPRINT: String = "org.centraid.notify.SOURCE_FINGERPRINT"
     private val NON_TASK_TARGET_CATEGORIES: Set<String> = setOf(
@@ -78,7 +81,10 @@ internal object Notify {
         val store = NotifyStore(app)
         val manager = NotificationManagerCompat.from(app)
         if (request.owner_vault_id != store.activeOwner()) {
-            return NotificationsScheduled(delivered = delivered(app, store.activeOwner()))
+            return NotificationsScheduled(
+                delivered = delivered(app, store.activeOwner()),
+                location = PlaceWatch.access(app, store.placeAsked()),
+            )
         }
         val held = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -107,7 +113,7 @@ internal object Notify {
             // REFUSED IS QUIET: everything held goes, nothing is scheduled and nothing is said.
             NotificationPermission.NOTIFICATION_PERMISSION_DENIED -> {
                 if (request.owner_vault_id == store.activeOwner()) {
-                    store.load(request.owner_vault_id).all.forEach { cancel(app, manager, it.notification_id) }
+                    store.load(request.owner_vault_id).all.forEach { cancel(app, store, manager, it) }
                     delivered(app, request.owner_vault_id).forEach { manager.cancel(it.notification_id, SLOT) }
                     store.save(ScheduleNotifications(owner_vault_id = request.owner_vault_id))
                 }
@@ -136,6 +142,7 @@ internal object Notify {
             backup_channel_off = backup != null && backup.importance == NotificationManagerCompat.IMPORTANCE_NONE,
             backup_channel_shown = backup?.name?.toString().orEmpty(),
             delivered = delivered(app, request.owner_vault_id),
+            location = PlaceWatch.access(app, store.placeAsked()),
         )
     }
 
@@ -168,7 +175,8 @@ internal object Notify {
                 .setName(request.backup_channel_name)
                 .build(),
         )
-        plan.removePending.forEach { cancelAlarm(app, it) }
+        val gone = plan.removePending.toSet()
+        recorded.filter { it.notification_id in gone }.forEach { disarm(app, store, it) }
         plan.removeShowing.forEach { manager.cancel(it, SLOT) }
 
         // THE RECORD FIRST: an alarm that fires the moment it is set finds its words in it.
@@ -183,7 +191,9 @@ internal object Notify {
             completed_answers = emptyList(),
         )
         store.save(next)
-        plan.schedule.forEach { arm(app, it.notification_id, it.fire_at_ms) }
+        plan.schedule.forEach {
+            if (it.place == null) arm(app, it.notification_id, it.fire_at_ms) else PlaceWatch.watch(app, store, it)
+        }
         val posted = plan.post.filter { post(app, it, next) }.map { it.notification_id }
         store.rememberImmediates(seen + posted, owner)
         return plan.schedule.size
@@ -209,6 +219,19 @@ internal object Notify {
         }
     }
 
+    /** The phone crossed the edge of a watched place, which stays watched until Rust drops it. */
+    fun crossed(context: Context, notificationId: String, entering: Boolean) {
+        val app = context.applicationContext
+        val store = NotifyStore(app)
+        val record = store.load(store.activeOwner())
+        val item = record.all.firstOrNull { it.notification_id == notificationId } ?: return
+        val place = item.place ?: return
+        if (PlaceWatch.rings(place, entering, store.inside(notificationId))) {
+            post(app, item.copy(fire_at_ms = System.currentTimeMillis()), record)
+        }
+        store.setInside(notificationId, entering)
+    }
+
     /** After a reboot, a change of the clock or the zone or an update: every recorded timed item again; one whose moment passed while the phone was off is said now. */
     fun rearm(context: Context) {
         val app = context.applicationContext
@@ -224,6 +247,11 @@ internal object Notify {
         val kept = mutableListOf<PendingNotification>()
         for (item in record.all) {
             if (item.immediate) {
+                kept += item
+                continue
+            }
+            if (item.place != null) {
+                PlaceWatch.watch(app, store, item)
                 kept += item
                 continue
             }
@@ -302,6 +330,7 @@ internal object Notify {
                         launched = NotifyLaunched(
                             pending_cap = org.centraid.android.kit.ChatDeviceFacts.debugOverride.pendingCap ?: PENDING_CAP,
                             button_cap = BUTTON_CAP,
+                            place_cap = PLACE_CAP,
                             zone = TimeZone.getDefault().id,
                             locale = Locale.getDefault().toLanguageTag(),
                         ),
@@ -377,17 +406,20 @@ internal object Notify {
         AppSession.use(app) { open -> replayPresses(app, open.core) }
     }
 
-    private fun cancel(app: Context, manager: NotificationManagerCompat, notificationId: String) {
-        cancelAlarm(app, notificationId)
-        manager.cancel(notificationId, SLOT)
+    private fun cancel(app: Context, store: NotifyStore, manager: NotificationManagerCompat, item: PendingNotification) {
+        disarm(app, store, item)
+        manager.cancel(item.notification_id, SLOT)
     }
+
+    private fun disarm(app: Context, store: NotifyStore, item: PendingNotification) =
+        if (item.place == null) cancelAlarm(app, item.notification_id) else PlaceWatch.release(app, store, item.notification_id)
 
     private fun switchActiveOwner(context: Context, nextOwner: String): Boolean {
         val store = NotifyStore(context)
         val previous = store.activeOwner()
         if (previous == nextOwner) return true
         val manager = NotificationManagerCompat.from(context)
-        store.load(previous).all.forEach { cancel(context, manager, it.notification_id) }
+        store.load(previous).all.forEach { cancel(context, store, manager, it) }
         delivered(context, previous).forEach { manager.cancel(it.notification_id, SLOT) }
         return store.setActiveOwner(nextOwner)
     }
@@ -422,7 +454,7 @@ internal object Notify {
         )
 
     /** A data URI makes each (id, verb) its own PendingIntent: extras do not tell two intents apart. */
-    private fun uriOf(kind: String, notificationId: String, verb: String): Uri =
+    internal fun uriOf(kind: String, notificationId: String, verb: String): Uri =
         Uri.Builder().scheme("centraid-notify").authority(kind).appendPath(notificationId).appendPath(verb).build()
 
     internal fun actionsFor(

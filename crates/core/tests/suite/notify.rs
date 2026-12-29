@@ -18,6 +18,7 @@ use centraid_core::notify::{
 use centraid_core::{Core, CoreConfig, Handle};
 use centraid_domain::apps::money::repeats::Repeat;
 use centraid_vault::alerts::Notice;
+use centraid_vault::alerts::places::PlaceAlert;
 use centraid_vault::clock::{FixedClock, SeededIds};
 use serde_json::{Value, json};
 
@@ -83,6 +84,12 @@ impl Words for English {
         _twelve: bool,
     ) -> (String, String) {
         (notice.title.clone(), notice.at.clone().unwrap_or_default())
+    }
+
+    fn at_place(&self, place: &PlaceAlert) -> (String, String) {
+        let way = if place.leave { "left" } else { "reached" };
+        let name = place.name.as_deref().unwrap_or("it");
+        (place.title.clone(), format!("{way} {name}"))
     }
 
     fn private(&self, kind: &str) -> (String, String) {
@@ -1007,6 +1014,7 @@ fn production_notify_launch_advances_a_repeating_alert_before_reading_it() {
                 button_cap: 4,
                 zone: "UTC".to_owned(),
                 locale: "en".to_owned(),
+                ..Default::default()
             })),
         }),
     );
@@ -1061,6 +1069,7 @@ fn device_details_setting_masks_on_launch_and_unmasks_after_a_put() {
                 button_cap: 4,
                 zone: "UTC".to_owned(),
                 locale: "en".to_owned(),
+                ..Default::default()
             })),
         }),
     );
@@ -1261,6 +1270,7 @@ fn the_platform_cap_is_filled_with_the_soonest_and_refilled_as_they_pass() {
         button_cap: 4,
         zone: "UTC".into(),
         locale: "en".into(),
+        ..Default::default()
     });
     let first = world.set(&scheduler, NOW);
     let fires: Vec<i64> = first.all.iter().map(|each| each.fire_at_ms).collect();
@@ -1289,6 +1299,172 @@ fn the_platform_cap_is_filled_with_the_soonest_and_refilled_as_they_pass() {
     );
 }
 
+fn at_a_place(world: &World, n: u64, name: &str, due: Option<&str>) -> String {
+    let task = id(n);
+    let mut input = json!({
+        "id": task, "title": "Buy milk", "location_name": name, "location_lat": 12.97,
+        "location_lon": 77.59, "location_radius_m": 300, "location_proximity": "enter",
+    });
+    if let Some(due) = due {
+        input["due"] = json!(due);
+    }
+    world.run("task.add", input);
+    task
+}
+
+fn places_in(set: &wire::ScheduleNotifications) -> Vec<&str> {
+    set.all
+        .iter()
+        .filter(|each| each.place.is_some())
+        .map(|each| each.entity_id.as_str())
+        .collect()
+}
+
+#[test]
+fn a_place_alert_carries_its_place_and_no_moment_and_leaves_with_its_reminder() {
+    let world = World::new();
+    let task = at_a_place(&world, 70, "Corner Market", None);
+    let scheduler = Scheduler::new();
+    let first = world.set(&scheduler, NOW);
+    let [held] = first.all.as_slice() else {
+        panic!("one alert: {:?}", first.all);
+    };
+    assert_eq!(
+        held.place,
+        Some(wire::PendingPlace {
+            lat: 12.97,
+            lon: 77.59,
+            radius_m: 300.0,
+            leave: false,
+        })
+    );
+    assert_eq!((held.fire_at_ms, held.fire_local.as_str()), (0, ""));
+    assert_eq!(
+        (held.title.as_str(), held.body.as_str()),
+        ("Buy milk", "reached Corner Market")
+    );
+    assert_eq!(held.category_id, "alert.task");
+    assert_eq!(
+        (&held.entity_id, &held.reminder_id),
+        (&task, &task),
+        "Done and Snooze name the reminder itself"
+    );
+    let year = NOW + 365 * DAY;
+    assert!(
+        world
+            .again(&scheduler, year)
+            .is_none_or(|set| set.all == first.all && set.cancel_delivered_ids.is_empty()),
+        "nothing ends it but the member"
+    );
+
+    world.run(
+        "task.edit",
+        json!({ "id": task, "location_name": "Corner Market", "location_lat": 12.97,
+                "location_lon": 77.59, "location_radius_m": 300, "location_proximity": "leave" }),
+    );
+    let second = world.set(&scheduler, year);
+    assert_eq!(second.all[0].body, "left Corner Market");
+    assert_eq!(
+        second.cancel_delivered_ids,
+        [held.notification_id.clone()],
+        "the arrival that rang comes down"
+    );
+    world.run("task.complete", json!({ "id": task }));
+    let third = world.set(&scheduler, year);
+    assert!(third.all.is_empty());
+    assert_eq!(
+        third.cancel_delivered_ids,
+        [second.all[0].notification_id.clone()]
+    );
+}
+
+#[test]
+fn a_phone_that_watches_few_places_takes_the_soonest_due_and_then_the_newest() {
+    let world = World::new();
+    let undated = at_a_place(&world, 71, "Library", None);
+    let newer = at_a_place(&world, 72, "Bank", None);
+    let later = at_a_place(&world, 73, "Market", Some("2026-12-04"));
+    let sooner = at_a_place(&world, 74, "Pharmacy", Some("2026-12-01"));
+    let event = world.event(75, "2026-11-28T09:00:00.000Z");
+    world.remind(&event, 0);
+    let scheduler = Scheduler::new();
+    let launch = |places: u32| {
+        scheduler.launched(&wire::NotifyLaunched {
+            zone: "UTC".into(),
+            place_cap: places,
+            ..Default::default()
+        });
+        world.set(&scheduler, NOW)
+    };
+    let set = launch(3);
+    let mut watched = [later.as_str(), sooner.as_str(), newer.as_str()];
+    watched.sort_unstable();
+    let mut held = places_in(&set);
+    held.sort_unstable();
+    assert_eq!(held, watched);
+    assert_eq!(set.all.len(), 4, "a timed alert keeps its own slot");
+    let two = launch(1);
+    assert_eq!(places_in(&two), [sooner.as_str()]);
+    assert!(places_in(&launch(4)).contains(&undated.as_str()));
+}
+
+#[test]
+fn a_place_alert_that_is_snoozed_rings_again_at_its_time_and_still_watches() {
+    use wire::NotifyPressOutcome as O;
+    let world = World::new();
+    let task = at_a_place(&world, 76, "Corner Market", None);
+    let owner = world.vault_id();
+    let scheduler = Scheduler::new();
+    let first = world.set(&scheduler, NOW);
+    let mut snooze = press("p", &owner, wire::NotificationVerb::Snooze, &task, NOW);
+    snooze.reminder_id.clone_from(&first.all[0].reminder_id);
+    let ran = replay(
+        &[snooze],
+        &owner,
+        NOW,
+        "UTC",
+        &Real(&world.handle),
+        &MemoryLedger::default(),
+    );
+    assert_eq!(outcomes(&ran), [O::Applied as i32]);
+    let second = world.set(&scheduler, NOW);
+    assert_eq!(places_in(&second), [task.as_str()]);
+    let timed = second.all.iter().find(|each| each.place.is_none());
+    assert_eq!(timed.expect("the snooze").fire_at_ms, NOW + HOUR);
+    assert!(
+        second
+            .cancel_delivered_ids
+            .contains(&first.all[0].notification_id),
+        "the one that rang comes down"
+    );
+    let crossing = world
+        .handle
+        .with_vault(|vault| {
+            vault
+                .read(|c| centraid_vault::alerts::notices_for(c, &[task.as_str()]))
+                .map_err(Into::into)
+        })
+        .unwrap();
+    let notice = crossing.values().next().expect("the snooze's words");
+    assert_eq!(
+        (notice.place.as_deref(), notice.crossing.as_deref()),
+        (Some("Corner Market"), Some("enter"))
+    );
+    world.run("task.complete", json!({ "id": task }));
+    assert!(world.set(&scheduler, NOW).all.is_empty());
+}
+
+#[test]
+fn a_place_alert_with_details_off_names_no_reminder_and_no_place() {
+    let world = World::new();
+    at_a_place(&world, 77, "Corner Market", None);
+    let scheduler = Scheduler::new();
+    scheduler.set_details(false);
+    let set = world.set(&scheduler, NOW);
+    assert_eq!(set.all[0].title, "A task is due");
+    assert!(set.all[0].body.is_empty());
+}
+
 #[test]
 fn a_full_cap_ends_with_reminders_paused_at_the_last_alert_held() {
     let world = World::new();
@@ -1305,6 +1481,7 @@ fn a_full_cap_ends_with_reminders_paused_at_the_last_alert_held() {
         button_cap: 4,
         zone: "UTC".into(),
         locale: "en".into(),
+        ..Default::default()
     });
     let set = world.set(&scheduler, NOW);
     assert_eq!(set.all.len(), 3);
@@ -1353,6 +1530,7 @@ fn past_floating_alerts_do_not_consume_the_future_pending_cap() {
         button_cap: 4,
         zone: "UTC".into(),
         locale: "en".into(),
+        ..Default::default()
     });
 
     let set = world.set(&scheduler, NOW);
@@ -1907,6 +2085,7 @@ fn the_desired_function_reads_the_same_set_as_the_scheduler() {
                             zone: "UTC",
                             twelve: false,
                             cap: 64,
+                            place_cap: 20,
                             details: true,
                             words: &English,
                             extras: &[],
@@ -2355,6 +2534,7 @@ fn notify_launch_refreshes_widget_for_a_new_day_without_a_vault_commit() {
                     button_cap: 4,
                     zone: "UTC".to_owned(),
                     locale: "en".to_owned(),
+                    ..Default::default()
                 })),
             }),
         )
@@ -2388,6 +2568,7 @@ fn notify_launch_writes_both_widget_snapshots_with_no_commit() {
                 button_cap: 4,
                 zone: "UTC".to_owned(),
                 locale: "en".to_owned(),
+                ..Default::default()
             })),
         }),
     );
@@ -2433,6 +2614,7 @@ fn notify_launch_on_a_core_without_a_vault_returns_rebootstrap_required() {
                     button_cap: 4,
                     zone: "UTC".to_owned(),
                     locale: "en".to_owned(),
+                    ..Default::default()
                 })),
             })),
         })
@@ -2471,6 +2653,7 @@ fn desired_batches_multiple_alerts_in_order() {
                             zone: "UTC",
                             twelve: false,
                             cap: 64,
+                            place_cap: 20,
                             details: true,
                             words: &English,
                             extras: &[],

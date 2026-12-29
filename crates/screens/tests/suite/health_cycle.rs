@@ -70,6 +70,7 @@ pub(super) fn launched(handle: &Handle) -> wire::ScheduleNotifications {
     let kind = wire::notify_request::Kind::Launched(wire::NotifyLaunched {
         pending_cap: 64,
         button_cap: 4,
+        place_cap: 20,
         zone: "UTC".to_owned(),
         locale: "en".to_owned(),
     });

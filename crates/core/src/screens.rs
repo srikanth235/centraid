@@ -1202,6 +1202,18 @@ impl crate::rooms::RoomCtx for HandleState {
         })
     }
 
+    fn place_turn(&self, task_id: &str) -> Result<centraid_vault::alerts::places::Turn> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::place_turn(&*front, task_id);
+        }
+        let most = self.screen_place_cap();
+        self.with_vault(|vault| {
+            Ok(vault.read(|connection| {
+                centraid_vault::alerts::places::turn(connection, task_id, most)
+            })?)
+        })
+    }
+
     fn locker_shared_password_items(&self) -> Result<Vec<String>> {
         if let Some(front) = self.foreground_if_shelved() {
             return crate::rooms::RoomCtx::locker_shared_password_items(&*front);

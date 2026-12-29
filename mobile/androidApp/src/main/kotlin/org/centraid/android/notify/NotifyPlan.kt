@@ -45,7 +45,7 @@ internal object NotifyPlan {
      * - [removePending]: alarms set for ids that are no longer wanted to come, or that are already past.
      * - [removeShowing]: delivered cards Rust explicitly withdrew, even if the OS inventory raced.
      * - [schedule]: every timed one still to come, set again whether or not it changed (the same request
-     *   code replaces it).
+     *   code replaces it), and every place.
      * - [post]: immediate offers not showing and not previously delivered during this offer.
      *
      * Pure, and tested against the one fixture the iOS shell reads too (`contracts/notify/reconcile-cases.json`).
@@ -76,7 +76,7 @@ internal object NotifyPlan {
         // THE LAST OF A REPEATED ID WINS, as a replace by id would.
         val next = LinkedHashMap<String, PendingNotification>()
         wanted.forEach { next[it.notification_id] = it }
-        val schedule = next.values.filter { !it.immediate && it.fire_at_ms > nowMs }
+        val schedule = next.values.filter { !it.immediate && (it.place != null || it.fire_at_ms > nowMs) }
         val scheduled = schedule.map { it.notification_id }.toSet()
         // A TIMED ONE WHOSE MOMENT HAS JUST PASSED AND WHOSE ALARM HAS NOT YET SOUNDED IS NOT CANCELLED,
         // BUT ONLY WHILE RUST STILL WANTS IT. Rust sends only what is still to come, so a resync in the
@@ -86,7 +86,7 @@ internal object NotifyPlan {
         // (its id embeds the moment) is not in it, so its alarm goes. A delivered one leaves the record
         // at once ([NotifyStore.deliveredTimed]), so what is recorded here is undelivered.
         val late = recorded.filter {
-            !it.immediate && it.notification_id !in scheduled && it.notification_id in live &&
+            !it.immediate && it.place == null && it.notification_id !in scheduled && it.notification_id in live &&
                 it.fire_at_ms <= nowMs && nowMs - it.fire_at_ms < LATE_GRACE_MS
         }.associateBy { it.notification_id }.values.toList()
         val lateIds = late.map { it.notification_id }.toSet()
@@ -103,11 +103,11 @@ internal object NotifyPlan {
     fun rememberedImmediates(current: Set<String>, previous: Set<String>, showing: Set<String>): Set<String> =
         (previous + showing).intersect(current)
 
-    /** What the record keeps after [reconcile]: future alarms, the immediate offers and the [late] ones. */
+    /** What the record keeps after [reconcile]: future alarms, places, the immediate offers and the [late] ones. */
     fun kept(wanted: List<PendingNotification>, nowMs: Long, late: List<PendingNotification> = emptyList()): List<PendingNotification> {
         val next = LinkedHashMap<String, PendingNotification>()
         wanted.forEach { next[it.notification_id] = it }
-        val still = next.values.filter { it.immediate || it.fire_at_ms > nowMs }
+        val still = next.values.filter { it.immediate || it.place != null || it.fire_at_ms > nowMs }
         return still + late.filter { it.notification_id !in next }
     }
 

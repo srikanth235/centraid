@@ -328,7 +328,7 @@ impl RoomScreen for BillForm {
         let options = [0, 1, 3, 7]
             .into_iter()
             .map(|days| {
-                let label = super::reminders::alert_label(days * 1440, true, b.door.hour_cycle());
+                let label = super::notify_words::day_only_lead(days * 1440, b.door.hour_cycle());
                 blocks::option(&days.to_string(), &label, self.lead_days == days)
             })
             .collect();

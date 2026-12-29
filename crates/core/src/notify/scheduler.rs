@@ -16,7 +16,7 @@ use centraid_vault::rusqlite::Connection;
 use centraid_vault::time::recurrence::parse_instant_ms;
 
 use super::desired::{
-    self, DEFAULT_BUTTON_CAP, DEFAULT_PENDING_CAP, Desired, Extra, Inputs, Words,
+    self, DEFAULT_BUTTON_CAP, DEFAULT_PENDING_CAP, DEFAULT_PLACE_CAP, Desired, Extra, Inputs, Words,
 };
 use super::snooze::Choices;
 use crate::error::Result;
@@ -62,6 +62,7 @@ pub struct Said(Arc<Mutex<Phone>>);
 struct Phone {
     cap: usize,
     buttons: usize,
+    places: usize,
     zone: String,
     locale: String,
     twelve: bool,
@@ -72,6 +73,7 @@ impl Default for Said {
         Self(Arc::new(Mutex::new(Phone {
             cap: DEFAULT_PENDING_CAP,
             buttons: DEFAULT_BUTTON_CAP,
+            places: DEFAULT_PLACE_CAP,
             zone: "UTC".to_owned(),
             locale: String::new(),
             twelve: false,
@@ -171,12 +173,21 @@ impl Scheduler {
             if launched.button_cap > 0 {
                 phone.buttons = launched.button_cap as usize;
             }
+            if launched.place_cap > 0 {
+                phone.places = launched.place_cap as usize;
+            }
             if !launched.zone.is_empty() {
                 phone.zone.clone_from(&launched.zone);
             }
             phone.locale.clone_from(&launched.locale);
         }
         self.lock().last = None;
+    }
+
+    /// How many places the phone watches at once.
+    #[must_use]
+    pub fn place_cap(&self) -> usize {
+        self.said.lock().places
     }
 
     /// The member's zone, as the phone last said it.
@@ -274,9 +285,15 @@ impl Scheduler {
         now_ms: i64,
         words: &dyn Words,
     ) -> Result<Option<wire::ScheduleNotifications>> {
-        let (zone, cap, buttons, twelve) = {
+        let (zone, cap, buttons, place_cap, twelve) = {
             let phone = self.said.lock();
-            (phone.zone.clone(), phone.cap, phone.buttons, phone.twelve)
+            (
+                phone.zone.clone(),
+                phone.cap,
+                phone.buttons,
+                phone.places,
+                phone.twelve,
+            )
         };
         let mut state = self.lock();
         let extras: Vec<Extra> = {
@@ -307,6 +324,7 @@ impl Scheduler {
                 zone: &zone,
                 twelve,
                 cap,
+                place_cap,
                 details: state.details,
                 words,
                 extras: &extras,
@@ -333,9 +351,16 @@ impl Scheduler {
                 cancel.insert(id.clone());
             }
         }
+        let ends = |each: &wire::PendingNotification| {
+            if each.place.is_some() {
+                i64::MAX
+            } else {
+                each.fire_at_ms
+            }
+        };
         let mut known: BTreeMap<String, i64> = all
             .iter()
-            .map(|each| (each.notification_id.clone(), each.fire_at_ms))
+            .map(|each| (each.notification_id.clone(), ends(each)))
             .collect();
         for id in &live {
             let fire = desired::fire_key_of(id)

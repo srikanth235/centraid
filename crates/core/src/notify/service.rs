@@ -98,6 +98,14 @@ impl HandleState {
         Ok(())
     }
 
+    pub(crate) fn screen_place_cap(&self) -> usize {
+        self.notify
+            .get()
+            .map_or(super::desired::DEFAULT_PLACE_CAP, |service| {
+                service.scheduler.place_cap()
+            })
+    }
+
     pub(crate) fn screen_notify_facts(&self) -> Option<wire::NotificationsScheduled> {
         self.notify.get()?.scheduler.facts()
     }

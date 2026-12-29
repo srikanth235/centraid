@@ -178,6 +178,7 @@ class UiHostTest {
             }
             override suspend fun askMedia() = Unit
             override suspend fun ask(permission: String) = false
+            override suspend fun askAny(permissions: List<String>) = false
             override suspend fun performShell(effect: ShellEffect) = ShellEffectResult()
             override suspend fun followCameraRoll(askPermission: Boolean) = FollowGrant.FOLLOW_GRANT_UNAVAILABLE
             override suspend fun pickFollowFolder() = FollowFolderPick(FollowGrant.FOLLOW_GRANT_UNAVAILABLE)
@@ -208,6 +209,7 @@ class UiHostTest {
             override suspend fun perform(request: EffectRequest, answer: (EffectResult) -> Unit) = terminal
             override suspend fun askMedia() = Unit
             override suspend fun ask(permission: String) = false
+            override suspend fun askAny(permissions: List<String>) = false
             override suspend fun performShell(effect: ShellEffect) = ShellEffectResult()
             override suspend fun followCameraRoll(askPermission: Boolean) = FollowGrant.FOLLOW_GRANT_UNAVAILABLE
             override suspend fun pickFollowFolder() = FollowFolderPick(FollowGrant.FOLLOW_GRANT_UNAVAILABLE)

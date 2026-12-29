@@ -3304,6 +3304,10 @@ message ShellPermissionStatus {
 
 message ShellCurrentLocation {
   bool ask_permission = 1;
+  // Where the phone is now to within metres, rather than the rough area a new item keeps.
+  bool precise = 2;
+  // With `ask_permission`: also for a closed app, where the phone tells the two apart.
+  bool always = 3;
 }
 
 message ShellPosition {

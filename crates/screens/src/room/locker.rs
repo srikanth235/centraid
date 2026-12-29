@@ -91,7 +91,7 @@ fn date_entry(b: &mut Build<'_>, name: &str, label: &str, value: &str) -> wire::
 
 fn remind_toggle(b: &mut Build<'_>, name: &str, on: bool) -> wire::RoomField {
     form::toggle(&mut b.sel, name, &people::remind_me(EN), on)
-        .hint(&super::reminders::alert_label(0, true, b.door.hour_cycle()))
+        .hint(&super::notify_words::day_only_lead(0, b.door.hour_cycle()))
         .build()
 }
 

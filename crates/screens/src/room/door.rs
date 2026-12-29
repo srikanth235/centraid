@@ -232,6 +232,12 @@ pub trait Door {
         Ok(Vec::new())
     }
 
+    /// Who rings for this open reminder at its place.
+    fn place_turn(&self, task_id: &str) -> centraid_vault::alerts::places::Turn {
+        let _ = task_id;
+        centraid_vault::alerts::places::Turn::Ours
+    }
+
     fn locker_unlocked(&self) -> bool {
         false
     }

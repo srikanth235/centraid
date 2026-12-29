@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 import UserNotifications
 import XCTest
@@ -50,6 +51,22 @@ final class NotificationPlanTests: XCTestCase {
         }
     }
 
+    func testAPlaceIsWatchedOnTheWayInOrOutForAsLongAsItIsWanted() throws {
+        for leave in [false, true] {
+            let item: Centraid_Core_V1_PendingNotification = .with {
+                $0.notificationID = "market"
+                $0.place = .with { $0.lat = 12.97; $0.lon = 77.59; $0.radiusM = 150; $0.leave = leave }
+            }
+            let request = try XCTUnwrap(Notifications.request(item, now: Date()))
+            let trigger = try XCTUnwrap(request.trigger as? UNLocationNotificationTrigger)
+            let region = try XCTUnwrap(trigger.region as? CLCircularRegion)
+            XCTAssertTrue(trigger.repeats)
+            XCTAssertEqual([region.notifyOnEntry, region.notifyOnExit], [!leave, leave])
+            XCTAssertEqual(region.radius, 150)
+            XCTAssertEqual(region.center.latitude, 12.97)
+        }
+    }
+
     private func fixture() throws -> [String: Any] {
         // Tests/ -> iosApp -> mobile -> the repository root.
         let root = URL(fileURLWithPath: #filePath)
@@ -71,6 +88,7 @@ final class NotificationPlanTests: XCTestCase {
                 out.notificationID = item["id"] as? String ?? ""
                 out.fireAtMs = (item["fire_at_ms"] as? NSNumber)?.int64Value ?? 0
                 out.immediate = item["immediate"] as? Bool ?? false
+                if item["place"] as? Bool == true { out.place = .init() }
                 return out
             }
             let plan = NotificationPlan.reconcile(

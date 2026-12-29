@@ -208,11 +208,7 @@ fn display_item(door: &dyn Door, field: &str, item: &serde_json::Value) -> Strin
     if field == "reminders"
         && let Some(minutes) = item.as_i64()
     {
-        return if minutes == 0 {
-            "At the time".to_owned()
-        } else {
-            format!("{minutes} min before")
-        };
+        return super::notify_words::lead(minutes, "At the time");
     }
     display_value(door, field, item)
 }

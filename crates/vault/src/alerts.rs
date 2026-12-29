@@ -1,7 +1,8 @@
 //! ALERTS: the index of "what fires next" (#1188, A5; #1214 D2), kept by the index writer.
 //!
-//! THE ONE NOTIFICATION RULE: every alert comes from a `reminder` row with its own id, or from the
-//! one choice that covers every birthday ([`birthdays`]). An event or a
+//! THE ONE NOTIFICATION RULE: every alert comes from a `reminder` row with its own id, from the one
+//! choice that covers every birthday ([`birthdays`]), or from the place a task's own row holds, which
+//! the phone watches for ([`places`]). An event or a
 //! task takes one directly; a person through their cadence or a named `person_date`; a Locker item only through
 //! a named `date` field (`reminder_target` and the composite keys say so, the commands say it in a
 //! sentence). `alert` (the index file, schema `ix`) holds each reminder's NEXT firing:
@@ -31,6 +32,7 @@
 
 pub mod birthdays;
 mod medicine;
+pub mod places;
 mod reconnect;
 pub(crate) use medicine::recorded;
 pub use medicine::{SUPPLY_LEAD, firing_id, named, slot_lead};
@@ -332,9 +334,26 @@ fn fires_of(
     refs: Refs,
 ) -> Result<Vec<(String, Fire)>> {
     let reminders = reminders_of(connection, id)?;
+    let at_a_place = if kind == "task" {
+        places::snoozed_until(connection, id)?.flatten()
+    } else {
+        None
+    }
+    .map(|at| {
+        let fire = Fire {
+            space: Timing::Fixed,
+            at,
+            repeats: false,
+            until: None,
+        };
+        (id.to_owned(), fire)
+    });
     // ONE ALERT PER REAL THING (#1188, NA2): the phone's own app alerts for what it holds.
     if reminders.is_empty() || phone_holds(connection, id, kind, &reminders)? {
-        return Ok(Vec::new());
+        return Ok(at_a_place
+            .into_iter()
+            .filter(|(_, fire)| fire.at >= refs.fixed - KEEP_PAST_MS)
+            .collect());
     }
     let fires = match kind {
         "event" => event_fires(connection, id, &reminders, refs)?,
@@ -349,6 +368,7 @@ fn fires_of(
     } else {
         snoozed(&reminders, fires, refs)
     };
+    fires.extend(at_a_place);
     if kind == "person" && reminders.iter().any(|r| r.date_id.is_none()) {
         let person = Some(crate::id::parse_id_bytes(id)?);
         for (_, reminder, fire) in reconnect::changes(connection, person, refs, 1)? {
@@ -1184,8 +1204,11 @@ pub struct Notice {
     pub what: Option<String>,
     /// The note on a medicine's dose.
     pub note: Option<String>,
-    /// An event's place, by its title; `None` for everything else, and for an event with no place.
+    /// An event's place, by its title, or the place a task's own place alert is for; `None` for
+    /// everything else.
     pub place: Option<String>,
+    /// `enter` or `leave` for a task's snoozed place alert; `None` for every other.
+    pub crossing: Option<String>,
     pub offset_min: i64,
 }
 
@@ -1217,6 +1240,7 @@ struct RawNoticeRow {
     task_due: Option<String>,
     task_due_timing: Option<String>,
     place: Option<String>,
+    crossing: Option<String>,
     snoozed_day: Option<String>,
     dose: Option<String>,
     dose_note: Option<String>,
@@ -1259,12 +1283,12 @@ pub fn notices_for(
     for chunk in ids.chunks(BATCH_CHUNK) {
         let sql = format!(
             "SELECT a.reminder_id,
-                    r.entity_id,
+                    e.id,
                     e.kind,
                     e.title,
                     a.fire_key,
                     a.timing,
-                    r.offset_min,
+                    COALESCE(r.offset_min, 0),
                     r.snoozed_until,
                     pd.kind,
                     pd.label,
@@ -1273,18 +1297,20 @@ pub fn notices_for(
                     CASE WHEN t.id IS NOT NULL THEN 1 ELSE 0 END,
                     t.due,
                     t.due_timing,
-                    (SELECT pe.title FROM entity pe
-                      WHERE pe.id = ev.place_id AND pe.deleted_at IS NULL),
+                    CASE WHEN r.id IS NULL THEN t.location_name ELSE
+                      (SELECT pe.title FROM entity pe
+                        WHERE pe.id = ev.place_id AND pe.deleted_at IS NULL) END,
+                    CASE WHEN r.id IS NULL THEN t.location_proximity END,
                     r.snoozed_day,
                     mp.dose,
                     mp.note
                FROM alert a
-               JOIN reminder r ON r.id = a.reminder_id
-               JOIN entity e ON e.id = r.entity_id
+               LEFT JOIN reminder r ON r.id = a.reminder_id
+               JOIN entity e ON e.id = COALESCE(r.entity_id, a.reminder_id)
                LEFT JOIN person_date pd ON pd.id = r.date_id
                LEFT JOIN locker_item_field lif ON lif.id = r.field_id
                LEFT JOIN event ev ON ev.id = r.entity_id
-               LEFT JOIN task t ON t.id = r.entity_id
+               LEFT JOIN task t ON t.id = e.id
                LEFT JOIN medicine_plan mp ON mp.medicine_id = r.entity_id AND r.offset_min <= 0
                 AND mp.starts_on = (SELECT max(starts_on) FROM medicine_plan
                      WHERE medicine_id = r.entity_id
@@ -1314,9 +1340,10 @@ pub fn notices_for(
                 place: row
                     .get::<_, Option<String>>(15)?
                     .filter(|title| !title.trim().is_empty()),
-                snoozed_day: row.get(16)?,
-                dose: row.get(17)?,
-                dose_note: row.get(18)?,
+                crossing: row.get(16)?,
+                snoozed_day: row.get(17)?,
+                dose: row.get(18)?,
+                dose_note: row.get(19)?,
             })
         })?;
         for row in rows {
@@ -1408,6 +1435,7 @@ pub fn notices_for(
             what,
             note: row.dose_note,
             place: row.place,
+            crossing: row.crossing,
             offset_min: row.offset_min,
         };
         out.insert((row.reminder_id, row.fire_key), notice);

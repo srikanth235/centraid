@@ -84,6 +84,7 @@ internal interface UiHost {
     suspend fun askStorePermission(system: String, askPermission: Boolean): Boolean
     suspend fun askMedia()
     suspend fun ask(permission: String): Boolean
+    suspend fun askAny(permissions: List<String>): Boolean
 }
 
 internal data class FollowFolderPick(val grant: FollowGrant, val uri: String = "")
@@ -399,8 +400,18 @@ internal class ShellEffects(
             }
             effect.clipboard_copy != null -> copyToClipboard(effect.clipboard_copy!!)
             effect.permission_status != null -> permissionStatus(effect.permission_status!!.kind)
-            effect.current_location != null -> currentLocation(context, effect.current_location!!, OwnerPrompt.resumed) {
-                ui?.ask(it)
+            effect.current_location != null -> {
+                val request = effect.current_location!!
+                val result = currentLocation(
+                    context,
+                    request,
+                    OwnerPrompt.resumed,
+                    openSettings = { start(appDetailsIntent(context.packageName)) },
+                ) { ui?.askAny(it) }
+                if (request.ask_permission) {
+                    scope.launch { Notify.launched(context, core) { ui?.ask(Manifest.permission.POST_NOTIFICATIONS) } }
+                }
+                result
             }
             effect.phone_watch != null -> phoneWatch(
                 effect.phone_watch!!.system,

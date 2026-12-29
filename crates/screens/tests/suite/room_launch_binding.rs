@@ -189,6 +189,7 @@ fn backup_notice(
                     button_cap: 4,
                     zone: "UTC".to_owned(),
                     locale: "en".to_owned(),
+                    ..Default::default()
                 })),
             })),
         })

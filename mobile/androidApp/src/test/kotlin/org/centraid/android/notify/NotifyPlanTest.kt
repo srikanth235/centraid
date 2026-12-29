@@ -1,6 +1,7 @@
 package org.centraid.android.notify
 
 import centraid.core.v1.PendingNotification
+import centraid.core.v1.PendingPlace
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -74,6 +75,7 @@ class NotifyPlanTest {
             val name = case.getString("name")
             val wanted = case.getJSONArray("wanted").objects().map {
                 item(it.getString("id"), at = it.getLong("fire_at_ms"), immediate = it.optBoolean("immediate"))
+                    .copy(place = PendingPlace().takeIf { _ -> it.optBoolean("place") })
             }
             val plan = NotifyPlan.reconcile(
                 wanted = wanted,
@@ -97,8 +99,8 @@ class NotifyPlanTest {
 
     @Test
     fun theRecordKeepsWhatIsStillToComeAndTheImmediates() {
-        val kept = NotifyPlan.kept(listOf(item("a", at = 500L), item("b"), item("r", immediate = true)), 1_000L)
-        assertEquals(listOf("b", "r"), kept.map { it.notification_id })
+        val kept = NotifyPlan.kept(listOf(item("a", at = 500L), item("b"), item("r", immediate = true), item("p", at = 0L).copy(place = PendingPlace())), 1_000L)
+        assertEquals(listOf("b", "r", "p"), kept.map { it.notification_id })
     }
 
     @Test

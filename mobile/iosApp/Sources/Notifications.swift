@@ -40,6 +40,7 @@ enum NotificationStartupTrace {
 }
 
 #if os(iOS)
+import CoreLocation
 import Foundation
 import UserNotifications
 
@@ -117,12 +118,14 @@ struct NotificationOSRecord: Equatable {
     let id: String
     let ownerVaultID: String
     let sourceFingerprint: String
+    var words: [String] = []
 }
 
 @MainActor
 protocol NotificationScheduleBackend {
     func permissionState() async -> NotificationPermissionState
     func requestPermission() async -> Bool
+    func locationAccess() async -> Centraid_Core_V1_LocationAccess
     func setCategories(_ categories: [Centraid_Core_V1_NotificationCategory])
     func pending() async -> [NotificationOSRecord]
     func delivered() async -> [NotificationOSRecord]
@@ -148,6 +151,8 @@ enum Notifications {
     )
     static let pendingCap: UInt32 = 64
     static let buttonCap: UInt32 = 4
+    /// Core Location watches no more than this for one app.
+    static let placeCap: UInt32 = 20
     static let doneActionID = "done"
     private static let snoozeActionPrefix = "snooze:"
     static let eventCategoryID = "alert.event"
@@ -170,6 +175,10 @@ enum Notifications {
             (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
         }
 
+        func locationAccess() async -> Centraid_Core_V1_LocationAccess {
+            await CurrentLocationRequest.placeAccess()
+        }
+
         func setCategories(_ categories: [Centraid_Core_V1_NotificationCategory]) {
             center.setNotificationCategories(Set(Notifications.notificationCategories(from: categories)))
         }
@@ -179,7 +188,8 @@ enum Notifications {
                 NotificationOSRecord(
                     id: request.identifier,
                     ownerVaultID: request.content.userInfo[Notifications.ownerVaultIDKey] as? String ?? "",
-                    sourceFingerprint: request.content.userInfo[Notifications.fingerprintKey] as? String ?? ""
+                    sourceFingerprint: request.content.userInfo[Notifications.fingerprintKey] as? String ?? "",
+                    words: [request.content.title, request.content.body]
                 )
             }
         }
@@ -237,6 +247,9 @@ enum Notifications {
 
         var answer = Centraid_Core_V1_NotificationsScheduled()
         guard let ticket = gate.ticket(for: schedule.ownerVaultID) else { return answer }
+
+        answer.location = await backend.locationAccess()
+        guard gate.isCurrent(ticket) else { return answer }
 
         // PERMISSION IS ASKED ONLY WHEN IT IS FIRST NEEDED (`askPermission`), never otherwise.
         var status = await backend.permissionState()
@@ -314,8 +327,11 @@ enum Notifications {
         var heldImmediates = NotificationPlan.rememberedImmediates(
             current: currentImmediates, previous: previousImmediates, delivered: ownedDeliveredIDs
         )
+        // A place set again while the member is arriving loses that arrival, so one that stands is left.
+        let standing = Dictionary(pendingRequests.map { ($0.id, $0.words) }, uniquingKeysWith: { $1 })
         for item in plan.schedule + plan.post {
             if item.immediate, heldImmediates.contains(item.notificationID) { continue }
+            if item.hasPlace, standing[item.notificationID] == [item.title, item.body] { continue }
             var posted = false
             do {
                 try await backend.add(item, now: now)
@@ -446,13 +462,23 @@ enum Notifications {
         ]
 
         var trigger: UNNotificationTrigger?
-        if !item.immediate {
+        if item.hasPlace {
+            trigger = placeTrigger(item)
+        } else if !item.immediate {
             let fires = Date(timeIntervalSince1970: Double(item.fireAtMs) / 1000)
             guard fires > now, var parts = components(item.fireLocal) else { return nil }
             if !item.followsDeviceZone { parts.timeZone = TimeZone(identifier: item.zone) }
             trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
         }
         return UNNotificationRequest(identifier: item.notificationID, content: content, trigger: trigger)
+    }
+
+    private static func placeTrigger(_ item: Centraid_Core_V1_PendingNotification) -> UNNotificationTrigger {
+        let center = CLLocationCoordinate2D(latitude: item.place.lat, longitude: item.place.lon)
+        let region = CLCircularRegion(center: center, radius: item.place.radiusM, identifier: item.notificationID)
+        region.notifyOnEntry = !item.place.leave
+        region.notifyOnExit = item.place.leave
+        return UNLocationNotificationTrigger(region: region, repeats: true)
     }
 
     /// `yyyy-MM-dd'T'HH:mm` as calendar components, or nil when it is not that.
@@ -536,6 +562,7 @@ enum Notifications {
         var launched = Centraid_Core_V1_NotifyLaunched()
         launched.pendingCap = ChatDeviceFacts.debugOverride.pendingCap ?? pendingCap
         launched.buttonCap = buttonCap
+        launched.placeCap = placeCap
         launched.zone = TimeZone.current.identifier
         launched.locale = Locale.current.identifier
         var notifyReq = Centraid_Core_V1_NotifyRequest()

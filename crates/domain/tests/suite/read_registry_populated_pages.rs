@@ -719,7 +719,10 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         "edge.add",
         json!({ "from": album, "rel": "contains", "to": photo }),
     );
-    let place = world.made("place.add", json!({ "title": "Audit place" }));
+    let place = world.made(
+        "place.add",
+        json!({ "title": "Audit place", "lat": 12.97, "lon": 77.59 }),
+    );
     world.ok("photo.set_place", json!({ "id": photo, "place_id": place }));
     world.ok(
         "edge.add",

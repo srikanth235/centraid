@@ -201,6 +201,9 @@ pub trait RoomCtx {
     /// Which of these items have an alert to snooze: one still to come, or one that just rang.
     fn alerting(&self, ids: &[String]) -> Result<Vec<String>>;
 
+    /// Who rings for this open reminder at its place.
+    fn place_turn(&self, task_id: &str) -> Result<centraid_vault::alerts::places::Turn>;
+
     fn locker_unlocked(&self) -> bool;
 
     /// The ids of the live items whose password equals another item's, compared in memory under

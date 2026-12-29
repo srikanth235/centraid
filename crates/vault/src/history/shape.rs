@@ -412,6 +412,11 @@ pub const OMITTED: &[(&str, &str, &str)] = &[
         "snoozed_day",
         "the dose a snooze moves; not an edit of the medicine",
     ),
+    (
+        "task",
+        "place_snoozed_until",
+        "a snooze moves one alert for a while and is not an edit of the item",
+    ),
     ("photo", "blob", "immutable: the file"),
     ("photo", "media_type", "immutable: the file"),
     ("photo", "form", "immutable: the file"),

@@ -107,6 +107,7 @@ mod photo_places;
 mod photo_refused;
 mod photos_selection_album;
 mod promise_support;
+mod reminder_place;
 mod reminders_capture;
 mod reminders_filters;
 mod reminders_history;

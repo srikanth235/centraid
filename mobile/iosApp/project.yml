@@ -346,7 +346,7 @@ targets:
         # People's day-one empty state, never at launch, and read once into
         # their own vault on this phone.
         NSContactsUsageDescription: Centraid copies the contacts you choose into People, in your own vault on this phone.
-        NSLocationWhenInUseUsageDescription: While Centraid is open, it can save your approximate location with new items such as notes and scans in your vault.
+        NSLocationWhenInUseUsageDescription: Centraid can remind you when you arrive at a place or leave it, and can save your approximate location with new items in your vault.
         NSLocationDefaultAccuracyReduced: true
         # AND CALENDAR → CALENDAR, REMINDERS → REMINDERS: asked at the tap on each
         # app's day-one empty state. iOS 17's full-access keys; the import reads.

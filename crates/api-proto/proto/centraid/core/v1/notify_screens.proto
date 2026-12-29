@@ -93,6 +93,29 @@ message PendingNotification {
   string snooze_url = 15;
   // Keep the wall time in the device's current zone when travelling.
   bool follows_device_zone = 17;
+  // The alert rings here and has no moment: `fire_local`, `zone` and `fire_at_ms` are empty.
+  PendingPlace place = 18;
+}
+
+// A circle the phone's own system watches, on each way in or, with `leave`, each way out.
+message PendingPlace {
+  double lat = 1;
+  double lon = 2;
+  double radius_m = 3;
+  bool leave = 4;
+}
+
+// Whether the phone can ring a place alert; where more than one thing stops it, the first to mend.
+enum LocationAccess {
+  LOCATION_ACCESS_UNSPECIFIED = 0;
+  LOCATION_ACCESS_GRANTED = 1;
+  LOCATION_ACCESS_NOT_ASKED = 2;
+  LOCATION_ACCESS_DENIED = 3;
+  // Only the rough location, which no circle this small can be watched with.
+  LOCATION_ACCESS_IMPRECISE = 4;
+  LOCATION_ACCESS_SWITCHED_OFF = 5;
+  // Android tells only an open app until the member allows it all the time.
+  LOCATION_ACCESS_WHILE_OPEN = 6;
 }
 
 // Effect 120: make the operating system hold exactly `all`.
@@ -161,6 +184,7 @@ message NotificationsScheduled {
   bool backup_channel_off = 6;
   string backup_channel_shown = 7;
   repeated DeliveredNotification delivered = 8;
+  LocationAccess location = 9;
 }
 
 // ShellFact 8: the member pressed a button on a notification, or tapped it.
@@ -189,6 +213,8 @@ message NotifyLaunched {
   string locale = 3;
   // The most buttons the platform draws on a notification (iOS 4, Android 3).
   uint32 button_cap = 4;
+  // The most places the platform watches for this app (iOS 20).
+  uint32 place_cap = 5;
 }
 
 // One press of a notification's button, as a shell's outbox (D7) keeps it. A shell writes it

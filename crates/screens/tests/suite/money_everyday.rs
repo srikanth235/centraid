@@ -805,6 +805,7 @@ fn keep_in_touch_and_bill_reminders_share_the_phone_schedule_and_open_the_right_
         button_cap: 4,
         zone: "Asia/Kolkata".to_owned(),
         locale: "en".to_owned(),
+        ..Default::default()
     }))
     .schedule
     .expect("the schedule");

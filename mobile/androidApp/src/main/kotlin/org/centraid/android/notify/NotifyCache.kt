@@ -5,6 +5,7 @@ import centraid.core.v1.NotificationAnswered
 import centraid.core.v1.NotificationCategory
 import centraid.core.v1.NotificationVerb
 import centraid.core.v1.PendingNotification
+import centraid.core.v1.PendingPlace
 import centraid.core.v1.ScheduleNotifications
 import org.json.JSONArray
 import org.json.JSONObject
@@ -59,6 +60,7 @@ internal object NotifyCache {
         .put("reminder_id", item.reminder_id)
         .put("snooze_url", item.snooze_url)
         .put("owner_vault_id", item.owner_vault_id)
+        .putOpt("place", item.place?.let(::encodePlace))
 
     private fun decodePending(obj: JSONObject): PendingNotification = PendingNotification(
         notification_id = obj.string("notification_id"),
@@ -78,6 +80,20 @@ internal object NotifyCache {
         reminder_id = obj.string("reminder_id"),
         snooze_url = obj.string("snooze_url"),
         owner_vault_id = obj.string("owner_vault_id"),
+        place = obj.optJSONObject("place")?.let(::decodePlace),
+    )
+
+    private fun encodePlace(place: PendingPlace): JSONObject = JSONObject()
+        .put("lat", place.lat)
+        .put("lon", place.lon)
+        .put("radius_m", place.radius_m)
+        .put("leave", place.leave)
+
+    private fun decodePlace(obj: JSONObject): PendingPlace = PendingPlace(
+        lat = obj.getDouble("lat"),
+        lon = obj.getDouble("lon"),
+        radius_m = obj.getDouble("radius_m"),
+        leave = obj.getBoolean("leave"),
     )
 
     private fun encodeCategory(category: NotificationCategory): JSONObject = JSONObject()
