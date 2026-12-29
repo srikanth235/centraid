@@ -154,6 +154,12 @@ pub trait Door {
         true
     }
 
+    /// Whether the current shell said it can. Unknown shells can not, so what needs it stays hidden.
+    fn can(&self, what: wire::RoomShellCan) -> bool {
+        let _ = what;
+        false
+    }
+
     /// What the phone unlocks with (`face`, `fingerprint`, `optic`, `passcode`); an unknown shell says `face`.
     fn biometry(&self) -> String {
         "face".to_owned()
@@ -245,6 +251,9 @@ pub trait Door {
     /// session; refused while Locker is locked.
     fn locker_shared_password_items(&self) -> Result<Vec<String>, Refused> {
         Err(Refused::no_locker())
+    }
+    fn locker_fill(&self) -> Option<centraid_core::locker_fill::Desk> {
+        None
     }
     fn locker_unlock(&self) -> Result<(u32, Option<String>), Refused> {
         Err(Refused::no_locker())

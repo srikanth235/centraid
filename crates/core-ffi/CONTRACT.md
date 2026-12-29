@@ -84,6 +84,22 @@ In single-vault mode `path` is the only required key. `create` defaults to `true
 
 Test: `a_configuration_defaults_to_founding_and_an_explicit_choice_wins` (`src/marshal.rs`)
 
+**A process that only fills in other apps** (the iPhone's fill extension, #1301) opens one vault with `fillOnly`:
+
+```json
+{
+  "path": "/…/vault.db",
+  "create": false,
+  "fillOnly": true,
+  "storageKey": "<64 hex characters>",
+  "vault": { "seed": "<128 lowercase hex characters>", "index": 0 }
+}
+```
+
+It opens no writer, founds nothing and changes no file of the vault's. Its handle answers `locker_fill` (59), the rooms that opens and their lifecycle, and refuses every other request with `ERROR_CODE_PEER_UNREACHABLE`. `storageKey` is the secret the phone keeps its storage under, needed when the vault's file is sealed; it is a second secret of this configuration, and it is refused without `fillOnly`. What the member keeps from there (a login, a changed password, a passkey) is left sealed under that secret in `<path>.handoff/`, and the app's own core writes it through the ordinary commands when it opens, returns to the front or starts a fill, then deletes it. Only one process of the two may hold a writer, which is why the extension never does.
+
+Tests: `a_fill_only_open_takes_the_storage_key_and_quotes_none_it_cannot_read` (`src/marshal.rs`); `a_process_that_only_fills_writes_nothing_to_the_vault_and_the_app_keeps_what_it_left`, `a_process_that_only_fills_answers_nothing_else` and `what_is_left_beside_a_sealed_vault_is_sealed_too` (`crates/core/tests/suite/locker_fill.rs`)
+
 ## 4b. The vault's seed crosses the ABI, and this library writes no key down
 
 `centraid_open`'s JSON may carry one more object:
@@ -189,7 +205,7 @@ Test: `the_backup_plane_doors_are_request_kinds_and_answer_an_unpaired_phone` (a
 
 ## 4h. The app plane's doors: rooms, notifications, the device store, follows and the share-in drain
 
-Six request kinds and two events, all on `centraid_call` and `centraid_next_event`; none adds a symbol. See the [app boundary](../../.agents/skills/change/app-plane.md) for ownership and the [protocol](../api-proto/proto/centraid/core/v1/) for field definitions.
+Seven request kinds and two events, all on `centraid_call` and `centraid_next_event`; none adds a symbol. See the [app boundary](../../.agents/skills/change/app-plane.md) for ownership and the [protocol](../api-proto/proto/centraid/core/v1/) for field definitions.
 
 **A room is shown by key and answered whole.** `RoomRequest.open{key, tab, root}` pushes the room named by `key` on `tab` (or, with `root`, replaces the tab's stack); `send{instance, event}` is one `RoomEvent` of the room on top. Both answer a `RoomResponse` of `RoomShown`s: the room now on top, its `depth` and how to move to it (`transition`). A scroll report, a stale selector or an edit the field already holds answers none. An unknown key or instance is `INVALID_REQUEST`. When a commit reaches a room's reads, Rust pushes the same `RoomShown` as `Event.room` (transition `RELOAD`); a reload never re-sends `restore`. A shell sends a tap on `header.back.selector_id` for back, and addresses nothing but selectors.
 
@@ -200,6 +216,10 @@ Six request kinds and two events, all on `centraid_call` and `centraid_next_even
 **The device store is the registry's.** `DeviceRequest` reads, writes and deletes a key; a key the registry does not list, or a JSON value without its `"v"`, is `INVALID_REQUEST`. **A follow request** runs `follow.<system>` for one of the eight followed stores, or `follow.stop`, and answers the vault's own sentence when it declines. **The share-in drain** (`ShareInRequest`) files what the extension left and is cancellable.
 
 **The chat model's files are decided here** (`AssistRequest.plan`, `.finished`, `.opened`): the shell transfers, checks the SHA-256 and reports; the core says what to fetch (with the mobile-data rule), what to load, what to delete and when to reload (never under a running turn). The Chat rooms ask through the same requests: the shell sends `RoomRequest.facts` (network, free space, memory, the models directory) at launch and whenever one changes, and `RoomRequest.progress` while a `model_download` effect runs; that effect stays open until it ends. A room sends and loads with `detach`, so the call answers at once and the turn (or load) reaches the rooms only as `Event.assist`, which the core hands to the rooms before the shell sees it.
+
+**Filling in other apps is one request and one effect** (`LockerFillRequest`, arm 59; `locker_fill.proto` states each field). The phone says where the member is and what the page asks for; the answer names a room (`fill/…`) to open as a root in a tab of its own. That room asks for the owner every time, even while Locker is open, and nothing in Locker is read before it: `offered` answers what the keyboard may say, which is never an item's name. The room ends once, with a `ShellFillAnswer` effect that carries the login, the passkey answer or that nothing was filled. The phone hands it to the system, keeps no copy and logs none of it. One page is open at a time, and it closes with its key when it ends, when another starts, when the app leaves the screen and after five idle minutes (`RoomResponse.locks_in_ms`, then `RoomLifecycle.IDLE`).
+
+Tests: `crates/core/tests/suite/locker_fill.rs` and `crates/screens/tests/suite/locker_fill.rs`
 
 ## 5. `next_event` surfaces bounded-queue backpressure as a health event
 

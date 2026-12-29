@@ -154,6 +154,40 @@ impl Address {
         }
     }
 
+    /// A first name for a login kept here: `harbour-rail.example` is "Harbour Rail". A name in other
+    /// letters, a number or an app is told as it is registered.
+    #[must_use]
+    pub fn name(&self) -> String {
+        let Kind::Site(Site {
+            host: Host::Name(host),
+            ..
+        }) = &self.0
+        else {
+            return self.shown();
+        };
+        let labels: Vec<&str> = host.split('.').collect();
+        let tail = labels.len().checked_sub(2).map(|at| {
+            if is_shared_suffix(&labels[at..].join(".")) {
+                3
+            } else {
+                2
+            }
+        });
+        let Some(label) = tail
+            .and_then(|tail| labels.len().checked_sub(tail))
+            .map(|at| labels[at])
+            .filter(|label| !label.starts_with("xn--"))
+        else {
+            return host.clone();
+        };
+        label
+            .split(['-', '_'])
+            .filter(|word| !word.is_empty())
+            .map(|word| format!("{}{}", word[..1].to_ascii_uppercase(), &word[1..]))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
     /// What a new login keeps for this address: where it was used, without the page or its query.
     #[must_use]
     pub fn kept(&self) -> String {
@@ -468,6 +502,22 @@ mod tests {
 
     fn shown(raw: &str) -> Option<String> {
         Address::parse(raw).map(|address| address.shown())
+    }
+
+    #[test]
+    fn a_new_login_is_named_after_its_site() {
+        for (raw, name) in [
+            ("https://www.harbour-rail.example/login", "Harbour Rail"),
+            ("https://bank.co.uk", "Bank"),
+            ("https://alex.github.io", "Alex"),
+            ("https://co.uk", "co.uk"),
+            ("https://localhost:8080", "localhost"),
+            ("https://192.0.2.7", "192.0.2.7"),
+            ("https://b\u{fc}cher.example", "xn--bcher-kva.example"),
+            ("androidapp://com.harbour.rail", "com.harbour.rail"),
+        ] {
+            assert_eq!(Address::parse(raw).expect(raw).name(), name, "{raw}");
+        }
     }
 
     #[test]

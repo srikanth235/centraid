@@ -1900,6 +1900,18 @@ impl crate::rooms::RoomCtx for HandleState {
         })
     }
 
+    fn locker_fill(&self) -> Option<crate::locker_fill::Desk> {
+        let front = match self.foreground_if_shelved() {
+            Some(front) => front,
+            None if self.vaults().is_none() => Handle::of(self)?,
+            None => return None,
+        };
+        front
+            .path()
+            .exists()
+            .then(|| crate::locker_fill::Desk::of(front))
+    }
+
     fn locker_seal_field(&self, field_id: &str, plaintext: &str) -> Result<(String, String)> {
         if let Some(front) = self.foreground_if_shelved() {
             return crate::rooms::RoomCtx::locker_seal_field(&*front, field_id, plaintext);
