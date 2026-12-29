@@ -605,9 +605,16 @@ impl Phone {
         }))
         .map_err(|_| "panic".to_owned())?
         .map_err(|error| format!("refused: {error}"))?;
-        let Some(wire::response::Kind::Room(response)) = call.kind else {
+        let Some(wire::response::Kind::Room(mut response)) = call.kind else {
             return Err("not a room response".to_owned());
         };
+        for page in &mut response.shown {
+            if page.room.as_ref().is_some_and(|room| {
+                room.key == "photos" && matches!(room.state, Some(wire::room::State::Loading(_)))
+            }) {
+                self.answer_empty_library(page)?;
+            }
+        }
         Ok(Answer {
             shown: response
                 .shown
@@ -621,6 +628,50 @@ impl Phone {
                 .collect(),
             effects: response.effects,
         })
+    }
+
+    fn answer_empty_library(&self, page: &mut wire::RoomShown) -> std::result::Result<(), String> {
+        use wire::event::Kind;
+        while let Some(event) = self
+            .handle
+            .next_event(std::time::Duration::ZERO)
+            .map_err(|e| e.to_string())?
+        {
+            match event.kind {
+                Some(Kind::Effect(effect)) => {
+                    let Some(wire::shell_effect::Kind::StoreRead(read)) = effect.kind else {
+                        continue;
+                    };
+                    if read.system != "camera_roll" {
+                        continue;
+                    }
+                    let answer = self.handle.call(&wire::Request {
+                        kind: Some(wire::request::Kind::Follow(wire::FollowRequest {
+                            verb: wire::FollowVerb::Pass as i32,
+                            system: read.system,
+                            ask_id: effect.effect_id,
+                            grant: wire::FollowGrant::Granted as i32,
+                            input_json: json!({
+                                "origin":{"ref":"camera-roll","label":"Photos","cursor":""},
+                                "records":[],"metadata_only":true,"complete":true,"has_more":false
+                            }).to_string(),
+                            ..Default::default()
+                        })),
+                    }).map_err(|e| e.to_string())?;
+                    if !matches!(answer.kind, Some(wire::response::Kind::Follow(ref result)) if !result.declined && !result.stale)
+                    {
+                        return Err("the empty photo library was refused".into());
+                    }
+                }
+                Some(Kind::Room(shown))
+                    if shown.instance == page.instance && shown.revision > page.revision =>
+                {
+                    *page = *shown;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     fn open(&self, key: &str, root: bool) -> std::result::Result<Shown, String> {
