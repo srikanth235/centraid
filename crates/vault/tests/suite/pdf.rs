@@ -1,7 +1,8 @@
 use crate::common::{self, world::World};
 use centraid_vault::action_key::KeyMark;
+use centraid_vault::blob::StagedDerivative;
 use centraid_vault::commands::Registry;
-use centraid_vault::pdf::{Drawing, FieldKind, FieldValue, SignatureKey};
+use centraid_vault::pdf::{Drawing, FieldKind, FieldValue, SignatureKey, painted};
 use centraid_vault::{Command, CommandStatus, Principal, VaultError};
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary, text_string};
 use serde_json::{Value, json};
@@ -429,6 +430,78 @@ fn page_copies_and_combinations_are_independent_documents_and_page_changes_are_o
     );
     w.ok("history.undo", json!({"id":id}));
     assert_eq!(bytes(&w, &id), original);
+}
+
+#[test]
+fn a_photograph_joins_a_pdf_as_its_kept_preview() {
+    let w = world("pdf-photo");
+    let photo = add(&w, b"\0\0\0\x18ftypheic a camera original", "image/heic");
+    let id = add(&w, &serialize(fixture(&[0])), "application/pdf");
+    let insert = |w: &World| {
+        edit(
+            w,
+            &id,
+            json!([{"op":"insert","at":2,"source":source(w,&photo)}]),
+        )
+    };
+    assert!(!refuse(&w, "document.edit_pdf", insert(&w)).is_empty());
+    let preview = {
+        let mut cursor = Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(2048, 1536)
+            .write_to(&mut cursor, image::ImageFormat::Jpeg)
+            .unwrap();
+        cursor.into_inner()
+    };
+    let original: String = w.one("SELECT blob FROM photo WHERE id = ?1", &[&photo]);
+    let hash = w.vault().blobs().unwrap().put(&preview).unwrap();
+    w.vault()
+        .stage_derivative(&StagedDerivative {
+            variant_of: original,
+            variant: "preview".to_owned(),
+            hash,
+            byte_size: preview.len() as i64,
+            media_type: "image/jpeg".to_owned(),
+        })
+        .unwrap();
+    w.ok("document.edit_pdf", insert(&w));
+    assert_eq!(page_sizes(&w, &id), [(200, 300, 0), (2048, 1536, 0)]);
+}
+
+#[test]
+fn marks_and_form_values_are_painted_into_a_copy_for_a_renderer_that_skips_them() {
+    let w = world("pdf-painted");
+    let plain = serialize(fixture(&[0, 90]));
+    assert!(painted(&plain).is_none());
+    assert!(painted(b"%PDF-broken %%EOF").is_none());
+    let id = add(&w, &serialize(form()), "application/pdf");
+    w.ok(
+        "document.edit_pdf",
+        edit(
+            &w,
+            &id,
+            json!([
+                {"op":"fill","field":"name","value":"Asha"},
+                {"op":"fill","field":"terms","value":true},
+                {"op":"highlight","page":1,"rect":[10,20,30,40],"colour":"yellow"},
+                {"op":"pen","page":2,"strokes":[[[10,20],[30,40]]],"width":2,"colour":"red"}
+            ]),
+        ),
+    );
+    let copy = painted(&bytes(&w, &id)).expect("a painted copy");
+    let doc = Document::load_mem(&copy).unwrap();
+    assert!(doc.catalog().unwrap().get(b"AcroForm").is_err());
+    let marks: Vec<usize> = doc
+        .get_pages()
+        .values()
+        .map(|&page| {
+            let dict = doc.get_dictionary(page).unwrap();
+            assert!(dict.get(b"Annots").is_err());
+            let words = String::from_utf8_lossy(&doc.get_page_content(page)).into_owned();
+            assert!(words.contains("original-page"));
+            words.matches("/CentraidMark").count()
+        })
+        .collect();
+    assert_eq!(marks, [5, 1]);
 }
 
 #[test]

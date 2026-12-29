@@ -7,6 +7,9 @@ use lopdf::{Document, Object, ObjectId, Stream, dictionary};
 use std::collections::BTreeSet;
 use std::io::Cursor;
 
+/// A photograph's kept preview, 2048 pixels on its longest side.
+const PICTURE_PIXELS: u64 = 2_048 * 2_048;
+
 const INHERITED: [&[u8]; 4] = [b"MediaBox", b"CropBox", b"Rotate", b"Resources"];
 
 pub(super) fn flatten(doc: &mut Document) -> Result<Vec<ObjectId>> {
@@ -198,7 +201,7 @@ impl Book {
         let (w, h) = decoder.dimensions();
         if w == 0
             || h == 0
-            || u64::from(w) * u64::from(h) > 3_000_000
+            || u64::from(w) * u64::from(h) > PICTURE_PIXELS
             || decoder.total_bytes() > 12 << 20
         {
             return Err(Error::Large);
@@ -207,16 +210,19 @@ impl Book {
         let mut image = DynamicImage::from_decoder(decoder).map_err(|_| Error::Unsupported)?;
         image.apply_orientation(orientation);
         let (w, h) = (image.width(), image.height());
-        let mut rgb = image.into_rgba8();
-        for pixel in rgb.pixels_mut() {
-            let a = u16::from(pixel[3]);
-            for c in &mut pixel.0[..3] {
-                *c = ((u16::from(*c) * a + 255 * (255 - a)) / 255) as u8;
+        if image.color().has_alpha() {
+            let mut rgba = image.into_rgba8();
+            for pixel in rgba.pixels_mut() {
+                let a = u16::from(pixel[3]);
+                for c in &mut pixel.0[..3] {
+                    *c = ((u16::from(*c) * a + 255 * (255 - a)) / 255) as u8;
+                }
             }
+            image = DynamicImage::ImageRgba8(rgba);
         }
         let mut jpeg = Vec::new();
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 92)
-            .encode_image(&rgb)
+            .encode_image(&image)
             .map_err(|_| Error::Unsupported)?;
         if jpeg.len() > 4 << 20 {
             return Err(Error::Large);

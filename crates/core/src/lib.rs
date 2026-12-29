@@ -73,6 +73,7 @@ pub mod originals;
 /// THE PHONE'S BACKUP PLANE (#1029 W15, #1080): the pass, pairing, restore,
 /// the status the shell draws, and the doors beside the pass. See
 /// `phone.proto`.
+pub(crate) mod painted;
 pub mod phone;
 pub mod protocol;
 pub mod rooms;

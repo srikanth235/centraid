@@ -5,21 +5,53 @@ use super::{
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary, text_string};
 use std::fmt::Write;
 
+pub type Rgb = [u8; 3];
+
+/// How much of a highlight's colour is laid over the page, multiplied with what is under it.
+pub const WASH: f64 = 0.5;
+pub const SIGNATURE_INK: Rgb = [0x1B, 0x2A, 0x55];
+
 impl Colour {
-    fn rgb(self) -> [f64; 3] {
+    /// The colour a highlight is laid down in, at [`WASH`].
+    #[must_use]
+    pub fn wash(self) -> Rgb {
         match self {
-            Self::Yellow => [1.0, 0.85, 0.12],
-            Self::Green => [0.31, 0.86, 0.47],
-            Self::Pink => [1.0, 0.42, 0.63],
-            Self::Blue => [0.15, 0.45, 1.0],
-            Self::Black => [0.0, 0.0, 0.0],
+            Self::Yellow => [0xF7, 0xBF, 0x00],
+            Self::Green => [0x53, 0xBB, 0x6B],
+            Self::Pink => [0xE9, 0x67, 0x85],
+            Self::Blue => [0x53, 0x9B, 0xE1],
+            Self::Red => [0xE8, 0x6A, 0x5C],
+            Self::Black => [0x00, 0x00, 0x00],
         }
     }
 
-    fn set(self) -> String {
-        let [r, g, b] = self.rgb();
-        format!("{r} {g} {b}")
+    /// The colour of a pen or of typed words.
+    #[must_use]
+    pub fn ink(self) -> Rgb {
+        match self {
+            Self::Yellow => [0xF7, 0xBF, 0x00],
+            Self::Green => [0x1E, 0x7F, 0x4F],
+            Self::Pink => [0xD1, 0x3F, 0x72],
+            Self::Blue => [0x24, 0x57, 0xC5],
+            Self::Red => [0xD9, 0x3A, 0x2B],
+            Self::Black => [0x00, 0x00, 0x00],
+        }
     }
+}
+
+/// The width a signature `height` tall is drawn in.
+#[must_use]
+pub fn signature_width(height: f64) -> f64 {
+    (height / 28.0).clamp(0.3, 4.0)
+}
+
+fn parts(rgb: Rgb) -> [f64; 3] {
+    rgb.map(|part| f64::from(part) / 255.0)
+}
+
+fn set(rgb: Rgb) -> String {
+    let [r, g, b] = parts(rgb);
+    format!("{r:.4} {g:.4} {b:.4}")
 }
 
 fn numbers(values: impl IntoIterator<Item = f64>) -> Vec<Object> {
@@ -65,7 +97,7 @@ pub(super) fn text_appearance(
     };
     let mut commands = format!(
         "q {matrix} cm BT /Helv {size:.4} Tf {} rg 1 {:.4} Td\n",
-        colour.set(),
+        set(colour.ink()),
         (height - size).max(0.0)
     );
     for line in text.lines() {
@@ -91,7 +123,7 @@ fn ink(
     geo: Geometry,
     mut strokes: Vec<Vec<Point>>,
     width: f64,
-    colour: Colour,
+    rgb: Rgb,
 ) -> Result<Dictionary> {
     if !(0.1..=72.0).contains(&width)
         || strokes.is_empty()
@@ -112,7 +144,7 @@ fn ink(
         t = t.max(p[1] + width / 2.0);
     }
     let rect = [l, b, r, t];
-    let mut commands = format!("q {} RG {width:.4} w 1 J 1 j\n", colour.set());
+    let mut commands = format!("q {} RG {width:.4} w 1 J 1 j\n", set(rgb));
     let mut paths = Vec::new();
     for path in strokes {
         for (i, [x, y]) in path.iter().enumerate() {
@@ -130,7 +162,7 @@ fn ink(
     }
     commands.push('Q');
     Ok(dictionary! {
-        "Subtype"=>"Ink", "Rect"=>numbers(rect), "C"=>numbers(colour.rgb()), "InkList"=>paths,
+        "Subtype"=>"Ink", "Rect"=>numbers(rect), "C"=>numbers(parts(rgb)), "InkList"=>paths,
         "BS"=>dictionary!{"W"=>width,"S"=>"S"}, "AP"=>appearance(doc,rect,dictionary!{},commands)?
     })
 }
@@ -158,14 +190,14 @@ impl Book {
                 let [l, b, r, t] = rect;
                 let cmds = format!(
                     "q /Alpha gs {} rg 0 0 {:.4} {:.4} re f Q",
-                    colour.set(),
+                    set(colour.wash()),
                     r - l,
                     t - b
                 );
-                let resources = dictionary! {"ExtGState"=>dictionary!{"Alpha"=>dictionary!{"BM"=>"Multiply","ca"=>0.5}}};
+                let resources = dictionary! {"ExtGState"=>dictionary!{"Alpha"=>dictionary!{"BM"=>"Multiply","ca"=>WASH}}};
                 dictionary! {
                     "Subtype"=>"Highlight", "Rect"=>numbers(rect), "QuadPoints"=>numbers(quad.into_iter().flatten()),
-                    "C"=>numbers(colour.rgb()), "CA"=>0.5, "AP"=>appearance(&mut self.doc,rect,resources,cmds)?
+                    "C"=>numbers(parts(colour.wash())), "CA"=>WASH, "AP"=>appearance(&mut self.doc,rect,resources,cmds)?
                 }
             }
             Change::Text {
@@ -181,7 +213,7 @@ impl Book {
                 let rect = geo.pdf_rect(rect)?;
                 dictionary! {
                     "Subtype"=>"FreeText", "Rect"=>numbers(rect), "Contents"=>text_string(&text),
-                    "DA"=>Object::string_literal(format!("/Helv {size:.4} Tf {} rg",colour.set())),
+                    "DA"=>Object::string_literal(format!("/Helv {size:.4} Tf {} rg",set(colour.ink()))),
                     "BS"=>dictionary!{"W"=>0}, "Rotate"=>geo.rotation,
                     "AP"=>text_appearance(&mut self.doc,rect,geo.rotation,&text,size,colour)?
                 }
@@ -191,7 +223,7 @@ impl Book {
                 width,
                 colour,
                 ..
-            } => ink(&mut self.doc, geo, strokes, width, colour)?,
+            } => ink(&mut self.doc, geo, strokes, width, colour.ink())?,
             Change::Signature { rect, drawing, .. } => {
                 geo.pdf_rect(rect)?;
                 drawing.validate()?;
@@ -204,8 +236,8 @@ impl Book {
                     &mut self.doc,
                     geo,
                     strokes,
-                    (h / 28.0).clamp(0.3, 4.0),
-                    Colour::Black,
+                    signature_width(h),
+                    SIGNATURE_INK,
                 )?
             }
             _ => return Err(Error::Invalid),

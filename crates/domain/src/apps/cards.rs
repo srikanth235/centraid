@@ -11,7 +11,7 @@ use super::money::TxnSummary;
 use super::notes::NoteRow;
 use super::people::PersonSummary;
 use super::reminders::TaskSummary;
-use super::{id, opt_instant};
+use super::{blob_hash, id, opt_id, opt_instant};
 
 /// The most items one read answers for.
 pub const BATCH: usize = 10;
@@ -113,6 +113,37 @@ pub const DOCS: Read<DocRow> = cards!(
        FROM entity e CROSS JOIN document d ON d.id = e.id CROSS JOIN blob b ON b.hash = d.blob"
 );
 
+/// A file whose pages can go into a PDF: a document or a photograph, with the revision it is read at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageSource {
+    pub id: String,
+    pub title: String,
+    pub parent_id: Option<String>,
+    pub document: bool,
+    pub media_type: String,
+    pub blob: String,
+    pub rev: i64,
+}
+
+pub const PAGE_SOURCES: Read<PageSource> = cards!(
+    "cards.page_sources",
+    "document",
+    |row: &Row<'_>| Ok(PageSource {
+        id: id(row, "id")?,
+        title: row.get("title")?,
+        parent_id: opt_id(row, "parent_id")?,
+        document: row.get("document")?,
+        media_type: row.get("media_type")?,
+        blob: blob_hash(row, "blob")?,
+        rev: row.get("rev")?,
+    }),
+    &["photo", "blob"],
+    "SELECT e.id, e.title, e.parent_id, d.id IS NOT NULL AS document, e.edit_version AS rev, \
+            coalesce(d.media_type, p.media_type) AS media_type, coalesce(d.blob, p.blob) AS blob \
+       FROM entity e LEFT JOIN document d ON d.id = e.id LEFT JOIN photo p ON p.id = e.id \
+       JOIN blob b ON b.hash = coalesce(d.blob, p.blob)"
+);
+
 pub const PAYMENTS: Read<TxnSummary> = cards!(
     "cards.payments",
     "txn",
@@ -183,6 +214,7 @@ pub const READS: &[ReadDecl] = &[
     TASKS.decl,
     NOTES.decl,
     DOCS.decl,
+    PAGE_SOURCES.decl,
     PAYMENTS.decl,
     WORKOUTS.decl,
     PEOPLE.decl,

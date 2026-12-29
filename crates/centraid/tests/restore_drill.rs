@@ -671,6 +671,7 @@ fn run_restore_drill(
     let wire::response::Kind::FetchOriginal(fetched) = ask(
         &phone,
         wire::request::Kind::FetchOriginal(wire::FetchOriginalRequest {
+            paint_marks: false,
             content_hash: hex::decode(&film_handle.content_hash).expect("hex"),
         }),
     ) else {

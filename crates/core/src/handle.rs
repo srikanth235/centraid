@@ -1200,6 +1200,7 @@ impl HandleState {
             if no_export_running {
                 let _ = std::fs::remove_file(staging.join("export.zip"));
                 crate::screens::clear_stale_room_exports(&staging);
+                crate::painted::clear(&staging);
             }
         }
         if let Ok(mut held) = self.bytes.lock() {
@@ -1226,6 +1227,11 @@ impl HandleState {
     #[must_use]
     pub fn bytes(&self) -> Option<centraid_blobs::ContentBytes> {
         self.bytes.lock().ok().and_then(|held| held.clone())
+    }
+
+    pub(crate) fn painted_pdf(&self, hash: &str) -> Option<String> {
+        let copy = crate::painted::copy_of(&self.bytes()?, hash)?;
+        copy.into_os_string().into_string().ok()
     }
 
     /// Answer one request.
@@ -2567,15 +2573,20 @@ impl HandleState {
             // `phone.proto` and `crate::phone`.
             K::FetchOriginal(request) => {
                 let runtime = self.runtime_handle()?;
-                Ok(response(wire::response::Kind::FetchOriginal(
-                    crate::phone::fetch::fetch_original_cancellable(
-                        self,
-                        self.keyring()?,
-                        request,
-                        &runtime,
-                        Some(cancellation),
-                    )?,
-                )))
+                let mut fetched = crate::phone::fetch::fetch_original_cancellable(
+                    self,
+                    self.keyring()?,
+                    request,
+                    &runtime,
+                    Some(cancellation),
+                )?;
+                if request.paint_marks
+                    && !fetched.path.is_empty()
+                    && let Some(copy) = self.painted_pdf(&hex::encode(&request.content_hash))
+                {
+                    fetched.path = copy;
+                }
+                Ok(response(wire::response::Kind::FetchOriginal(fetched)))
             }
             K::Pins(_) => Ok(response(wire::response::Kind::Pins(crate::phone::pins(
                 &self.plane,
@@ -6656,12 +6667,14 @@ mod tests {
             ),
             (
                 wire::request::Kind::FetchOriginal(wire::FetchOriginalRequest {
+                    paint_marks: false,
                     content_hash: vec![7; 31],
                 }),
                 wire::ErrorCode::InvalidRequest,
             ),
             (
                 wire::request::Kind::FetchOriginal(wire::FetchOriginalRequest {
+                    paint_marks: false,
                     content_hash: vec![7; 32],
                 }),
                 wire::ErrorCode::InvalidRequest,

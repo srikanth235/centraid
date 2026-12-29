@@ -47,13 +47,16 @@ impl<'a> Inputs<'a> {
             .collect::<Vec<_>>()
             .join(",");
         let sql = format!(
-            "SELECT e.id, e.edit_version, b.hash, b.size, coalesce(d.media_type,p.media_type), d.id IS NOT NULL
+            "SELECT e.id, e.edit_version, b.hash, b.size,
+                    coalesce(v.media_type,d.media_type,p.media_type), d.id IS NOT NULL
               FROM entity e
               LEFT JOIN document d ON e.id = d.id
               LEFT JOIN photo p ON e.id = p.id
-              JOIN blob b ON b.hash = coalesce(d.blob,p.blob)
+              LEFT JOIN derivative v ON v.blob = coalesce(d.blob,p.blob) AND v.variant = 'preview'
+                    AND coalesce(d.media_type,p.media_type) LIKE 'image/%'
+              JOIN blob b ON b.hash = coalesce(v.out,d.blob,p.blob)
              WHERE e.id IN ({binds}) AND e.deleted_at IS NULL AND NOT {}",
-            blob::sealed_condition("b.hash")
+            blob::sealed_condition("coalesce(d.blob,p.blob)")
         );
         let files = db
             .prepare(&sql)?

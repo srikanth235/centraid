@@ -123,6 +123,11 @@ pub trait RoomCtx {
         })
     }
 
+    /// A copy of the held PDF `hash` with its marks and form values painted in; `None` when it has none.
+    fn painted_pdf(&self, _hash: &str) -> Option<String> {
+        None
+    }
+
     fn pdf_form(&self, _id: &str) -> Result<centraid_vault::pdf::Form> {
         Err(crate::error::CoreError::Unavailable {
             reason: "PDF forms are unavailable.".to_owned(),

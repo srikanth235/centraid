@@ -233,8 +233,23 @@ pub fn render(room: &wire::Room) -> String {
             );
         }
     }
+    if let Some(bar) = &room.float_bar {
+        out.line(1, "float_bar", &[("", q(&bar.label))]);
+        for action in &bar.before {
+            action_of(&mut out, 2, "before", action);
+        }
+        if let Some(field) = &bar.field {
+            field_of(&mut out, 2, field);
+        }
+        if let Some(colours) = &bar.colours {
+            choice_of(&mut out, 2, "colours", colours);
+        }
+        for action in &bar.keys {
+            action_of(&mut out, 2, "key", action);
+        }
+    }
     if let Some(bar) = &room.action_bar {
-        out.line(1, "action_bar", &[]);
+        out.line(1, "action_bar", &[("labelled", flag(bar.labelled))]);
         for key in &bar.keys {
             let mark = &key.icon;
             out.line(
@@ -246,6 +261,7 @@ pub fn render(room: &wire::Room) -> String {
                     ("sym", q(mark)),
                     ("destructive", flag(key.destructive)),
                     ("on", flag(key.on)),
+                    ("disabled", flag(key.disabled)),
                 ],
             );
         }
@@ -697,6 +713,7 @@ fn row_of(out: &mut Out, depth: usize, row: &wire::RoomRow, head: &str) {
             ),
             ("pending", flag(row.pending)),
             ("selected", flag(row.selected)),
+            ("grip", flag(row.move_grip)),
             (
                 "swipe",
                 row.swipe
@@ -1795,6 +1812,49 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 media_of(out, depth + 1, asset);
             }
         }
+        B::PdfPage(page) => pdf_page_of(out, depth, page),
+        B::PdfPages(pages) => {
+            out.line(depth, "pdf_pages", &[]);
+            for tile in &pages.pages {
+                out.line(
+                    depth + 1,
+                    "page",
+                    &[
+                        ("", sel(&tile.selector_id)),
+                        ("", q(&tile.label)),
+                        ("of", num(tile.page)),
+                        ("quarters", num(tile.quarters)),
+                        ("picked", flag(tile.picked)),
+                        (
+                            "a11y",
+                            q(tile.file.as_ref().map_or("", |file| file.alt.as_str())),
+                        ),
+                    ],
+                );
+                for action in &tile.moves {
+                    action_of(out, depth + 2, "move", action);
+                }
+            }
+            if let Some(add) = &pages.add {
+                action_of(out, depth + 1, "add", add);
+            }
+        }
+        B::Signature(signature) => {
+            out.line(
+                depth,
+                "signature",
+                &[
+                    ("", sel(&signature.selector_id)),
+                    ("", q(&signature.a11y_label)),
+                    ("pad", flag(signature.pad)),
+                    ("strokes", num(signature.strokes.len())),
+                    ("hint", q(&signature.hint)),
+                ],
+            );
+            if let Some(remove) = &signature.remove {
+                action_of(out, depth + 1, "remove", remove);
+            }
+        }
         B::PhotoCrop(crop) => {
             let photo = crop
                 .photo
@@ -1888,6 +1948,81 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 );
             }
         }
+    }
+}
+
+fn pdf_rect(rect: Option<&wire::RoomPdfRect>) -> String {
+    rect.map(|rect| format!("{:.1},{:.1},{:.1},{:.1}", rect.x, rect.y, rect.w, rect.h))
+        .unwrap_or_default()
+}
+
+fn pdf_page_of(out: &mut Out, depth: usize, page: &wire::RoomPdfPage) {
+    let tool = wire::RoomPdfTool::try_from(page.tool)
+        .ok()
+        .filter(|tool| *tool != wire::RoomPdfTool::Unspecified)
+        .map(|tool| lower(tool.as_str_name(), "ROOM_PDF_TOOL_"))
+        .unwrap_or_default();
+    out.line(
+        depth,
+        "pdf_page",
+        &[
+            ("", sel(&page.selector_id)),
+            ("page", format!("{}/{}", page.page, page.pages)),
+            ("size", format!("{:.0}x{:.0}", page.width, page.height)),
+            ("tool", tool),
+            (
+                "ink",
+                page.ink
+                    .as_ref()
+                    .map(|ink| format!("{:06X}", ink.rgb))
+                    .unwrap_or_default(),
+            ),
+            ("find", q(&page.find)),
+            ("current", num(page.find_current)),
+            ("caption", q(&page.caption)),
+        ],
+    );
+    for (name, key) in [("previous", &page.previous_page), ("next", &page.next_page)] {
+        if let Some(key) = key {
+            action_of(out, depth + 1, name, key);
+        }
+    }
+    for mark in &page.marks {
+        out.line(
+            depth + 1,
+            "mark",
+            &[
+                ("", sel(&mark.selector_id)),
+                ("", q(&mark.label)),
+                ("washes", num(mark.washes.len())),
+                ("strokes", num(mark.strokes.len())),
+                (
+                    "words",
+                    q(mark.text.as_ref().map_or("", |text| text.words.as_str())),
+                ),
+                ("box", pdf_rect(mark.r#box.as_ref())),
+                ("picked", flag(mark.picked)),
+                ("move", sel(&mark.move_selector_id)),
+            ],
+        );
+        for action in mark.remove.iter().chain(&mark.moves) {
+            action_of(out, depth + 2, "action", action);
+        }
+    }
+    for field in &page.fields {
+        out.line(
+            depth + 1,
+            "field",
+            &[
+                ("", sel(&field.selector_id)),
+                ("", q(&field.label)),
+                ("value", q(&field.value)),
+                ("on", flag(field.on)),
+                ("current", flag(field.current)),
+                ("read_only", flag(field.read_only)),
+                ("box", pdf_rect(field.r#box.as_ref())),
+            ],
+        );
     }
 }
 

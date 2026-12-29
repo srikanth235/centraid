@@ -2,6 +2,7 @@ mod annotations;
 mod forms;
 mod geometry;
 mod pages;
+mod painted;
 mod safety;
 mod signature;
 
@@ -9,8 +10,10 @@ use lopdf::{Dictionary, Document, Object, ObjectId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+pub use annotations::{Rgb, SIGNATURE_INK, WASH, signature_width};
 pub use forms::{Field, FieldKind, Form, OptionValue, Widget};
 pub use geometry::{PageSize, Point, Rect};
+pub use painted::painted;
 pub(crate) use signature::set_signature;
 pub use signature::{SavedSignature, SignatureKey};
 
@@ -18,7 +21,7 @@ pub(crate) const MAX_BYTES: usize = 8 << 20;
 const MAX_PAGES: usize = 512;
 const MAX_OBJECTS: usize = 8_192;
 const MAX_DEPTH: usize = 24;
-pub(crate) const MAX_POINTS: usize = 8_192;
+pub const MAX_POINTS: usize = 8_192;
 const MAX_FIELDS: usize = 512;
 const MAX_TEXT: usize = 4_096;
 
@@ -87,17 +90,18 @@ impl From<Error> for crate::VaultError {
 
 type Result<T> = std::result::Result<T, Error>;
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Colour {
     Yellow,
     Green,
     Pink,
     Blue,
+    Red,
     Black,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Drawing {
     pub strokes: Vec<Vec<Point>>,
@@ -121,7 +125,7 @@ impl Drawing {
     }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Source {
     pub id: String,
@@ -129,7 +133,7 @@ pub struct Source {
     pub pages: Option<Vec<u32>>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Change {
     Highlight {
@@ -176,7 +180,7 @@ pub enum Change {
     },
 }
 
-#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(untagged)]
 pub enum FieldValue {
     Text(String),

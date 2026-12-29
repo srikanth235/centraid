@@ -1643,6 +1643,13 @@ impl crate::rooms::RoomCtx for HandleState {
         Ok(plaintext)
     }
 
+    fn painted_pdf(&self, hash: &str) -> Option<String> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return HandleState::painted_pdf(&front, hash);
+        }
+        HandleState::painted_pdf(self, hash)
+    }
+
     fn pdf_form(&self, id: &str) -> Result<centraid_vault::pdf::Form> {
         if let Some(front) = self.foreground_if_shelved() {
             return crate::rooms::RoomCtx::pdf_form(&*front, id);

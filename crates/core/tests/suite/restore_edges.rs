@@ -1027,6 +1027,7 @@ fn after_a_restore_only_what_is_new_is_sent() {
     let wire::response::Kind::FetchOriginal(loaded) = ask(
         &phone,
         wire::request::Kind::FetchOriginal(wire::FetchOriginalRequest {
+            paint_marks: false,
             content_hash: photo_hash.clone(),
         }),
     ) else {
@@ -1091,6 +1092,7 @@ fn after_a_restore_only_what_is_new_is_sent() {
         let wire::response::Kind::FetchOriginal(fetched) = ask(
             &phone,
             wire::request::Kind::FetchOriginal(wire::FetchOriginalRequest {
+                paint_marks: false,
                 content_hash: hex::decode(hash).expect("hex"),
             }),
         ) else {
@@ -1175,6 +1177,7 @@ fn a_missing_store_file_still_opens_from_the_library() {
         let wire::response::Kind::FetchOriginal(answer) = ask(
             &phone,
             wire::request::Kind::FetchOriginal(wire::FetchOriginalRequest {
+                paint_marks: false,
                 content_hash: hash.as_bytes().to_vec(),
             }),
         ) else {
@@ -1230,7 +1233,10 @@ fn a_ledger_read_error_is_not_a_missing_original() {
     let fetch = |content_hash| {
         try_ask(
             &phone,
-            wire::request::Kind::FetchOriginal(wire::FetchOriginalRequest { content_hash }),
+            wire::request::Kind::FetchOriginal(wire::FetchOriginalRequest {
+                paint_marks: false,
+                content_hash,
+            }),
         )
     };
     assert!(matches!(store.locate("bad"), Err(BlobError::InvalidId(_))));
@@ -1566,6 +1572,7 @@ fn an_original_the_backup_turns_out_not_to_have_is_told_so_after_it_was_asked_fo
         let wire::response::Kind::FetchOriginal(answer) = ask(
             &phone,
             wire::request::Kind::FetchOriginal(wire::FetchOriginalRequest {
+                paint_marks: false,
                 content_hash: hex::decode(&handle.content_hash).expect("hex"),
             }),
         ) else {

@@ -112,6 +112,43 @@ pub trait Door {
         true
     }
 
+    /// Whether the phone's PDF renderer can say where words stand on a page.
+    fn finds_in_pdf(&self) -> bool {
+        true
+    }
+
+    /// The pages and form fields of a live PDF, as the vault can edit it.
+    ///
+    /// # Errors
+    /// Why it cannot be changed: locked, signed, damaged, too large, or not on this phone.
+    fn pdf_form(&self, _id: &str) -> Result<centraid_vault::pdf::Form, Refused> {
+        Err(Refused("PDF forms are unavailable.".to_owned()))
+    }
+
+    /// A copy of the PDF `hash` with its marks painted in, for a phone that draws only the page.
+    fn painted_pdf(&self, _hash: &str) -> Option<String> {
+        None
+    }
+
+    /// The member's kept signature.
+    ///
+    /// # Errors
+    /// The core's sentence when it cannot be opened.
+    fn pdf_signature(&self) -> Result<centraid_vault::pdf::SavedSignature, Refused> {
+        Err(Refused("Saved signatures are unavailable.".to_owned()))
+    }
+
+    /// The drawing sealed for the vault, which keeps nothing else of it.
+    ///
+    /// # Errors
+    /// The core's sentence for a drawing it cannot keep.
+    fn seal_pdf_signature(
+        &self,
+        _drawing: &centraid_vault::pdf::Drawing,
+    ) -> Result<String, Refused> {
+        Err(Refused("Saved signatures are unavailable.".to_owned()))
+    }
+
     /// Whether an app on the phone opens links of `scheme` (`tel`, `sms`, `mailto`).
     fn can_open(&self, _scheme: &str) -> bool {
         true

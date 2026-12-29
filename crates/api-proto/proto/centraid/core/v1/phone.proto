@@ -1079,6 +1079,9 @@ message FetchOriginalRequest {
   // 32 raw bytes: the BLAKE3 of the whole plaintext, which is
   // `StageHandle.content_hash` decoded from hex.
   bytes content_hash = 1;
+  // The phone's own PDF renderer leaves out marks and form values (Android's): `path` names a copy
+  // with them painted into the pages when the file has any. For drawing only, never for a share.
+  bool paint_marks = 2;
 }
 
 enum FetchOutcome {

@@ -70,12 +70,29 @@ message Room {
   bool tells_time = 66;
   // A countdown floating at the foot, over the blocks (the rest between two sets).
   RoomTimer timer = 67;
+  // Stands over the page's foot, above the action bar or the keyboard.
+  RoomFloatBar float_bar = 68;
   reserved 64;
   reserved "plain_page";
 }
 
 message RoomActionBar {
   repeated RoomBarKey keys = 1;
+  // The words stand under each glyph, and an `on` key stands on a plate instead of being filled in
+  // (Mark up's Highlight, Pen, Text, Sign).
+  bool labelled = 2;
+}
+
+// ONE ROUND BAR FLOATING OVER A PAGE BEING WORKED ON: the words to find with their count, the colours
+// of a pen, the field before and after. In order: `before`, the field or the colours, `label`, `keys`.
+message RoomFloatBar {
+  repeated RoomAction before = 1;
+  // Typed into where it stands, with a magnifier before it.
+  RoomField field = 2;
+  RoomChoice colours = 3;
+  // "2 of 7", "Field 4 of 6".
+  string label = 4;
+  repeated RoomAction keys = 5;
 }
 
 message RoomBarKey {
@@ -86,6 +103,7 @@ message RoomBarKey {
   bool destructive = 4;
   // Drawn filled (the star of a starred document).
   bool on = 5;
+  bool disabled = 6;
 }
 
 message RoomLoading {}
@@ -297,6 +315,9 @@ message RoomBlock {
     RoomActions actions = 84;
     RoomSetup setup = 85;
     RoomBanner banner = 86;
+    RoomPdfPage pdf_page = 88;
+    RoomPdfPages pdf_pages = 89;
+    RoomSignature signature = 90;
   }
 }
 
@@ -367,6 +388,171 @@ message RoomTimer {
   string left_a11y = 5;
   // Tapped once when it runs out.
   string ended_selector_id = 6;
+}
+
+// ONE PAGE OF A PDF BEING WORKED ON: words found in it, marks laid on it, a form filled in, a
+// signature placed. Every place is in the page's own units from the top left corner of the page as it
+// is seen, `width` by `height`. Rust sends the marks, the fields and the box being moved in those
+// units; the shell alone turns them into places on the screen, draws them over the file's own page,
+// and answers each touch in the same units. Two fingers move and enlarge the page under every tool.
+message RoomPdfPage {
+  // Its canvas events: `pdf_drawn`, `pdf_tap`, `pdf_found`.
+  string selector_id = 1;
+  RoomThumb file = 2;
+  // From 1.
+  uint32 page = 3;
+  uint32 pages = 4;
+  // Zero while Rust has not read the page (Find): the shell uses the file's own size.
+  double width = 5;
+  double height = 6;
+  RoomPdfTool tool = 7;
+  // What the finger lays down with HIGHLIGHT and PEN.
+  RoomPdfInk ink = 8;
+  // In the order they were made. Each is spoken by its `label` and taken off by its `remove`.
+  repeated RoomPdfMark marks = 9;
+  repeated RoomPdfField fields = 10;
+  // The words to show on this page, and which of them stands out, from 1.
+  string find = 11;
+  uint32 find_current = 12;
+  // Round keys at the page's sides; absent at the first and the last page.
+  RoomAction previous_page = 13;
+  RoomAction next_page = 14;
+  // Said under the page ("Drag to move, pull the corner to resize.").
+  string caption = 15;
+}
+
+enum RoomPdfTool {
+  // One finger turns the page or moves an enlarged one, and a tap picks a field or a mark.
+  ROOM_PDF_TOOL_UNSPECIFIED = 0;
+  // A drag lays a wash on the lines of words it crosses, a tap on the word under it.
+  ROOM_PDF_TOOL_HIGHLIGHT = 1;
+  ROOM_PDF_TOOL_PEN = 2;
+  // A tap puts words where it lands.
+  ROOM_PDF_TOOL_TEXT = 3;
+  // One finger moves the picked mark.
+  ROOM_PDF_TOOL_PLACE = 4;
+}
+
+message RoomPdfRect {
+  double x = 1;
+  double y = 2;
+  double w = 3;
+  double h = 4;
+}
+
+message RoomPdfPoint {
+  double x = 1;
+  double y = 2;
+}
+
+message RoomPdfStroke {
+  repeated RoomPdfPoint points = 1;
+}
+
+message RoomPdfInk {
+  // 0xRRGGBB.
+  uint32 rgb = 1;
+  // How much of it covers the page, in thousandths. A highlight is multiplied with what is under it.
+  uint32 cover_milli = 2;
+  // A stroke's width, in the page's units.
+  double width = 3;
+}
+
+message RoomPdfMark {
+  // A tap picks the mark.
+  string selector_id = 1;
+  // "Yellow highlight on “deposit”", "Your signature".
+  string label = 2;
+  RoomPdfInk ink = 3;
+  repeated RoomPdfRect washes = 4;
+  repeated RoomPdfStroke strokes = 5;
+  RoomPdfText text = 6;
+  // Around all of it: the dashed box of a picked mark, and what a screen reader touches.
+  RoomPdfRect box = 7;
+  bool picked = 8;
+  // The box can be dragged and its corner pulled, keeping its shape: each end is a `pdf_moved` on
+  // this selector.
+  string move_selector_id = 9;
+  RoomAction remove = 10;
+  // Move left, Move up, Larger: what a screen reader offers beside the drag.
+  repeated RoomAction moves = 11;
+}
+
+// Lines set in Helvetica at `size`, the first baseline `size` below the box and each next one 1.15 of it.
+message RoomPdfText {
+  string words = 1;
+  double size = 2;
+  // Set while the words are being typed on the page.
+  RoomField entry = 3;
+}
+
+enum RoomPdfFieldKind {
+  ROOM_PDF_FIELD_KIND_UNSPECIFIED = 0;
+  ROOM_PDF_FIELD_KIND_TEXT = 1;
+  ROOM_PDF_FIELD_KIND_TICK = 2;
+  // Opens a list.
+  ROOM_PDF_FIELD_KIND_CHOICE = 3;
+  ROOM_PDF_FIELD_KIND_RADIO = 4;
+}
+
+message RoomPdfField {
+  // A tap goes to it, turns a tick, picks a radio, opens a list.
+  string selector_id = 1;
+  RoomPdfRect box = 2;
+  RoomPdfFieldKind kind = 3;
+  // "Emergency phone".
+  string label = 4;
+  // What it holds now, as words; the file's own page may still show an earlier value.
+  string value = 5;
+  bool on = 6;
+  // Changed since the file was opened: the shell draws `value` or `on` over the file's own.
+  bool changed = 7;
+  bool current = 8;
+  bool read_only = 9;
+  // Set on the current field while it is typed into.
+  RoomField entry = 10;
+}
+
+// THE PAGES OF A PDF AS A GRID OF PICTURES, numbered in the order they stand in, with a dashed tile
+// after the last one.
+message RoomPdfPages {
+  repeated RoomPdfPageTile pages = 1;
+  RoomAction add = 2;
+}
+
+message RoomPdfPageTile {
+  // A tap picks the page or lets it go.
+  string selector_id = 1;
+  // The PDF the page is in, or the picture it is made of.
+  RoomThumb file = 2;
+  // From 1, in that PDF.
+  uint32 page = 3;
+  // Turned clockwise by this many quarters on top of how the file stands.
+  uint32 quarters = 4;
+  bool picked = 5;
+  // "3"; `file.alt` is spoken.
+  string label = 6;
+  // The page can be held and dragged: a `RoomChange` on it carries in `option` the `selector_id` of
+  // the page it now stands before ("" = last), as a `RoomRow` does.
+  string move_selector_id = 7;
+  // Move earlier, Move later, for a screen reader.
+  repeated RoomAction moves = 8;
+}
+
+// A SIGNATURE: the pad it is drawn on, or one kept from before. Its strokes run from 0 to 1 across
+// and down the pad, which is `aspect_milli` thousandths as wide as it is high.
+message RoomSignature {
+  // A pad's canvas event is `pdf_drawn` with one stroke; a kept one takes a tap.
+  string selector_id = 1;
+  bool pad = 2;
+  repeated RoomPdfStroke strokes = 3;
+  uint32 aspect_milli = 4;
+  uint32 rgb = 5;
+  // "Sign with a finger", under the pad's line.
+  string hint = 6;
+  // Clear on a pad, Remove on a kept one.
+  RoomAction remove = 7;
+  string a11y_label = 8;
 }
 
 // THE BAND ON AN EARLIER VERSION ("As it was on Mon 3 March · 09:30", the read-only line under it):
@@ -999,6 +1185,8 @@ message RoomRow {
   // Set when the row can be dragged to a new place: a `RoomChange` on it carries in `option` the
   // `selector_id` of the row it now stands before ("" = last).
   string move_selector_id = 78;
+  // The row leads with the grip it is dragged by; without it, the row is held to be dragged.
+  bool move_grip = 98;
   // How many leading characters of `title` are drawn in the state red (a priority's "!!").
   uint32 title_alert_chars = 79;
   reserved 83;
@@ -2537,7 +2725,28 @@ message RoomCanvasEvent {
     RoomPhotoRunPicked photo_run = 62;
     RoomProseTapped prose_tap = 63;
     RoomNoteFormatted note_format = 64;
+    RoomPdfDrawn pdf_drawn = 65;
+    RoomPdfPoint pdf_tap = 66;
+    RoomPdfRect pdf_moved = 67;
+    RoomPdfFound pdf_found = 68;
   }
+}
+
+// One stroke of the pen or of a signature, or one highlight: a rectangle for each line of words it covers.
+message RoomPdfDrawn {
+  // The page it was drawn on; the picture may have been turned since.
+  uint32 page = 1;
+  RoomPdfStroke stroke = 2;
+  repeated RoomPdfRect washes = 3;
+  // The words under a highlight, when the page has any.
+  string words = 4;
+}
+
+// How often the words of `RoomPdfPage.find` stand on the page, as the phone's own PDF text finds them.
+message RoomPdfFound {
+  uint32 page = 1;
+  string find = 2;
+  uint32 count = 3;
 }
 
 enum RoomNoteFormat {
@@ -2662,6 +2871,8 @@ message RoomOpen {
   bool no_camera = 12;
   // The URL schemes no app on the phone opens, out of `tel`, `sms` and `mailto`: no screen offers one.
   repeated string cannot_open = 13;
+  // This phone's PDF renderer cannot say where words stand on a page: no screen offers to find any.
+  bool no_pdf_search = 14;
 }
 
 message RoomSend {

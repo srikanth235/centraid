@@ -828,6 +828,7 @@ fn a_machine_that_is_not_the_pinned_gateway_is_untrusted_and_a_damaged_copy_is_d
         let wire::response::Kind::FetchOriginal(fetched) = ask(
             &phone,
             wire::request::Kind::FetchOriginal(wire::FetchOriginalRequest {
+                paint_marks: false,
                 content_hash: hex::decode(&photo_handle.content_hash).expect("hex"),
             }),
         ) else {
@@ -1383,6 +1384,7 @@ fn a_second_gateway_is_refused_after_local_originals_are_freed() {
     let wire::response::Kind::FetchOriginal(fetched) = ask(
         &phone,
         wire::request::Kind::FetchOriginal(wire::FetchOriginalRequest {
+            paint_marks: false,
             content_hash: hex::decode(&photo_hash_hex).expect("hash"),
         }),
     ) else {

@@ -164,9 +164,11 @@ impl Frame {
                         label: label.to_owned(),
                         destructive,
                         on,
+                        disabled: false,
                     },
                 )
                 .collect(),
+            labelled: false,
         });
         self
     }
@@ -175,6 +177,55 @@ impl Frame {
     pub fn timer(mut self, timer: Option<wire::RoomTimer>) -> Self {
         self.0.timer = timer;
         self
+    }
+
+    /// The tools of a page being worked on, each with its words under its glyph:
+    /// `(id, icon, label, on, enabled, handler)`.
+    #[must_use]
+    pub fn tool_bar(
+        mut self,
+        sel: &mut Sel,
+        keys: Vec<(&str, &str, String, bool, bool, Handler)>,
+    ) -> Self {
+        self.0.action_bar = Some(wire::RoomActionBar {
+            keys: keys
+                .into_iter()
+                .map(|(id, icon, label, on, enabled, handler)| wire::RoomBarKey {
+                    selector_id: sel.on(id, handler),
+                    icon: icon.to_owned(),
+                    label,
+                    destructive: false,
+                    on,
+                    disabled: !enabled,
+                })
+                .collect(),
+            labelled: true,
+        });
+        self
+    }
+
+    /// The bar that floats over the page's foot.
+    #[must_use]
+    pub fn float_bar(mut self, bar: wire::RoomFloatBar) -> Self {
+        self.0.float_bar = Some(bar);
+        self
+    }
+
+    /// The header's one verb, live while `enabled`.
+    #[must_use]
+    pub fn verb(self, sel: &mut Sel, label: &str, enabled: bool, handler: Handler) -> Self {
+        let mut frame = self.key(
+            sel,
+            "header/verb",
+            wire::RoomKeyRole::Verb,
+            "",
+            label,
+            handler,
+        );
+        if let Some(key) = frame.header().keys.last_mut() {
+            key.enabled = enabled;
+        }
+        frame
     }
 
     /// The page's one verb, pinned under the scrolling blocks.

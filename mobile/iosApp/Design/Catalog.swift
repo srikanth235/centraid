@@ -381,6 +381,9 @@ public enum CentraidCatalog {
         "Grid": [
             CentraidIconPath(d: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z", filled: false, evenOdd: false),
         ],
+        "Grip": [
+            CentraidIconPath(d: "M5 9h14M5 15h14", filled: false, evenOdd: false),
+        ],
         "Gym": [
             CentraidIconPath(d: "M6 9v6M3 11v2M18 9v6M21 11v2M6 12h12", filled: false, evenOdd: false),
         ],
@@ -663,6 +666,9 @@ public enum CentraidCatalog {
         "Shield": [
             CentraidIconPath(d: "M12 3 20 6v5c0 5-3.4 8.7-8 10-4.6-1.3-8-5-8-10V6z", filled: false, evenOdd: false),
         ],
+        "Signature": [
+            CentraidIconPath(d: "M3 17c3-8 5-11 7-10s-3 9-1 9 3-5 5-5 0 4 2 4 2-1 4-2M3 21h18", filled: false, evenOdd: false),
+        ],
         "Skip": [
             CentraidIconPath(d: "M6 4l10 8-10 8zM18 5v14", filled: false, evenOdd: false),
         ],
@@ -734,6 +740,9 @@ public enum CentraidCatalog {
         ],
         "TrendingUp": [
             CentraidIconPath(d: "M4 16l6-6 4 4 6-6M14 8h6v6", filled: false, evenOdd: false),
+        ],
+        "Typeface": [
+            CentraidIconPath(d: "M5 6V4h14v2M12 4v16M9 20h6", filled: false, evenOdd: false),
         ],
         "Undo": [
             CentraidIconPath(d: "M9 14 4 9l5-5", filled: false, evenOdd: false),

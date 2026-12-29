@@ -363,7 +363,10 @@ pub fn fetch_original(e: &mut Event<'_>, blob: &str) -> Result<Outcome, String> 
         .door
         .call(&wire::Request {
             kind: Some(wire::request::Kind::FetchOriginal(
-                wire::FetchOriginalRequest { content_hash },
+                wire::FetchOriginalRequest {
+                    content_hash,
+                    paint_marks: false,
+                },
             )),
         })
         .map_err(|_| shared::original_unavailable(EN))?;
