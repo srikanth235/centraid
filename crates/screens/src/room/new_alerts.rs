@@ -294,6 +294,20 @@ impl RoomScreen for NewAlertsRoom {
                 self.row(b, &calendar.id, &calendar.title, Some(&hue))
             })
             .collect();
+        let birthdays = match super::people_birthdays::held(b.door) {
+            Ok(rule) => super::people_birthdays::said(b.door, rule),
+            Err(error) => return failed(b, &error),
+        };
+        b.watch(&["birthday_alert"]);
+        let birthdays = blocks::row(
+            &mut b.sel,
+            "new-alert/birthdays",
+            &crate::strings::people::birthdays_title(EN),
+            Handler::Open(super::people_birthdays::BIRTHDAYS.to_owned()),
+        )
+        .trailing(&birthdays, wire::RoomTone::Neutral)
+        .chevron()
+        .into_block();
         let done = finish(b, "new-alerts:done", "new-alerts:cancel");
         room(wire::RoomKind::Sheet, NEW_ALERTS)
             .title(&words::new_alerts_title(EN))
@@ -309,6 +323,9 @@ impl RoomScreen for NewAlertsRoom {
                 .blocks(own)
                 .into_block(),
                 blocks::footnote(&words::new_alerts_note(EN)),
+                blocks::section(&mut b.sel, "section/new-alerts-birthdays", "")
+                    .block(birthdays)
+                    .into_block(),
                 done,
             ])
             .build()

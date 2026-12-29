@@ -199,6 +199,7 @@ pub(super) fn sentence(
     let filed = text(input, "rel").as_deref() == Some("contains");
     let template = match (decl.command, decl.verb) {
         ("alert.snooze", _) => words::acted_snoozed(EN),
+        ("person.set_birthday_alerts", _) => crate::strings::people::birthdays_saved(EN),
         ("event.set_new_alerts", _) => crate::strings::calendar::new_alerts_saved(EN),
         ("event.edit", _) if status == Some("confirmed") => words::acted_brought_back(EN),
         ("flag.set", _) if flag == Some("archived") => words::acted_archived(EN),

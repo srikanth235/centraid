@@ -128,6 +128,7 @@ person.reorder_contact_points
 person.save
 person.save_contact_point
 person.set_avatar
+person.set_birthday_alerts
 person.set_relationship
 photo.add
 photo.edit

@@ -87,6 +87,7 @@ mod paging;
 mod pairing;
 mod passes_platform;
 mod pdf_rooms;
+mod people_birthdays;
 mod people_import;
 mod people_picker;
 mod people_touch_kinds;

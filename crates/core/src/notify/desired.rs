@@ -3,6 +3,8 @@
 //! (`centraid_vault::alerts`); this module only reads the soonest ones that fit the platform's
 //! cap, words them and tells the shell which delivered ones are no longer wanted.
 //!
+//! A birthday that one choice alerts for is worked out here, from the days this plan looks ahead.
+//!
 //! A person's date and a Locker date fire at 09:00 local on the day; a Locker alert says only
 //! that something in Locker expires soon, and names no item and no field. A repeating payment that
 //! asks sounds at 09:00 on its day until it is answered, unless a bill reminder already covers the
@@ -15,6 +17,7 @@
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::money::repeats::{self, Repeat};
+use centraid_vault::alerts::birthdays;
 use centraid_vault::alerts::{self, Alert, DAY_ALERT_TIME, KEEP_PAST_MS, Notice, Timing};
 use centraid_vault::clock::format_iso_ms;
 use centraid_vault::rusqlite::Connection;
@@ -218,6 +221,7 @@ struct Asked {
 
 enum Due {
     Item(Alert),
+    Birthday(Box<(Alert, Notice)>),
     Payment(Box<Asked>),
 }
 
@@ -225,13 +229,14 @@ impl Due {
     fn id(&self) -> &str {
         match self {
             Self::Item(alert) => &alert.reminder_id,
+            Self::Birthday(birthday) => &birthday.0.reminder_id,
             Self::Payment(asked) => &asked.repeat.id,
         }
     }
 
     fn day(&self) -> &str {
         match self {
-            Self::Item(_) => "",
+            Self::Item(_) | Self::Birthday(_) => "",
             Self::Payment(asked) => &asked.day,
         }
     }
@@ -489,8 +494,24 @@ pub fn desired(connection: &Connection, inputs: &Inputs<'_>) -> Result<Desired> 
             timed.push((fire, Due::Payment(payment)));
         }
     }
-    let has_deferred_alert = timed.iter().any(|(fire, _)| *fire > horizon);
+    let birthdays_read = |error| CoreError::Invariant {
+        context: format!("the birthdays will not read: {error}"),
+    };
+    let birthdays_on = birthdays::Rule::read(connection)
+        .map_err(birthdays_read)?
+        .on;
+    let has_deferred_alert = birthdays_on || timed.iter().any(|(fire, _)| *fire > horizon);
     timed.retain(|(fire, _)| *fire <= horizon);
+    for (alert, notice) in
+        birthdays::between(connection, &zone, now, horizon, room.saturating_add(1))
+            .map_err(birthdays_read)?
+    {
+        if let Some(fire) = fire_ms(alert.timing, &alert.fire_key, &zone)
+            .filter(|fire| (now..=horizon).contains(fire))
+        {
+            timed.push((fire, Due::Birthday(Box::new((alert, notice)))));
+        }
+    }
     timed.sort_by(|a, b| (a.0, a.1.id(), a.1.day()).cmp(&(b.0, b.1.id(), b.1.day())));
     // With one slot the alert is worth more than the notice that it is the last.
     let overflows = timed.len() > room && room > 1;
@@ -503,7 +524,7 @@ pub fn desired(connection: &Connection, inputs: &Inputs<'_>) -> Result<Desired> 
         .iter()
         .filter_map(|(_, due)| match due {
             Due::Item(alert) => Some(alert.reminder_id.as_str()),
-            Due::Payment(_) => None,
+            Due::Birthday(_) | Due::Payment(_) => None,
         })
         .collect();
     let notices =
@@ -518,6 +539,9 @@ pub fn desired(connection: &Connection, inputs: &Inputs<'_>) -> Result<Desired> 
                 if let Some(notice) = notices.get(&key) {
                     all.push(pending_of(alert, notice, *fire, &zone, inputs));
                 }
+            }
+            Due::Birthday(birthday) => {
+                all.push(pending_of(&birthday.0, &birthday.1, *fire, &zone, inputs));
             }
             Due::Payment(asked) => all.push(payment_of(asked, *fire, &zone, inputs)),
         }
@@ -544,8 +568,11 @@ pub fn desired(connection: &Connection, inputs: &Inputs<'_>) -> Result<Desired> 
     .map_err(|error| CoreError::Invariant {
         context: format!("the delivered alerts will not read: {error}"),
     })?;
+    let birthdays = birthdays::between(connection, &zone, now - KEEP_PAST_MS, now, LIVE_CAP)
+        .map_err(birthdays_read)?;
     let mut live: Vec<(i64, String)> = recent
         .into_iter()
+        .chain(birthdays.into_iter().map(|(alert, _)| alert))
         .filter_map(|alert| {
             fire_ms(alert.timing, &alert.fire_key, &zone)
                 .filter(|fire| *fire <= now && *fire > now - KEEP_PAST_MS)

@@ -2153,6 +2153,7 @@ fn merge(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     // `depicts`) and `[[mention]]`, with no duplicate in either direction.
     merge_relationships(connection, loser, winner)?;
     let repointed = links::repoint(connection, loser, winner)?;
+    super::birthday::merge(connection, loser, winner)?;
     let dates = merge_dates(ctx, loser, winner)?;
     let (points, same_points) = merge_points(connection, loser, winner)?;
     // The invitations the loser was a guest of, and the readings and daily figures they own.

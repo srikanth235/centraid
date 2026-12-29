@@ -2153,6 +2153,19 @@ pub const ACTIONS: &[ActionDecl] = &[
     .hand(Handoff::Open),
     act(
         "person",
+        "set_birthday_alerts",
+        "person.set_birthday_alerts",
+        &[
+            req("before_days", Ty::Int),
+            req("minute", Ty::Int),
+            req("on", Ty::Bool),
+            req("people", Ty::List),
+        ],
+    )
+    .pair("person.set_birthday_alerts")
+    .hand(Handoff::Open),
+    act(
+        "person",
         "save_contact_point",
         "person.save_contact_point",
         &[

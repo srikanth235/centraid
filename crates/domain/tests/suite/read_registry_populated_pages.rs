@@ -1256,6 +1256,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "notes.about_kind",
                 "people.roster",
                 "people.derived_contacts",
+                "people.birthdays",
                 "people.recent_touches",
                 "people.touch_by_id",
                 "people.contact_points",

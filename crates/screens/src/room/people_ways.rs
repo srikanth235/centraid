@@ -240,7 +240,7 @@ fn fact_kind(kind: &str) -> wire::RoomFactKind {
     }
 }
 
-fn turning(date: &str, today: &str) -> Option<i64> {
+pub(super) fn turning(date: &str, today: &str) -> Option<i64> {
     let born: i64 = date.get(..4)?.parse().ok()?;
     let days = days_until_month_day(date.get(5..)?, today)?;
     let next = civil::plus_days(today, days)?;
@@ -255,6 +255,7 @@ pub(super) fn date_lines(
     reminders: &BTreeMap<String, String>,
     today: &str,
     gift: Option<&str>,
+    every_birthday: Option<bool>,
 ) -> Vec<wire::RoomFact> {
     dates
         .iter()
@@ -281,17 +282,17 @@ pub(super) fn date_lines(
                     ],
                 );
             }
-            let (note, item, tag) = match reminders.get(&date.id) {
-                Some(reminder) => (
-                    words::reminder_on(EN),
-                    words::reminder_stop(EN),
-                    format!("rem:off:{reminder}"),
-                ),
-                None => (
-                    words::remind_me(EN),
-                    words::remind_me(EN),
-                    format!("rem:on:{}", date.id),
-                ),
+            let reminder = reminders.get(&date.id);
+            let (on, tag) = match (reminder, every_birthday.filter(|_| birthday)) {
+                (Some(reminder), _) => (true, format!("rem:off:{reminder}")),
+                (None, Some(true)) => (true, "birthday:leave".to_owned()),
+                (None, Some(false)) => (false, "birthday:remind".to_owned()),
+                (None, None) => (false, format!("rem:on:{}", date.id)),
+            };
+            let (note, item) = if on {
+                (words::reminder_on(EN), words::reminder_stop(EN))
+            } else {
+                (words::remind_me(EN), words::remind_me(EN))
             };
             let keys = gift
                 .filter(|_| birthday)

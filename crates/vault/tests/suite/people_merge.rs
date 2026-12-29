@@ -912,6 +912,8 @@ fn every_table_that_points_at_a_person_is_one_the_merge_moves() {
         .into_iter()
         .collect();
     let moved: std::collections::BTreeSet<String> = [
+        "birthday_alert_off",
+        "birthday_snooze",
         "contact_point",
         "event_guest",
         "measurement",

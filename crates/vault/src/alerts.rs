@@ -1,6 +1,7 @@
 //! ALERTS: the index of "what fires next" (#1188, A5; #1214 D2), kept by the index writer.
 //!
-//! THE ONE NOTIFICATION RULE: every alert comes from a `reminder` row with its own id. An event or a
+//! THE ONE NOTIFICATION RULE: every alert comes from a `reminder` row with its own id, or from the
+//! one choice that covers every birthday ([`birthdays`]). An event or a
 //! task takes one directly; a person through their cadence or a named `person_date`; a Locker item only through
 //! a named `date` field (`reminder_target` and the composite keys say so, the commands say it in a
 //! sentence). `alert` (the index file, schema `ix`) holds each reminder's NEXT firing:
@@ -28,6 +29,7 @@
 //! own now; the vault knows its own zone at most, so a floating row is worked out against that and
 //! the reader leaves [`FLOATING_SLACK_MS`] of room.
 
+pub mod birthdays;
 mod medicine;
 mod reconnect;
 pub(crate) use medicine::recorded;

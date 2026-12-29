@@ -14,6 +14,7 @@ use super::first;
 use super::form::{self, Explicit, Save};
 use super::frame::{self, room};
 use super::item_menu::{self, ItemMenu};
+use super::people_birthdays::{BIRTHDAYS, BirthdaysRoom};
 use super::people_doubles;
 use super::people_relation::{self, RelationSheet};
 use super::people_relations::{RELATIONS, Relations};
@@ -175,6 +176,7 @@ pub fn registry() -> Registry {
         .exact(PEOPLE, || Box::new(PeopleList::default()))
         .exact(LISTS, || Box::new(ListsPage::default()))
         .exact(RELATIONS, || Box::new(Relations::default()))
+        .exact(BIRTHDAYS, || Box::new(BirthdaysRoom::default()))
         .exact(people_doubles::DOUBLES, || {
             Box::new(people_doubles::DoublesPage)
         })
@@ -311,6 +313,14 @@ fn people_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
             "",
             "Users",
             Handler::Open(RELATIONS.to_owned()),
+        ),
+        super::more::row(
+            sel,
+            "more/birthdays",
+            &words::birthdays_title(EN),
+            "",
+            "Gift",
+            Handler::Open(BIRTHDAYS.to_owned()),
         ),
         super::more::row(
             sel,
@@ -747,7 +757,7 @@ fn upcoming_dates(
 }
 
 /// "Birthday in 5 days", "Birthday today".
-fn upcoming_words(label: &str, days: i64) -> String {
+pub(super) fn upcoming_words(label: &str, days: i64) -> String {
     let template = match days {
         0 => words::date_today(EN),
         1 => words::date_tomorrow(EN),
@@ -2057,12 +2067,18 @@ impl RoomScreen for PersonDetail {
                 .into_iter()
                 .map(|reminder| (reminder.date_id, reminder.reminder_id))
                 .collect::<BTreeMap<String, String>>();
+            let every_birthday = if is_self {
+                None
+            } else {
+                super::people_birthdays::covers(b, &self.id).ok().flatten()
+            };
             let lines = ways::date_lines(
                 &mut b.sel,
                 dates,
                 &reminders,
                 &b.door.today(),
                 (!is_self).then_some(self.id.as_str()),
+                every_birthday,
             );
             blocks_out.push(
                 blocks::section(&mut b.sel, "section/dates", "")
@@ -2592,6 +2608,16 @@ impl RoomScreen for PersonDetail {
                     e.door.want_alerts();
                     Outcome::done(&words::reminder_added(EN), done.undo)
                 }
+                Err(refused) => Outcome::refuse(&refused.0),
+            };
+        }
+        if let Some(turn) = tag.strip_prefix("birthday:") {
+            let remind = turn == "remind";
+            let done = super::people_birthdays::one(e.door, &self.id, remind)
+                .and_then(|act| e.door.act(&act));
+            return match done {
+                Ok(done) if remind => Outcome::done(&words::reminder_added(EN), done.undo),
+                Ok(done) => Outcome::done(&words::reminder_removed(EN), done.undo),
                 Err(refused) => Outcome::refuse(&refused.0),
             };
         }

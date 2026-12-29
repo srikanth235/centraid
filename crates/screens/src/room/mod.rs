@@ -53,6 +53,7 @@ pub mod notify_words;
 pub(crate) mod organize;
 mod pdf;
 pub mod people;
+mod people_birthdays;
 mod people_doubles;
 mod people_relation;
 mod people_relations;

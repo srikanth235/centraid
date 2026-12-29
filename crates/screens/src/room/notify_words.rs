@@ -161,12 +161,19 @@ impl Words for Catalogue {
                 .collect::<Vec<_>>()
                 .join(" · "),
             "person" if notice.what.is_none() => crate::strings::people::keep_in_touch(self.locale),
-            _ => match notice.what.as_deref() {
-                Some("birthday") => words::notify_birthday(self.locale),
-                Some("anniversary") => words::notify_anniversary(self.locale),
-                Some(label) if !label.is_empty() => label.to_owned(),
-                _ => words::notify_date(self.locale),
-            },
+            kind => {
+                let what = match notice.what.as_deref() {
+                    Some("birthday") => words::notify_birthday(self.locale),
+                    Some("anniversary") => words::notify_anniversary(self.locale),
+                    Some(label) if !label.is_empty() => label.to_owned(),
+                    _ => words::notify_date(self.locale),
+                };
+                days_ahead(notice, zone, fire_ms)
+                    .filter(|_| kind == "person")
+                    .map_or(what.clone(), |days| {
+                        super::people::upcoming_words(&what, days)
+                    })
+            }
         };
         (title, body)
     }
@@ -240,6 +247,17 @@ impl Words for Catalogue {
     fn backup_channel_name(&self) -> String {
         words::notify_backup_channel(self.locale)
     }
+}
+
+/// How many days after an alert sounds its day comes.
+fn days_ahead(notice: &Notice, zone: &str, fire_ms: i64) -> Option<i64> {
+    let zone = FireZone::named(zone)
+        .or_else(|_| FireZone::named("UTC"))
+        .ok()?;
+    let fire = zone.zoned_parts(fire_ms);
+    let sounds = format!("{:04}-{:02}-{:02}", fire.year, fire.month, fire.day);
+    let day = civil::epoch_day_of(notice.at.as_deref()?.get(..10)?)?;
+    Some(day - civil::epoch_day_of(&sounds)?).filter(|days| *days >= 0)
 }
 
 /// An alert's lead as the member reads it, `at_zero` for one with no lead.

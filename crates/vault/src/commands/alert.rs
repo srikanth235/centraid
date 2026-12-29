@@ -12,7 +12,7 @@
 
 use rusqlite::Connection;
 
-use crate::alerts::{self, TARGET_KINDS};
+use crate::alerts::{self, TARGET_KINDS, birthdays};
 use crate::commands::entity::lookup_live;
 use crate::commands::money_repeat;
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency};
@@ -20,7 +20,27 @@ use crate::error::Result;
 use crate::model::Kind;
 use crate::time::{recurrence::parse_instant_ms, temporal};
 
-/// The reminder to move, and the day of the medicine dose it rings for.
+enum Moved {
+    /// The reminder, and the day of the medicine dose it rings for.
+    Reminder(String, Option<String>),
+    /// The person's birthday, which has an alert and no reminder of its own.
+    Birthday,
+}
+
+fn moved(ctx: &CommandCtx<'_, '_>, kind: Kind) -> Result<Option<Moved>> {
+    if let Some((reminder, dose_day)) = reminder_of(ctx, kind)? {
+        return Ok(Some(Moved::Reminder(reminder, dose_day)));
+    }
+    if kind != Kind::Person {
+        return Ok(None);
+    }
+    let covered = birthdays::covered(ctx.connection(), ctx.required_str("entity_id")?)?;
+    let named = ctx.optional_str("reminder_id");
+    Ok(covered
+        .filter(|date| named.is_none_or(|named| named == date))
+        .map(|_| Moved::Birthday))
+}
+
 fn reminder_of(ctx: &CommandCtx<'_, '_>, kind: Kind) -> Result<Option<(String, Option<String>)>> {
     let entity_id = ctx.required_str("entity_id")?;
     let connection = ctx.connection();
@@ -85,7 +105,7 @@ fn pre_snooze(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if found.kind == Kind::Task && !is_open(ctx.connection(), entity_id)? {
         return Ok(Some("Only an open task can be snoozed.".to_owned()));
     }
-    Ok(reminder_of(ctx, found.kind)?
+    Ok(moved(ctx, found.kind)?
         .is_none()
         .then(|| format!("“{title}” has no alert to snooze")))
 }
@@ -115,12 +135,20 @@ fn snooze(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     }
     let refused = |sentence: String| crate::error::VaultError::Refused { sentence };
     let found = lookup_live(ctx.connection(), entity_id)?.map_err(refused)?;
-    let (reminder, dose_day) = reminder_of(ctx, found.kind)?
+    let moved = moved(ctx, found.kind)?
         .ok_or_else(|| refused(format!("“{}” has no alert to snooze", found.title)))?;
-    ctx.connection().execute(
-        "UPDATE reminder SET snoozed_until = ?2, snoozed_day = ?3 WHERE id = ?1",
-        rusqlite::params![crate::id::parse_id_bytes(&reminder)?, until_ms, dose_day],
-    )?;
+    match moved {
+        Moved::Reminder(reminder, dose_day) => {
+            ctx.connection().execute(
+                "UPDATE reminder SET snoozed_until = ?2, snoozed_day = ?3 WHERE id = ?1",
+                rusqlite::params![crate::id::parse_id_bytes(&reminder)?, until_ms, dose_day],
+            )?;
+        }
+        Moved::Birthday => {
+            let now = parse_instant_ms(ctx.now.as_str()).unwrap_or_default();
+            super::birthday::snooze(ctx.connection(), entity_id, until_ms, now)?;
+        }
+    }
     ctx.mark_for_index(entity_id);
     Ok(serde_json::json!({ "entity_id": entity_id, "until": until }))
 }
@@ -136,7 +164,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
           "additionalProperties": false,
           "properties": {
             "entity_id": { "type": "string", "minLength": 1 },
-            "reminder_id": { "type": "string", "minLength": 1, "description": "The alert to move. Without it, the one that rang last or rings next." },
+            "reminder_id": { "type": "string", "minLength": 1, "description": "The alert to move: a reminder, or the birthday that one choice alerts for. Without it, the one that rang last or rings next." },
             "until": { "type": "string", "minLength": 1, "description": "A UTC instant: the alert sounds again then." }
           }
         }"#,

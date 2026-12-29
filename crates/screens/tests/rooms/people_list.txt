@@ -22,6 +22,7 @@ room app_place key="people"
         item "Connect iPhone Contacts" secondary="Not connected" sym="Refresh" chevron #more/follow-contacts
         item "Lists" sym="List" chevron #more/lists
         item "Relations" sym="Users" chevron #more/relations
+        item "Birthdays" sym="Gift" chevron #more/birthdays
         item "Import" secondary="A contact file or CSV" sym="Download" chevron #more/import
         item "Export" secondary="People as a contact file" sym="Upload" chevron #more/export
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash

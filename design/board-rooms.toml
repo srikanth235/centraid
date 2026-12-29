@@ -2174,7 +2174,7 @@ platforms = ["ios", "android"]
 reach = "launch"
 
 [PeopleBirthdays]
-reach = "manual: not built yet (target)"
+reach = "manual: in People's More tap Birthdays and turn on Remind me of every birthday"
 
 [MoneyTransferNew]
 reach = "manual: on New transaction choose Transfer"

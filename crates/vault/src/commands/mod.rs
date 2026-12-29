@@ -55,6 +55,7 @@ macro_rules! status_schema {
 
 pub mod alert;
 pub mod arrival;
+pub mod birthday;
 pub mod blob;
 pub mod concept;
 pub mod contact_point;
@@ -585,6 +586,7 @@ impl Registry {
             note::definitions,
             mention::definitions,
             person::definitions,
+            birthday::definitions,
             reading::definitions,
             person_date::definitions,
             photo::definitions,

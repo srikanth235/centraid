@@ -376,6 +376,7 @@ impl DerivedContact {
     }
 }
 
+use centraid_vault::alerts::birthdays::Rule;
 use centraid_vault::contact_dates;
 
 pub const DERIVED_CONTACTS: Read<DerivedContact> = read(
@@ -497,19 +498,121 @@ pub const UPCOMING_DATES: Read<super::calendar::PersonDateOnDay> = read(
               WHERE substr(d.date, -5) >= :from_md AND substr(d.date, -5) <= :to_md \
                 AND (substr(d.date, -5), d.person_id) > (:after_md, :after_person) \
                 AND e.deleted_at IS NULL \
-                AND EXISTS (SELECT 1 FROM reminder r INDEXED BY reminder_key \
-                            WHERE r.entity_id = d.person_id AND r.date_id = d.id) \
+                AND (EXISTS (SELECT 1 FROM reminder r INDEXED BY reminder_key \
+                             WHERE r.entity_id = d.person_id AND r.date_id = d.id) \
+                     OR (d.kind = 'birthday' \
+                         AND EXISTS (SELECT 1 FROM birthday_alert WHERE id = 1 AND is_on = 1) \
+                         AND d.person_id IS NOT (SELECT self_id FROM vault WHERE id = 1) \
+                         AND NOT EXISTS (SELECT 1 FROM birthday_alert_off o WHERE o.person_id = d.person_id))) \
               ORDER BY substr(d.date, -5) ASC, d.person_id ASC LIMIT :n",
         params: &[
             param("from_md", ParamTy::Text),
             param("to_md", ParamTy::Text),
         ],
-        reads: &["reminder"],
-        across: &["person_date", "entity"],
+        reads: &["reminder", "birthday_alert", "birthday_alert_off"],
+        across: &["person_date", "entity", "vault"],
         bound: DEFAULT_PAGE,
         cursor: &[asc("md", "after_md"), asc_id("person_id", "after_person")],
     },
     super::calendar::PersonDateOnDay::of,
+);
+
+/// The one choice that alerts for every birthday; no row is off.
+pub const BIRTHDAY_ALERT: Read<Rule> = read(
+    ReadDecl {
+        name: "people.birthday_alert",
+        shape: Shape::BoundedChild,
+        sql: "SELECT is_on, minute, before_days FROM birthday_alert WHERE id = 1 LIMIT 2",
+        params: &[],
+        reads: &["birthday_alert"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| {
+        Ok(Rule {
+            on: row.get("is_on")?,
+            minute: row.get("minute")?,
+            before_days: row.get("before_days")?,
+        })
+    },
+);
+
+/// Whether a person is left out of [`BIRTHDAY_ALERT`]: a row when they are.
+pub const BIRTHDAY_LEFT_OUT: Read<()> = read(
+    ReadDecl {
+        name: "people.birthday_left_out",
+        shape: Shape::BoundedChild,
+        sql: "SELECT 1 FROM birthday_alert_off WHERE person_id = :person LIMIT 2",
+        params: PERSON,
+        reads: &["birthday_alert_off"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |_| Ok(()),
+);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Birthday {
+    pub person_id: String,
+    pub name: String,
+    pub date: String,
+    pub left_out: bool,
+    /// A reminder set by hand, which stands in for the choice.
+    pub own_reminder: bool,
+}
+
+/// Everyone's birthday whose month-day falls in `[:from_md, :to_md]`, the member's own left out.
+pub const BIRTHDAYS: Read<Birthday> = read(
+    ReadDecl {
+        name: "people.birthdays",
+        shape: Shape::PagedList,
+        sql: "SELECT d.person_id, e.title AS name, d.date, substr(d.date, -5) AS md, \
+                     EXISTS (SELECT 1 FROM birthday_alert_off o WHERE o.person_id = d.person_id) AS left_out, \
+                     EXISTS (SELECT 1 FROM reminder r WHERE r.date_id = d.id) AS own_reminder \
+              FROM person_date d INDEXED BY person_date_by_day CROSS JOIN entity e ON e.id = d.person_id \
+              WHERE substr(d.date, -5) >= :from_md AND substr(d.date, -5) <= :to_md \
+                AND (substr(d.date, -5), d.person_id) > (:after_md, :after_person) \
+                AND d.kind = 'birthday' AND e.deleted_at IS NULL \
+                AND d.person_id IS NOT (SELECT self_id FROM vault WHERE id = 1) \
+              ORDER BY substr(d.date, -5) ASC, d.person_id ASC LIMIT :n",
+        params: &[
+            param("from_md", ParamTy::Text),
+            param("to_md", ParamTy::Text),
+        ],
+        reads: &["birthday_alert_off", "reminder"],
+        across: &["person_date", "entity", "vault"],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("md", "after_md"), asc_id("person_id", "after_person")],
+    },
+    |row| {
+        Ok(Birthday {
+            person_id: id(row, "person_id")?,
+            name: row.get("name")?,
+            date: row.get("date")?,
+            left_out: row.get("left_out")?,
+            own_reminder: row.get("own_reminder")?,
+        })
+    },
+);
+
+/// How many people [`BIRTHDAYS`] holds in a year.
+pub const BIRTHDAY_COUNT: Read<i64> = read(
+    ReadDecl {
+        name: "people.birthday_count",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) AS n \
+              FROM person_date d INDEXED BY person_date_by_kind CROSS JOIN entity e ON e.id = d.person_id \
+              WHERE d.kind = 'birthday' AND e.deleted_at IS NULL \
+                AND d.person_id IS NOT (SELECT self_id FROM vault WHERE id = 1)",
+        params: &[],
+        reads: &["person_date"],
+        across: &["entity", "vault"],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get("n"),
 );
 
 /// The newest touches across the circle (main's `RECENT_TOUCH_ROWS`), each with its person and
@@ -1129,6 +1232,10 @@ pub const READS: &[ReadDecl] = &[
     DERIVED_CONTACT.decl,
     RECONNECT_COUNT.decl,
     UPCOMING_DATES.decl,
+    BIRTHDAY_ALERT.decl,
+    BIRTHDAY_LEFT_OUT.decl,
+    BIRTHDAYS.decl,
+    BIRTHDAY_COUNT.decl,
     RECENT_TOUCHES.decl,
     TOUCH_BY_ID.decl,
     BY_ID.decl,

@@ -204,6 +204,18 @@ const NON_LOOKUPS: &[(&str, Role)] = &[
     ),
     // Not an entity's state.
     (
+        "birthday_alert",
+        Role::Outside("the member's choice for every birthday, taken back by setting it again"),
+    ),
+    (
+        "birthday_alert_off",
+        Role::Outside("whom that choice leaves out, taken back with it"),
+    ),
+    (
+        "birthday_snooze",
+        Role::Outside("a snooze moves one alert for a while and is not an edit of the person"),
+    ),
+    (
         "event_alert",
         Role::Outside("the member's choice for new events, taken back by setting it again"),
     ),

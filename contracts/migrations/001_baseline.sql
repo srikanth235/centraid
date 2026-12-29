@@ -833,7 +833,11 @@ CREATE TRIGGER person_cadence_edit_clears_its_snooze AFTER UPDATE OF cadence_day
   BEGIN UPDATE reminder SET snoozed_until = NULL WHERE entity_id = new.id AND cadence_from IS NOT NULL AND snoozed_until IS NOT NULL; END;
 CREATE TRIGGER person_date_edit_clears_its_snooze AFTER UPDATE OF date ON person_date
   WHEN new.date IS NOT old.date
-  BEGIN UPDATE reminder SET snoozed_until = NULL WHERE date_id = new.id AND snoozed_until IS NOT NULL; END;
+  BEGIN
+    UPDATE reminder SET snoozed_until = NULL WHERE date_id = new.id AND snoozed_until IS NOT NULL;
+    DELETE FROM birthday_snooze WHERE person_id = new.person_id
+      AND EXISTS (SELECT 1 FROM person_date_kind WHERE code = new.kind AND single = 1);
+  END;
 CREATE TRIGGER reminder_lead_edit_clears_the_snooze AFTER INSERT ON reminder
   BEGIN UPDATE reminder SET snoozed_until = NULL WHERE entity_id = new.entity_id AND ifnull(date_id, x'') = ifnull(new.date_id, x'') AND ifnull(field_id, x'') = ifnull(new.field_id, x'') AND snoozed_until IS NOT NULL; END;
 CREATE TRIGGER reminder_lead_change_clears_the_snooze AFTER UPDATE OF offset_min ON reminder
@@ -855,6 +859,26 @@ CREATE TABLE calendar_alert (
   calendar_kind TEXT GENERATED ALWAYS AS ('calendar') VIRTUAL,
   offset_min    INTEGER,
   FOREIGN KEY (calendar_id, calendar_kind) REFERENCES entity(id, kind) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+
+-- The one choice that alerts for every person's birthday, at `minute` after midnight on the day and
+-- `before_days` earlier. No row: off, and no reminder is written for a person.
+CREATE TABLE birthday_alert (
+  id          INTEGER PRIMARY KEY CHECK (id = 1),
+  is_on       INTEGER NOT NULL CHECK (is_on IN (0,1)),
+  minute      INTEGER NOT NULL CHECK (minute BETWEEN 0 AND 1439),
+  before_days INTEGER CHECK (before_days IN (1,3,7,14))
+) STRICT, WITHOUT ROWID;
+
+-- The people `birthday_alert` leaves out.
+CREATE TABLE birthday_alert_off (
+  person_id BLOB PRIMARY KEY REFERENCES person(id) ON DELETE CASCADE CHECK (length(person_id) = 16)
+) STRICT, WITHOUT ROWID;
+
+-- Until when a person's birthday alert waits, in place of any it had before then.
+CREATE TABLE birthday_snooze (
+  person_id BLOB PRIMARY KEY REFERENCES person(id) ON DELETE CASCADE CHECK (length(person_id) = 16),
+  until     INTEGER NOT NULL CHECK (until >= 0)
 ) STRICT, WITHOUT ROWID;
 
 -- One-day overrides of a series (L4: "this and following" splits the series, so there is no scope

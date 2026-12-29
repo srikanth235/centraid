@@ -1153,6 +1153,78 @@ fn two_people_merged_into_one_have_one_relationship_with_everyone_else() {
     assert_eq!(words_between(&w, &kept, &kept), [[""; 0], [""; 0]]);
 }
 
+fn birthday(w: &World, id: &str, date: &str) {
+    w.ok(
+        "person.add_date",
+        json!({ "id": id, "date": date, "kind": "birthday" }),
+    );
+}
+
+fn left_out(w: &World) -> Vec<String> {
+    w.strings(
+        "SELECT e.title FROM birthday_alert_off o JOIN entity e ON e.id = o.person_id
+          WHERE e.deleted_at IS NULL ORDER BY e.title",
+        &[],
+    )
+}
+
+#[test]
+fn the_birthday_choice_says_what_it_replaced_and_setting_that_takes_it_back() {
+    let w = World::new("people_birthday_choice");
+    let (ada, mia) = (add(&w, "Ada"), add(&w, "Mia"));
+    let choice = |days: Json, people: Json| json!({ "on": true, "minute": 480, "before_days": days, "people": people });
+    let first = w.ok(
+        "person.set_birthday_alerts",
+        choice(
+            json!(7),
+            json!([{ "id": ada, "remind": false }, { "id": mia, "remind": true }]),
+        ),
+    );
+    assert_eq!(left_out(&w), ["Ada"]);
+    assert_eq!(
+        first["replaced"],
+        json!({ "on": false, "minute": 540, "before_days": null,
+                "people": [{ "id": ada, "remind": true }] })
+    );
+    assert_eq!(
+        w.ok("person.set_birthday_alerts", choice(json!(7), json!([])))["changed"],
+        false
+    );
+    w.ok("person.set_birthday_alerts", first["replaced"].clone());
+    assert!(left_out(&w).is_empty());
+    assert!(
+        w.refused("person.set_birthday_alerts", choice(json!(5), json!([])))
+            .contains("2 weeks")
+    );
+}
+
+#[test]
+fn whom_the_birthday_choice_leaves_out_is_kept_through_trash_restore_and_merge() {
+    let w = World::new("people_birthday_out");
+    let (ada, twin) = (add(&w, "Ada"), add(&w, "Ada L"));
+    let (mia, double) = (add(&w, "Mia"), add(&w, "Mia B"));
+    for (id, date) in [(&twin, "--03-04"), (&mia, "--05-06"), (&double, "--07-08")] {
+        birthday(&w, id, date);
+    }
+    w.ok(
+        "person.set_birthday_alerts",
+        json!({ "on": true, "minute": 540, "before_days": null, "people": [
+            { "id": twin, "remind": false }, { "id": double, "remind": false }] }),
+    );
+    w.ok("entity.trash", json!({ "ids": [twin] }));
+    assert_eq!(left_out(&w), ["Mia B"]);
+    w.ok("entity.restore", json!({ "id": twin }));
+    assert_eq!(left_out(&w), ["Ada L", "Mia B"]);
+
+    w.ok("person.merge", json!({ "from": twin, "into": ada }));
+    w.ok("person.merge", json!({ "from": double, "into": mia }));
+    assert_eq!(
+        left_out(&w),
+        ["Ada"],
+        "Ada took the other's birthday and its choice; Mia kept her own"
+    );
+}
+
 #[test]
 fn a_relationship_is_a_labelled_edge_to_a_person_the_vault_may_already_know() {
     let w = World::new("people_relations");

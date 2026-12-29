@@ -1439,6 +1439,167 @@ fn a_long_contact_cadence_asks_only_on_opt_in_and_respects_a_refusal() {
     assert!(!world.set(&reopened, NOW).ask_permission);
 }
 
+fn born(world: &World, n: u64, title: &str, date: &str) -> (String, String) {
+    let person = id(n);
+    world.run("person.add", json!({ "id": person, "title": title }));
+    let date = world.run(
+        "person.add_date",
+        json!({ "id": person, "date": date, "kind": "birthday" }),
+    )["date_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (person, date)
+}
+
+fn birthdays(world: &World, input: &Value) {
+    let key = format!("birthdays-{input}");
+    common::command(&world.handle, "person.set_birthday_alerts", input, &key);
+}
+
+fn held(set: &wire::ScheduleNotifications) -> Vec<(&str, &str)> {
+    set.all
+        .iter()
+        .map(|each| (each.fire_local.as_str(), each.entity_id.as_str()))
+        .collect()
+}
+
+#[test]
+fn one_choice_alerts_for_every_birthday_and_a_reminder_set_by_hand_stands_in_for_it() {
+    let world = World::new();
+    let (ana, _) = born(&world, 10, "Ana", "1992-11-27");
+    let (ravi, ravi_date) = born(&world, 11, "Ravi", "--12-10");
+    let (mia, _) = born(&world, 12, "Mia", "2000-02-29");
+    let (tom, _) = born(&world, 13, "Tom", "--07-01");
+    let scheduler = Scheduler::new();
+    assert!(
+        world.set(&scheduler, NOW).all.is_empty(),
+        "off until chosen"
+    );
+
+    birthdays(
+        &world,
+        &json!({ "on": true, "minute": 480, "before_days": 7, "people": [] }),
+    );
+    scheduler.ask_permission();
+    let set = world.set(&scheduler, NOW);
+    assert!(set.ask_permission);
+    assert_eq!(
+        held(&set),
+        [
+            ("2026-11-27T08:00", ana.as_str()),
+            ("2026-12-03T08:00", &ravi),
+            ("2026-12-10T08:00", &ravi),
+            ("2027-02-21T08:00", &mia),
+        ],
+        "Mia's is kept on 28 February, past the 90 days; Tom's is further still"
+    );
+    assert!(set.all.iter().all(|each| each.follows_device_zone));
+    let in_spring = world.set(&scheduler, NOW + 90 * DAY);
+    assert_eq!(held(&in_spring)[0], ("2027-02-28T08:00", mia.as_str()));
+    assert!(!held(&in_spring).iter().any(|(_, who)| *who == tom));
+
+    world.run(
+        "reminder.add",
+        json!({ "entity_id": ravi, "date_id": ravi_date, "offset_min": 1440 }),
+    );
+    birthdays(
+        &world,
+        &json!({ "on": true, "minute": 480, "before_days": 7,
+                 "people": [{ "id": ana, "remind": false }] }),
+    );
+    let set = world.set(&scheduler, NOW);
+    assert_eq!(
+        held(&set),
+        [
+            ("2026-12-09T09:00", ravi.as_str()),
+            ("2027-02-21T08:00", &mia)
+        ]
+    );
+}
+
+#[test]
+fn a_birthday_alert_that_rang_stays_and_a_snooze_moves_it_alone() {
+    let world = World::new();
+    let (ana, date) = born(&world, 10, "Ana", "--11-27");
+    born(&world, 11, "Ravi", "--11-27");
+    birthdays(
+        &world,
+        &json!({ "on": true, "minute": 540, "before_days": null, "people": [] }),
+    );
+    let scheduler = Scheduler::new();
+    let first = world.set(&scheduler, NOW);
+    let rang = first
+        .all
+        .iter()
+        .find(|each| each.entity_id == ana)
+        .unwrap()
+        .notification_id
+        .clone();
+    let later = NOW + DAY;
+    world.clock.set_ms(later);
+    assert!(world.set(&scheduler, later).live_ids.contains(&rang));
+
+    let until = later + 3 * HOUR;
+    let result = press_snooze(&world, &ana, &date, until, "s1");
+    assert!(result, "a birthday the choice covers can be snoozed");
+    let moved = world.set(&scheduler, later);
+    assert_eq!(moved.all.len(), 1);
+    assert_eq!(moved.all[0].fire_at_ms, until);
+    assert_eq!(moved.all[0].entity_id, ana);
+    assert!(moved.cancel_delivered_ids.contains(&rang));
+    assert_eq!(moved.live_ids.len(), 1, "Ravi's banner stays");
+
+    world.run(
+        "person.edit_date",
+        json!({ "date_id": date, "date": "--12-20" }),
+    );
+    let edited = world.set(&scheduler, later);
+    assert_eq!(held(&edited), [("2026-12-20T09:00", ana.as_str())]);
+}
+
+fn press_snooze(world: &World, person: &str, date: &str, until: i64, key: &str) -> bool {
+    world
+        .handle
+        .command(
+            "alert.snooze",
+            &json!({ "entity_id": person, "reminder_id": date,
+                     "until": centraid_vault::clock::format_iso_ms(until) }),
+            key,
+        )
+        .is_ok_and(|outcome| outcome.status == centraid_vault::CommandStatus::Executed)
+}
+
+#[test]
+fn a_full_cap_of_birthdays_ends_with_reminders_paused() {
+    let world = World::new();
+    for n in 0..6 {
+        born(
+            &world,
+            20 + n,
+            &format!("P{n}"),
+            &format!("--12-0{}", n + 1),
+        );
+    }
+    birthdays(
+        &world,
+        &json!({ "on": true, "minute": 540, "before_days": 1, "people": [] }),
+    );
+    let scheduler = Scheduler::new();
+    scheduler.launched(&wire::NotifyLaunched {
+        pending_cap: 5,
+        zone: "UTC".to_owned(),
+        ..Default::default()
+    });
+    let set = world.set(&scheduler, NOW);
+    assert_eq!(set.all.len(), 5);
+    assert!(
+        set.all
+            .iter()
+            .any(|each| each.notification_id.starts_with("paused|"))
+    );
+}
+
 #[test]
 fn asking_without_a_future_alert_does_not_prompt() {
     let world = World::new();

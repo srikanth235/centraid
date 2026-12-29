@@ -604,6 +604,25 @@ CREATE TABLE arrival_via_kind (
   FOREIGN KEY (via, via_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
 ) STRICT, WITHOUT ROWID;
 
+-- table birthday_alert on birthday_alert
+CREATE TABLE birthday_alert (
+  id          INTEGER PRIMARY KEY CHECK (id = 1),
+  is_on       INTEGER NOT NULL CHECK (is_on IN (0,1)),
+  minute      INTEGER NOT NULL CHECK (minute BETWEEN 0 AND 1439),
+  before_days INTEGER CHECK (before_days IN (1,3,7,14))
+) STRICT, WITHOUT ROWID;
+
+-- table birthday_alert_off on birthday_alert_off
+CREATE TABLE birthday_alert_off (
+  person_id BLOB PRIMARY KEY REFERENCES person(id) ON DELETE CASCADE CHECK (length(person_id) = 16)
+) STRICT, WITHOUT ROWID;
+
+-- table birthday_snooze on birthday_snooze
+CREATE TABLE birthday_snooze (
+  person_id BLOB PRIMARY KEY REFERENCES person(id) ON DELETE CASCADE CHECK (length(person_id) = 16),
+  until     INTEGER NOT NULL CHECK (until >= 0)
+) STRICT, WITHOUT ROWID;
+
 -- table blob on blob
 CREATE TABLE blob (
   hash BLOB PRIMARY KEY CHECK (length(hash) = 32),
@@ -2128,7 +2147,11 @@ CREATE TRIGGER person_cadence_edit_clears_its_snooze AFTER UPDATE OF cadence_day
 -- trigger person_date_edit_clears_its_snooze on person_date
 CREATE TRIGGER person_date_edit_clears_its_snooze AFTER UPDATE OF date ON person_date
   WHEN new.date IS NOT old.date
-  BEGIN UPDATE reminder SET snoozed_until = NULL WHERE date_id = new.id AND snoozed_until IS NOT NULL; END;
+  BEGIN
+    UPDATE reminder SET snoozed_until = NULL WHERE date_id = new.id AND snoozed_until IS NOT NULL;
+    DELETE FROM birthday_snooze WHERE person_id = new.person_id
+      AND EXISTS (SELECT 1 FROM person_date_kind WHERE code = new.kind AND single = 1);
+  END;
 
 -- trigger person_date_single_kind_once on person_date
 CREATE TRIGGER person_date_single_kind_once BEFORE INSERT ON person_date

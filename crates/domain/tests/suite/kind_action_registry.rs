@@ -422,7 +422,7 @@ fn the_action_verbs_and_the_system_verbs_are_the_vaults_verbs() {
     let vault: BTreeSet<&str> = world.registry.names().into_iter().map(verb_of).collect();
     let actions: BTreeSet<&str> = ACTION_VERBS.into_iter().collect();
     let system: BTreeSet<&str> = SYSTEM_VERBS.into_iter().collect();
-    assert_eq!(actions.len(), 107);
+    assert_eq!(actions.len(), 108);
     assert_eq!(system.len(), 23);
     assert!(
         actions.is_disjoint(&system),
@@ -446,7 +446,7 @@ fn every_command_with_an_action_verb_is_an_action_and_no_system_command_is() {
         .filter(|command| verbs.contains(verb_of(command)) && !SYSTEM_COMMANDS.contains(command))
         .collect();
     let wrapped: BTreeSet<&str> = ACTIONS.iter().map(|action| action.command).collect();
-    assert_eq!(wanted.len(), 177);
+    assert_eq!(wanted.len(), 178);
     assert_eq!(wrapped, wanted);
     for action in ACTIONS {
         assert_eq!(
@@ -894,9 +894,15 @@ fn pairs_take_each_other_back() {
         .iter()
         .map(|action| (action.name(), action))
         .collect();
-    // A creator is taken back by trashing, or for a label purging, what the commit made; every
-    // other pair is a pair both ways, or an action that is its own inverse.
-    let creators = ["entity.trash", "entity.purge", "edge.remove"];
+    // A creator is taken back by trashing, or for a label purging, what the commit made, and a
+    // relationship by setting what the two were before; every other pair is a pair both ways, or an
+    // action that is its own inverse.
+    let creators = [
+        "entity.trash",
+        "entity.purge",
+        "edge.remove",
+        "person.set_relationship",
+    ];
     for action in ACTIONS {
         if let Inverse::Pair(back) = action.inverse {
             if creators.contains(&back) {
