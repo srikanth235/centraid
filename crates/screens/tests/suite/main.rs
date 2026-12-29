@@ -68,6 +68,7 @@ mod money_goals;
 mod money_import_preview;
 mod money_opening;
 mod money_repeats;
+mod money_report;
 mod money_review;
 mod money_transfers;
 mod money_versions;

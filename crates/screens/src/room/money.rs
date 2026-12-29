@@ -123,6 +123,7 @@ mod ahead;
 mod entry;
 mod goal;
 mod repeat;
+mod report;
 mod transfer;
 
 use super::money_metrics::Plans;
@@ -298,6 +299,7 @@ pub fn registry() -> Registry {
             None
         }))
         .with(Box::new(goal::resolve))
+        .with(Box::new(report::resolve))
         .merge(super::money_metrics::registry())
 }
 
@@ -1981,6 +1983,22 @@ impl RoomScreen for SpendingRoom {
             );
         }
 
+        if first::holds(b, "txn") {
+            let row = blocks::row(
+                &mut b.sel,
+                "spending/report",
+                &words::report_title(EN),
+                Handler::Open(report::REPORT.to_owned()),
+            )
+            .meta(&words::report_row(EN))
+            .chevron()
+            .into_block();
+            blocks_out.push(
+                blocks::section(&mut b.sel, "section/report", "")
+                    .block(row)
+                    .into_block(),
+            );
+        }
         by_account_page(
             b,
             SPENDING,
