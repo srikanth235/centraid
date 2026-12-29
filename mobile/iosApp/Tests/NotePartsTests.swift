@@ -378,7 +378,15 @@ final class NoteWritingTests: XCTestCase {
         let others = editors(in: window).filter { $0 !== first }
         let before = others.map(drawings)
         let own = drawings(first)
+        let heights = others.map(\.frame.height)
+        let line = NoteWords.text.type(.large, .light).lineHeight
+        let between = try editor("editor-body-2", in: window)
+        XCTAssertEqual(
+            between.frame.height, line + 2 * (NoteChecklistMetrics.separator + NoteChecklistMetrics.stackGap), accuracy: 1,
+            "the empty lines beside a block are low while the caret is elsewhere"
+        )
         for letter in " we" { first.insertText(String(letter)); turn() }
+        XCTAssertEqual(others.map(\.frame.height), heights)
         XCTAssertEqual(core.edits.last?.body, Trip.body.replacingOccurrences(of: "Before", with: "Before we"))
         XCTAssertEqual(others.map(drawings), before)
         XCTAssertEqual(drawings(first), own + 3)
@@ -440,6 +448,27 @@ final class NoteWritingTests: XCTestCase {
         core.editor.caret = UInt32(NSMaxRange(try XCTUnwrap(page.range(Trip.ana))))
         _ = try drawn { cell.text == "Ana xz" ? true : nil }
         XCTAssertEqual(core.edits.last?.body, Trip.body.replacingOccurrences(of: "Ana", with: "Ana xz"))
+    }
+
+    func testALinkFromTheSheetGoesBackToWritingAfterIt() throws {
+        let (core, window) = try open(at: NSRange(location: 6, length: 0))
+        defer { window.isHidden = true }
+        core.editor.keys = [.with { $0.place = .text; $0.keys = [Trip.key("Link", .link)] }]
+        turn()
+        AccessibilityTree.turnOn()
+        turn()
+        let link = try drawn { AccessibilityTree.element("editor/Link", in: window) }
+        XCTAssertTrue(link.accessibilityActivate())
+        XCTAssertEqual(core.formats.last?.format, .link)
+        core.editor.acceptedSeq = try XCTUnwrap(core.formats.last).seq
+        window.endEditing(true)
+        _ = try drawn { editors(in: window).contains { $0.isFirstResponder } ? nil : true }
+
+        core.editor.body = Trip.body.replacingOccurrences(of: "Before", with: "Before [a](https://a.org)")
+        core.editor.parts = []
+        core.editor.caret = 25
+        let words = try drawn { editors(in: window).first { $0.isFirstResponder } }
+        XCTAssertEqual(words.selectedRange, NSRange(location: 25, length: 0))
     }
 
     func testBackspaceAtTheStartOfTheWordsAfterATableIsAKey() throws {

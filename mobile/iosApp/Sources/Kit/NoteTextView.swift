@@ -387,8 +387,9 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         guard width.isFinite else { return nil }
         var height = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
         // An empty last line is as low as the others until the caret is on it.
-        if words == .text, uiView.textStorage.mutableString.length != selection?.location {
-            height -= max(0, uiView.layoutManager.extraLineFragmentRect.height - NoteChecklistMetrics.separator)
+        let words = uiView.textStorage.string
+        if self.words == .text, words.isEmpty || words.hasSuffix("\n"), uiView.textStorage.length != selection?.location {
+            height -= self.words.type(typeSize, scheme).lineHeight - NoteChecklistMetrics.separator
         }
         return CGSize(width: width, height: max(minHeight, height))
     }

@@ -138,6 +138,7 @@ struct NoteEditorCanvasView: View {
     @State private var caretRect: CGRect?
     @FocusState private var focusedField: Field?
     @State private var bodyEditing = false
+    @State private var writesOnAfterSheet = false
     @State private var keyboardUp = false
     @State private var places = ProsePlaces()
     @State private var held = NoteHeldLetters()
@@ -554,7 +555,10 @@ struct NoteEditorCanvasView: View {
         let (spot, selection) = place
         let asked = sync.format(format, selection: selection)
         send(.noteFormat(asked))
-        guard format != .link, format != .insertPhoto else { return }
+        guard format != .link, format != .insertPhoto else {
+            writesOnAfterSheet = bodyEditing
+            return
+        }
         held.wait(for: asked.seq)
         self.spot = spot
         self.selection = selection
@@ -584,6 +588,10 @@ struct NoteEditorCanvasView: View {
                 selection = NSRange(location: NoteCaret.after(replacing: old, with: editor.body), length: 0)
             }
             spot = page.spot(at: selection.location)
+            if writesOnAfterSheet, editor.hasCaret, old != editor.body {
+                writesOnAfterSheet = false
+                bodyEditing = true
+            }
         } else if page.body == editor.body {
             page.read(editor.parts, writing: spot)
             spot = page.spot(at: selection.location, near: spot)
