@@ -1036,6 +1036,48 @@ fn a_person_is_in_one_list_at_a_time() {
 }
 
 #[test]
+fn each_person_is_told_what_the_other_is_to_them_and_an_own_word_is_never_repeated_back() {
+    let w = World::new("people_relation_words");
+    let ada = add(&w, "Ada");
+    let word = |from: &str, to: &str| {
+        w.strings(
+            "SELECT c.key FROM edge e JOIN grouping c ON c.id = e.label_id
+              WHERE e.from_id = ?1 AND e.to_id = ?2 AND e.rel = 'related'",
+            &[&from, &to],
+        )
+    };
+    let related = |other: &str, name: &str, kind: &str| {
+        w.ok(
+            "person.add_relationship",
+            json!({ "id": ada, "related_id": other, "name": name, "kind": kind }),
+        );
+    };
+    let mia = add(&w, "Mia");
+    for (kind, back) in [
+        ("mother", "child"),
+        ("Doctor", "patient"),
+        ("sister", "sibling"),
+        ("neighbour", "neighbour"),
+        ("godmother", "related"),
+        ("friend", "friend"),
+    ] {
+        related(&mia, "Mia", kind);
+        assert_eq!(word(&ada, &mia), [kind.to_lowercase()], "one word a pair");
+        assert_eq!(word(&mia, &ada), [back], "{kind}");
+    }
+
+    related(&mia, "Mia", "godmother");
+    w.ok(
+        "person.add_relationship",
+        json!({ "id": mia, "related_id": ada, "name": "Ada", "kind": "goddaughter" }),
+    );
+    assert_eq!(word(&ada, &mia), ["godmother"], "the word said here stays");
+    assert_eq!(word(&mia, &ada), ["goddaughter"]);
+    related(&mia, "Mia", "fairy godmother");
+    assert_eq!(word(&mia, &ada), ["goddaughter"], "and so does the other");
+}
+
+#[test]
 fn a_relationship_is_a_labelled_edge_to_a_person_the_vault_may_already_know() {
     let w = World::new("people_relations");
     let ada = add(&w, "Ada");

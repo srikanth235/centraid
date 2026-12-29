@@ -160,7 +160,10 @@ impl PersonDateReminder {
 pub struct Relation {
     pub id: String,
     pub name: String,
+    /// What they are to the person, or empty when nobody has said.
     pub relation: String,
+    /// What the person is to them, or empty when nobody has said.
+    pub back: String,
 }
 
 impl Relation {
@@ -169,6 +172,7 @@ impl Relation {
             id: id(row, "id")?,
             name: row.get("name")?,
             relation: row.get("relation")?,
+            back: row.get("back")?,
         })
     }
 }
@@ -696,6 +700,7 @@ pub const LABELS: Read<KindRow> = read(
                                            AND y.label_id = c.id)) AS people \
               FROM grouping c JOIN entity e ON e.id = c.id \
               WHERE c.kind = :kind AND e.deleted_at IS NULL AND c.key > :after_key \
+                AND NOT (c.kind = 'relation' AND c.key = 'related') \
               ORDER BY c.key ASC LIMIT :n",
         params: &[param("kind", ParamTy::Text)],
         reads: &["grouping", "edge"],
@@ -716,14 +721,21 @@ pub const RELATIONS: Read<Relation> = read(
     ReadDecl {
         name: "people.relations",
         shape: Shape::PagedList,
-        sql: "SELECT x.to_id AS id, t.title AS name, COALESCE(l.title, '') AS relation \
+        sql: "SELECT x.to_id AS id, t.title AS name, \
+                     CASE WHEN c.key = 'related' THEN '' ELSE l.title END AS relation, \
+                     COALESCE((SELECT bl.title FROM edge y \
+                                 JOIN grouping b ON b.id = y.label_id \
+                                 JOIN entity bl ON bl.id = b.id \
+                                WHERE y.from_id = x.to_id AND y.rel = 'related' \
+                                  AND y.to_id = x.from_id AND b.key <> 'related' LIMIT 1), '') AS back \
               FROM edge x \
               JOIN entity t ON t.id = x.to_id \
-              LEFT JOIN entity l ON l.id = x.label_id \
+              JOIN grouping c ON c.id = x.label_id \
+              JOIN entity l ON l.id = c.id \
               WHERE x.from_id = :person AND x.rel = 'related' AND t.deleted_at IS NULL \
               AND x.to_id > :after_id ORDER BY x.to_id LIMIT :n",
         params: PERSON,
-        reads: &["edge"],
+        reads: &["edge", "grouping"],
         across: &["entity"],
         bound: 50,
         cursor: &[asc_id("id", "after_id")],

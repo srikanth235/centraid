@@ -488,3 +488,35 @@ fn a_document_can_pick_one_of_two_notes_with_the_same_name_by_its_words() {
         "{stale}"
     );
 }
+
+#[test]
+fn an_own_word_is_said_from_the_other_persons_side() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "relation-words");
+    let (ada, mia, leo) = (
+        person(&handle, "Ada"),
+        person(&handle, "Mia"),
+        person(&handle, "Leo"),
+    );
+    for (other, name, kind) in [(&mia, "Mia", "godmother"), (&leo, "Leo", "father")] {
+        command(
+            &handle,
+            "person.add_relationship",
+            json!({ "id": ada, "related_id": other, "name": name, "kind": kind }),
+            name,
+        );
+    }
+    let page = |id: &str| text(&open(&handle, &format!("person/{id}"), true));
+    let shown = page(&ada);
+    assert!(
+        shown.contains("Mia · godmother") && shown.contains("Leo · father"),
+        "{shown}"
+    );
+    assert!(page(&mia).contains("Ada · Mia is their godmother"));
+    assert!(page(&leo).contains("Ada · child"));
+    let words = text(&open(&handle, "people/relations", true));
+    assert!(
+        words.contains("Godmother") && !words.contains("\"Related\""),
+        "{words}"
+    );
+}

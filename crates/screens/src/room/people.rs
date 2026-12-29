@@ -2258,11 +2258,19 @@ impl RoomScreen for PersonDetail {
         }
         if let Ok(relations) = b.all(&reads::RELATIONS, &person_arg) {
             for rel in &relations {
-                let value = if rel.relation.is_empty() {
-                    rel.name.clone()
+                let word = if rel.relation.is_empty() && !rel.back.is_empty() {
+                    fill(
+                        &words::relation_back(EN),
+                        &[("name", &person.title), ("word", &rel.back)],
+                    )
                 } else {
-                    format!("{} · {}", rel.name, rel.relation)
+                    rel.relation.clone()
                 };
+                let value = [rel.name.as_str(), word.as_str()]
+                    .into_iter()
+                    .filter(|part| !part.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · ");
                 about_rows.push(
                     blocks::row(
                         &mut b.sel,

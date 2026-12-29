@@ -187,6 +187,7 @@ catalog! {
     plain doubles_note = ("Tap a pair to merge it. The X keeps them as two people.", "Tap a pair to merge it. The X keeps them as two people.");
     plain doubles_none = ("Nobody is here twice.", "Nobody is here twice.");
     plain both_reached = ("{one} and {other}", "{one} and {other}");
+    plain relation_back = ("{name} is their {word}", "{name} is their {word}");
     plain relations_title = ("Relations", "Relations");
     plain relations_note = ("Tap one to rename it.", "Tap one to rename it.");
     plain catch_ups_heading = ("Catch-ups", "Catch-ups");
