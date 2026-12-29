@@ -92,7 +92,7 @@ fn a_date_typed_into_the_title_is_worded_like_a_due_row_and_lights_the_date_key(
     let shown = typed(&handle, &shown, 1, "Get passport photos tomorrow 10am");
     let page = rendered(&shown);
     assert!(
-        page.contains("note=\"Tomorrow 10:00, from “tomorrow 10am”\""),
+        page.contains("note=\"Tomorrow 10:00, from “tomorrow 10am” · Alert at due time\""),
         "{page}"
     );
     assert!(
@@ -232,11 +232,9 @@ fn a_day_and_a_time_are_picked_with_the_phones_own_pickers_and_the_times_name_th
     let shown = open(&handle, ROOM);
     let shown = typed(&handle, &shown, 1, "Call the plumber");
     let shown = tapped(&handle, &shown, "capture/key/remind");
-    assert!(
-        rendered(&shown).contains("Remind me today"),
-        "{}",
-        rendered(&shown)
-    );
+    let page = rendered(&shown);
+    assert!(page.contains("Remind me"), "{page}");
+    assert!(!page.contains("Remind me today"), "{page}");
     let shown = tapped(&handle, &shown, "capture/key/date");
     assert!(
         rendered(&shown).contains("Pick a date"),
@@ -839,7 +837,9 @@ fn details_reads_the_facts_and_the_editor_saves_the_star_and_two_alerts() {
             value: Some(wire::room_change::Value::Option("60".to_owned())),
         }),
     ));
-    tapped(&handle, &shown, "form/save");
+    let question = tapped(&handle, &shown, "form/save");
+    assert!(rendered(&question).contains("Save with a past alert?"));
+    tapped(&handle, &question, "confirm/no");
 
     let page = rendered(&open(&handle, &format!("reminders/task/{id}")));
     assert!(page.contains("Second alert"), "{page}");
@@ -1258,4 +1258,204 @@ fn the_list_picker_keeps_the_current_destination_checked_once_across_pages() {
     assert_eq!(updated.instance, detail.instance);
     let task = read(&h, &reads::BY_ID, &Args::new().text("id", id)).remove(0);
     assert_eq!(task.parent_id.as_ref(), Some(next));
+}
+
+#[test]
+fn the_afternoon_bell_only_suggests_future_slots_and_names_tomorrow() {
+    use crate::promise_support::{clock, phone_at};
+    let dir = tempfile::tempdir().expect("dir");
+    let clock = clock();
+    clock.advance_ms((4 * 60 + 55) * 60_000);
+    let h = phone_at(dir.path(), "future-presets", clock.clone());
+    let row = typed(&h, &open(&h, ROOM), 1, "Buy milk");
+    let times = tapped(&h, &row, "capture/key/remind");
+    let page = rendered(&times);
+    assert!(!page.contains("capture/key/remind:09:00"), "{page}");
+    assert!(!page.contains("capture/key/remind:13:00"), "{page}");
+    assert!(page.contains("capture/key/remind:18:00"), "{page}");
+    assert!(page.contains("Tomorrow, 09:00"), "{page}");
+    assert!(
+        page.contains("Remind me") && !page.contains("Remind me today"),
+        "{page}"
+    );
+
+    let next = tapped(&h, &times, "capture/key/tomorrow-am");
+    assert!(rendered(&next).contains("Tomorrow · Remind at 09:00"));
+    let tomorrow = tapped(&h, &next, "capture/key/remind");
+    assert!(rendered(&tomorrow).contains("capture/key/remind:09:00"));
+    let empty = added(&h, &tomorrow);
+    assert_eq!(
+        task(&h, "Buy milk").due.as_deref(),
+        Some("2026-11-27T09:00")
+    );
+    clock.advance_ms((3 * 60 + 5) * 60_000);
+    let evening = rendered(&tapped(&h, &empty, "capture/key/remind"));
+    assert!(!evening.contains("capture/key/remind:"), "{evening}");
+    assert!(evening.contains("Tomorrow, 09:00"), "{evening}");
+}
+
+#[test]
+fn an_explicit_today_replaces_a_restored_drafts_tomorrow_choice() {
+    let dir = tempfile::tempdir().expect("dir");
+    let h = phone(dir.path(), "quick-replace");
+    let row = typed(&h, &open(&h, ROOM), 1, "Lunch");
+    let panel = tapped(&h, &row, "capture/key/remind");
+    tapped(&h, &panel, "capture/key/tomorrow-am");
+    let restored = open(&h, ROOM);
+    assert!(rendered(&restored).contains("Tomorrow · Remind at 09:00"));
+    let row = typed(&h, &restored, 1, "Study today 9am");
+    let page = rendered(&row);
+    assert!(
+        page.contains("Today 09:00, from “today 9am” · Alert at due time"),
+        "{page}"
+    );
+    let question = tapped(&h, &row, "key/done");
+    assert!(rendered(&question).contains("Save with a past alert?"));
+    assert!(read(&h, &reads::INBOX, &Args::new()).is_empty());
+    tapped(&h, &question, "confirm/no");
+    assert_eq!(task(&h, "Study").due.as_deref(), Some("2026-11-26T09:00"));
+}
+
+#[test]
+fn a_later_picker_wins_until_the_member_types_a_new_day_or_time() {
+    let dir = tempfile::tempdir().expect("dir");
+    let h = phone(dir.path(), "quick-priority");
+    let row = typed(&h, &open(&h, ROOM), 1, "Study today 10am");
+    let panel = tapped(&h, &row, "capture/key/remind");
+    tapped(&h, &panel, "capture/key/tomorrow-am");
+    let row = typed(&h, &open(&h, ROOM), 1, "Study maths today 10am #school");
+    assert!(rendered(&row).contains("Tomorrow · Remind at 09:00"));
+    let row = typed(&h, &row, 2, "Study maths today 4pm #school");
+    assert!(rendered(&row).contains("Tomorrow · Remind at 16:00"));
+    let row = typed(&h, &row, 3, "Study maths 2026-12-02 4pm #school");
+    added(&h, &row);
+    assert_eq!(
+        task(&h, "Study maths").due.as_deref(),
+        Some("2026-12-02T16:00")
+    );
+}
+
+#[test]
+fn time_passing_after_a_preset_was_picked_is_checked_again_at_save() {
+    use crate::promise_support::{clock, phone_at};
+    let dir = tempfile::tempdir().expect("dir");
+    let clock = clock();
+    let h = phone_at(dir.path(), "stale-preset", clock.clone());
+    let row = typed(&h, &open(&h, ROOM), 1, "Drop off parcel");
+    let times = tapped(&h, &row, "capture/key/remind");
+    let row = tapped(&h, &times, "capture/key/remind:13:00");
+    assert!(rendered(&row).contains("Today · Remind at 13:00"));
+    clock.advance_ms(3 * 60 * 60_000);
+    let ask = rendered(&added(&h, &row));
+    assert!(ask.contains("Save with a past alert?"), "{ask}");
+    assert!(read(&h, &reads::INBOX, &Args::new()).is_empty());
+}
+
+#[test]
+fn a_manual_past_time_has_to_be_confirmed_on_all_three_add_paths() {
+    for action in ["key/done", "capture/return", "capture/info"] {
+        let dir = tempfile::tempdir().expect("dir");
+        let h = phone(dir.path(), "manual-past");
+        let row = typed(&h, &open(&h, ROOM), 1, "Call Maya");
+        let times = tapped(&h, &row, "capture/key/remind");
+        let row = last(send(
+            &h,
+            &times,
+            wire::room_event::Kind::Change(wire::RoomChange {
+                selector_id: "field/capture_time".into(),
+                seq: 1,
+                value: Some(wire::room_change::Value::Moment("09:00".into())),
+            }),
+        ));
+        let question = tapped(&h, &row, action);
+        let page = rendered(&question);
+        assert!(
+            page.contains("26 November 2026") && page.contains("09:00"),
+            "{page}"
+        );
+        assert!(
+            page.contains("Change it") && page.contains("Save anyway"),
+            "{page}"
+        );
+        assert!(read(&h, &reads::INBOX, &Args::new()).is_empty());
+        let kept = tapped(&h, &question, "confirm/yes");
+        assert!(rendered(&kept).contains("Call Maya"));
+        assert!(rendered(&kept).contains("Today · Remind at 09:00"));
+        let question = tapped(&h, &kept, action);
+        tapped(&h, &question, "confirm/no");
+        assert_eq!(
+            task(&h, "Call Maya").due.as_deref(),
+            Some("2026-11-26T09:00")
+        );
+        assert_eq!(read(&h, &reads::INBOX, &Args::new()).len(), 1);
+    }
+}
+
+#[test]
+fn a_date_only_preview_is_silent_until_a_time_is_added_to_the_typed_day() {
+    let dir = tempfile::tempdir().expect("dir");
+    let h = phone(dir.path(), "combined-preview");
+    let row = typed(&h, &open(&h, ROOM), 1, "Call Nan tomorrow");
+    assert!(rendered(&row).contains("Tomorrow, from “tomorrow” · No alert"));
+    let times = tapped(&h, &row, "capture/key/remind");
+    let row = tapped(&h, &times, "capture/key/remind:09:00");
+    let text = rendered(&row);
+    assert!(
+        text.contains("Tomorrow, from “tomorrow” · Remind at 09:00"),
+        "{text}"
+    );
+    added(&h, &row);
+    let item = task(&h, "Call Nan");
+    assert_eq!(item.due.as_deref(), Some("2026-11-27T09:00"));
+    let alerts = read(
+        &h,
+        &reads::REMINDERS,
+        &Args::new().text("task_id", &item.id),
+    );
+    assert_eq!(alerts.len(), 1);
+    assert_eq!(alerts[0].offset_min, 0);
+}
+
+#[test]
+fn the_first_list_can_be_created_from_the_root_or_while_typing() {
+    let dir = tempfile::tempdir().expect("dir");
+    let h = phone(dir.path(), "first-list");
+    let root = open(&h, "reminders");
+    assert!(rendered(&root).contains("#lists/add"));
+    let form = tapped(&h, &root, "lists/add");
+    let form = last(send(&h, &form, text_change("field/title", 1, "Groceries")));
+    let root = tapped(&h, &form, "form/save");
+    assert!(rendered(&root).contains("Groceries"));
+    assert!(read(&h, &reads::INBOX, &Args::new()).is_empty());
+    let add = tapped(&h, &root, "key/add");
+    let row = typed(&h, &add, 1, "Pick up order tomorrow");
+    let lists = tapped(&h, &row, "capture/key/list");
+    let form = tapped(&h, &lists, "capture/list/new");
+    let kept = tapped(&h, &form, "form/cancel");
+    assert!(rendered(&kept).contains("Pick up order tomorrow"));
+    let form = tapped(&h, &kept, "capture/list/new");
+    let form = last(send(&h, &form, text_change("field/title", 1, "Errands")));
+    let row = tapped(&h, &form, "form/save");
+    let page = rendered(&row);
+    assert!(
+        page.contains("Pick up order tomorrow") && page.contains("In Errands"),
+        "{page}"
+    );
+    added(&h, &row);
+    let list = read(&h, &reads::LISTS, &Args::new())
+        .into_iter()
+        .find(|l| l.title == "Errands")
+        .expect("saved list");
+    let rows = read(&h, &reads::IN_LIST, &Args::new().text("list_id", &list.id));
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].title, "Pick up order");
+    assert_eq!(rows[0].due.as_deref(), Some("2026-11-27"));
+    assert!(
+        read(
+            &h,
+            &reads::REMINDERS,
+            &Args::new().text("task_id", &rows[0].id)
+        )
+        .is_empty()
+    );
 }

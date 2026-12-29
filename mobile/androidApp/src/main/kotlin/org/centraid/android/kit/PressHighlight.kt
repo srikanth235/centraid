@@ -3,23 +3,32 @@ package org.centraid.android.kit
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.FocusInteraction
 import androidx.compose.foundation.interaction.HoverInteraction
 import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.semantics.Role
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -27,21 +36,43 @@ import kotlinx.coroutines.launch
 internal fun filledHighlight(): PressHighlight =
     PressHighlight(appAccent("").onFill.copy(alpha = 0.12f), LocalReducedMotion.current)
 
+@Composable
+internal fun rememberInsetPress(): InsetPress = remember { InsetPress() }
+
+internal class InsetPress {
+    private val source = MutableInteractionSource()
+
+    fun button(enabled: Boolean = true, role: Role = Role.Button, onClick: () -> Unit): Modifier =
+        Modifier.clickable(interactionSource = source, indication = null, enabled = enabled, role = role, onClick = onClick)
+
+    fun toggle(checked: Boolean, role: Role, enabled: Boolean = true, onChange: (Boolean) -> Unit): Modifier =
+        Modifier.toggleable(value = checked, interactionSource = source, indication = null, enabled = enabled, role = role, onValueChange = onChange)
+
+    fun radio(selected: Boolean, onClick: () -> Unit): Modifier =
+        Modifier.selectable(selected = selected, interactionSource = source, indication = null, role = Role.RadioButton, onClick = onClick)
+
+    @Composable
+    fun face(shape: Shape = CircleShape, filled: Boolean = false): Modifier =
+        Modifier.clip(shape).indication(source, if (filled) filledHighlight() else LocalIndication.current)
+}
+
 /** Filled controls share the default text colour, so shade them with the contrasting ink. */
 @Composable
 internal fun Modifier.filledClickable(
     enabled: Boolean,
     filled: Boolean = true,
+    role: Role? = null,
     onClick: () -> Unit,
 ): Modifier = if (filled) {
     clickable(
         interactionSource = null,
         indication = filledHighlight(),
         enabled = enabled,
+        role = role,
         onClick = onClick,
     )
 } else {
-    clickable(enabled = enabled, onClick = onClick)
+    clickable(enabled = enabled, role = role, onClick = onClick)
 }
 
 /**

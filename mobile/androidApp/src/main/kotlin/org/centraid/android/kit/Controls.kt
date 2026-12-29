@@ -1,9 +1,5 @@
 package org.centraid.android.kit
 
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.indication
-import androidx.compose.runtime.remember
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.alpha
@@ -88,12 +83,11 @@ public fun KitChip(
     }
     val fill = if (selected && enabled) appAccent().fill else centraidColor("bg")
     val edge = if (selected && enabled) fill else centraidColor("line")
-    val interaction = remember { MutableInteractionSource() }
+    val press = rememberInsetPress()
     Box(
         modifier
             .heightIn(min = KitGeometry.ROW_MIN)
-            .clip(shape)
-            .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick)
+            .then(press.button(enabled, onClick = onClick))
             .semantics(mergeDescendants = true) {
                 role = Role.Button
                 this.selected = selected
@@ -103,9 +97,8 @@ public fun KitChip(
         Row(
             Modifier
                 .heightIn(min = 32.dp)
-                .clip(shape)
+                .then(press.face(shape, filled = selected))
                 .background(fill, shape)
-                .indication(interaction, if (selected) filledHighlight() else LocalIndication.current)
                 .border(KitGeometry.HAIRLINE, edge, shape)
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -231,11 +224,11 @@ public fun KitCheckBox(
     modifier: Modifier = Modifier,
 ) {
     val shape = controlRadius("sm")
+    val press = rememberInsetPress()
     Box(
         modifier
             .size(KitGeometry.ROW_MIN)
-            .clip(RoundedCornerShape(KitGeometry.RADIUS))
-            .clickable(onClick = onClick)
+            .then(press.button(role = Role.Checkbox, onClick = onClick))
             .clearAndSetSemantics {
                 contentDescription = label
                 role = Role.Checkbox
@@ -246,7 +239,7 @@ public fun KitCheckBox(
         Box(
             Modifier
                 .size(20.dp)
-                .clip(shape)
+                .then(press.face(shape, filled = checked))
                 .then(
                     if (checked) {
                         Modifier.background(centraidColor("accent"), shape)
@@ -277,19 +270,20 @@ public fun KitSwitch(
 ) {
     val dark = Surface.ink.luminance() > 0.5f
     val track = if (checked) appAccent("").fill else centraidColor(if (dark) "textFaint" else "textGhost")
+    val press = rememberInsetPress()
     Box(
         modifier
             .size(width = 50.dp, height = 48.dp)
             .then(if (label.isEmpty()) Modifier else Modifier.semantics { contentDescription = label })
             .then(
                 if (onCheckedChange == null) Modifier
-                else Modifier.toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange),
+                else press.toggle(checked, Role.Switch, enabled, onCheckedChange),
             )
             .alpha(if (enabled) 1f else 0.4f),
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.size(width = 50.dp, height = 30.dp).clip(RoundedCornerShape(15.dp)).background(track),
+            Modifier.size(width = 50.dp, height = 30.dp).then(press.face(filled = checked)).background(track),
             contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
         ) {
             Box(Modifier.padding(2.dp).size(26.dp).clip(CircleShape).background(if (checked) appAccent("").onFill else Color.White))

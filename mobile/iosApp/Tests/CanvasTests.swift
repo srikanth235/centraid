@@ -9,14 +9,31 @@ final class CanvasTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(width - 6, 62)
         XCTAssertGreaterThan(width, CalendarGridMath.hourGutterWidth(for: .large, day: false))
         XCTAssertTrue(CalendarGridMath.showsHourMark(11, now: nil))
-        XCTAssertTrue(CalendarGridMath.showsHourMark(11, now: 647))
-        for minute: UInt32 in [648, 660, 668, 674, 680, 684] {
+        XCTAssertTrue(CalendarGridMath.showsHourMark(11, now: 635))
+        for minute: UInt32 in [636, 647, 648, 660, 668, 674, 680, 684] {
             XCTAssertFalse(CalendarGridMath.showsHourMark(11, now: minute))
             XCTAssertTrue(CalendarGridMath.showsHourMark(12, now: minute))
         }
         XCTAssertTrue(CalendarGridMath.showsHourMark(11, now: 685))
         XCTAssertFalse(CalendarGridMath.showsHourMark(0, now: 0))
         XCTAssertTrue(CalendarGridMath.showsHourMark(23, now: 1440))
+    }
+
+    func testDayClockAndHoursStayCenteredAtBothDayEdges() {
+        let row = CalendarGridMath.hourHeight
+        let inset = CalendarGridMath.gridEdge
+        let extent = CalendarGridMath.totalGridHeight + 2 * inset
+        for hour in 0..<24 {
+            let rule = inset + CalendarGridMath.minuteOffset(UInt32(hour * 60))
+            XCTAssertEqual(rule, (CGFloat(hour) + 0.5) * row)
+        }
+        for minute: UInt32 in [0, 1, 931, 1439] {
+            let clockTop = CalendarGridMath.minuteOffset(minute)
+            let line = inset + CGFloat(minute) * row / 60
+            XCTAssertEqual(clockTop + row / 2, line)
+            XCTAssertGreaterThanOrEqual(clockTop, 0)
+            XCTAssertLessThanOrEqual(clockTop + row, extent)
+        }
     }
 
     func testYearBoardKeepsTwoDigitDatesReadableAsTextGrows() {
@@ -470,6 +487,24 @@ final class CanvasTests: XCTestCase {
         XCTAssertEqual(NoteMarkup.toggled("- [x] a", prefixAt: 0), "- [ ] a")
     }
 
+    func testReturnContinuesAndEndsListsAtTheSharedUtf16Caret() throws {
+        for row in try NoteFormattingFixture.load().returns {
+            let at = NSRange(location: row.caret, length: 0)
+            let edit = NoteMarkdownFormat.listReturn(in: row.before, range: at, replacement: "\n")
+                ?? (range: at, text: "\n")
+            let body = (row.before as NSString).replacingCharacters(in: edit.range, with: edit.text)
+            XCTAssertEqual(body, row.after, row.before)
+            XCTAssertEqual(edit.range.location + edit.text.utf16.count, row.newCaret, row.before)
+        }
+        let body = "- [ ] Tea"
+        XCTAssertNil(NoteMarkdownFormat.listReturn(
+            in: body, range: NSRange(location: 9, length: 0), replacement: "\nCoffee\n"
+        ))
+        XCTAssertNil(NoteMarkdownFormat.listReturn(
+            in: body, range: NSRange(location: 6, length: 3), replacement: "\n"
+        ))
+    }
+
     func testNoteMarkdownFormatActions() throws {
         let cases = try NoteFormattingFixture.load().edits
         XCTAssertEqual(Set(cases.map(\.action)), Set(NoteMarkdownFormat.Action.allCases.map(\.rawValue)))
@@ -553,6 +588,11 @@ final class CanvasTests: XCTestCase {
 }
 
 private struct NoteFormattingFixture: Decodable {
+    struct Return: Decodable {
+        let before, after: String
+        let caret, newCaret: Int
+    }
+
     struct Edit: Decodable {
         let name, action, before, after: String
         let start, end, newStart, newEnd: Int
@@ -578,6 +618,7 @@ private struct NoteFormattingFixture: Decodable {
     }
 
     let edits: [Edit]
+    let returns: [Return]
     let markup: [Markup]
     let suggestions: [Suggestion]
     let styles: [Styles]
@@ -602,21 +643,38 @@ extension CanvasTests {
     }
 
     @MainActor func testAChecklistLineEditsAtTheReadingRowPitch() {
-        for lineHeight in [19.5, 24, 30] as [CGFloat] {
+        XCTAssertEqual(NoteChecklistMetrics.circle, 18)
+        for lineHeight in [19.5, 24, 30, 44, 72] as [CGFloat] {
             let style = NoteBodyTextEditor.checklistParagraphStyle(lineHeight: lineHeight)
             XCTAssertEqual(style.firstLineHeadIndent, NoteChecklistMetrics.circle + NoteChecklistMetrics.gap)
             XCTAssertEqual(style.headIndent, style.firstLineHeadIndent)
             XCTAssertEqual(style.minimumLineHeight, lineHeight)
-            let row = max(lineHeight, NoteChecklistMetrics.circle)
+            let pitch = style.paragraphSpacingBefore + lineHeight + style.paragraphSpacing
+            XCTAssertEqual(pitch, max(34, lineHeight + 4))
             XCTAssertEqual(
-                style.paragraphSpacingBefore + lineHeight + style.paragraphSpacing,
-                row + 2 * NoteChecklistMetrics.rowPad + NoteChecklistMetrics.stackGap
+                pitch,
+                NoteChecklistMetrics.rowHeight(lineHeight) + NoteChecklistMetrics.stackGap
             )
         }
         XCTAssertEqual(
             NoteBodyTextEditor.ordinaryParagraphStyle(lineHeight: 24).paragraphSpacing,
             NoteChecklistMetrics.stackGap
         )
+    }
+
+    @MainActor func testChecklistTargetsMeetAtTheMidpointAndStayClearOfTheWords() {
+        let centers: [CGFloat] = [25, 59, 93, 163]
+        let frames = centers.indices.map { NoteChecklistMetrics.hitFrame(at: $0, centers: centers) }
+        for (index, frame) in frames.enumerated() {
+            XCTAssertEqual(frame.width, 44)
+            XCTAssertEqual(frame.maxX, NoteChecklistMetrics.indent)
+            XCTAssertGreaterThanOrEqual(frame.height, 34)
+            XCTAssertTrue(frame.contains(CGPoint(x: 9, y: centers[index])))
+        }
+        XCTAssertEqual(frames[0].maxY, 42)
+        XCTAssertEqual(frames[1].minY, 42)
+        XCTAssertEqual(frames[1].maxY, frames[2].minY)
+        XCTAssertEqual(frames[3].height, 44)
     }
 
     @MainActor func testABlankSeparatorCostsReadingsBlockGap() {

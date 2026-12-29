@@ -12,8 +12,6 @@ catalog! {
     plain review_connect = ("In Health Connect, open App permissions and choose Centraid to review what it can read.", "In Health Connect, open App permissions and choose Centraid to review what it can read.");
     plain summary_unavailable = ("No data available", "No data available");
     plain read_from = ("{day} · read from {store}", "{day} · read from {store}");
-    plain store_apple = ("Apple Health", "Apple Health");
-    plain store_connect = ("Health Connect", "Health Connect");
     plain pinned = ("Pinned", "Pinned");
     plain pinned_note = ("against your own typical", "against your own typical");
     plain when_so_far = ("So far today", "So far today");

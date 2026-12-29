@@ -8,15 +8,15 @@
 catalog! {
     plain photos_not_asked = ("Centraid needs access to your photos.", "Centraid needs access to your photos.");
     plain photos_refused = ("Photo access is off. Turn it on in Settings.", "Photo access is off. Turn it on in Settings.");
-    plain photos_unseen = ("Centraid can’t see your photos.", "Centraid can’t see your photos.");
+    plain photos_unseen = ("Photo library access is off. Photos and videos you add here stay visible.", "Photo library access is off. Photos and videos you add here stay visible.");
     plain photos_restricted = ("This phone does not allow photo access.", "This phone does not allow photo access.");
     plain calendar_not_asked = ("Centraid needs access to your calendar.", "Centraid needs access to your calendar.");
     plain calendar_refused = ("Calendar access is off. Turn it on in Settings.", "Calendar access is off. Turn it on in Settings.");
-    plain calendar_unseen = ("Centraid can’t see your calendar.", "Centraid can’t see your calendar.");
+    plain calendar_unseen = ("Access to your phone calendar is off. Events you add here stay visible.", "Access to your phone calendar is off. Events you add here stay visible.");
     plain calendar_restricted = ("This phone does not allow calendar access.", "This phone does not allow calendar access.");
     plain contacts_not_asked = ("Centraid needs access to your contacts.", "Centraid needs access to your contacts.");
     plain contacts_refused = ("Contacts access is off. Turn it on in Settings.", "Contacts access is off. Turn it on in Settings.");
-    plain contacts_unseen = ("Centraid can’t see your contacts.", "Centraid can’t see your contacts.");
+    plain contacts_unseen = ("Access to phone contacts is off. People you add here stay visible.", "Access to phone contacts is off. People you add here stay visible.");
     plain contacts_restricted = ("This phone does not allow contacts access.", "This phone does not allow contacts access.");
     plain reminders_not_asked = ("Centraid needs access to your reminders.", "Centraid needs access to your reminders.");
     plain reminders_refused = ("Reminders access is off. Turn it on in Settings.", "Reminders access is off. Turn it on in Settings.");

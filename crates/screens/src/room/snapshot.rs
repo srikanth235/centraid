@@ -1803,6 +1803,7 @@ fn media_of(out: &mut Out, depth: usize, media: &wire::RoomMedia) {
                     .unwrap_or_default()),
             ),
             ("caption", q(&media.caption)),
+            ("open", q(&media.open_label)),
             ("duration", q(&media.duration_label)),
         ],
     );

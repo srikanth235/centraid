@@ -77,11 +77,17 @@ internal object OwnerPrompt {
     }
 
     /** What this phone unlocks with, in the word Rust words the Locker wall by. */
-    fun biometryWord(context: Context): String = when (capability(context).second) {
-        Biometry.BIOMETRY_FACE -> "face"
-        Biometry.BIOMETRY_FINGERPRINT -> "fingerprint"
-        else -> "passcode"
+    fun biometryWord(context: Context): String {
+        if (noScreenLock(context)) return "unsecured"
+        return when (capability(context).second) {
+            Biometry.BIOMETRY_FACE -> "face"
+            Biometry.BIOMETRY_FINGERPRINT -> "fingerprint"
+            else -> "passcode"
+        }
     }
+
+    fun noScreenLock(context: Context): Boolean =
+        !DevOwner.present && context.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure == false
 
     /**
      * THE EFFECT'S ANSWER. `ask` false only reports what the phone can do; true

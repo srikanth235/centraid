@@ -413,7 +413,7 @@ private fun StatusChipText(chip: RoomChip, modifier: Modifier, onTap: ((String) 
     if (chip.label.isEmpty()) return
     val key = chip.selector_id.takeIf(String::isNotEmpty)
     val tagged = if (key != null && onTap != null) {
-        modifier.clickable(role = Role.Button) { onTap(key) }.testTag(key)
+        modifier.clip(RoundedCornerShape(KitBadgeRadius)).clickable(role = Role.Button) { onTap(key) }.testTag(key)
     } else {
         modifier.testTag("kit-chip")
     }

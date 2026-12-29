@@ -1,7 +1,6 @@
 package org.centraid.android.room
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,9 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -36,6 +32,7 @@ import org.centraid.android.kit.KitGeometry
 import org.centraid.android.kit.KitWords
 import org.centraid.android.kit.StateColor
 import org.centraid.android.kit.Surface
+import org.centraid.android.kit.rememberInsetPress
 import org.centraid.android.kit.kitCard
 import kotlinx.coroutines.delay
 
@@ -95,17 +92,17 @@ internal fun RoomLockerCodeBlock(
             )
         }
         val copy = KitWords.copy(code.label)
+        val press = rememberInsetPress()
         Box(
             Modifier
                 .size(48.dp)
-                .clip(CircleShape)
-                .clickable(role = Role.Button) { onTap(code.copy_selector_id) }
+                .then(press.button { onTap(code.copy_selector_id) })
                 .testTag(code.copy_selector_id)
                 .semantics { contentDescription = copy },
             contentAlignment = Alignment.Center,
         ) {
             Box(
-                Modifier.size(36.dp).background(StateColor.Green.tint, CircleShape),
+                Modifier.size(36.dp).then(press.face()).background(StateColor.Green.tint),
                 contentAlignment = Alignment.Center,
             ) { CentraidIcon(iconKey = "Copy", tint = StateColor.Green.text, size = 18.dp) }
         }

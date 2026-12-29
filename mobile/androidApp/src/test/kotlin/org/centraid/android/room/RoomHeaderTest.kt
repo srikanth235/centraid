@@ -293,7 +293,7 @@ class RoomHeaderTest {
             selector_id = "header/add",
             role = RoomKeyRole.ROOM_KEY_ROLE_ADD,
             icon = "Plus",
-            label = "Add a photo",
+            label = "Add a photo or video",
             enabled = true,
             menu = RoomMenu(sections = listOf(RoomMenuSection(items = listOf(file)))),
         )

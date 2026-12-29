@@ -7,6 +7,8 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.net.Uri
+import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.view.HapticFeedbackConstants
 import android.view.Window
@@ -145,7 +147,11 @@ internal fun HostScreenEffects(
         }
 
         override suspend fun pickFollowFolder(): org.centraid.android.session.FollowFolderPick {
-            val tree = withContext(Dispatchers.Main) { asks.folder.ask(null) }
+            val documents = DocumentsContract.buildDocumentUri(
+                "com.android.externalstorage.documents",
+                "primary:${Environment.DIRECTORY_DOCUMENTS}",
+            )
+            val tree = withContext(Dispatchers.Main) { asks.folder.ask(documents) }
                 ?: return org.centraid.android.session.FollowFolderPick(centraid.core.v1.FollowGrant.FOLLOW_GRANT_CANCELLED)
             return org.centraid.android.session.FollowFolderPick(centraid.core.v1.FollowGrant.FOLLOW_GRANT_GRANTED, tree.toString())
         }
@@ -173,8 +179,7 @@ internal fun HostScreenEffects(
                     val requested = effect.owner_check!!
                     val check = ownerCheckRequest(requested)
                     val checked = OwnerPrompt.check(context, check)
-                    val keyguard = context.getSystemService(android.app.KeyguardManager::class.java)
-                    shellOwnerAnswer(requested.cancel, checked, noPasscode = !DevOwner.present && keyguard?.isDeviceSecure == false)
+                    shellOwnerAnswer(requested.cancel, checked, noPasscode = OwnerPrompt.noScreenLock(context))
                 }
                 effect.preview_file != null -> previewDoor.show(effect.preview_file!!)
                 effect.save_file != null -> saveRoomFile(context, effect.save_file!!, asks.save.ask(effect.save_file!!.name))

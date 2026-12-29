@@ -110,9 +110,11 @@ struct KitRichText: View {
 
     @Environment(\.appAccent) private var accent
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: NoteChecklistMetrics.stackGap) {
             ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
                 lineView(line, index)
             }
@@ -163,7 +165,8 @@ struct KitRichText: View {
     }
 
     private func checkLine(_ line: Centraid_Core_V1_RoomRichLine, _ index: Int) -> some View {
-        HStack(alignment: .top, spacing: 12) {
+        let lineHeight = Theme.resolve("kitRow", scheme, typeSize).lineHeight
+        return HStack(alignment: .top, spacing: NoteChecklistMetrics.gap) {
             Button {
                 if !line.toggleSelectorID.isEmpty { onTap(line.toggleSelectorID) }
             } label: {
@@ -173,19 +176,18 @@ struct KitRichText: View {
             }
             .buttonStyle(.plain)
             .disabled(line.toggleSelectorID.isEmpty)
-            .padding(.vertical, -(CentraidGeometry.targetMinFine - 22) / 2)
-            .padding(.horizontal, -(CentraidGeometry.targetMinFine - 22) / 2)
+            .padding(.vertical, (NoteChecklistMetrics.rowHeight(lineHeight) - CentraidGeometry.targetMinFine) / 2)
+            .padding(.horizontal, (NoteChecklistMetrics.circle - CentraidGeometry.targetMinFine) / 2)
             .accessibilityLabel(line.a11YLabel)
-            .accessibilityAddTraits(.isToggle)
             .modifier(OptionalIdentifier(identifier: line.toggleSelectorID))
 
             words(line, index)
                 .kitType(.row)
                 .strikethrough(line.done)
                 .foregroundStyle(line.done ? Surface.meta : Surface.ink)
+                .padding(.vertical, NoteChecklistMetrics.rowPad(lineHeight))
                 .accessibilityHidden(true)
         }
-        .padding(.vertical, 6)
         .padding(.leading, CGFloat(line.depth) * 20)
     }
 
@@ -516,7 +518,7 @@ struct NoteCheckCircle: View {
         ZStack {
             if done {
                 Circle().fill(accent.fill)
-                CentraidIconView(iconKey: "Check", tint: accent.onFill, size: 12)
+                CentraidIconView(iconKey: "Check", tint: accent.onFill, size: 11)
             } else {
                 Circle().strokeBorder(Surface.stroke, lineWidth: 1.6)
             }
@@ -529,12 +531,14 @@ struct NoteEditCheck: View {
     let done: Bool
     let label: String
     let identifier: String
+    var markOffset: CGSize = .zero
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             NoteCheckCircle(done: done)
-                .frame(width: 44, height: 44)
+                .offset(markOffset)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

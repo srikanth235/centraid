@@ -2828,11 +2828,41 @@ struct RoomMediaBlock: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.roomPhotoPaths) private var photoPaths
+    @Environment(\.roomDocumentFile) private var documentFile
     @State private var location: PhotoContentLocation?
+    @State private var pages: (hash: String, count: Int)?
+
+    private var pageLabel: String {
+        guard !media.openLabel.isEmpty, let pages, pages.hash == media.thumb.contentHash, pages.count > 0 else { return "" }
+        return KitWords.pageOf(n: "1", m: String(pages.count))
+    }
+
+    static func previewLocation(
+        for media: Centraid_Core_V1_RoomMedia,
+        resolve: (@MainActor ([String]) async -> [String: PhotoContentLocation])?,
+        documentFile: (@MainActor (String) async -> String?)?
+    ) async -> PhotoContentLocation? {
+        let ref = media.thumb.ref
+        if let resolve, RoomStore.isOpaquePhotoReference(ref), let resolved = await resolve([ref])[ref] {
+            return resolved
+        }
+        let hash = media.thumb.contentHash
+        guard !Task.isCancelled, !media.openLabel.isEmpty, !hash.isEmpty, let documentFile,
+              let path = await documentFile(hash) else { return nil }
+        return PhotoContentLocation(path: path, assetIdentifier: nil)
+    }
 
     var body: some View {
         let ratio = media.aspectMilli > 0 ? CGFloat(media.aspectMilli) / 1000.0 : 16.0 / 9.0
         let tile = VStack(alignment: .leading, spacing: 6) {
+            if !media.openLabel.isEmpty {
+                HStack(spacing: 12) {
+                    Text(media.openLabel).kitType(.key).foregroundStyle(Surface.ink)
+                    Spacer(minLength: 0)
+                    if !pageLabel.isEmpty { Text(pageLabel).kitType(.meta).foregroundStyle(Surface.meta) }
+                }
+                .frame(minHeight: CentraidGeometry.targetMinCoarse)
+            }
             ZStack(alignment: .bottomTrailing) {
                 if let location {
                     ContentImage(
@@ -2847,7 +2877,9 @@ struct RoomMediaBlock: View {
                         .aspectRatio(ratio, contentMode: .fit)
                         .overlay {
                             CentraidIconView(iconKey: media.kind.placeholderIcon, tint: Surface.meta, size: 28)
-                            if !media.thumb.contentHash.isEmpty { DocPreviewView(thumb: media.thumb, fitPicture: true) }
+                            if media.openLabel.isEmpty, !media.thumb.contentHash.isEmpty {
+                                DocPreviewView(thumb: media.thumb, fitPicture: true)
+                            }
                         }
                 }
                 if !media.durationLabel.isEmpty {
@@ -2874,17 +2906,20 @@ struct RoomMediaBlock: View {
             if !media.selectorID.isEmpty {
                 Button { onTap(media.selectorID) } label: { tile }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(media.thumb.alt)
+                    .accessibilityLabel([media.openLabel, media.thumb.alt, pageLabel].filter { !$0.isEmpty }.joined(separator: ", "))
                     .accessibilityIdentifier(media.selectorID)
             } else {
                 tile
             }
         }
-        .task(id: media.thumb.ref) {
-            guard let resolve = photoPaths, RoomStore.isOpaquePhotoReference(media.thumb.ref) else { return }
-            let loaded = await resolve([media.thumb.ref])
+        .task(id: [media.thumb.ref, media.thumb.contentHash, media.openLabel]) {
+            let loaded = await Self.previewLocation(for: media, resolve: photoPaths, documentFile: documentFile)
             guard !Task.isCancelled else { return }
-            location = loaded[media.thumb.ref]
+            location = loaded
+            guard !media.openLabel.isEmpty, let path = loaded?.path else { return }
+            let count = await DocPreviewView.pageCount(of: path)
+            guard !Task.isCancelled else { return }
+            pages = (media.thumb.contentHash, count)
         }
     }
 }

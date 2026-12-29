@@ -277,7 +277,7 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
             }
             _ => None,
         })
-        .expect("Log a touch opens its kind picker");
+        .expect("Log interaction opens its kind picker");
     let picker_response = room_call(
         &handle,
         wire::room_request::Kind::Send(wire::RoomSend {
@@ -338,7 +338,7 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
             .as_ref()
             .and_then(|room| room.status_line.as_ref())
             .map(|line| line.sentence.as_str()),
-        Some("Touch logged · Message")
+        Some("Interaction logged · Message")
     );
 
     // 5. Money: a new transaction offers account setup before the vault has an account.

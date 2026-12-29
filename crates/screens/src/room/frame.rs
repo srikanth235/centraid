@@ -426,6 +426,16 @@ impl Frame {
                 return self;
             }
         }
+        if !ui.has_rows() {
+            if searching || (menu.sections.is_empty() && filters.is_empty()) {
+                if searching && ui.filtering() {
+                    self.header().subtitle =
+                        crate::strings::shared::search_all_items(crate::strings::Locale::En);
+                }
+                return self;
+            }
+            return self.filter(sel, menu, filters, ui);
+        }
         let select = super::blocks::menu_item(
             sel,
             "filter/select",
@@ -705,6 +715,7 @@ mod funnel_tests {
     fn searching_announces_only_the_action_left_in_the_menu() {
         let mut ui = Ui::default();
         ui.set_term("book");
+        ui.list(["row".into()]);
         assert_eq!(funnel(&ui, true).accessibility_label, "Select");
     }
 
@@ -719,7 +730,8 @@ mod funnel_tests {
                 &mut sel,
             );
             let frame = room(wire::RoomKind::AppPlace, "k");
-            let ui = Ui::default();
+            let mut ui = Ui::default();
+            ui.list(["row".into()]);
             let frame = if select {
                 frame.filter_select(&mut sel, menu, vec![], &ui)
             } else {
@@ -739,7 +751,15 @@ mod funnel_tests {
 
     #[test]
     fn the_menu_keeps_select_and_sort_and_the_filters_go_to_their_sheet() {
-        let funnel = funnel(&Ui::default(), true);
+        let mut ui = Ui::default();
+        let empty = funnel(&ui, true);
+        assert_eq!(empty.accessibility_label, "Filter, Sort");
+        assert_eq!(
+            labels(&empty.menu.expect("keep list controls")),
+            ["Filter", "Newest"]
+        );
+        ui.list(["row".into()]);
+        let funnel = funnel(&ui, true);
         assert_eq!(funnel.accessibility_label, "Select, Filter, Sort");
         let menu = funnel.menu.expect("a menu");
         assert_eq!(labels(&menu), ["Select", "Filter", "Newest"]);
@@ -753,6 +773,10 @@ mod funnel_tests {
     fn a_filter_on_names_itself_on_the_filter_item_and_heads_the_sheet_with_clear() {
         let mut ui = Ui::default();
         ui.toggle_filter("filter/starred");
+        let empty = funnel(&ui, false);
+        assert_eq!(empty.accessibility_label, "Filter");
+        assert_eq!(empty.chip.expect("keep clear on empty").label, "Starred");
+        ui.list(["row".into()]);
         let funnel = funnel(&ui, false);
         assert_eq!(funnel.accessibility_label, "Select, Filter");
         assert!(funnel.filtering);

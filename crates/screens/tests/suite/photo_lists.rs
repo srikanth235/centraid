@@ -779,6 +779,43 @@ fn a_list_counts_its_videos_apart() {
 }
 
 #[test]
+fn utilities_open_from_the_library_and_collection_actions_do_not_duplicate() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "library-utilities");
+    let library = open(&handle, "photos");
+    let utilities = last(send(&handle, &library, tap("header/utilities")));
+    assert_eq!(key_of(&utilities), "photos/utilities");
+    let text = rendered(&utilities);
+    assert!(
+        text.contains("#collections/export") && text.contains("#collections/trash"),
+        "{text}"
+    );
+    let back = last(send(&handle, &utilities, tap("back")));
+    assert_eq!(back.instance, library.instance);
+    let collections = open(&handle, "photos/collections");
+    let text = rendered(&collections);
+    assert_eq!(text.matches("New album").count(), 1, "{text}");
+    assert!(
+        text.contains("#empty/add") && text.contains("#collections/trash"),
+        "{text}"
+    );
+    let form = last(send(&handle, &collections, tap("empty/add")));
+    assert_eq!(key_of(&form), "photos/albums/new");
+    made(
+        &handle,
+        "container.create",
+        json!({"kind": "album", "title": "July"}),
+        "july",
+    );
+    let text = rendered(&open(&handle, "photos/collections"));
+    assert_eq!(text.matches("New album").count(), 1, "{text}");
+    assert!(
+        text.contains("#albums/new") && !text.contains("#empty/add"),
+        "{text}"
+    );
+}
+
+#[test]
 fn the_pinned_shelves_show_their_newest_photo() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "photo-covers");
@@ -1117,7 +1154,7 @@ fn an_empty_library_has_nothing_to_filter_or_select_and_one_way_to_add_a_photo()
     let chosen = send(&handle, &library, tap(&choices[1].1));
     assert!(matches!(
         &chosen.effects[0].kind,
-        Some(wire::shell_effect::Kind::PickFile(pick)) if pick.types == ["image/*"]
+        Some(wire::shell_effect::Kind::PickFile(pick)) if pick.types == ["image/*", "video/*"] && !pick.multiple && !pick.temporary
     ));
     let added = last(send(
         &handle,

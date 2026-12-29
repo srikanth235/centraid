@@ -3,6 +3,81 @@ use serde_json::json;
 use super::promise_support::{command, last, open, phone, push, rendered, send, tap, text_change};
 
 #[test]
+fn activity_logs_against_one_existing_person_without_creating_a_duplicate() {
+    use super::promise_support::read;
+    use centraid_domain::{apps::people, read::Args};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "activity-picker");
+    let empty = open(&handle, "people/touch");
+    assert!(rendered(&empty).contains("Add person"));
+    assert!(!rendered(&empty).contains("Log interaction"));
+    let id = command(
+        &handle,
+        "person.add",
+        json!({"title": "Tess Finch"}),
+        "tess",
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    command(
+        &handle,
+        "person.add",
+        json!({"title": "Rowan Hart"}),
+        "rowan",
+    );
+    let roster = || {
+        read(&handle, &people::PICKS, &Args::new())
+            .into_iter()
+            .map(|person| person.id)
+            .collect::<Vec<_>>()
+    };
+    let before = roster();
+    let page = open(&handle, "people/touch");
+    let text = rendered(&page);
+    assert!(
+        text.contains("#recent/log") && text.contains("#add/person"),
+        "{text}"
+    );
+    let picker = last(send(&handle, &page, tap("add/interaction")));
+    assert!(rendered(&picker).contains("Rowan Hart"));
+    assert_eq!(rendered(&picker).matches("#pick/").count(), 2);
+    let cancelled = last(send(&handle, &picker, tap("back")));
+    assert_eq!(cancelled.instance, page.instance);
+    let picker = last(send(&handle, &cancelled, tap("recent/log")));
+    let filtered = last(send(
+        &handle,
+        &picker,
+        text_change("field/picker_query", 1, "Tess"),
+    ));
+    let text = rendered(&filtered);
+    assert!(
+        text.contains("Tess Finch") && !text.contains("Rowan Hart") && !text.contains("#pick/new"),
+        "{text}"
+    );
+    let sheet = last(send(&handle, &filtered, tap(&format!("pick/{id}"))));
+    let key = read(
+        &handle,
+        &people::LABELS,
+        &Args::new().text("kind", "touch_kind"),
+    )
+    .into_iter()
+    .find(|k| k.title == "Call")
+    .expect("Call")
+    .id;
+    let logged = last(send(&handle, &sheet, tap(&format!("kind/{key}"))));
+    assert_eq!(logged.instance, page.instance);
+    assert!(rendered(&logged).contains("Interaction logged · Call"));
+    let recent = read(&handle, &people::RECENT_TOUCHES, &Args::new());
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0].person_id, id);
+    assert_eq!(roster(), before);
+    send(&handle, &logged, tap("status/undo"));
+    assert!(read(&handle, &people::RECENT_TOUCHES, &Args::new()).is_empty());
+}
+
+#[test]
 fn logging_a_touch_by_the_seeded_key_adds_no_second_met_up() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "touch-kinds");
@@ -63,7 +138,7 @@ fn a_person_page_marks_log_a_touch_primary_and_the_reach_keys_tonal() {
         })
         .expect("the round keys");
     let labels: Vec<_> = keys.actions.iter().map(|a| a.label.as_str()).collect();
-    assert_eq!(labels, ["Message", "Call", "Log a touch"]);
+    assert_eq!(labels, ["Message", "Call", "Log interaction"]);
     assert!(keys.actions[..2].iter().all(|a| a.tonal && !a.primary));
     let log = keys.actions.last().expect("log a touch");
     assert!(log.primary && !log.tonal);

@@ -24,6 +24,8 @@ import centraid.core.v1.RoomField
 import centraid.core.v1.RoomForm
 import centraid.core.v1.RoomGlyph
 import centraid.core.v1.RoomItemPick
+import centraid.core.v1.RoomMoment
+import centraid.core.v1.RoomMomentKind
 import centraid.core.v1.RoomOption
 import centraid.core.v1.RoomToggle
 import org.centraid.android.kit.KitGeometry
@@ -100,6 +102,44 @@ class RoomFormPressTest {
     @Test fun flatMenuCoversTheCardAndKeepsItsArrowAnchor() = checkMenu(false)
 
     @Test fun stackedMenuIncludesTheGlyphAndKeepsItsArrowAnchor() = checkMenu(true)
+
+    @Test
+    fun aPressInTheDateOrTimeHitPaddingHighlightsOnlyTheRoundedValue() {
+        val moment = RoomMoment(
+            kind = RoomMomentKind.ROOM_MOMENT_KIND_DAY_TIME,
+            value_ = "2026-12-29T09:15",
+            day_label = "Today",
+            time_label = "9:15 AM",
+        )
+        show(RoomForm(fields = listOf(RoomField(selector_id = "when", label = "Date", moment = moment))))
+        val minimum = with(rule.density) { 48.dp.toPx() }
+        val idle = rule.runOnIdle { view.drawToBitmap() }
+        for (id in listOf("when-day", "when-time")) {
+            val key = rule.onNodeWithTag(id).assertHasClickAction()
+            val bounds = key.fetchSemanticsNode().boundsInRoot
+            assertTrue(id, bounds.width >= minimum && bounds.height >= minimum)
+            key.performTouchInput { down(Offset(centerX, 1.dp.toPx())) }
+            val held = rule.runOnIdle { view.drawToBitmap() }
+            val x = bounds.center.x.toInt()
+            val y = bounds.center.y.toInt()
+            val left = bounds.left.toInt()
+            val top = bounds.top.toInt()
+            val bottom = bounds.bottom.toInt()
+            val highlight = Color.Magenta.toArgb()
+            assertEquals(id, highlight, held.getPixel(x, y))
+            assertEquals(id, highlight, held.getPixel(left + 2, y))
+            val faceTop = (top..y).first { held.getPixel(x, it) == highlight }
+            assertTrue(id, faceTop > top + 1)
+            assertEquals(id, idle.getPixel(left + 2, faceTop + 2), held.getPixel(left + 2, faceTop + 2))
+            for (edge in listOf(top + 1, bottom - 2)) {
+                assertEquals(id, idle.getPixel(x, edge), held.getPixel(x, edge))
+            }
+            key.performTouchInput { cancel() }
+            held.recycle()
+        }
+        idle.recycle()
+        assertTrue(changes.isEmpty() && taps.isEmpty())
+    }
 
     @Test
     fun singlePickAndDisclosureCoverTheInsetsWhileClearAndSwitchStayIndependent() {

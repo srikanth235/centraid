@@ -61,6 +61,7 @@ import androidx.compose.ui.window.DialogProperties
 import centraid.core.v1.ShellDone
 import centraid.core.v1.ShellEffectResult
 import centraid.core.v1.ShellFailed
+import centraid.core.v1.ShellPreviewClosed
 import centraid.core.v1.ShellPreviewFile
 import centraid.core.v1.ShellPreviewKind
 import java.io.File
@@ -129,7 +130,7 @@ private fun previewView(file: File, kind: ShellPreviewKind): PreviewView? {
 }
 
 internal class DocumentPreviewDoor {
-    private class Showing(val file: ShellPreviewFile, val view: PreviewView, val closed: CompletableDeferred<Unit>)
+    private class Showing(val file: ShellPreviewFile, val view: PreviewView, val closed: CompletableDeferred<Boolean>)
 
     private var showing by mutableStateOf<Showing?>(null)
 
@@ -144,7 +145,7 @@ internal class DocumentPreviewDoor {
         val current = showing ?: return
         if (current.view is PreviewView.Media) {
             showing = null
-            current.closed.complete(Unit)
+            current.closed.complete(false)
         }
     }
 
@@ -157,20 +158,24 @@ internal class DocumentPreviewDoor {
             return ShellEffectResult(done = ShellDone())
         }
         val next = Showing(file, view, CompletableDeferred())
-        showing?.closed?.complete(Unit)
+        showing?.closed?.complete(false)
         showing = next
-        try {
+        val details = try {
             next.closed.await()
         } finally {
             if (showing === next) showing = null
         }
-        return ShellEffectResult(done = ShellDone())
+        return if (file.play_on_open) {
+            ShellEffectResult(preview_closed = ShellPreviewClosed(open_details = details))
+        } else {
+            ShellEffectResult(done = ShellDone())
+        }
     }
 
     @Composable
     fun Host() {
         val current = showing ?: return
-        val close = { current.closed.complete(Unit); Unit }
+        val close = { current.closed.complete(false); Unit }
         Dialog(
             onDismissRequest = close,
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -214,6 +219,14 @@ internal class DocumentPreviewDoor {
                                 Modifier.testTag("doc-preview-page"),
                             )
                         }
+                    }
+                    if (current.file.play_on_open) {
+                        KitLink(
+                            label = KitWords.DETAILS,
+                            onClick = { current.closed.complete(true) },
+                            modifier = Modifier.testTag("doc-preview-details"),
+                            dense = true,
+                        )
                     }
                     IconKey(
                         iconKey = "Share",

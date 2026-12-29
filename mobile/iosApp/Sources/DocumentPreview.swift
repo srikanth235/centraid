@@ -26,16 +26,21 @@ final class DocumentPreview: ObservableObject {
     @Published var showing: Showing?
 
     private var folder: URL?
+    private var completion: ((Centraid_Core_V1_ShellEffectResult.OneOf_Outcome) -> Void)?
 
     func show(
         _ file: Centraid_Core_V1_ShellPreviewFile,
         in instance: UInt64,
-        _ done: @escaping (Centraid_Core_V1_EffectResult.OneOf_Outcome) -> Void
+        _ done: @escaping (Centraid_Core_V1_ShellEffectResult.OneOf_Outcome) -> Void
     ) {
+        if let showing { close(showing) }
         let root = FilePerformer.previewDirectory()
         try? FileManager.default.removeItem(at: root)
         guard let named = try? Self.link(file.path, as: file.name, mediaType: file.mediaType, in: root) else {
-            done(.failed(ScreenStore.failure(EffectReason.unavailable)))
+            done(.failed(.with {
+                $0.grant = .unavailable
+                $0.reason = EffectReason.unavailable
+            }))
             return
         }
         folder = named.deletingLastPathComponent()
@@ -43,26 +48,38 @@ final class DocumentPreview: ObservableObject {
             instance: instance, url: named, name: file.name, mediaType: file.mediaType,
             kind: file.kind, playOnOpen: file.playOnOpen
         )
-        done(.done(Centraid_Core_V1_EffectDone()))
+        if file.playOnOpen {
+            completion = done
+        } else {
+            done(.done(.init()))
+        }
+    }
+
+    func close(_ current: Showing, details: Bool = false) {
+        guard showing?.id == current.id else { return }
+        let done = completion
+        completion = nil
+        showing = nil
+        if let folder {
+            try? FileManager.default.removeItem(at: folder)
+            self.folder = nil
+        }
+        done?(.previewClosed(.with { $0.openDetails = current.playOnOpen && details }))
     }
 
     func binding(for instance: UInt64) -> Binding<Showing?> {
         Binding(
             get: { self.showing?.instance == instance ? self.showing : nil },
             set: { next in
-                guard self.showing?.instance == instance else { return }
-                self.showing = next
-                if next == nil, let folder = self.folder {
-                    try? FileManager.default.removeItem(at: folder)
-                    self.folder = nil
-                }
+                guard next == nil, let current = self.showing, current.instance == instance else { return }
+                self.close(current)
             }
         )
     }
 
     func dismissPlayback() {
         guard let showing, showing.kind == .audio || showing.kind == .video else { return }
-        binding(for: showing.instance).wrappedValue = nil
+        close(showing)
     }
 
     /// The bytes at `path` under their own name, in a folder of their own that the caller removes.
@@ -106,7 +123,7 @@ struct DocumentViewer: View {
     nonisolated static let writtenLimit = 256 * 1024
 
     let showing: DocumentPreview.Showing
-    let close: () -> Void
+    let close: (Bool) -> Void
 
     @State private var page = 1
     @State private var pages = 0
@@ -115,7 +132,7 @@ struct DocumentViewer: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                KitIconKey(iconKey: "ChevronLeft", label: KitWords.BACK, identifier: "doc-preview-back", action: close)
+                KitIconKey(iconKey: "ChevronLeft", label: KitWords.BACK, identifier: "doc-preview-back") { close(false) }
                     .flipsForRightToLeftLayoutDirection(true)
                 VStack(spacing: 2) {
                     Text(showing.name).kitType(.key).foregroundStyle(Surface.ink).lineLimit(1)
@@ -127,6 +144,9 @@ struct DocumentViewer: View {
                 }
                 .frame(maxWidth: .infinity)
                 .accessibilityAddTraits(.isHeader)
+                if showing.playOnOpen {
+                    KitLink(label: KitWords.DETAILS, dense: true, identifier: "doc-preview-details") { close(true) }
+                }
                 ShareLink(item: showing.url) {
                     CentraidIconView(iconKey: "Share", tint: Surface.ink, size: 18)
                         .frame(width: 44, height: 44)

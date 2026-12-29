@@ -42,9 +42,8 @@ catalog! {
     plain first_launch_data_title = ("Data, always yours", "Data, always yours");
     plain first_launch_data_body = ("Import and export all of it, in open formats, any time.", "Import and export all of it, in open formats, any time.");
     plain first_launch_title = ("Welcome to Centraid", "Welcome to Centraid");
-    plain courtyard_title = ("Finish setting up", "Finish setting up");
-    plain courtyard_next = ("Next: {step}", "Next: {step}");
-    plain courtyard_progress = ("{n} of 4 set up", "{n} of 4 set up");
+    plain courtyard_optional = ("Optional", "Optional");
+    plain courtyard_progress = ("{n} set up", "{n} set up");
     plain courtyard_next_apps = ("Connect your apps", "Connect your apps");
     plain courtyard_next_chat = ("Download the assistant", "Download the assistant");
     plain courtyard_next_data = ("Import your data", "Import your data");
@@ -67,7 +66,7 @@ catalog! {
     plain courtyard_backup_done = ("Backed up", "Backed up");
     plain courtyard_backup_detail = ("{device} · {status}", "{device} · {status}");
     plain courtyard_chat_done = ("Downloaded", "Downloaded");
-    plain courtyard_done_title = ("Your setup", "Your setup");
+    plain courtyard_title = ("Your setup", "Your setup");
     plain courtyard_chat_detail = ("Ask about your vault, on this phone.", "Ask about your vault, on this phone.");
     plain courtyard_chat_none = ("Not downloaded", "Not downloaded");
     plain courtyard_download = ("Download", "Download");
@@ -81,8 +80,8 @@ catalog! {
     plain courtyard_import_notes = ("Notes", "Notes");
     plain connect_back = ("Welcome", "Welcome");
     plain connect_title = ("Connect your apps", "Connect your apps");
-    plain connect_body = ("Centraid keeps a private copy on this phone. Your phone asks about each one you turn on.", "Centraid keeps a private copy on this phone. Your phone asks about each one you turn on.");
-    plain connect_foot = ("Change these any time in Settings, Connected apps.", "Change these any time in Settings, Connected apps.");
+    plain connect_body = ("Connections are optional. Turn one on to let Centraid keep a private copy on this phone.", "Connections are optional. Turn one on to let Centraid keep a private copy on this phone.");
+    plain connect_foot = ("Leave everything off to skip. You can connect later in Settings → Connected apps.", "Leave everything off to skip. You can connect later in Settings → Connected apps.");
     plain connect_continue = ("Continue", "Continue");
     plain first_launch_make = ("Get started", "Get started");
     plain first_launch_restore = ("Restore backup", "Restore backup");
@@ -117,10 +116,7 @@ catalog! {
     plain tile_people_count_many = ("people", "people");
     plain tile_empty_calendar = ("Connect your calendar", "Connect your calendar");
     plain tile_empty_docs = ("Add a document", "Add a document");
-    plain tile_empty_health = ("Connect Apple Health", "Connect Apple Health");
-    plain tile_empty_health_connect = ("Connect Health", "Connect Health");
     plain tile_empty_locker = ("Set up Locker", "Set up Locker");
-    plain tile_empty_money = ("Import a statement", "Import a statement");
     plain tile_empty_notes = ("Write your first note", "Write your first note");
     plain tile_empty_reminders = ("Connect your reminders", "Connect your reminders");
     plain tile_empty_reminders_by_hand = ("Write your first reminder", "Write your first reminder");

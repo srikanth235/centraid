@@ -423,6 +423,11 @@ impl Ui {
         false
     }
 
+    pub(super) fn has_rows(&self) -> bool {
+        self.listed_here > 0
+    }
+
+    #[must_use]
     pub(super) fn listed_here(&self, id: &str) -> bool {
         self.listed[..self.listed_here]
             .iter()

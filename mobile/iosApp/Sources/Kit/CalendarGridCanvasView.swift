@@ -52,6 +52,9 @@ enum CalendarGridMath {
 
     static let hourHeight: CGFloat = 60
     static let totalGridHeight: CGFloat = hourHeight * 24
+    // Align the first rule with the center of the gutter’s first hour, and leave
+    // the same room at the bottom for a full clock badge at 23:59.
+    static let gridEdge: CGFloat = hourHeight / 2
     static let hourGutterWidth: CGFloat = 46
 
     static func hourGutterWidth(for size: DynamicTypeSize, day: Bool = false) -> CGFloat {
@@ -61,7 +64,7 @@ enum CalendarGridMath {
 
     static func showsHourMark(_ hour: Int, now: UInt32?) -> Bool {
         guard let now, now < 1440 else { return true }
-        return !(-12...24).contains(Int(now) - hour * 60)
+        return abs(Int(now) - hour * 60) > 24
     }
 
     /// A title and the same without its last word, and so on down to its first.
@@ -717,14 +720,14 @@ struct CalendarGridCanvasView: View {
                     .kitHeld()
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
-                    .frame(width: gutterWidth - 6, height: CalendarGridMath.hourHeight, alignment: .topTrailing)
+                    .frame(width: gutterWidth - 6, height: CalendarGridMath.hourHeight, alignment: .trailing)
                     .padding(.trailing, 6)
                     .opacity(CalendarGridMath.showsHourMark(hour, now: now) ? 1 : 0)
                     .id("hour-\(hour)")
             }
         }
         .frame(width: gutterWidth)
-        .overlay {
+        .overlay(alignment: .topTrailing) {
             if let now, now < 1440 {
                 Text(CalendarGridMath.nowLabel(minute: now, twelveHour: CalendarGridMath.keepsTwelveHour()))
                     .kitType(.badge)
@@ -737,8 +740,8 @@ struct CalendarGridCanvasView: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(accent.fill, in: Capsule())
-                    .frame(width: gutterWidth - 6, alignment: .trailing)
-                    .position(x: gutterWidth / 2 + 3, y: min(max(CalendarGridMath.minuteOffset(now), 12), CalendarGridMath.totalGridHeight - 12))
+                    .frame(width: gutterWidth - 6, height: CalendarGridMath.hourHeight, alignment: .trailing)
+                    .offset(y: CalendarGridMath.minuteOffset(now))
             }
         }
         .allowsHitTesting(false)
@@ -762,6 +765,7 @@ struct CalendarGridCanvasView: View {
                                 Rectangle()
                                     .fill(Surface.line)
                                     .frame(height: CentraidGeometry.hairline)
+                                    .offset(y: -CentraidGeometry.hairline / 2)
                             }
                             .contentShape(Rectangle())
                             .onLongPressGesture(minimumDuration: 0.45) {
@@ -812,6 +816,7 @@ struct CalendarGridCanvasView: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: CalendarGridMath.totalGridHeight)
+        .padding(.vertical, CalendarGridMath.gridEdge)
     }
 
     /// An event is a tinted block with its calendar's bar. A reminder, and a tentative event, is a

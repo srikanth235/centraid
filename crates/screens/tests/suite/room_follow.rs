@@ -653,7 +653,7 @@ fn allowing_notifications_takes_the_line_off_a_page_that_is_open() {
 }
 
 #[test]
-fn every_page_with_the_invitation_says_why_it_has_no_key() {
+fn a_permission_refusal_keeps_manual_entry_and_one_settings_action() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
@@ -669,8 +669,21 @@ fn every_page_with_the_invitation_says_why_it_has_no_key() {
         "health/trends",
         "health/workouts",
     ] {
+        let people = page.starts_with("people");
         let page = open_text(&handle, page);
-        assert!(page.contains("Centraid can’t see your"), "{page}");
+        if people {
+            assert!(page.contains("Access to phone contacts is off."), "{page}");
+            let add = page.find("#first/people/also").expect("manual entry");
+            assert!(
+                add < page.find("#access/settings").expect("settings"),
+                "{page}"
+            );
+        } else {
+            assert!(
+                page.contains("Centraid can’t see your health data."),
+                "{page}"
+            );
+        }
         assert_eq!(page.matches("#access/settings").count(), 1, "{page}");
         assert!(!page.contains("/action"), "{page}");
     }
@@ -688,7 +701,7 @@ fn the_line_stays_above_what_the_app_already_holds() {
     observe(&shell, "contacts", wire::FollowGrant::Refused);
     let page = open_text(&handle, "people");
     let (line, ada) = (
-        page.find("Centraid can’t see your contacts.")
+        page.find("Access to phone contacts is off. People you add here stay visible.")
             .expect("the line"),
         page.find("Ada Lindell").expect("the person"),
     );
@@ -1019,6 +1032,7 @@ fn lifecycle(handle: &Handle, phase: wire::room_lifecycle::Phase) {
         handle,
         wire::room_request::Kind::Lifecycle(wire::RoomLifecycle {
             phase: phase as i32,
+            ..Default::default()
         }),
     );
 }
@@ -1254,7 +1268,7 @@ fn health_resumes_from_the_cursor_the_origin_holds_and_never_asks_in_a_pass() {
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     shell.open("health");
-    shell.tap("Connect Apple Health");
+    shell.tap("Connect to Apple Health");
     shell.tap_id("connect/primary");
     let first = shell.pump().remove(0);
     assert!(
@@ -1297,7 +1311,7 @@ fn health_pass_merges_workouts_readings_and_daily_totals_together() {
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     shell.open("health");
-    shell.tap("Connect Apple Health");
+    shell.tap("Connect to Apple Health");
     shell.tap_id("connect/primary");
     let ask = shell.pump().remove(0);
     let done = shell.answer(
@@ -1411,7 +1425,7 @@ fn unavailable_sources_are_status_rows_except_the_folder_picker() {
                 .unwrap();
             if system == "files" {
                 assert!(item.enabled && item.chevron, "{root} {item:?}");
-                assert_eq!(item.label, "Choose a folder");
+                assert_eq!(item.label, "Connect a folder");
                 assert_eq!(item.secondary, "Can’t read folders right now");
             } else {
                 assert!(!item.enabled && !item.chevron, "{root} {item:?}");
@@ -1442,7 +1456,7 @@ fn refused_and_restricted_folders_name_the_permission_and_keep_the_settings_acti
         let handle = phone(dir.path());
         let mut shell = Shell::new(&handle);
         shell.open("docs");
-        shell.tap("Choose a folder");
+        shell.tap("Connect a folder");
         let ask = shell.pump().remove(0);
         shell.answer(&ask, grant, serde_json::Value::Null);
         assert!(shell.pump().is_empty());
@@ -1486,7 +1500,7 @@ fn docs_add_asks_before_connecting_and_keeps_more_for_managing_folders() {
             shell
                 .labels()
                 .iter()
-                .any(|label| label == "Choose a folder")
+                .any(|label| label == "Connect a folder")
         );
     }
     shell.open("docs");
@@ -1519,8 +1533,8 @@ fn the_more_of_each_owning_app_or_photos_collections_offers_its_store() {
         ("people", "Connect iPhone Contacts"),
         ("calendar", "Connect iPhone Calendar"),
         ("reminders", "Connect iPhone Reminders"),
-        ("docs", "Choose a folder"),
-        ("health", "Connect Apple Health"),
+        ("docs", "Connect a folder"),
+        ("health", "Connect to Apple Health"),
         ("photos/collections", "Connect iPhone Photos"),
     ] {
         shell.open(key);
@@ -1540,7 +1554,7 @@ fn docs_keeps_one_folder_list_and_a_separate_picker_after_connecting() {
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     shell.open("docs");
-    shell.tap("Choose a folder");
+    shell.tap("Connect a folder");
     let first = shell.pump().remove(0);
     let done = shell.answer(
         &first,
@@ -1552,24 +1566,28 @@ fn docs_keeps_one_folder_list_and_a_separate_picker_after_connecting() {
     for tab in ["docs", "docs/folders", "docs/starred"] {
         shell.open(tab);
         let labels = shell.labels();
-        for expected in ["Connected folders", "Choose a folder"] {
+        for expected in ["Connected folders", "Connect a folder"] {
             assert_eq!(
                 labels.iter().filter(|label| *label == expected).count(),
                 1,
                 "{tab} {labels:?}"
             );
         }
-        assert!(
-            shell
-                .rendered()
-                .contains("Brings in files. Nothing is sent back.")
-        );
+        assert!(shell.rendered().contains(
+            "Tap Browse to choose a folder. Docs reads new and changed files without editing them."
+        ));
         shell.tap("Connected folders");
         assert!(shell.rendered().contains("Taxes"), "{}", shell.rendered());
         assert!(shell.pump().is_empty());
+        let back = super::promise_support::last(super::promise_support::send(
+            &handle,
+            shell.room.as_ref().unwrap(),
+            wire::room_event::Kind::Dismissed(wire::RoomDismissed {}),
+        ));
+        assert_eq!(back.room.as_ref().unwrap().key, tab);
     }
     shell.open("docs");
-    shell.tap("Choose a folder");
+    shell.tap("Connect a folder");
     let sent = shell.pump();
     assert_eq!(sent.len(), 1);
     assert!(read_of(&sent[0]).ask_permission);
@@ -1589,7 +1607,7 @@ fn choosing_another_folder_keeps_the_first_without_hiding_its_incomplete_read() 
     let mut shell = Shell::new(&handle);
     let folder = |name: &str| json!({"ref":format!("/Documents/{name}"),"label":name});
     shell.open("docs");
-    shell.tap("Choose a folder");
+    shell.tap("Connect a folder");
     let first = shell.pump().remove(0);
     let partial = shell.answer(
         &first,
@@ -1604,7 +1622,7 @@ fn choosing_another_folder_keeps_the_first_without_hiding_its_incomplete_read() 
             .contains("Only part of the folder was readable")
     );
 
-    shell.tap("Choose a folder");
+    shell.tap("Connect a folder");
     let picker = shell.pump().remove(0);
     assert!(read_of(&picker).folder_cursors.is_empty());
     let added = shell.answer(
@@ -1668,7 +1686,7 @@ fn check_picked_folder(previous: Option<&str>) {
     let first = if let Some(reference) = previous {
         let existing = if reference == "archive" { 90 } else { 1 };
         shell.open("docs");
-        shell.tap("Choose a folder");
+        shell.tap("Connect a folder");
         let ask = shell.pump().remove(0);
         let done = shell.answer(
             &ask,
@@ -1692,7 +1710,7 @@ fn check_picked_folder(previous: Option<&str>) {
     // The picker supplies only 64 files. No watch, lifecycle event or manual
     // refresh can rescue a missing continuation in this test.
     shell.open("docs");
-    shell.tap("Choose a folder");
+    shell.tap("Connect a folder");
     let mut imported_last = false;
     for round in 0..8 {
         let sent = shell.pump();
@@ -1779,12 +1797,99 @@ fn check_picked_folder(previous: Option<&str>) {
 }
 
 #[test]
+fn settings_and_browse_manage_the_same_active_folder_and_keep_nested_documents() {
+    use super::promise_support::{command, phone, stage_bytes};
+    use centraid_domain::apps::{docs, entity};
+    use wire::FollowGrant::{Cancelled, Granted};
+
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path(), "connected-folders");
+    let mut shell = Shell::new(&handle);
+    shell.open("settings/apps");
+    assert!(shell.rendered().contains("0 folders"));
+    shell.tap_id("apps/folders");
+    assert!(shell.rendered().contains("Connect a folder"));
+    assert!(shell.pump().is_empty());
+    shell.tap_id("more/follow-files");
+    let [ask] = shell.pump().try_into().unwrap();
+    assert!(read_of(&ask).ask_permission);
+    let file = stage_bytes(&handle, "text/plain", b"invoice");
+    let done = shell.answer(&ask, Granted, json!({
+        "origin":{"ref":"folder/receipts","label":"Receipts"},
+        "records":[{"external_id":"one","size":file.byte_size,
+            "fields":{"title":"Invoice","blob":file.content_hash,"media_type":"text/plain","stat":"7:1"}}],
+        "complete":true
+    }));
+    assert!(!done.declined && !done.stale, "{done:?}");
+    assert!(shell.pump().is_empty());
+    let origin = read(&handle, &entity::FILES_FOLLOWED, &Args::new()).remove(0);
+    let id = origin.fills.expect("a connected folder");
+    let nested = command(
+        &handle,
+        "container.create",
+        json!({"kind":"folder","title":"Older","parent":id}),
+        "child",
+    )["id"]
+        .clone();
+    let nested_doc = command(&handle, "document.create_text",
+        json!({"folder_id":nested,"title":"Old invoice","body_text":"Earlier", "media_type":"text/plain"}), "older")["id"].clone();
+    shell.open("settings/apps");
+    assert!(shell.rendered().contains("1 folder"));
+    shell.tap_id("apps/folders");
+    assert!(shell.rendered().contains("back \"Dismiss\""));
+    assert!(shell.rendered().contains("Disconnect Receipts"));
+    assert!(shell.rendered().contains("All documents stay in Docs"));
+    assert!(shell.rendered().contains("Connect a folder"));
+    shell.tap_id("more/follow-files");
+    let [pick] = shell.pump().try_into().unwrap();
+    assert!(read_of(&pick).ask_permission);
+    assert_eq!(read_of(&pick).folder_refs, ["folder/receipts"]);
+    shell.answer(&pick, Cancelled, serde_json::Value::Null);
+    assert!(shell.pump().is_empty());
+    shell.open("docs/folders");
+    assert!(
+        shell.rendered().contains("Connected · 1 document here"),
+        "{}",
+        shell.rendered()
+    );
+    shell.tap_id(&format!("folder/{id}/menu/connected"));
+    assert!(shell.rendered().contains("Disconnect Receipts"));
+    shell.open(&format!("docs/folder/{id}"));
+    assert!(shell.rendered().contains("Connected · 1 document here"));
+    assert!(!shell.rendered().contains(&format!(
+        "folder/{}/menu/connected",
+        nested.as_str().unwrap()
+    )));
+    shell.tap_id("header/menu/connected");
+    shell.tap_id(&format!("followed/{}", origin.id));
+    shell.tap_id("confirm/yes");
+    assert!(shell.pump().is_empty());
+    shell.open("settings/apps");
+    assert!(shell.rendered().contains("0 folders"));
+    shell.open("docs/folders");
+    assert!(
+        !shell
+            .rendered()
+            .contains(&format!("folder/{id}/menu/connected"))
+    );
+    assert_eq!(
+        read(
+            &handle,
+            &docs::BY_ID,
+            &Args::new().text("id", nested_doc.as_str().unwrap())
+        )
+        .len(),
+        1
+    );
+}
+
+#[test]
 fn a_followed_folder_is_stopped_from_its_page_and_its_grant_is_released() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     shell.open("docs");
-    shell.tap("Choose a folder");
+    shell.tap("Connect a folder");
     let ask = shell.pump().remove(0);
     assert!(
         read_of(&ask).ask_permission,
@@ -1926,7 +2031,7 @@ fn a_followed_store_with_nothing_yet_opens_its_app_from_home() {
     let mut shell = Shell::new(&handle);
     shell.open("home");
     assert!(
-        shell.rendered().contains("Connect Apple Health"),
+        shell.rendered().contains("Connect to Apple Health"),
         "{}",
         shell.rendered()
     );
@@ -1944,7 +2049,7 @@ fn a_followed_store_with_nothing_yet_opens_its_app_from_home() {
     shell.open("home");
     let home = shell.rendered();
     assert!(
-        !home.contains("Connect Apple Health"),
+        !home.contains("Connect to Apple Health"),
         "a connected Health does not ask to connect: {home}"
     );
     shell.tap_id("tile/health");
@@ -2278,6 +2383,27 @@ fn empty_contact_read_replaces_connect_with_connection_details() {
 }
 
 #[test]
+fn the_calendar_is_usable_without_granting_phone_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    shell.open("calendar");
+    shell.tap_id("first/calendar/action");
+    let ask = shell.pump().remove(0);
+    shell.answer(&ask, wire::FollowGrant::Refused, serde_json::Value::Null);
+    shell.pump();
+    shell.open("calendar");
+    let page = shell.rendered();
+    assert!(page.contains("calendar_grid day"), "{page}");
+    assert!(page.contains("#first/calendar/also"), "{page}");
+    assert!(page.contains("#access/settings"), "{page}");
+    assert!(!page.contains("#first/calendar/action"), "{page}");
+    shell.tap_id("first/calendar/also");
+    assert!(shell.rendered().contains("key=\"calendar/quick\""));
+    assert!(shell.pump().is_empty());
+}
+
+#[test]
 fn connected_empty_phone_calendar_offers_details_and_month_navigation() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path());
@@ -2359,7 +2485,7 @@ fn the_folders_page_asks_for_a_folder_and_goes_back_to_docs() {
     shell.open("follow/store/files");
     let drawn = shell.rendered();
     assert!(drawn.contains("\"Connected folders\""), "{drawn}");
-    assert!(drawn.contains("\"Choose a folder\""), "{drawn}");
+    assert!(drawn.contains("\"Connect a folder\""), "{drawn}");
     assert!(
         drawn.contains("back") && drawn.contains("\"Docs\"") && !drawn.contains("Collections"),
         "{drawn}"
@@ -2375,23 +2501,23 @@ fn a_refused_store_reads_access_off_on_the_connect_pages_too() {
             "photos/collections",
             "Connect iPhone Photos",
             "photos",
-            "Centraid can’t see your photos.",
+            "Photo library access is off. Photos and videos you add here stay visible.",
         ),
         (
             "people",
             "Connect iPhone Contacts",
             "follow/store/contacts",
-            "Centraid can’t see your contacts.",
+            "Access to phone contacts is off. People you add here stay visible.",
         ),
         (
             "calendar",
             "Connect iPhone Calendar",
             "follow/store/calendar",
-            "Centraid can’t see your calendar.",
+            "Access to your phone calendar is off. Events you add here stay visible.",
         ),
         (
             "health",
-            "Connect Apple Health",
+            "Connect to Apple Health",
             "health/connect",
             "Centraid can’t see your health data.",
         ),
@@ -2417,7 +2543,10 @@ fn a_refused_store_reads_access_off_on_the_connect_pages_too() {
             drawn.contains(title) && drawn.contains("Open Settings"),
             "{page}: {drawn}"
         );
-        assert!(!drawn.contains("Connect Apple Health"), "{page}: {drawn}");
+        assert!(
+            !drawn.contains("Connect to Apple Health"),
+            "{page}: {drawn}"
+        );
     }
 }
 
@@ -2427,7 +2556,7 @@ fn an_empty_limited_health_pass_keeps_and_qualifies_stored_totals() {
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     shell.open("health");
-    shell.tap("Connect Apple Health");
+    shell.tap("Connect to Apple Health");
     shell.tap_id("connect/primary");
     let pass = |cursor: &str, days: serde_json::Value| {
         json!({
@@ -2488,7 +2617,7 @@ fn a_metric_follows_access_changes_without_asking_for_another_read() {
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     shell.open("health");
-    shell.tap("Connect Apple Health");
+    shell.tap("Connect to Apple Health");
     shell.tap_id("connect/primary");
     let ask = shell.pump().remove(0);
     let snapshot = json!({

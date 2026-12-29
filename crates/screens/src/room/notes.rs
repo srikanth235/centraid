@@ -556,6 +556,9 @@ pub(super) fn snippet_of(head: &str, title: &str, markdown: bool) -> String {
     head.lines()
         .map(|line| {
             let mut line = line.trim();
+            if markdown && ["- ", "* ", "+ "].iter().any(|mark| line.starts_with(mark)) {
+                return untagged(&rich_text::parse_one(line).words());
+            }
             for mark in ["- [ ] ", "- [x] ", "- [X] ", "- ", "* ", "> "] {
                 if let Some(rest) = line.strip_prefix(mark) {
                     line = rest.trim();
@@ -2336,6 +2339,10 @@ impl NoteEditor {
         // Empty titles are intentional: the visible title is derived from the current body at
         // render time, so editing its first line never freezes stale derived text in storage.
         let title = self.title.trim();
+        if self.id.is_none() && title.is_empty() && rich_text::blank_checklist(&self.body) {
+            self.autosave_phase = wire::RoomAutosavePhase::Clean;
+            return Outcome::default();
+        }
         if let Some(id) = &self.id {
             let Some(expected_rev) = self.expected_rev else {
                 self.autosave_phase = wire::RoomAutosavePhase::Refused;

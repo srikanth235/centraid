@@ -175,8 +175,7 @@ final class FieldTypingTests: XCTestCase {
         XCTAssertTrue(key.accessibilityTraits.contains(.button))
         XCTAssertFalse(key.accessibilityTraits.contains(.link))
         XCTAssertTrue(key.accessibilityActivate())
-        let input = try drawn { find(UITextView.self, in: window) }
-        turn()
+        let input = try drawn { find(UITextView.self, in: window).flatMap { $0.isFirstResponder ? $0 : nil } }
         XCTAssertTrue(input.isFirstResponder)
         input.insertText("ab")
         turn(0.2)
@@ -772,6 +771,44 @@ final class FieldTypingTests: XCTestCase {
             XCTAssertEqual(input.text, typed)
         }
         XCTAssertEqual(input.selectedRange, NSRange(location: typed.count, length: 0))
+    }
+
+    func testNoteReturnContinuesBeforeTheNextKeystroke() throws {
+        let page = NotePage()
+        page.draw(["- [ ] "])
+        let window = try host(NoteHost(page: page))
+        defer { window.isHidden = true }
+        let input = try drawn { find(UITextView.self, "editor-body", in: window) }
+        input.becomeFirstResponder()
+        input.selectedRange = NSRange(location: 6, length: 0)
+        // Programmatic insertText skips the keyboard's delegate check. Let the installed
+        // delegate handle each key first, without waiting for a redraw or a core reply.
+        func typeKeys(_ keys: String) throws {
+            for character in keys {
+                let key = String(character)
+                let insert = try XCTUnwrap(input.delegate?.textView?(
+                    input, shouldChangeTextIn: input.selectedRange, replacementText: key
+                ))
+                if insert { input.insertText(key) }
+            }
+        }
+        try typeKeys("Tea\n")
+        XCTAssertEqual(page.heard.last?.body, "- [ ] Tea\n- [ ] ")
+        try typeKeys("Coffee\nMilk")
+        let list = "- [ ] Tea\n- [ ] Coffee\n- [ ] Milk"
+        XCTAssertEqual(input.text, list)
+        XCTAssertEqual(page.heard.last?.body, list)
+        XCTAssertEqual(input.selectedRange, NSRange(location: list.utf16.count, length: 0))
+        try typeKeys("\n\n")
+        XCTAssertEqual(page.heard.last?.body, list + "\n")
+        try typeKeys("Plain")
+        XCTAssertEqual(page.heard.last?.body, list + "\nPlain")
+        for edit in page.heard {
+            page.answer(edit)
+            turn(0.02)
+            XCTAssertEqual(input.text, list + "\nPlain")
+            XCTAssertEqual(input.selectedRange, NSRange(location: (list + "\nPlain").utf16.count, length: 0))
+        }
     }
 
     func testNextGoesFromTheTitleToTheStartOfTheText() throws {

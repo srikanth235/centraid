@@ -39,7 +39,7 @@ fn people_card(b: &mut Build<'_>, sentence: String) -> wire::RoomBlock {
             &words::connected_empty(EN),
         );
     }
-    first::first_open(
+    first::first_open_local(
         b,
         first::FirstOpen {
             app: "people",
@@ -51,7 +51,7 @@ fn people_card(b: &mut Build<'_>, sentence: String) -> wire::RoomBlock {
                 home_words::first_open_import_contacts(EN),
                 "Download",
             ),
-            also: None,
+            also: Some((Handler::Open(NEW_PERSON.to_owned()), words::add_person(EN))),
         },
     )
 }
@@ -98,6 +98,7 @@ const MAX_VALUE_CHARS: usize = 300;
 const FILTER_STARRED: &str = "filter/starred";
 const FILTER_OVERDUE: &str = "filter/overdue";
 pub const TOUCH: &str = "people/touch";
+pub(super) const LOG_INTERACTION: &str = "people/log-interaction";
 /// How far ahead a date with a reminder on is "coming up" (main's `REMINDER_CHIP_DAYS`).
 const UPCOMING_DAYS: i64 = 30;
 const SORT_NAME: &str = "sort/name";
@@ -190,6 +191,9 @@ pub fn registry() -> Registry {
             Box::new(people_doubles::DoublesPage)
         })
         .exact(TOUCH, || Box::new(TouchPage::default()))
+        .exact(LOG_INTERACTION, || {
+            Box::new(PersonPicker::new(For::Interaction, ""))
+        })
         .exact(NEW_PERSON, || Box::new(PersonForm::new_person()))
         .exact(NEW_LIST, || Box::new(NewListForm::default()))
         .with(Box::new(|key| {
@@ -658,7 +662,6 @@ impl Circle {
             .count()
     }
 
-    /// "3 to reconnect · Dana is 26 days over", with Touch at its trailing edge.
     fn reconnect_line(&self, sel: &mut Sel) -> Option<wire::RoomBlock> {
         let due = self.overdue();
         let worst = due.first()?;
@@ -934,7 +937,6 @@ pub(super) fn capitalised(text: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Touch: who to reconnect with, what is coming up and what was logged lately.
 #[derive(Default)]
 struct TouchPage {
     pending_import: Option<PendingPeopleImport>,
@@ -965,14 +967,6 @@ impl RoomScreen for TouchPage {
         }
         let mut frame = room(wire::RoomKind::AppPlace, TOUCH)
             .title(&words::tab_touch(EN))
-            .key(
-                &mut b.sel,
-                "key/add",
-                wire::RoomKeyRole::Add,
-                "Plus",
-                &words::add_person(EN),
-                Handler::Open(NEW_PERSON.to_owned()),
-            )
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN));
         frame = frame.band(people_band(b, TOUCH));
         let read = read_person_pages_up_to(b, &reads::ROSTER, Args::new(), MAX_ROSTER_PEOPLE)
@@ -1001,10 +995,41 @@ impl RoomScreen for TouchPage {
         let (funnel, filters) = super::frame::split_filters(funnel, usize::MAX);
         frame = frame.filter(&mut b.sel, funnel, filters, b.ui);
         if window.is_empty() || !first::holds(b, "person") {
-            let mut content = Vec::from_iter(first::access_off(b, "people"));
-            content.push(people_card(b, home_words::first_open_touch(EN)));
-            return frame.ready(content).build();
+            let mut content = vec![people_card(b, home_words::first_open_touch(EN))];
+            content.extend(first::access_off(b, "people"));
+            return frame
+                .key(
+                    &mut b.sel,
+                    "key/add",
+                    wire::RoomKeyRole::Add,
+                    "Plus",
+                    &words::add_person(EN),
+                    Handler::Open(NEW_PERSON.to_owned()),
+                )
+                .ready(content)
+                .build();
         }
+        let log = Handler::Open(LOG_INTERACTION.to_owned());
+        let choices = vec![
+            blocks::menu_item(
+                &mut b.sel,
+                "add/interaction",
+                &words::catch_up(EN),
+                log.clone(),
+            ),
+            blocks::menu_item(
+                &mut b.sel,
+                "add/person",
+                &words::add_person(EN),
+                Handler::Open(NEW_PERSON.to_owned()),
+            ),
+        ];
+        let menu = blocks::menu(
+            "activity/add",
+            vec![blocks::menu_section("", choices)],
+            &mut b.sel,
+        );
+        frame = frame.add_menu(&mut b.sel, "key/add", &home_words::add_title(EN), menu);
         window.retain(|person| !starred_only || person.starred_at.is_some());
         with_derived_contacts(b, &mut window);
         let today = b.door.today();
@@ -1073,14 +1098,17 @@ impl RoomScreen for TouchPage {
                 .into_block()
             })
             .collect();
-        out.push(touch_section(
-            b,
-            "section/reconnect",
-            &words::section_reconnect(EN),
-            due.len(),
-            reconnect_rows,
-            &words::touch_none_overdue(EN),
-        ));
+        out.push(
+            touch_section(
+                b,
+                "section/reconnect",
+                &words::section_reconnect(EN),
+                due.len(),
+                reconnect_rows,
+                &words::touch_none_overdue(EN),
+            )
+            .into_block(),
+        );
 
         let upcoming_rows: Vec<wire::RoomBlock> = circle
             .upcoming
@@ -1100,14 +1128,17 @@ impl RoomScreen for TouchPage {
                 .into_block()
             })
             .collect();
-        out.push(touch_section(
-            b,
-            "section/upcoming",
-            &words::section_upcoming(EN),
-            circle.upcoming.len(),
-            upcoming_rows,
-            &words::touch_no_dates(EN),
-        ));
+        out.push(
+            touch_section(
+                b,
+                "section/upcoming",
+                &words::section_upcoming(EN),
+                circle.upcoming.len(),
+                upcoming_rows,
+                &words::touch_no_dates(EN),
+            )
+            .into_block(),
+        );
 
         let recent_rows: Vec<wire::RoomBlock> = recent
             .iter()
@@ -1134,14 +1165,16 @@ impl RoomScreen for TouchPage {
                 .into_block()
             })
             .collect();
-        out.push(touch_section(
+        let recent = touch_section(
             b,
             "section/recent",
             &words::section_recent(EN),
             0,
             recent_rows,
             &words::touch_nothing_logged(EN),
-        ));
+        );
+        let action = blocks::action(&mut b.sel, "recent/log", &words::catch_up(EN), "", log);
+        out.push(recent.trailing(action).into_block());
         frame.ready(out).build()
     }
 
@@ -1160,7 +1193,7 @@ fn touch_section(
     count: usize,
     rows: Vec<wire::RoomBlock>,
     empty: &str,
-) -> wire::RoomBlock {
+) -> blocks::Section {
     let mut section =
         blocks::section(&mut b.sel, id, heading).style(wire::RoomSectionStyle::Eyebrow);
     if count > 0 {
@@ -1171,7 +1204,7 @@ fn touch_section(
     } else {
         rows
     };
-    section.blocks(blocks).into_block()
+    section.blocks(blocks)
 }
 
 #[derive(Default)]
@@ -1386,8 +1419,14 @@ fn handle_people_import(
     }
 }
 
-fn people_selection(b: &mut Build<'_>, mut frame: frame::Frame, ids: Vec<String>) -> frame::Frame {
+fn people_selection(
+    b: &mut Build<'_>,
+    frame: frame::Frame,
+    ids: Vec<String>,
+    menu: (wire::RoomMenu, Vec<wire::RoomMenuSection>),
+) -> frame::Frame {
     b.ui.list(ids);
+    let mut frame = frame.filter_select(&mut b.sel, menu.0, menu.1, b.ui);
 
     if b.ui.selecting() {
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
@@ -1484,9 +1523,8 @@ impl RoomScreen for PeopleList {
             ],
             &mut b.sel,
         );
-        let (funnel, filters) = super::frame::split_filters(funnel, 1);
+        let menu = super::frame::split_filters(funnel, 1);
         frame = frame
-            .filter_select(&mut b.sel, funnel, filters, b.ui)
             .key(
                 &mut b.sel,
                 "key/add",
@@ -1509,7 +1547,7 @@ impl RoomScreen for PeopleList {
                     .build();
             }
             let ids = search_view::selectable_ids(b.ui);
-            let frame = people_selection(b, frame, ids);
+            let frame = people_selection(b, frame, ids, menu);
             let mut results = search_view::rows(b, b.ui.selecting());
             if results.is_empty()
                 && b.ui.search_hits().is_empty()
@@ -1549,10 +1587,15 @@ impl RoomScreen for PeopleList {
             visible.sort_by(|a, b| b.person.created_at.cmp(&a.person.created_at));
         }
 
-        let ids = visible.iter().map(|p| p.person.id.clone()).collect();
-        frame = people_selection(b, frame, ids);
+        let first_open = circle.people.is_empty() || !first::holds(b, "person");
+        let ids = if first_open {
+            Vec::new()
+        } else {
+            visible.iter().map(|p| p.person.id.clone()).collect()
+        };
+        frame = people_selection(b, frame, ids, menu);
 
-        let blocks_out = if circle.people.is_empty() {
+        let mut blocks_out = if first_open {
             vec![people_first_card(b)]
         } else if visible.is_empty() {
             vec![blocks::empty(
@@ -1618,11 +1661,11 @@ impl RoomScreen for PeopleList {
             out
         };
 
-        let mut blocks_out = blocks_out;
-        if !visible.is_empty() && !first::holds(b, "person") {
-            blocks_out = vec![people_first_card(b)];
+        if first_open {
+            blocks_out.extend(first::access_off(b, "people"));
+        } else {
+            blocks_out.splice(0..0, first::access_off(b, "people"));
         }
-        blocks_out.splice(0..0, first::access_off(b, "people"));
         frame.ready(blocks_out).build()
     }
 

@@ -1,6 +1,7 @@
 room app_place key="photos"
   header title="Photos" subtitle="1 photo, 1 video"
-    key add sym="Plus" "Add a photo" #header/add
+    lead "Utilities" sym="ChevronRight" #header/utilities
+    key add sym="Plus" "Add a photo or video" #header/add
       menu #photos-add
         section
           item "Take a photo" sym="Camera" #add/camera

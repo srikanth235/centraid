@@ -2,7 +2,6 @@ package org.centraid.android.room
 
 import android.view.InputDevice
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -44,6 +43,7 @@ import org.centraid.android.kit.KitType
 import org.centraid.android.kit.KitWords
 import org.centraid.android.kit.Surface
 import org.centraid.android.kit.appAccent
+import org.centraid.android.kit.filledClickable
 import org.centraid.android.kit.rememberLargestText
 
 /** The room draws its explicit save in [RoomSheetHeader], so the form leaves its own bar out. */
@@ -143,7 +143,7 @@ internal fun RoomSheetHeader(
                         .heightIn(min = KitGeometry.ROW_MIN)
                         .clip(shape)
                         .background(if (save.save_enabled) ink.fill else Surface.fill)
-                        .clickable(enabled = save.save_enabled) { onTap(save.save_selector_id) }
+                        .filledClickable(enabled = save.save_enabled) { onTap(save.save_selector_id) }
                         .padding(horizontal = 18.dp)
                         .testTag(save.save_selector_id.ifEmpty { "form-save" })
                         .clearAndSetSemantics {

@@ -1457,6 +1457,7 @@ message RoomMedia {
   uint32 aspect_milli = 4;
   string caption = 5;
   string duration_label = 6;
+  string open_label = 7;
 }
 
 message RoomProgress {
@@ -2382,7 +2383,7 @@ message RoomOpen {
   // the build, not of the grant: the core reads the camera roll's access from its
   // follow status, so a permission given mid-session counts at once.
   bool photo_delete_supported = 8;
-  // What the phone unlocks with, as its shell reads it: `face`, `fingerprint`, `optic` or `passcode`.
+  // What the phone unlocks with, as its shell reads it: `face`, `fingerprint`, `optic`, `passcode` or `unsecured`.
   // Locker's wall words follow it. Empty keeps the last one told.
   string biometry = 9;
   // The region's first day of the week as an ISO weekday (1 Monday … 7 Sunday). 0 keeps the last one told.
@@ -2440,6 +2441,7 @@ message RoomLifecycle {
     PHASE_IDLE = 3;
   }
   Phase phase = 1;
+  string biometry = 2;
 }
 
 // Zero shown when nothing the shell draws changed (a scroll report, a stale selector).
@@ -2749,6 +2751,10 @@ message ShellPermissionStatus {
 
 message ShellDone {}
 
+message ShellPreviewClosed {
+  bool open_details = 1;
+}
+
 message ShellFailed {
   FollowGrant grant = 1;
   string reason = 2;
@@ -2791,6 +2797,7 @@ message ShellEffectResult {
     ShellGrant grant = 5;
     ShellOwner owner = 6;
     ShellPhotoDeleted photo_deleted = 7;
+    ShellPreviewClosed preview_closed = 8;
   }
 }
 

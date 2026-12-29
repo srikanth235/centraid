@@ -1375,3 +1375,108 @@ fn a_cross_zone_due_later_today_is_not_labeled_yesterday() {
     assert_eq!(fact.value, "26 Nov 2026 · 23:30 · America/New_York");
     assert_ne!(fact.tone, wire::RoomTone::Alert as i32);
 }
+
+#[test]
+fn changing_a_timed_reminder_to_a_past_day_asks_before_writing() {
+    use centraid_domain::apps::reminders::BY_ID;
+    let dir = tempfile::tempdir().expect("dir");
+    let h = phone(dir.path(), "ask-on-inline");
+    let id = add(&h, json!({"title":"Pick up keys","due":"2026-11-28T09:15"}));
+    let current = || read(&h, &BY_ID, &Args::new().text("id", &id)).remove(0).due;
+    let shown = open(&h, &format!("reminders/task/{id}"));
+    let question = choose_due(&h, &shown, 1, "2026-11-25");
+    assert!(rendered(&question).contains("25 November 2026"));
+    assert_eq!(current().as_deref(), Some("2026-11-28T09:15"));
+    let kept = last(send(&h, &question, tap("confirm/yes")));
+    let question = choose_due(&h, &kept, 2, "2026-11-25");
+    send(&h, &question, tap("confirm/no"));
+    assert_eq!(current().as_deref(), Some("2026-11-25T09:15"));
+}
+
+#[test]
+fn a_morning_alert_in_the_past_needs_consent_even_if_its_due_date_is_tomorrow() {
+    use wire::room_change::Value::Option as Pick;
+    let dir = tempfile::tempdir().expect("dir");
+    let h = phone(dir.path(), "ask-on-form");
+    let id = add(&h, json!({"title":"Meet at school","due":"2026-11-27"}));
+    let item = open(&h, &format!("reminders/task/{id}"));
+    let editor = push(&h, &format!("reminders/task/{id}/edit"));
+    let editor = edit_choice(&h, &editor, "field/alert/choice", 1, Pick("1440".into()));
+    let question = last(send(&h, &editor, tap("form/save")));
+    let text = rendered(&question);
+    assert!(
+        text.contains("26 November 2026") && text.contains("09:00"),
+        "{text}"
+    );
+    assert!(alert_minutes(&h, &id).is_empty());
+    let saved = last(send(&h, &question, tap("confirm/no")));
+    assert_eq!(item.instance, saved.instance);
+    assert_eq!(alert_minutes(&h, &id), [1440]);
+}
+
+#[test]
+fn the_form_list_picker_returns_the_created_list_without_saving_the_task() {
+    use wire::room_change::Value::Option as Pick;
+    let dir = tempfile::tempdir().expect("dir");
+    let h = phone(dir.path(), "pick-list-form");
+    let root = open(&h, "reminders");
+    let editor = push(&h, "reminders/new");
+    let editor = last(send(
+        &h,
+        &editor,
+        text_change("field/title", 1, "Buy apples"),
+    ));
+    assert!(rendered(&editor).contains("New list"));
+    let list = edit_choice(
+        &h,
+        &editor,
+        "field/parent_id/choice",
+        2,
+        Pick("reminders/lists/pick-new".into()),
+    );
+    let list = last(send(&h, &list, text_change("field/title", 1, "Meals")));
+    let back = last(send(&h, &list, tap("form/save")));
+    assert_eq!(editor.instance, back.instance);
+    assert!(rendered(&back).contains("Buy apples"));
+    let list = read(&h, &LISTS_OPEN, &Args::new())
+        .into_iter()
+        .find(|row| row.list.title == "Meals")
+        .expect("the list")
+        .list;
+    let tasks = || read(&h, &IN_LIST, &Args::new().text("list_id", &list.id));
+    assert!(tasks().is_empty());
+    let saved = last(send(&h, &back, tap("form/save")));
+    assert_eq!(saved.instance, root.instance);
+    assert_eq!(tasks()[0].title, "Buy apples");
+}
+
+#[test]
+fn the_first_timed_due_shows_the_default_lead_and_going_back_to_a_day_stays_silent() {
+    use wire::room_change::Value::{Flag, Moment};
+    for keep_time in [false, true] {
+        let dir = tempfile::tempdir().expect("dir");
+        let h = phone(dir.path(), "default-alert");
+        let id = add(&h, json!({"title":"Concert"}));
+        open(&h, &format!("reminders/task/{id}"));
+        let form = push(&h, &format!("reminders/task/{id}/edit"));
+        let day = edit_choice(&h, &form, "field/due", 1, Moment("2026-12-05".into()));
+        let timed = edit_choice(&h, &day, "field/all_day", 2, Flag(false));
+        let page = rendered(&timed);
+        assert!(
+            page.contains("At due time") && page.contains("Second alert"),
+            "{page}"
+        );
+        let form = if keep_time {
+            timed
+        } else {
+            let silent = edit_choice(&h, &timed, "field/all_day", 3, Flag(true));
+            assert!(!rendered(&silent).contains("Second alert"));
+            silent
+        };
+        send(&h, &form, tap("form/save"));
+        assert_eq!(
+            alert_minutes(&h, &id),
+            if keep_time { vec![0] } else { vec![] }
+        );
+    }
+}

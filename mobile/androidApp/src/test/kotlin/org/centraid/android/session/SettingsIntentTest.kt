@@ -10,6 +10,13 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class SettingsIntentTest {
+    @Test
+    fun screenLockOpensSecuritySettingsWithoutTargetingAnApp() {
+        val intent = settingsIntent("screen_lock", app)
+        assertEquals(Settings.ACTION_SECURITY_SETTINGS, intent.action)
+        assertEquals(null, intent.data)
+    }
+
     private val app = "org.centraid.example"
 
     @Test

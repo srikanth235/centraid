@@ -223,6 +223,28 @@ pub(super) fn now_minute_of(local: &str) -> u32 {
     hour.saturating_mul(60).saturating_add(minute).min(1439)
 }
 
+/// Move the clock on the already loaded timeline. A midnight tick moves the
+/// Today marker within the loaded dates without moving the member's selection.
+fn timeline_clock(door: &dyn Door, room: &mut wire::Room) {
+    let Some(wire::room::State::Ready(ready)) = &mut room.state else {
+        return;
+    };
+    let now = door.now_local();
+    let Some(today) = now.get(..10) else {
+        return;
+    };
+    for block in &mut ready.blocks {
+        if let Some(wire::room_block::Kind::CalendarGrid(grid)) = &mut block.kind {
+            for day in grid.days.iter_mut().chain(&mut grid.strip) {
+                day.today = day.day == today;
+            }
+            if grid.days.iter().any(|day| day.today) {
+                grid.now_minute = now_minute_of(&now);
+            }
+        }
+    }
+}
+
 fn suggested_times(day: &str, now: &str, minute: Option<u32>, all_day: bool) -> (String, String) {
     if all_day {
         return (day.to_owned(), day.to_owned());
@@ -1981,7 +2003,7 @@ impl RoomScreen for CalendarRoot {
             .unwrap_or(LIST_QUIET_DAYS);
         let list_goes_on = self.list_quiet_days < LIST_QUIET_DAYS;
 
-        let mut content = Vec::from_iter(first::access_off(b, "calendar"));
+        let mut content = Vec::new();
         if all_hidden {
             let show = blocks::action(
                 &mut b.sel,
@@ -1993,30 +2015,7 @@ impl RoomScreen for CalendarRoot {
             content.push(blocks::line(&words::calendars_all_hidden(EN), Some(show)));
         }
         let show_first = lens == "day" && self.anchor_day.is_none() && !first::holds(b, "event");
-        if !show_first {
-            if !list_view {
-                content.push(blocks::calendar_grid(grid));
-            } else if day_sections.is_empty() {
-                let mut section = blocks::section(&mut b.sel, "section/list", "")
-                    .block(blocks::prose(&words::list_empty(EN)));
-                if list_goes_on {
-                    section = section.next_page(&mut b.sel, "section/list/more");
-                }
-                content.push(section.into_block());
-            }
-            let last = day_sections.len();
-            for (index, (date, rows)) in day_sections.into_iter().enumerate() {
-                let id = format!("section/day/{date}");
-                let mut section =
-                    blocks::section(&mut b.sel, &id, &civil::heading(EN, &date, &b.door.today()))
-                        .style(wire::RoomSectionStyle::Day)
-                        .blocks(rows);
-                if index + 1 == last && list_goes_on {
-                    section = section.next_page(&mut b.sel, &format!("{id}/more"));
-                }
-                content.push(section.into_block());
-            }
-        } else {
+        if show_first {
             let status = super::follow::status(b.door, "calendar");
             if status
                 .as_ref()
@@ -2029,7 +2028,7 @@ impl RoomScreen for CalendarRoot {
                     &words::connected_empty(EN),
                 ));
             } else {
-                content.push(first::first_open(
+                content.push(first::first_open_local(
                     b,
                     first::FirstOpen {
                         app: "calendar",
@@ -2041,10 +2040,40 @@ impl RoomScreen for CalendarRoot {
                             home_words::first_open_import_calendar(EN),
                             "Download",
                         ),
-                        also: None,
+                        also: Some((
+                            Handler::Open(format!("{QUICK_ADD}/{anchor}")),
+                            words::add_event(EN),
+                        )),
                     },
                 ));
             }
+        }
+
+        content.extend(first::access_off(b, "calendar"));
+        if !list_view {
+            if matches!(lens.as_str(), "day" | "week") {
+                b.clock(timeline_clock);
+            }
+            content.push(blocks::calendar_grid(grid));
+        } else if day_sections.is_empty() {
+            let mut section = blocks::section(&mut b.sel, "section/list", "")
+                .block(blocks::prose(&words::list_empty(EN)));
+            if list_goes_on {
+                section = section.next_page(&mut b.sel, "section/list/more");
+            }
+            content.push(section.into_block());
+        }
+        let last = day_sections.len();
+        for (index, (date, rows)) in day_sections.into_iter().enumerate() {
+            let id = format!("section/day/{date}");
+            let mut section =
+                blocks::section(&mut b.sel, &id, &civil::heading(EN, &date, &b.door.today()))
+                    .style(wire::RoomSectionStyle::Day)
+                    .blocks(rows);
+            if index + 1 == last && list_goes_on {
+                section = section.next_page(&mut b.sel, &format!("{id}/more"));
+            }
+            content.push(section.into_block());
         }
 
         let mut frame = room(wire::RoomKind::AppPlace, CALENDAR).title(&words::app_title(EN));

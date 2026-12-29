@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
@@ -61,6 +60,7 @@ import org.centraid.android.kit.StateColor
 import org.centraid.android.kit.Surface
 import org.centraid.android.kit.appAccent
 import org.centraid.android.kit.kitTextStyle
+import org.centraid.android.kit.rememberInsetPress
 import org.centraid.design.CentraidCatalog
 
 internal class ProseTap(val offset: Int, val lead: Int, val top: Float)
@@ -107,32 +107,36 @@ internal fun RoomRichText(
     modifier: Modifier = Modifier,
     places: ProsePlaces? = null,
 ) {
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(NOTE_STACK_GAP)) {
         lines.forEachIndexed { index, line ->
             if (line.kind == RoomRichLineKind.ROOM_RICH_LINE_KIND_BLANK) {
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(NOTE_BLANK_SEAM))
             } else {
+                val check = line.kind == RoomRichLineKind.ROOM_RICH_LINE_KIND_CHECK
+                val firstLine = if (check) with(LocalDensity.current) { kitTextStyle(KitType.Row).lineHeight.toDp() } else 0.dp
+                val checkHeight = maxOf(NOTE_CHECK_PITCH - NOTE_STACK_GAP, firstLine)
                 Row(
                     Modifier.fillMaxWidth().padding(start = NOTE_LIST_STEP * line.depth),
                     horizontalArrangement = Arrangement.spacedBy(NOTE_LIST_GAP),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = if (check) Alignment.Top else Alignment.CenterVertically,
                 ) {
                     when (line.kind) {
                         RoomRichLineKind.ROOM_RICH_LINE_KIND_CHECK -> {
                             val accent = appAccent()
-                            Box(Modifier.size(NOTE_CHECK_SIZE, NOTE_CHECK_ROW), contentAlignment = Alignment.Center) { Box(
-                                Modifier.requiredSize(NOTE_CHECK_ROW)
-                                    .toggleable(line.done, enabled = line.toggle_selector_id.isNotEmpty(), role = Role.Checkbox) { onTap(line.toggle_selector_id) }
+                            val press = rememberInsetPress()
+                            Box(Modifier.size(NOTE_CHECK_SIZE, checkHeight), contentAlignment = Alignment.Center) { Box(
+                                Modifier.requiredSize(NOTE_CHECK_PITCH)
+                                    .then(press.toggle(line.done, Role.Checkbox, enabled = line.toggle_selector_id.isNotEmpty()) { onTap(line.toggle_selector_id) })
                                     .testTag(line.toggle_selector_id.ifEmpty { "rich-check-readonly" })
                                     .semantics { if (line.a11y_label.isNotEmpty()) contentDescription = line.a11y_label },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Box(
-                                    Modifier.size(NOTE_CHECK_SIZE).clip(CircleShape)
+                                    Modifier.size(NOTE_CHECK_SIZE).then(press.face(filled = line.done))
                                         .then(if (line.done) Modifier.background(accent.fill) else Modifier.border(1.6.dp, Surface.stroke, CircleShape)),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    if (line.done) CentraidIcon("Check", tint = accent.onFill, size = 12.dp)
+                                    if (line.done) CentraidIcon("Check", tint = accent.onFill, size = 11.dp)
                                 }
                             } }
                         }
@@ -142,7 +146,9 @@ internal fun RoomRichText(
                     }
                     RichWords(
                         line, onTap,
-                        Modifier.weight(1f).then(if (places != null) Modifier.onGloballyPositioned { places.placed(index, it) } else Modifier),
+                        Modifier.weight(1f)
+                            .then(if (check) Modifier.padding(vertical = (checkHeight - firstLine) / 2) else Modifier)
+                            .then(if (places != null) Modifier.onGloballyPositioned { places.placed(index, it) } else Modifier),
                         onLayout = { places?.laidOut(index, it) },
                     )
                 }

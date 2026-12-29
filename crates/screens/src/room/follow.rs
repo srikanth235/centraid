@@ -351,7 +351,9 @@ pub fn items(b: &mut Build<'_>, system: &str) -> Vec<wire::RoomMenuItem> {
             &mut b.sel,
             &format!("more/follow-{slug}"),
             &if system == "files" {
-                words::follow_files_row(EN)
+                crate::strings::docs::add_connect_folder(EN)
+            } else if system == "health" {
+                super::health::connect_label(b.door)
             } else {
                 with_store(words::follow_row(EN))
             },
@@ -364,9 +366,7 @@ pub fn items(b: &mut Build<'_>, system: &str) -> Vec<wire::RoomMenuItem> {
         row.secondary = if blocked == wire::FollowGrant::Unavailable {
             words::files_unavailable_row(EN)
         } else if system == "files" {
-            partial(&status, system).unwrap_or_else(|| {
-                fill(&words::connect_meta(EN), &[("items", &items_word(system))])
-            })
+            partial(&status, system).unwrap_or_else(|| super::docs::folder_hint(b.door))
         } else {
             words::not_connected(EN)
         };
@@ -465,7 +465,7 @@ impl RoomScreen for StorePage {
         let status = status(b.door, system).unwrap_or_default();
         let name = store(b.door, system);
         let title = if system == "files" {
-            words::following_files_row(EN)
+            crate::strings::docs::followed_title(EN)
         } else {
             name.clone()
         };
@@ -542,7 +542,9 @@ fn bring_in(b: &mut Build<'_>, system: &str) -> wire::RoomBlock {
         &mut b.sel,
         "store/enrol",
         &if files {
-            words::follow_files_row(EN)
+            crate::strings::docs::add_connect_folder(EN)
+        } else if system == "health" {
+            super::health::connect_label(b.door)
         } else {
             words::connect(EN)
         },

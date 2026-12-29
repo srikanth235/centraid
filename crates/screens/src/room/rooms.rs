@@ -1678,7 +1678,10 @@ impl Rooms {
         let expired = self.locker_left_ms.take().is_some_and(|left| {
             door.now_ms().saturating_sub(left) >= super::shell::locker_lock_delay_ms(door)
         });
-        if expired {
+        let removed = door.locker_unlocked()
+            && door.platform() == "android"
+            && door.biometry() == "unsecured";
+        if expired || removed {
             let _ = self.background_lock_locker(door, lock);
         }
         self.foreground(door)

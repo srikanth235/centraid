@@ -38,6 +38,7 @@ import org.centraid.android.kit.CentraidIcon
 import org.centraid.android.kit.StateColor
 import org.centraid.android.kit.Surface
 import org.centraid.android.kit.appAccent
+import org.centraid.android.kit.filledClickable
 import org.centraid.android.kit.rememberLargestText
 import org.centraid.android.kit.kitBorderedCard
 
@@ -195,7 +196,7 @@ private fun ProposalKey(
             .clip(CircleShape)
             .background(fill)
             .then(if (primary || quiet) Modifier else Modifier.border(1.dp, Surface.border, CircleShape))
-            .clickable(enabled = action.enabled, role = Role.Button) { onTap(action.selector_id) }
+            .filledClickable(enabled = action.enabled, filled = primary && !quiet, role = Role.Button) { onTap(action.selector_id) }
             .testTag(action.selector_id)
             .padding(horizontal = if (quiet) 8.dp else 16.dp, vertical = 10.dp),
     )

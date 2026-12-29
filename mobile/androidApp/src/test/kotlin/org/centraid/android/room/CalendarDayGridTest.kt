@@ -1,8 +1,12 @@
 package org.centraid.android.room
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -14,7 +18,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomCalendarDay
 import centraid.core.v1.RoomCalendarGrid
 import centraid.core.v1.RoomCalendarItem
@@ -57,6 +63,104 @@ class CalendarDayGridTest {
         assertEquals("1 PM", twelve.marks[13].spoken)
         assertEquals("00:05", twentyFour.time(5))
         assertEquals("13:00", twentyFour.marks[13].spoken)
+    }
+
+    @Test
+    fun currentTimeSpansTheGutterAndTracksSlotGeometryInEitherDirection() {
+        val day = RoomCalendarDay(
+            day = "2026-11-02",
+            today = true,
+            items = listOf(RoomCalendarItem(title = "Meeting", selector_id = "event", start_minute = 900, end_minute = 960)),
+        )
+        val grid = RoomCalendarGrid(view = RoomCalendarView.ROOM_CALENDAR_VIEW_DAY, days = listOf(day), now_minute = 931)
+        val direction = mutableStateOf(LayoutDirection.Ltr)
+        val taps = mutableListOf<String>()
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                CompositionLocalProvider(
+                    LocalDensity provides Density(2.15f, 1.2f),
+                    LocalLayoutDirection provides direction.value,
+                ) {
+                    CalendarGridCanvas(grid, onTap = { taps.add(it) }, onCanvas = {})
+                }
+            }
+        }
+        fun bounds(tag: String) = rule.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        for (layout in listOf(LayoutDirection.Ltr, LayoutDirection.Rtl)) {
+            rule.runOnIdle { direction.value = layout }
+            val slot = bounds("calendar-slot-${day.day}-15")
+            val line = bounds("calendar-now-line")
+            assertEquals(slot.top + slot.height * 31 / 60, line.center.y, 0.51f)
+            assertTrue(line.width > slot.width)
+            val clock = bounds("calendar-now-time")
+            assertEquals(line.center.y, clock.center.y, 0f)
+            if (layout == LayoutDirection.Ltr) {
+                assertEquals(slot.right, line.right, 0f)
+                assertTrue(clock.right <= slot.left)
+            } else {
+                assertEquals(slot.left, line.left, 0f)
+                assertTrue(clock.left >= slot.right)
+            }
+            for (hour in listOf(8, 15, 16, 17)) {
+                val ruleY = bounds("calendar-slot-${day.day}-$hour").top
+                assertEquals(ruleY, bounds("calendar-hour-$hour").center.y, 0.51f)
+            }
+            rule.onNodeWithTag("event").performTouchInput { click() }
+        }
+        rule.runOnIdle { assertEquals(listOf("event", "event"), taps) }
+    }
+
+    @Test
+    fun currentTimeStaysCenteredAtMidnightAndJustBeforeTheDayEnds() {
+        val day = RoomCalendarDay(day = "2026-11-02", today = true)
+        val minute = mutableStateOf(0)
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                CompositionLocalProvider(LocalCanvasFills provides true) {
+                    key(minute.value) {
+                        CalendarGridCanvas(
+                            grid = RoomCalendarGrid(view = RoomCalendarView.ROOM_CALENDAR_VIEW_DAY, days = listOf(day), now_minute = minute.value),
+                            onTap = {},
+                            onCanvas = {},
+                        )
+                    }
+                }
+            }
+        }
+        fun bounds(tag: String) = rule.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val midnight = bounds("calendar-now-line")
+        assertEquals(bounds("calendar-slot-${day.day}-0").top, midnight.center.y, 0.51f)
+        rule.onNodeWithTag("calendar-hour-0").assertDoesNotExist()
+        rule.runOnIdle { minute.value = 1439 }
+        val last = bounds("calendar-slot-${day.day}-23")
+        val line = bounds("calendar-now-line")
+        assertEquals(midnight.height, line.height, 0.51f)
+        assertEquals(last.bottom - last.height / 60, line.center.y, 0.51f)
+    }
+
+    @Test
+    fun tickingAcrossAnHourMovesTheLineWithoutMovingTheViewport() {
+        val day = RoomCalendarDay(day = "2026-11-02", today = true)
+        val minute = mutableStateOf(719)
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                CompositionLocalProvider(LocalCanvasFills provides true) {
+                    CalendarGridCanvas(
+                        grid = RoomCalendarGrid(view = RoomCalendarView.ROOM_CALENDAR_VIEW_DAY, days = listOf(day), now_minute = minute.value),
+                        onTap = {},
+                        onCanvas = {},
+                        modifier = Modifier.height(300.dp),
+                    )
+                }
+            }
+        }
+        fun bounds(tag: String) = rule.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val noon = "calendar-slot-${day.day}-12"
+        val ruleY = bounds(noon).top
+        assertTrue(bounds("calendar-now-line").center.y < ruleY)
+        rule.runOnIdle { minute.value = 720 }
+        assertEquals(ruleY, bounds(noon).top, 0f)
+        assertEquals(ruleY, bounds("calendar-now-line").center.y, 0.51f)
     }
 
     @Test

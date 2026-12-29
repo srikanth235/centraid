@@ -606,7 +606,7 @@ impl Home {
             Handler::Open(money::MONEY.to_owned()),
         );
         if !has {
-            let teach = home_words::tile_empty_money(EN);
+            let teach = crate::strings::money::more_import_csv(EN);
             return Self::empty(
                 b,
                 widget,
@@ -697,11 +697,7 @@ impl Home {
         }
         let (figure, caption) = glance.unwrap_or_default();
         if figure.is_empty() && !has_workout && !first::holds_count(live_counts, "reading") {
-            let teach = if b.door.reminders_source() {
-                home_words::tile_empty_health(EN)
-            } else {
-                home_words::tile_empty_health_connect(EN)
-            };
+            let teach = health::connect_label(b.door);
             return Self::empty(
                 b,
                 widget,
@@ -1251,7 +1247,8 @@ impl RoomScreen for Home {
             "tab:tab/backup" | "tab/backup" | OPEN_BACKUP => shell::open_backup(),
             "tab:tab/chat" | "tab/chat" => Outcome::push(CHAT),
             first::START | first::RESTORE => first::welcome_on(e.door, tag).unwrap_or_default(),
-            setup::CONNECTED_TAG => setup::connected(e.door),
+            setup::CONNECTED_TAG => setup::connected(e.door, false),
+            setup::SKIP_TAG => setup::connected(e.door, true),
             setup::WELCOME_TAG => setup::back_to_welcome(e.door),
             setup::LANDED_TAG => {
                 setup::land(e.door);

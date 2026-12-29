@@ -74,6 +74,10 @@ catalog! {
     plain tile_said = ("{label}, {count}", "{label}, {count}");
     plain wall_unlock_cleared = ("Cleared {count} failed unlocks.", "Cleared {count} failed unlocks.");
     plain wall_failed = ("{count} failed unlocks · Last: {at}", "{count} failed unlocks · Last: {at}");
+    plain wall_setup = ("Set a screen lock on this phone to open Locker.", "Set a screen lock on this phone to open Locker.");
+    plain wall_return = ("Then return here to confirm it’s you.", "Then return here to confirm it’s you.");
+    plain wall_settings = ("Open screen lock settings", "Open screen lock settings");
+    plain wall_settings_unavailable = ("Open Security in your phone’s Settings to set a screen lock.", "Open Security in your phone’s Settings to set a screen lock.");
     plain wall_no_passcode = ("Set a passcode on this phone to open Locker.", "Set a passcode on this phone to open Locker.");
     plain wall_unlock_failed = ("That didn’t work. Try again.", "That didn’t work. Try again.");
 

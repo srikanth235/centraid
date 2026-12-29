@@ -4,13 +4,24 @@ import XCTest
 
 @MainActor
 final class PickTypesTests: XCTestCase {
-    func testPhotosAllowsPicturesButDisablesMoviesAndDocuments() {
+    func testImageOnlyPickerDisablesMoviesAndDocuments() {
         let types = FilePerformer.contentTypes(["image/*"])
         XCTAssertEqual(types, [.image])
         for file in [UTType.jpeg, .png, .heic] {
             XCTAssertTrue(types.contains { file.conforms(to: $0) })
         }
         for file in [UTType.mpeg4Movie, .pdf, .plainText] {
+            XCTAssertFalse(types.contains { file.conforms(to: $0) })
+        }
+    }
+
+    func testPhotosAllowsPicturesAndMoviesWithoutOpeningAllFiles() {
+        let types = FilePerformer.contentTypes(["image/*", "video/*"])
+        XCTAssertEqual(types, [.image, .movie])
+        for file in [UTType.jpeg, .heic, .mpeg4Movie, .quickTimeMovie] {
+            XCTAssertTrue(types.contains { file.conforms(to: $0) })
+        }
+        for file in [UTType.mp3, .pdf, .plainText] {
             XCTAssertFalse(types.contains { file.conforms(to: $0) })
         }
     }

@@ -15,7 +15,7 @@ final class RoomRowLayoutTests: XCTestCase {
             pills.actions = (0..<count).map { index in
                 .with { action in
                     action.selectorID = "action/\(index)"
-                    action.label = index == 1 ? "Log a touch" : "Mail"
+                    action.label = index == 1 ? "Log interaction" : "Mail"
                     action.icon = "Mail"
                     action.enabled = true
                 }

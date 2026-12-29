@@ -10,7 +10,6 @@ catalog! {
         "Changes on your phone come in. Nothing is sent back.",
         "Changes on your phone come in. Nothing is sent back."
     );
-    plain connect_meta = ("Brings in {items}. Nothing is sent back.", "Brings in {items}. Nothing is sent back.");
     plain bring_in = ("Bring in {source}.", "Bring in {source}.");
     plain bring_in_folder = ("Bring in a folder.", "Bring in a folder.");
     plain bring_in_body = ("Once connected, new and changed {items} come in. Nothing is sent back.", "Once connected, new and changed {items} come in. Nothing is sent back.");
@@ -43,8 +42,6 @@ catalog! {
     plain unavailable_row = ("{store} isn’t on this phone", "{store} isn’t on this phone");
     plain files_unavailable_row = ("Can’t read folders right now", "Can’t read folders right now");
     plain restricted_row = ("Your phone doesn’t allow {store}", "Your phone doesn’t allow {store}");
-    plain follow_files_row = ("Choose a folder", "Choose a folder");
-    plain following_files_row = ("Connected folders", "Connected folders");
     plain asking_status = ("Waiting for your phone.", "Waiting for your phone.");
 
     plain doubted_status = (

@@ -5,7 +5,7 @@ import android.speech.tts.TextToSpeech
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import org.centraid.android.kit.appAccent
@@ -55,6 +55,7 @@ import org.centraid.android.kit.KitMenu
 import org.centraid.android.kit.KitMenuItem
 import org.centraid.android.kit.SheetRoom
 import org.centraid.android.kit.Surface
+import org.centraid.android.kit.rememberInsetPress
 import org.centraid.android.room.rememberRoomText
 
 /** What a message needs from the thread around it. */
@@ -109,7 +110,8 @@ private fun ChatQuestion(message: RoomChatMessage, env: ChatEnv, menu: ChatMenuS
             lineHeight = 24.sp,
             modifier = Modifier
                 .widthIn(max = limit)
-                .background(Surface.fill, RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp))
+                .clip(RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp))
+                .background(Surface.fill)
                 .combinedClickable(onClick = {}, onLongClick = { menu.open = true })
                 .padding(horizontal = 14.dp, vertical = 10.dp)
                 .testTag("chat-question"),
@@ -173,10 +175,11 @@ private fun ChatEditField(edit: RoomChatEdit, env: ChatEnv) {
             }
             edit.send?.let { send ->
                 val shell = appAccent("")
+                val press = rememberInsetPress()
                 Box(
                     Modifier
                         .heightIn(min = CHAT_TARGET)
-                        .clickable(enabled = send.enabled, role = Role.Button) { env.onTap(send.selector_id) }
+                        .then(press.button(send.enabled) { env.onTap(send.selector_id) })
                         .testTag(send.selector_id),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -185,8 +188,8 @@ private fun ChatEditField(edit: RoomChatEdit, env: ChatEnv) {
                         color = if (send.enabled) shell.onFill else Surface.meta,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .background(if (send.enabled) shell.fill else Surface.border, CircleShape)
+                        modifier = press.face(filled = send.enabled)
+                            .background(if (send.enabled) shell.fill else Surface.border)
                             .padding(horizontal = 18.dp, vertical = 8.dp),
                     )
                 }

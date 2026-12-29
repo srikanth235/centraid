@@ -16,7 +16,7 @@ room app_place key="people"
           item "Overdue" #filter/overdue
   band home=#band/home search=#band/search more=#band/more
     tab "People" sym="User" selected #tab/people
-    tab "Touch" sym="Activity" #tab/touch
+    tab "Activity" sym="Activity" #tab/touch
     menu title="People" sheet #band/more/menu
       section
         item "Connect iPhone Contacts" secondary="Not connected" sym="Refresh" chevron #more/follow-contacts
@@ -39,7 +39,7 @@ room app_place key="people"
           item "Select" sym="CheckCircle" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/select
         section
           item "Move to trash" sym="Trash" destructive #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/trash
-    row #reconnect "1 to reconnect · Priya Nair is 26 days over" trailing="Touch":accent mark=glyph:Activity
+    row #reconnect "1 to reconnect · Priya Nair is 26 days over" trailing="Activity":accent mark=glyph:Activity
     section #section/letter/P "P" rail
       row #row/01900000-0000-7000-8000-000000000010 "Priya Nair" meta="Architect" chips="Overdue":alert mark=initials:PN/rose/round a11y="Priya Nair, Architect, Birthday in 5 days, Overdue, Starred" starred meta_accent="Birthday in 5 days" swipe="Move to trash" #row/01900000-0000-7000-8000-000000000010/trash
         menu #row/01900000-0000-7000-8000-000000000010/menu

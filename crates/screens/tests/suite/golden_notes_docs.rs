@@ -58,6 +58,10 @@ fn notes_and_home_agree_on_starters_after_saves_and_same_title_creates() {
         assert!(list.contains("section #section/starters"), "{list}");
         let examples = list.split_once("section #section/starters").unwrap().1;
         assert!(
+            examples.contains("Examples · Edit to count as notes"),
+            "{list}"
+        );
+        assert!(
             examples.contains(centraid_core::starters::NOTES[1].0),
             "{list}"
         );
@@ -96,6 +100,85 @@ fn notes_and_home_agree_on_starters_after_saves_and_same_title_creates() {
         "edit-body",
     );
     check(1);
+}
+
+#[test]
+fn an_unwritten_checklist_stays_in_the_editor_until_there_are_words() {
+    use centraid_domain::apps::notes;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "checklist-first-open");
+    open(&handle, "notes");
+    for body in ["- [ ] ", "   ", "  - [ ]\r\n\n* [ ] \n+ [ ]"] {
+        let new = push(&handle, "notes/new");
+        let draft = last(send(&handle, &new, note_edit("", body, 1)));
+        let editor = note_editor(&draft);
+        assert_eq!(editor.body, body);
+        assert_eq!(editor.accepted_seq, 1);
+        assert!(editor.focused && editor.autosave.is_none());
+        let list = last(send(&handle, &draft, tap("back")));
+        assert_eq!(list.room.as_ref().unwrap().key, "notes");
+        assert!(read(&handle, &notes::LIST, &Args::new()).is_empty());
+    }
+    let new = push(&handle, "notes/new");
+    let draft = last(send(&handle, &new, note_edit("", "- [ ] ", 1)));
+    let body = "- [ ] **Milk**\n- [x] Oats";
+    let saved = last(send(&handle, &draft, note_edit("", body, 2)));
+    assert_eq!(note_editor(&saved).body, body);
+    let page = rendered(&last(send(&handle, &saved, tap("back"))));
+    assert!(
+        page.contains("\"Milk\"") && page.contains("1 of 2 done"),
+        "{page}"
+    );
+    assert!(!page.contains("- [ ]") && !page.contains("- [x]"), "{page}");
+    drop(handle);
+
+    let handle = super::room_support::restarted(dir.path(), "checklist-reopen");
+    for list in [&notes::LIST, &notes::LIST_BY_TITLE] {
+        let rows = read(&handle, list, &Args::new());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].title, "Milk");
+        assert_eq!(rows[0].head, body);
+    }
+}
+
+#[test]
+fn a_checklist_keeps_checked_items_titles_tags_and_files() {
+    use centraid_domain::apps::notes;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "checklist-content");
+    for (title, body) in [("", "- [x] "), ("Today", "- [ ] "), ("", "- [ ] #food")] {
+        let new = open(&handle, "notes/new");
+        let saved = last(send(&handle, &new, note_edit(title, body, 1)));
+        assert!(note_editor(&saved).autosave.is_some());
+    }
+    let rows = read(&handle, &notes::LIST, &Args::new());
+    assert_eq!(rows.len(), 3);
+    let id = &rows.iter().find(|row| row.title == "Today").unwrap().id;
+    let blob = stage_bytes(&handle, "text/plain", b"Remember the list");
+    command(
+        &handle,
+        "note.asset_add",
+        json!({"id":id,"name":"List.txt","media_type":"text/plain","blob":blob.content_hash}),
+        "file",
+    );
+    command(
+        &handle,
+        "tag.add",
+        json!({"ids":[id],"label":"home"}),
+        "tag",
+    );
+    let key = format!("notes/note/{id}");
+    let note = open(&handle, &key);
+    let saved = last(send(&handle, &note, note_edit("", "- [ ] ", 1)));
+    assert!(note_editor(&saved).autosave.is_some());
+    let reopened = open(&handle, &key);
+    assert_eq!(note_editor(&reopened).title, "");
+    assert_eq!(note_editor(&reopened).body, "- [ ] ");
+    assert!(rendered(&reopened).contains("#home"));
+    assert_eq!(
+        read(&handle, &notes::ASSETS, &Args::new().text("id", id)).len(),
+        1
+    );
 }
 
 #[test]
@@ -1310,6 +1393,41 @@ fn note_files_must_still_belong_to_the_open_live_note() {
 }
 
 #[test]
+fn the_first_page_identifies_the_pdf_reader_without_starting_playback() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path(), "docs-pdf-preview");
+    let staged = stage_bytes(&handle, "application/pdf", b"%PDF-1.4");
+    let id = command(
+        &handle,
+        "document.add",
+        json!({
+            "title":"Annual.pdf", "media_type":"application/pdf",
+            "blob":staged.content_hash, "size":staged.byte_size
+        }),
+        "pdf",
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let detail = last(send(
+        &handle,
+        &open(&handle, "docs"),
+        tap(&format!("doc/{id}")),
+    ));
+    assert!(
+        rendered(&detail).contains("open=\"Open PDF\""),
+        "{}",
+        rendered(&detail)
+    );
+    let response = send(&handle, &detail, tap("doc/preview"));
+    let Some(wire::shell_effect::Kind::PreviewFile(preview)) = &response.effects[0].kind else {
+        panic!("expected PDF reader")
+    };
+    assert_eq!(preview.kind(), wire::ShellPreviewKind::Pdf);
+    assert!(!preview.play_on_open);
+}
+
+#[test]
 fn a_tap_plays_local_media_from_the_document_list_and_keeps_details_and_selection_separate() {
     use wire::shell_effect::Kind::PreviewFile;
 
@@ -1397,6 +1515,29 @@ fn a_tap_plays_local_media_from_the_document_list_and_keeps_details_and_selectio
         };
         let docs = open(&handle, "docs");
         check(&docs, &row);
+        let leave_player = |page: &wire::RoomShown, open_details| {
+            let playback = send(&handle, page, tap(&row));
+            send(
+                &handle,
+                page,
+                wire::room_event::Kind::EffectResult(wire::ShellEffectResult {
+                    effect_id: playback.effects[0].effect_id,
+                    outcome: Some(wire::shell_effect_result::Outcome::PreviewClosed(
+                        wire::ShellPreviewClosed { open_details },
+                    )),
+                }),
+            )
+        };
+        let details = last(leave_player(&docs, true));
+        assert_eq!(details.room.as_ref().unwrap().key, format!("docs/doc/{id}"));
+        let docs = open(&handle, "docs");
+        let closed = leave_player(&docs, false);
+        assert!(
+            closed
+                .shown
+                .iter()
+                .all(|shown| shown.instance == docs.instance)
+        );
         let list = last(send(&handle, &docs, tap("view/list")));
         check(&list, &row);
         let grid = last(send(&handle, &list, tap("view/grid")));

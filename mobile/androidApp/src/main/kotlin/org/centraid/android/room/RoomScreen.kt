@@ -172,6 +172,7 @@ import org.centraid.android.kit.StageScheme
 import org.centraid.android.kit.StageKey
 import org.centraid.android.kit.StateColor
 import org.centraid.android.kit.Surface
+import org.centraid.android.kit.rememberInsetPress
 import org.centraid.android.kit.appAccent
 import org.centraid.android.kit.bandFloor
 import org.centraid.android.kit.bandGround
@@ -1141,12 +1142,14 @@ internal fun RoomHeaderSlot(
             }
             if (header.crumbs.isNotEmpty()) RoomCrumbs(header.crumbs, onTap)
             val lead = header.lead
+            val withStatus = lead != null && header.subtitle.isNotEmpty()
             val line = when {
-                lead != null -> lead.label
+                lead != null && !withStatus -> lead.label
                 header.crumbs.isEmpty() -> header.subtitle
                 else -> header.crumbs_caption
             }
-            HeaderLine(line, inLibrary && lead == null && header.crumbs.isEmpty()) { subtitle ->
+            HeaderLine(line, inLibrary && header.crumbs.isEmpty()) { subtitle ->
+                val tint = if (overPhotos) Color.White else if (notSaved) StateColor.Red.text else if (pageLine) Surface.body else Surface.meta
                 Row(
                     Modifier.then(
                         if (lead == null) {
@@ -1154,7 +1157,9 @@ internal fun RoomHeaderSlot(
                         } else {
                             Modifier
                                 .clickable(enabled = lead.enabled, role = Role.Button) { onTap(lead.selector_id) }
-                                .semantics(mergeDescendants = true) { contentDescription = lead.a11y_label.ifEmpty { lead.label } }
+                                .semantics(mergeDescendants = true) {
+                                    if (!withStatus) contentDescription = lead.a11y_label.ifEmpty { lead.label }
+                                }
                                 .testTag(lead.selector_id.ifEmpty { "header-lead" })
                         },
                     ),
@@ -1164,11 +1169,15 @@ internal fun RoomHeaderSlot(
                     KitText(
                         subtitle,
                         if (pageLine) KitType.Subtitle else KitType.Meta,
-                        if (overPhotos) Color.White else if (notSaved) StateColor.Red.text else if (pageLine) Surface.body else Surface.meta,
-                        maxLines = if (rememberLargestText()) Int.MAX_VALUE else if (inLibrary) 1 else 2,
+                        tint,
+                        if (withStatus) Modifier.weight(1f, fill = false) else Modifier,
+                        maxLines = if (rememberLargestText() || withStatus) Int.MAX_VALUE else if (inLibrary) 1 else 2,
                         onTextLayout = { lineWraps = it.lineCount > 1 },
                     )
-                    if (lead != null) CentraidIcon(lead.icon.ifEmpty { "ChevronDown" }, tint = if (pageLine) Surface.body else Surface.meta, size = 14.dp)
+                    if (lead != null) {
+                        if (withStatus) KitText(lead.label, KitType.Meta, tint, Modifier.padding(start = 6.dp))
+                        CentraidIcon(lead.icon.ifEmpty { "ChevronDown" }, tint = tint, size = 14.dp)
+                    }
                     if (header.subtitle_clear_selector_id.isNotEmpty()) {
                         IconKey(
                             iconKey = "X",
@@ -1203,17 +1212,17 @@ private val APP_MARKS = setOf("calendar", "docs", "health", "money", "notes", "p
 @Composable
 private fun RoomFilterChipBar(chip: RoomChip, onTap: (String) -> Unit) {
     val ink = appAccent("")
+    val press = rememberInsetPress()
     Row(Modifier.fillMaxWidth().readableColumn().padding(horizontal = KitGeometry.GUTTER)) {
         Box(
             Modifier
-                .clickable(role = Role.Button) { onTap(chip.remove_selector_id) }
+                .then(press.button { onTap(chip.remove_selector_id) })
                 .heightIn(min = 48.dp)
                 .testTag(chip.remove_selector_id),
             contentAlignment = Alignment.Center,
         ) {
             Row(
-                Modifier
-                    .clip(CircleShape)
+                press.face(filled = true)
                     .background(ink.fill)
                     .heightIn(min = 36.dp)
                     .padding(horizontal = 14.dp),
@@ -1345,7 +1354,7 @@ internal fun RoomFilterSlot(
     }
     Box(modifier) {
         HeaderKey(
-            iconKey = "SortFilter",
+            iconKey = "Sliders",
             label = filter.accessibility_label,
             testTag = filter.menu?.selector_id?.ifEmpty { "room-filter" } ?: "room-filter",
             active = filter.filtering,

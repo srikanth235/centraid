@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
@@ -31,14 +33,24 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import centraid.core.v1.RoomAction
+import centraid.core.v1.RoomActions
 import centraid.core.v1.RoomCalendarDay
 import centraid.core.v1.RoomCalendarGrid
 import centraid.core.v1.RoomCalendarItem
+import centraid.core.v1.RoomCalendarItemKind
 import centraid.core.v1.RoomCalendarView
 import centraid.core.v1.RoomCategoryGrid
 import centraid.core.v1.RoomCategoryTile
+import centraid.core.v1.RoomChatBanner
+import centraid.core.v1.RoomChatChange
+import centraid.core.v1.RoomChatChangeState
+import centraid.core.v1.RoomChatPhase
+import centraid.core.v1.RoomChatSetup
+import centraid.core.v1.RoomChip
 import centraid.core.v1.RoomDocCard
 import centraid.core.v1.RoomDocCards
+import centraid.core.v1.RoomExplicitSave
 import centraid.core.v1.RoomFact
 import centraid.core.v1.RoomFacts
 import centraid.core.v1.RoomGlyph
@@ -51,6 +63,9 @@ import centraid.core.v1.RoomPhotoSection
 import centraid.core.v1.RoomPhotoShelf
 import centraid.core.v1.RoomPhotoShelves
 import centraid.core.v1.RoomPhotoTile
+import centraid.core.v1.RoomRichLine
+import centraid.core.v1.RoomRichLineKind
+import centraid.core.v1.RoomRichSpan
 import centraid.core.v1.RoomRow
 import centraid.core.v1.RoomSwipe
 import centraid.core.v1.RoomThumb
@@ -60,11 +75,19 @@ import centraid.core.v1.RoomWidgetSize
 import centraid.core.v1.RoomWidgetState
 import centraid.core.v1.RoomWidgets
 import org.centraid.android.kit.HeaderAddKey
+import org.centraid.android.kit.HeaderKey
 import org.centraid.android.kit.InkButton
 import org.centraid.android.kit.KitPillButton
+import org.centraid.android.kit.KitSwitch
 import org.centraid.android.kit.BandKey
 import org.centraid.android.kit.Surface
 import org.centraid.android.kit.UndoPill
+import org.centraid.android.kit.appAccent
+import org.centraid.android.room.chat.ChatBannerCard
+import org.centraid.android.room.chat.ChatChangeView
+import org.centraid.android.room.chat.ChatGlyphKey
+import org.centraid.android.room.chat.ChatPill
+import org.centraid.android.room.chat.ChatSetupCard
 import org.centraid.android.theme.CentraidTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -308,6 +331,121 @@ class RoomCardPressTest {
                 quickTaps("continue")
                 quickTaps("allow", tag = "allow-bounds")
                 quickTaps("add")
+            },
+        )
+    }
+
+    @Test
+    fun saveActiveFilterAndChatPrimaryKeysTintTheirFillInBothThemes() {
+        fun action(label: String) = RoomAction(label = label, selector_id = label, enabled = true)
+        val save = RoomExplicitSave(save_enabled = true, save_selector_id = "save", save_label = "Save")
+        val setup = RoomChatSetup(phase = RoomChatPhase.ROOM_CHAT_PHASE_OFFER, title = "Chat", actions = listOf(action("Download")))
+        val change = RoomChatChange(state = RoomChatChangeState.ROOM_CHAT_CHANGE_STATE_PROPOSED, actions = listOf(action("Confirm")))
+        inBothThemes(
+            content = {
+                RoomSheetHeader("Event", save, "", taps::add)
+                HeaderKey("Sliders", "Filter", "filter", active = true) { taps += "filter" }
+                ChatSetupCard(setup, taps::add)
+                ChatBannerCard(RoomChatBanner(title = "Chat", action = action("Update")), taps::add)
+                ChatChangeView(change, taps::add)
+                val ink = appAccent("")
+                ChatGlyphKey("ArrowUp", "Send", "send", ink.onFill, fill = ink.fill) { taps += "send" }
+                ChatGlyphKey("ArrowUp", "Send", "disabled", Surface.meta, enabled = false, fill = Surface.border) { taps += "disabled" }
+            },
+            check = {
+                for (id in listOf("save", "filter", "Download", "Update", "Confirm", "send", "disabled")) {
+                    val node = rule.onNodeWithTag(id).assertIsDisplayed()
+                    val bounds = node.fetchSemanticsNode().boundsInRoot
+                    val inset = with(rule.density) { if (id == "send" || id == "filter") 14.dp.toPx() else 11.dp.toPx() }
+                    fun fill() = rule.runOnIdle {
+                        view.draw(Canvas(frame))
+                        frame.getPixel(bounds.center.x.toInt(), (bounds.center.y - inset).toInt())
+                    }
+                    val idle = fill()
+                    node.performTouchInput { click() }
+                    rule.mainClock.advanceTimeByFrame()
+                    if (id == "disabled") {
+                        node.assertIsNotEnabled()
+                        assertEquals(id, idle, fill())
+                        assertEquals(id, emptyList<String>(), taps)
+                    } else {
+                        val changeInRed = kotlin.math.abs(android.graphics.Color.red(idle) - android.graphics.Color.red(fill()))
+                        org.junit.Assert.assertTrue("$id fill must visibly change", changeInRed >= 8)
+                        assertEquals(id, listOf(id), taps)
+                    }
+                    rule.mainClock.advanceTimeBy(200)
+                    assertEquals(id, idle, fill())
+                    taps.clear()
+                }
+            },
+        )
+    }
+
+    @Test
+    fun noteAndCalendarChecksTintOnlyTheCircleWithoutOpeningTheRow() {
+        val line = RoomRichLine(
+            kind = RoomRichLineKind.ROOM_RICH_LINE_KIND_CHECK,
+            toggle_selector_id = "note-check",
+            spans = listOf(RoomRichSpan(text = "Walk")),
+        )
+        val task = RoomCalendarItem(
+            kind = RoomCalendarItemKind.ROOM_CALENDAR_ITEM_KIND_TASK, title = "Walk", selector_id = "task",
+            check_selector_id = "calendar-check", start_minute = 480, end_minute = 540,
+        )
+        val day = RoomCalendarDay(day = "2026-11-02", items = listOf(task))
+        val grid = RoomCalendarGrid(view = RoomCalendarView.ROOM_CALENDAR_VIEW_DAY, days = listOf(day))
+        inBothThemes(
+            content = {
+                RoomRichText(listOf(line), taps::add, Modifier.padding(24.dp))
+                CalendarGridCanvas(grid, taps::add, onCanvas = {})
+            },
+            check = {
+                for (id in listOf("note-check", "calendar-check")) {
+                    val node = rule.onNodeWithTag(id, useUnmergedTree = true).assertIsDisplayed()
+                    val bounds = node.fetchSemanticsNode().boundsInRoot
+                    val idle = sample(bounds)
+                    node.performTouchInput { click() }
+                    rule.mainClock.advanceTimeByFrame()
+                    val pressed = sample(bounds)
+                    assertNotEquals(id, idle["middle"], pressed["middle"])
+                    assertEquals(id, idle["corner"], pressed["corner"])
+                    rule.mainClock.advanceTimeBy(200)
+                    assertEquals(id, idle, sample(bounds))
+                    assertEquals(id, listOf(id), taps)
+                    taps.clear()
+                }
+            },
+        )
+    }
+
+    @Test
+    fun quickTapsInTheMarginActivateEachControlWithoutShadingTheMargin() {
+        val wrap = RoomAction(selector_id = "wrap", label = "This week", primary = true, enabled = true)
+        val retry = RoomAction(selector_id = "retry", label = "Retry", enabled = true)
+        inBothThemes(
+            content = {
+                RoomActionsBlock(RoomActions(actions = listOf(wrap), wrap = true), taps::add)
+                KitSwitch(false, { taps += "switch" }, Modifier.testTag("switch"))
+                TagChip(RoomChip(label = "Travel", selector_id = "travel"), taps::add)
+                ChatPill(retry, taps::add)
+            },
+            check = {
+                for (id in listOf("wrap", "switch", "travel", "retry")) {
+                    val node = rule.onNodeWithTag(id).assertIsDisplayed()
+                    val bounds = node.fetchSemanticsNode().boundsInRoot
+                    val idle = sample(bounds)
+                    node.performTouchInput { click(Offset(centerX, 1.dp.toPx())) }
+                    rule.mainClock.advanceTimeByFrame()
+                    val pressed = sample(bounds)
+                    assertNotEquals("$id face", idle["middle"], pressed["middle"])
+                    for (region in listOf("corner", "top edge", "bottom edge")) {
+                        assertEquals("$id $region", idle[region], pressed[region])
+                    }
+                    rule.mainClock.advanceTimeBy(200)
+                    assertEquals("$id release", idle, sample(bounds))
+                    assertEquals(listOf(id), taps)
+                    taps.clear()
+                }
             },
         )
     }

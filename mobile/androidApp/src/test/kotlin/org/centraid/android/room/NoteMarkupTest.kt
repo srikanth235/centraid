@@ -5,6 +5,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.sp
 import centraid.core.v1.RoomNoteEditor
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -19,6 +20,49 @@ import java.io.File
 @RunWith(RobolectricTestRunner::class)
 class NoteMarkupTest {
     private val fixture = JSONObject(File("../../contracts/screens/note-formatting.json").readText())
+
+    @Test
+    fun returnContinuesAndEndsListsAtTheSharedUtf16Caret() {
+        val cases = fixture.getJSONArray("returns")
+        for (index in 0 until cases.length()) {
+            val row = cases.getJSONObject(index)
+            val text = row.getString("before")
+            val at = row.getInt("caret")
+            val incoming = TextFieldValue(text.replaceRange(at, at, "\n"), TextRange(at + 1))
+            val value = continueNoteList(TextFieldValue(text, TextRange(at)), incoming)
+            assertEquals(text, row.getString("after"), value.text)
+            assertEquals(text, TextRange(row.getInt("newCaret")), value.selection)
+        }
+    }
+
+    @Test
+    fun fastEntryIncludesTheNextBoxBeforeThePreviousEditReturns() {
+        val initial = RoomNoteEditor(body = "- [ ] ")
+        val state = NoteEditorState(initial)
+        var value = TextFieldValue(initial.body, TextRange(initial.body.length))
+        val edits = listOf("Tea", "\n", "Coffee", "\n", "Milk").map { typed ->
+            val text = value.text + typed
+            value = continueNoteList(value, TextFieldValue(text, TextRange(text.length)))
+            requireNotNull(state.onEdit("", value))
+        }
+        assertEquals("- [ ] Tea\n- [ ] ", edits[1].body)
+        assertEquals("- [ ] Tea\n- [ ] Coffee\n- [ ] Milk", edits.last().body)
+        for (edit in edits) {
+            assertEquals(edit.body.length, edit.caret)
+            assertFalse(state.takes(initial.copy(body = edit.body, accepted_seq = edit.seq), writing = true))
+        }
+    }
+
+    @Test
+    fun returnDoesNotRewritePastesComposingTextOrSelections() {
+        val before = TextFieldValue("- [ ] Tea", TextRange(9))
+        val pasted = TextFieldValue("- [ ] Tea\nCoffee\n", TextRange(17))
+        val composing = TextFieldValue("- [ ] Tea\n", TextRange(10), TextRange(6, 9))
+        val replacing = TextFieldValue("- [ ] \n", TextRange(7))
+        assertEquals(pasted, continueNoteList(before, pasted))
+        assertEquals(composing, continueNoteList(before, composing))
+        assertEquals(replacing, continueNoteList(before.copy(selection = TextRange(6, 9)), replacing))
+    }
 
     @Test
     fun toolbarEditsKeepTheSharedUtf16SelectionAndEmitTheSource() {
@@ -67,7 +111,7 @@ class NoteMarkupTest {
     fun aListLineEditsWhereItReads() {
         val transform = MarkdownHighlightTransformation(
             Color.Black, Color.Gray, NoteChipPaints(emptyMap(), NoteChipPaint(Color.Blue, Color.Cyan)), Color.White, -1..-1,
-            androidx.compose.ui.unit.Density(1f), androidx.compose.ui.unit.TextUnit(16f, androidx.compose.ui.unit.TextUnitType.Sp),
+            androidx.compose.ui.unit.Density(1f), 16.sp, 22.sp,
         ) { it.length * 5 }
         val shown = transform.filter(AnnotatedString("10. ten\n  - in\nplain")).text
         val indents = shown.paragraphStyles.mapNotNull { it.item.textIndent }.map { it.firstLine.value to it.restLine.value }
@@ -116,7 +160,7 @@ class NoteMarkupTest {
             val caret = row.getInt("caret")
             val transform = MarkdownHighlightTransformation(
                 Color.Black, Color.Gray, NoteChipPaints(emptyMap(), NoteChipPaint(Color.Blue, Color.Cyan)), Color.White, caret..caret,
-                androidx.compose.ui.unit.Density(1f), androidx.compose.ui.unit.TextUnit(16f, androidx.compose.ui.unit.TextUnitType.Sp),
+                androidx.compose.ui.unit.Density(1f), 16.sp, 22.sp,
                 String::length,
             )
             val shown = transform.filter(AnnotatedString(body)).text
@@ -133,7 +177,7 @@ class NoteMarkupTest {
         val density = androidx.compose.ui.unit.Density(1f)
         val transform = MarkdownHighlightTransformation(
             Color.Black, Color.Gray, NoteChipPaints(emptyMap(), NoteChipPaint(Color.Blue, Color.Cyan)), Color.White, -1..-1,
-            density, androidx.compose.ui.unit.TextUnit(16f, androidx.compose.ui.unit.TextUnitType.Sp),
+            density, 16.sp, 22.sp,
             String::length,
         )
         val shown = transform.filter(AnnotatedString("- [ ] one\n- [x] two\nplain")).text
@@ -142,6 +186,22 @@ class NoteMarkupTest {
         paragraphs.filter { it.item.textIndent != null }.forEach {
             assertEquals(NOTE_CHECK_PITCH.value - 2f * NOTE_CHECK_SEAM_HEIGHT.value, it.item.lineHeight.value, 0.01f)
             assertEquals(NOTE_CHECK_TEXT_START.value, it.item.textIndent!!.restLine.value, 0.01f)
+        }
+    }
+
+    @Test
+    fun largeTypeExpandsTheChecklistBeyondItsCompactPitch() {
+        val density = androidx.compose.ui.unit.Density(1f, 2f)
+        val transform = MarkdownHighlightTransformation(
+            Color.Black, Color.Gray, NoteChipPaints(emptyMap(), NoteChipPaint(Color.Blue, Color.Cyan)), Color.White, -1..-1,
+            density, 16.sp, 22.sp, String::length,
+        )
+        val shown = transform.filter(AnnotatedString("- [ ] Milk\n- [x] Bread")).text
+        assertEquals(18f, NOTE_CHECK_SIZE.value, 0f)
+        with(density) {
+            val style = shown.paragraphStyles.first { it.item.textIndent != null }.item
+            val pitch = style.lineHeight.toPx() + 2f * NOTE_CHECK_SEAM_HEIGHT.toPx()
+            assertEquals(22.sp.toPx() + NOTE_STACK_GAP.toPx(), pitch, 0.1f)
         }
     }
 

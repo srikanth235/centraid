@@ -947,6 +947,19 @@ world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
 
+[PhotosCollectionsEmpty]
+room = "photos/collections"
+world = "empty"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[PhotosUtilities]
+room = "photos"
+events = ["#header/utilities"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
 [PhotosConnected]
 reach = "manual: needs an item id or a staged state"
 
@@ -1722,6 +1735,9 @@ world = "empty"
 platforms = ["ios", "android"]
 reach = "launch"
 
+[AndroidLockerSetup]
+reach = "manual: Android device without a screen lock"
+
 [LockerFirstCheck]
 reach = "manual: secure room: the owner check runs first"
 
@@ -1754,6 +1770,13 @@ reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake
 
 [PeopleTouch]
 room = "people/touch"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[PeopleActivityPicker]
+room = "people/touch"
+events = ["#recent/log"]
 world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
@@ -1865,6 +1888,9 @@ reach = "manual: the board is ahead of the app"
 [MoneyNewTransactionDetails]
 reach = "manual: needs a switch turned on, not a tap"
 
+[MoneyNewTransactionCurrency]
+reach = "manual: enter 45.50 in USD, then select an account in JPY"
+
 [MoneyNewTransactionNoAccount]
 room = "money/new"
 world = "empty"
@@ -1883,8 +1909,8 @@ world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
 
-[MoneyImportExport]
-room = "money/import-export"
+[MoneyExport]
+room = "money/export"
 world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"

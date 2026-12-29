@@ -74,7 +74,6 @@ catalog! {
     plain section_details = ("Details", "Details");
 
     plain empty_library_title = ("No photos yet.", "No photos yet.");
-    plain empty_albums_body = ("Group photos into albums without moving them.", "Group photos into albums without moving them.");
     plain empty_album_title = ("This album is empty.", "This album is empty.");
     plain empty_places_body = ("Name a place to see its photos, events and workouts.", "Name a place to see its photos, events and workouts.");
     plain empty_place_body = ("Photos, events and workouts at this place appear here.", "Photos, events and workouts at this place appear here.");
@@ -93,9 +92,10 @@ catalog! {
     plain scan_chip = ("Scan", "Scan");
     counted photos_count = ("{n} photo", "{n} photos");
     counted videos_count = ("{n} video", "{n} videos");
-    plain add_photo = ("Add a photo", "Add a photo");
+    plain add_photo = ("Add a photo or video", "Add a photo or video");
     plain add_take = ("Take a photo", "Take a photo");
     plain add_choose_file = ("Choose a file", "Choose a file");
+    plain choose_photo_or_video = ("Choose a photo or video", "Choose a photo or video");
     plain access_choose = ("Choose photos", "Choose photos");
     plain send_include_location = ("Include location", "Include location");
     plain send_include_location_meta = ("The copy says where it was taken", "The copy says where it was taken");

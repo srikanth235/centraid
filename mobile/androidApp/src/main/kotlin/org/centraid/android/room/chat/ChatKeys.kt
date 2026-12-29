@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import centraid.core.v1.RoomAction
 import org.centraid.android.kit.CentraidIcon
 import org.centraid.android.kit.Surface
+import org.centraid.android.kit.rememberInsetPress
 import org.centraid.android.kit.rememberLargestText
 
 internal val CHAT_TARGET: Dp = 48.dp
@@ -50,20 +51,16 @@ internal fun ChatGlyphKey(
     glyph: Dp = 20.dp,
     onClick: () -> Unit,
 ) {
+    val press = rememberInsetPress()
     Box(
         modifier
             .size(CHAT_TARGET)
-            .clip(CircleShape)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .then(press.button(enabled, onClick = onClick))
             .testTag(tag)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
-        if (fill != Color.Transparent) {
-            Box(Modifier.size(40.dp).clip(CircleShape).background(fill), contentAlignment = Alignment.Center) {
-                CentraidIcon(iconKey = icon, tint = tint, size = glyph)
-            }
-        } else {
+        Box(Modifier.size(40.dp).then(press.face(filled = fill != Color.Transparent)).background(fill), contentAlignment = Alignment.Center) {
             CentraidIcon(iconKey = icon, tint = tint, size = glyph)
         }
     }
@@ -105,10 +102,11 @@ internal fun ChatChips(choices: List<RoomAction>, onTap: (String) -> Unit, modif
 
 @Composable
 internal fun ChatPill(action: RoomAction, onTap: (String) -> Unit, modifier: Modifier = Modifier) {
+    val press = rememberInsetPress()
     Box(
         modifier
             .heightIn(min = CHAT_TARGET)
-            .clickable(enabled = action.enabled, role = Role.Button) { onTap(action.selector_id) }
+            .then(press.button(action.enabled) { onTap(action.selector_id) })
             .testTag(action.selector_id),
         contentAlignment = Alignment.Center,
     ) {
@@ -117,8 +115,7 @@ internal fun ChatPill(action: RoomAction, onTap: (String) -> Unit, modifier: Mod
             color = if (action.enabled) Surface.ink else Surface.meta,
             fontSize = 14.sp,
             fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-            modifier = Modifier
-                .clip(CircleShape)
+            modifier = press.face()
                 .border(1.dp, Surface.border, CircleShape)
                 .padding(horizontal = 16.dp, vertical = 8.dp),
         )

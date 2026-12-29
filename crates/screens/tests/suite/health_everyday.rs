@@ -451,6 +451,44 @@ fn a_workout_kind_is_added_renamed_and_deleted_from_its_page() {
 }
 
 #[test]
+fn health_names_the_same_store_in_more_and_keeps_manual_entry_after_the_first_save() {
+    for (platform, connect) in [
+        ("ios", "Connect to Apple Health"),
+        ("android", "Connect to Health Connect"),
+    ] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = phone(dir.path(), "health-summary-add");
+        let mut summary = first(room_call(
+            &handle,
+            wire::room_request::Kind::Open(wire::RoomOpen {
+                key: "health".to_owned(),
+                tab: "health".to_owned(),
+                root: true,
+                platform: platform.to_owned(),
+                ..Default::default()
+            }),
+        ));
+        let drawn = text(&summary);
+        for id in ["first/health/action", "more/follow-health"] {
+            assert!(line(&drawn, id).contains(connect), "{platform}: {drawn}");
+        }
+        for (selector, value) in [("first/health/also", "70"), ("summary/add-reading", "71")] {
+            let drawn = text(&summary);
+            assert!(line(&drawn, selector).contains("Add a reading"), "{drawn}");
+            let form = first(tap(&handle, summary.instance, selector));
+            assert_eq!(key_of(&form), "health/reading/new");
+            change_text(&handle, form.instance, "field/value", value);
+            summary = shown_at(&tap(&handle, form.instance, "form/save"), "health");
+            assert!(text(&summary).contains("summary/add-reading"));
+        }
+        let vitals = text(&open(&handle, "health/vitals", false));
+        for value in ["70.0 kg", "71.0 kg"] {
+            assert!(vitals.contains(value), "{vitals}");
+        }
+    }
+}
+
+#[test]
 fn vitals_is_a_page_with_back_and_shows_the_latest_value() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "health-vitals-page");

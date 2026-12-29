@@ -31,6 +31,7 @@ pub enum For {
     Tie(Tie),
     List,
     Merge,
+    Interaction,
 }
 
 pub struct PersonPicker {
@@ -60,7 +61,7 @@ impl PersonPicker {
     }
 
     fn several(&self) -> bool {
-        !matches!(self.what, For::Merge)
+        matches!(self.what, For::Tie(_) | For::List)
     }
 
     fn title(&self) -> String {
@@ -68,11 +69,24 @@ impl PersonPicker {
             For::Tie(_) => shared::people_add(EN),
             For::List => fill(&words::add_member_title(EN), &[("list", &self.name)]),
             For::Merge => super::naming::merge_pick_title("person", &self.name),
+            For::Interaction => words::catch_up(EN),
         }
     }
 
     fn open(&mut self, b: &mut Build<'_>) -> Result<(), String> {
         if self.held.is_some() {
+            return Ok(());
+        }
+        if matches!(self.what, For::Interaction) {
+            self.id = b
+                .run(&reads::SELF_ID, &Args::new())
+                .map_err(|refused| refused.0)?
+                .rows
+                .into_iter()
+                .next()
+                .ok_or_else(|| shared::read_failed(EN))?
+                .0;
+            self.held = Some(Vec::new());
             return Ok(());
         }
         let meta = b
@@ -100,7 +114,7 @@ impl PersonPicker {
                 .into_iter()
                 .map(|person| person.id)
                 .collect(),
-            For::Merge => Vec::new(),
+            For::Merge | For::Interaction => Vec::new(),
         };
         self.picked = held.iter().cloned().collect();
         self.held = Some(held);
@@ -116,7 +130,7 @@ impl PersonPicker {
             Some((times, _)) => *times += 1,
             None => found.push((1, id)),
         };
-        if self.several() {
+        if !matches!(self.what, For::Merge) {
             for person in b
                 .run(&reads::LAST_STARRED, &Args::new())
                 .map_err(refused)?
@@ -174,10 +188,10 @@ impl PersonPicker {
     }
 
     fn row(&self, b: &mut Build<'_>, person: &reads::Pick) -> wire::RoomBlock {
-        let tap = if self.several() {
-            Handler::Tag(format!("tick:{}", person.id))
-        } else {
-            Handler::Open(format!("person/{}/merge/{}", self.id, person.id))
+        let tap = match self.what {
+            For::Interaction => Handler::Tag(format!("log:{}", person.id)),
+            For::Merge => Handler::Open(format!("person/{}/merge/{}", self.id, person.id)),
+            For::List | For::Tie(_) => Handler::Tag(format!("tick:{}", person.id)),
         };
         let row = blocks::row(
             &mut b.sel,
@@ -244,7 +258,8 @@ impl PersonPicker {
             out.push(section.into_block());
         }
         if out.is_empty() {
-            let new = self.several().then(|| {
+            let can_add = !matches!(self.what, For::Merge);
+            let new = can_add.then(|| {
                 blocks::action(
                     &mut b.sel,
                     "empty/new",
@@ -253,7 +268,7 @@ impl PersonPicker {
                     Handler::Open(super::people::NEW_PERSON.to_owned()),
                 )
             });
-            let none = if self.several() {
+            let none = if can_add {
                 shared::people_none(EN)
             } else {
                 words::merge_empty_body(EN)
@@ -327,7 +342,7 @@ impl PersonPicker {
     fn rel(&self) -> &'static str {
         match &self.what {
             For::Tie(tie) => tie.rel(),
-            For::List | For::Merge => "contains",
+            For::List | For::Merge | For::Interaction => "contains",
         }
     }
 
@@ -390,6 +405,7 @@ impl RoomScreen for PersonPicker {
             For::Tie(tie) => picker_route(*tie, &self.id),
             For::List => format!("people/list/{}/add", self.id),
             For::Merge => format!("person/{}/merge", self.id),
+            For::Interaction => super::people::LOG_INTERACTION.to_owned(),
         }
     }
 
@@ -447,6 +463,9 @@ impl RoomScreen for PersonPicker {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        if let Some(id) = tag.strip_prefix("log:") {
+            return Outcome::swap(&format!("person/{id}/touch-kind"));
+        }
         if let Some(id) = tag.strip_prefix("tick:") {
             if !self.picked.remove(id) {
                 self.picked.insert(id.to_owned());

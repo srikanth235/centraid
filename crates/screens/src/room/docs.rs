@@ -193,20 +193,32 @@ fn breadcrumb<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
     })
 }
 
-fn docs_in(b: &mut Build<'_>, folder: &str) -> u64 {
-    b.run(
-        &entity_reads::HELD_COUNTS,
-        &Args::new().text("home", folder),
+pub(super) fn folder_hint(door: &dyn Door) -> String {
+    if door.platform() == "android" {
+        words::connect_folder_android(EN)
+    } else {
+        words::connect_folder_ios(EN)
+    }
+}
+
+pub(super) fn connected_folders_row(b: &mut Build<'_>) -> wire::RoomBlock {
+    let count = b
+        .run(&reads::FOLLOWED_FOLDERS_COUNT, &Args::new())
+        .ok()
+        .and_then(|answer| answer.rows.first().copied())
+        .map_or_else(
+            || shared::read_failed(EN),
+            |n| words::folders_count(EN, n.unsigned_abs()),
+        );
+    blocks::row(
+        &mut b.sel,
+        "apps/folders",
+        &words::followed_title(EN),
+        Handler::Open(FOLLOWED.to_owned()),
     )
-    .map(|answer| {
-        answer
-            .rows
-            .iter()
-            .filter(|held| held.kind == "document")
-            .map(|held| held.count.max(0) as u64)
-            .sum()
-    })
-    .unwrap_or(0)
+    .meta(&count)
+    .chevron()
+    .into_block()
 }
 
 fn docs_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
@@ -239,7 +251,7 @@ fn docs_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
         super::more::row(
             sel,
             "more/followed",
-            &words::more_followed(EN),
+            &words::followed_title(EN),
             &words::more_followed_meta(EN),
             "Folder",
             Handler::Open(FOLLOWED.to_owned()),
@@ -1144,12 +1156,14 @@ impl RoomScreen for AddDocSheet {
             Handler::Tag("file".to_owned()),
         ));
         if can_connect {
-            items.push(item(
+            let mut connect = item(
                 "add/connect-folder",
                 words::add_connect_folder(EN),
                 "Refresh",
                 Handler::Tag("connect-folder".to_owned()),
-            ));
+            );
+            connect.secondary = folder_hint(b.door);
+            items.push(connect);
         }
         items.extend([
             item(
@@ -1201,34 +1215,65 @@ impl RoomScreen for AddDocSheet {
     }
 }
 
-fn folder_menu<'a>(sel: &'a mut Sel, at: &str, id: &str) -> ItemMenu<'a> {
-    ItemMenu::new(sel, at, id)
-        .moves()
-        .own(
-            "rename",
-            &crate::strings::naming::rename(EN),
-            "Pencil",
-            Handler::Open(super::naming::rename_route(id)),
+fn folder_summary(b: &mut Build<'_>, id: &str) -> (String, bool) {
+    let Some(summary) = b
+        .run(&reads::FOLDER_SUMMARY, &Args::new().text("folder", id))
+        .ok()
+        .and_then(|answer| answer.rows.into_iter().next())
+    else {
+        return (shared::read_failed(EN), false);
+    };
+    let count = words::docs_here(EN, summary.documents.unsigned_abs());
+    if summary.connected {
+        (
+            fill(
+                &words::folder_subtitle(EN),
+                &[
+                    ("path", &crate::strings::follow::connected(EN)),
+                    ("count", &count),
+                ],
+            ),
+            true,
         )
-        .trash(super::trash::move_question("docs", id))
+    } else {
+        (count, false)
+    }
 }
 
-fn folder_row(b: &mut Build<'_>, folder: &reads::FolderRow, with_menu: bool) -> wire::RoomBlock {
-    let id = folder.id.clone();
-    let count = words::docs_count(EN, docs_in(b, &id));
-    let mut row = blocks::row(
+fn folder_menu(sel: &mut Sel, at: &str, id: &str, connected: bool) -> wire::RoomMenu {
+    let mut menu = ItemMenu::new(sel, at, id).moves();
+    if connected {
+        menu = menu.own(
+            "connected",
+            &words::followed_title(EN),
+            "Refresh",
+            Handler::Open(FOLLOWED.to_owned()),
+        );
+    }
+    menu.own(
+        "rename",
+        &crate::strings::naming::rename(EN),
+        "Pencil",
+        Handler::Open(super::naming::rename_route(id)),
+    )
+    .trash(super::trash::move_question("docs", id))
+    .build()
+}
+
+fn folder_row(b: &mut Build<'_>, folder: &reads::FolderRow) -> wire::RoomBlock {
+    let id = &folder.id;
+    let (caption, connected) = folder_summary(b, id);
+    let menu = folder_menu(&mut b.sel, &format!("folder/{id}/menu"), id, connected);
+    blocks::row(
         &mut b.sel,
         &format!("folder/{id}"),
         &folder.title,
         Handler::Open(format!("docs/folder/{id}")),
     )
-    .meta(&count)
-    .mark(blocks::glyph_mark("Folder", "docs"));
-    if with_menu {
-        let menu = folder_menu(&mut b.sel, &format!("folder/{id}/menu"), &id).build();
-        row = row.menu(menu);
-    }
-    row.into_block()
+    .meta(&caption)
+    .mark(blocks::glyph_mark("Folder", "docs"))
+    .menu(menu)
+    .into_block()
 }
 
 struct FoldersList {
@@ -1302,11 +1347,7 @@ impl RoomScreen for FoldersList {
             ));
         } else {
             if !folders.rows.is_empty() {
-                let rows: Vec<_> = folders
-                    .rows
-                    .iter()
-                    .map(|f| folder_row(b, f, true))
-                    .collect();
+                let rows: Vec<_> = folders.rows.iter().map(|f| folder_row(b, f)).collect();
                 let mut sec =
                     blocks::section(&mut b.sel, "section/folders", &words::section_folders(EN))
                         .blocks(rows);
@@ -1461,11 +1502,7 @@ impl RoomScreen for FolderDetail {
                 Some(add),
             ));
         } else {
-            let mut rows: Vec<_> = subfolders
-                .rows
-                .iter()
-                .map(|f| folder_row(b, f, true))
-                .collect();
+            let mut rows: Vec<_> = subfolders.rows.iter().map(|f| folder_row(b, f)).collect();
             let card = if subfolders.next.is_some() {
                 blocks::section(&mut b.sel, "section/folders", "")
                     .blocks(rows)
@@ -1485,11 +1522,10 @@ impl RoomScreen for FolderDetail {
             content.push(card.into_block());
         }
 
-        let caption = if subfolders.rows.is_empty() && docs.rows.is_empty() {
-            String::new()
-        } else {
-            words::docs_count(EN, docs_in(b, &self.id))
-        };
+        let (mut caption, connected) = folder_summary(b, &self.id);
+        if !connected && subfolders.rows.is_empty() && docs.rows.is_empty() {
+            caption.clear();
+        }
         let nested = path.len() > 1;
         let crumbs = if nested {
             self.crumbs(&mut b.sel, &path)
@@ -1516,7 +1552,7 @@ impl RoomScreen for FolderDetail {
             .subtitle(&subtitle)
             .crumbs(crumbs, &caption)
             .back(&mut b.sel, &parent);
-        let menu = folder_menu(&mut b.sel, "header/menu", &self.id).build();
+        let menu = folder_menu(&mut b.sel, "header/menu", &self.id, connected);
         let page = page.menu_key(&mut b.sel, "header/more", &shared::menu_more(EN), menu);
         add_key(page, &mut b.sel, add_in_folder)
             .selection(&mut b.sel, b.ui, &sel_label, sel_actions)
@@ -2319,7 +2355,13 @@ impl RoomScreen for DocDetail {
                 media_type: doc.media_type.clone(),
                 text: String::new(),
             };
-            let preview = whole_page(&mut b.sel, thumb, kind);
+            let mut preview = whole_page(&mut b.sel, thumb, kind);
+            if kind == super::doc_kind::Kind::Pdf {
+                preview.open_label = words::open_pdf(EN);
+                if let Some(thumb) = preview.thumb.as_mut() {
+                    "application/pdf".clone_into(&mut thumb.media_type);
+                }
+            }
             content.push(blocks::media_block(preview));
         } else if !doc.media_type.to_ascii_lowercase().starts_with("text/") {
             content.push(open_row(&mut b.sel, kind));
@@ -2632,29 +2674,21 @@ impl RoomScreen for FollowedFoldersPage {
                     .build();
             }
         };
-        let mut content = Vec::new();
-        if origins.rows.is_empty() {
-            content.push(blocks::empty(
-                glyph("Folder", "docs"),
-                &words::empty_followed_body(EN),
-                None,
-            ));
-        } else {
+        let follow = super::follow::items(b, "files");
+        let connect = super::more::sheet(&mut b.sel, "", follow, Vec::new());
+        let mut content = vec![blocks::menu_block(connect)];
+        if !origins.rows.is_empty() {
             let rows: Vec<_> = origins
                 .rows
                 .iter()
                 .map(|origin| {
-                    let held = origin
-                        .fills
-                        .as_deref()
-                        .map_or(0, |folder| docs_in(b, folder));
                     blocks::row(
                         &mut b.sel,
                         &format!("followed/{}", origin.id),
                         &fill(&words::followed_stop_row(EN), &[("name", &origin.label)]),
                         Handler::Open(format!("follow/stop/files:{}", origin.external_ref)),
                     )
-                    .meta(&words::followed_stays(EN, held))
+                    .meta(&words::followed_stays(EN))
                     .mark(blocks::glyph_mark("Folder", ""))
                     .into_block()
                 })
@@ -2664,10 +2698,10 @@ impl RoomScreen for FollowedFoldersPage {
                 sec = sec.next_page(&mut b.sel, "section/followed/more");
             }
             content.push(sec.into_block());
-            content.push(blocks::prose(&words::followed_body(EN)));
         }
         room(wire::RoomKind::Sheet, FOLLOWED)
             .title(&words::followed_title(EN))
+            .back(&mut b.sel, &shared::kit_dismiss(EN))
             .ready(content)
             .build()
     }

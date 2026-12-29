@@ -6,6 +6,8 @@ import centraid.core.v1.ShellDone
 import centraid.core.v1.ShellEffect
 import centraid.core.v1.ShellEffectResult
 import centraid.core.v1.ShellOwnerCheck
+import centraid.core.v1.ShellPreviewClosed
+import centraid.core.v1.ShellPreviewFile
 import centraid.core.v1.ShellStoreRead
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
@@ -19,6 +21,15 @@ class ShellEffectAnswersSpec : StringSpec({
         )
         event.effect_result!!.effect_id shouldBe 7L
         event.effect_result!!.done shouldBe ShellDone()
+    }
+
+    "only direct document playback returns a details choice" {
+        val result = ShellEffectResult(effect_id = 9, preview_closed = ShellPreviewClosed(open_details = true))
+        val direct = ShellEffect(effect_id = 9, preview_file = ShellPreviewFile(play_on_open = true))
+        ShellEffectAnswers.roomResult(direct, result).effect_result shouldBe result
+        shouldThrow<IllegalArgumentException> {
+            ShellEffectAnswers.roomResult(direct.copy(preview_file = ShellPreviewFile()), result)
+        }
     }
 
     "a result for another effect is refused" {

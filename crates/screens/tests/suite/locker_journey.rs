@@ -325,6 +325,93 @@ fn the_first_use_pages_count_no_steps_and_say_what_locker_keeps() {
 }
 
 #[test]
+fn removing_the_android_screen_lock_drops_the_locker_session_even_with_a_grace_period() {
+    use wire::room_request::Kind;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "locker-credential-removed");
+    let settings = open(&handle, "settings", true);
+    super::room_support::change_option(&handle, settings.instance, "choice/locker-lock", "minute");
+    handle.locker_unlock().expect("unlock to seed");
+    add_login(
+        &handle,
+        ITEM,
+        "Ticket",
+        &field_id_of(ITEM, "password"),
+        SECRET,
+    );
+    let items = first(room_call(
+        &handle,
+        Kind::Open(wire::RoomOpen {
+            key: "locker".into(),
+            tab: "home".into(),
+            root: true,
+            platform: "android".into(),
+            biometry: "passcode".into(),
+            ..Default::default()
+        }),
+    ));
+    assert!(text(&items).contains("Ticket"));
+    open(&handle, &format!("locker/item/{ITEM}"), false);
+    background(&handle);
+    assert!(handle.locker_unlocked());
+    let wall = first(room_call(
+        &handle,
+        Kind::Lifecycle(wire::RoomLifecycle {
+            phase: wire::room_lifecycle::Phase::Foreground as i32,
+            biometry: "unsecured".into(),
+        }),
+    ));
+    assert!(!handle.locker_unlocked());
+    assert!(!text(&wall).contains("Ticket"));
+    assert!(text(&wall).contains("wall/settings"));
+}
+
+#[test]
+fn android_screen_lock_setup_never_unlocks_and_rechecks_after_settings() {
+    use wire::room_request::Kind;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "locker-settings");
+    let mut wall = first(room_call(
+        &handle,
+        Kind::Open(wire::RoomOpen {
+            key: "locker".into(),
+            tab: "home".into(),
+            root: true,
+            platform: "android".into(),
+            biometry: "unsecured".into(),
+            ..Default::default()
+        }),
+    ));
+    for credential in ["unsecured", "passcode"] {
+        assert!(wall.room.as_ref().expect("wall").secure);
+        assert!(text(&wall).contains("Open screen lock settings"));
+        assert!(!text(&wall).contains("wall/unlock"));
+        let settings = tap(&handle, wall.instance, "wall/settings");
+        assert!(matches!(&settings.effects[..],
+            [wire::ShellEffect {kind: Some(wire::shell_effect::Kind::OpenSettings(request)), ..}]
+            if request.system == "screen_lock" && !request.choose));
+        background(&handle);
+        let response = room_call(
+            &handle,
+            Kind::Lifecycle(wire::RoomLifecycle {
+                phase: wire::room_lifecycle::Phase::Foreground as i32,
+                biometry: credential.to_owned(),
+            }),
+        );
+        assert!(owner_prompt(&response).is_none());
+        wall = first(response);
+        assert!(!handle.locker_unlocked());
+    }
+    assert!(!text(&wall).contains("wall/settings"));
+    assert!(text(&wall).contains("Confirm it’s you"));
+    let ask = tap(&handle, wall.instance, "wall/unlock");
+    let effect = owner_prompt(&ask).expect("setup still requires confirmation");
+    let shown = first(owner_answer(&handle, wall.instance, effect, cancelled()));
+    assert!(!handle.locker_unlocked());
+    assert!(text(&shown).contains("wall/unlock"));
+}
+
+#[test]
 fn a_phone_without_a_passcode_says_so_once_on_the_wall() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "locker-no-passcode");

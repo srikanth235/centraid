@@ -8,7 +8,8 @@ use centraid_domain::read::Args;
 use serde_json::json;
 
 use super::room_support::{
-    change_option, change_text, command, first, open, phone, reader, shown_at, status_of, tap, text,
+    change_option, change_text, command, first, key_of, open, phone, reader, shown_at, status_of,
+    tap, text,
 };
 use super::search_rows::searched_from;
 
@@ -176,10 +177,45 @@ fn a_new_transaction_without_an_account_says_what_save_waits_for() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "money-no-account");
     let form = text(&open(&handle, "money/new", false));
-    assert!(form.contains("Add an account to save."), "{form}");
+    let add = line(&form, "#field/add_account");
+    assert!(
+        add.contains("Add an account") && add.contains("cash or bank account"),
+        "{form}"
+    );
+    assert!(add.contains("Check the currency (USD)"), "{form}");
+    assert!(line(&form, "#field/amount").contains("focus"), "{form}");
+    assert!(form.contains("save_disabled"), "{form}");
     cash(&handle);
     let form = text(&open(&handle, "money/new", false));
-    assert!(!form.contains("Add an account to save."), "{form}");
+    assert!(!form.contains("#field/add_account"), "{form}");
+    assert!(line(&form, "#field/amount").contains("focus"), "{form}");
+}
+
+#[test]
+fn importing_is_direct_from_more_and_the_unexpanded_form_and_export_still_warns() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "money-import-entries");
+    for key in ["money", "money/cashflow", "money/spending"] {
+        let page = open(&handle, key, true);
+        assert!(line(&text(&page), "#more/import").contains("Import statement"));
+        let import = first(tap(&handle, page.instance, "more/import"));
+        assert_eq!(key_of(&import), "money/import-csv");
+    }
+    let page = open(&handle, "money", true);
+    let export = first(tap(&handle, page.instance, "more/export"));
+    assert_eq!(key_of(&export), "money/export");
+    assert!(text(&export).contains("Anyone who opens it can read it."));
+    for with_cash in [false, true] {
+        if with_cash {
+            cash(&handle);
+        }
+        let page = open(&handle, "money/new", false);
+        let drawn = text(&page);
+        assert_eq!(drawn.matches("Import statement").count(), 1, "{drawn}");
+        assert!(drawn.find("#new/import").unwrap() < drawn.find("#field/amount").unwrap());
+        let import = first(tap(&handle, page.instance, "new/import"));
+        assert_eq!(key_of(&import), "money/import-csv");
+    }
 }
 
 #[test]

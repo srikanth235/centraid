@@ -485,13 +485,30 @@ final class RoomStore: ObservableObject {
         }
     }
 
-    var waitForMinute: @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(60)) }
+    var waitForMinute: @Sendable (Duration) async throws -> Void = {
+        try await Task.sleep(for: $0, tolerance: .zero)
+    }
 
-    /// Says the times on `instance` as of now, and again each minute until the task is cancelled.
+    /// If the request crossed a minute or the clock moved, catch up once before sleeping.
+    static func nextMinuteWait(start: Date, now: Date) -> Duration {
+        let next = ((start.timeIntervalSince1970 / 60).rounded(.down) + 1) * 60
+        let left = next - now.timeIntervalSince1970
+        guard left > 0, left <= 60 else { return .milliseconds(1) }
+        return max(.milliseconds(1), .seconds(left))
+    }
+
+    /// Ask now, then at each wall-minute boundary while this room is in front.
     func keepTime(of instance: UInt64) async {
-        repeat {
+        while !Task.isCancelled {
+            let start = Date()
             await sendRoomRequest(Self.roomSend(instance: instance, event: .minute(.init())), instance: instance, quiet: true)
-        } while (try? await waitForMinute()) != nil && !Task.isCancelled
+            let delay = Self.nextMinuteWait(start: start, now: Date())
+            do {
+                try await waitForMinute(delay)
+            } catch {
+                return
+            }
+        }
     }
 
     // HealthKit deliberately does not reveal read access. Never infer it from

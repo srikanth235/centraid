@@ -55,10 +55,10 @@ class RoomActionsStackTest {
 
     private fun checkRoundActions(width: Int) {
         val groups = listOf(
-            listOf("Log a touch"),
-            listOf("Mail", "Log a touch"),
-            listOf("Message", "Call", "Log a touch"),
-            listOf("Message", "Call", "Mail", "Log a touch"),
+            listOf("Log interaction"),
+            listOf("Mail", "Log interaction"),
+            listOf("Message", "Call", "Log interaction"),
+            listOf("Message", "Call", "Mail", "Log interaction"),
             listOf("Move earlier", "Move later"),
         )
         val tapped = mutableListOf<String>()

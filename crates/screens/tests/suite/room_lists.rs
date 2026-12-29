@@ -330,6 +330,23 @@ fn reminders_today_draws_every_variant() {
 }
 
 #[test]
+fn first_use_menus_keep_list_controls_but_hide_select_until_there_are_items() {
+    let dir = tempfile::tempdir().expect("dir");
+    let (handle, _) = phone(dir.path(), "empty-menus", NOVEMBER);
+    for app in ["people", "docs"] {
+        let shown = root(&handle, app, true);
+        let header = shown.room.expect("list").header.expect("header");
+        let options = header.filter.expect("list controls");
+        assert!(options.filters.is_some());
+        assert!(!options.accessibility_label.contains("Select"));
+        let menu = options.menu.expect("view and sort");
+        let items: Vec<_> = menu.sections.iter().flat_map(|s| &s.items).collect();
+        assert!(items.iter().any(|item| item.opens_filters));
+        assert!(items.iter().all(|item| item.selector_id != "filter/select"));
+    }
+}
+
+#[test]
 fn people_draws_every_variant() {
     let dir = tempfile::tempdir().expect("dir");
     let (handle, clock) = phone(dir.path(), "lists-people", NOVEMBER - 40 * DAY_MS);

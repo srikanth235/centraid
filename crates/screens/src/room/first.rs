@@ -165,20 +165,26 @@ pub fn welcome(b: &mut Build<'_>) -> wire::Room {
         .build()
 }
 
-/// One app's first-open card. `action` is the app's one add or import. It is left out while the
-/// phone refuses the store: the page's access line has the only key that helps.
 pub struct FirstOpen<'a> {
     pub app: &'a str,
     pub icon: &'a str,
     pub hue: &'a str,
     pub sentence: String,
     pub action: (Handler, String, &'a str),
-    /// The way to start by hand, which needs no store: a plain key under the action.
     pub also: Option<(Handler, String)>,
 }
 
 #[must_use]
 pub fn first_open(b: &mut Build<'_>, card: FirstOpen<'_>) -> wire::RoomBlock {
+    first_card(b, card, false)
+}
+
+#[must_use]
+pub fn first_open_local(b: &mut Build<'_>, card: FirstOpen<'_>) -> wire::RoomBlock {
+    first_card(b, card, true)
+}
+
+fn first_card(b: &mut Build<'_>, card: FirstOpen<'_>, local_first: bool) -> wire::RoomBlock {
     b.watch(&[super::follow::WATCH]);
     let (handler, label, icon) = card.action;
     let action = (!refused(b.door, card.app)).then(|| {
@@ -199,7 +205,17 @@ pub fn first_open(b: &mut Build<'_>, card: FirstOpen<'_>) -> wire::RoomBlock {
             handler,
         )
     });
-    blocks::empty_or(glyph(card.icon, card.hue), &card.sentence, action, also)
+    let (primary, secondary) = if local_first && also.is_some() {
+        (also, action)
+    } else {
+        (action, also)
+    };
+    blocks::empty_or(
+        glyph(card.icon, card.hue),
+        &card.sentence,
+        primary,
+        secondary,
+    )
 }
 
 /// The core's system for one of the stores a day-one widget or card names.

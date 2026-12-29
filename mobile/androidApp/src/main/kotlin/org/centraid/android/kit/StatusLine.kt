@@ -10,10 +10,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.indication
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -40,7 +37,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -273,12 +269,11 @@ internal fun statusVerbStandsBelow(label: String): Boolean = label.length > 14
 /** UNDO, a small filled ink pill at the capsule's trailing end. */
 @Composable
 internal fun UndoPill(label: String, onClick: () -> Unit, tag: String, below: Boolean = false) {
-    // Keep the larger touch area but draw feedback inside the visible pill.
-    val interaction = remember { MutableInteractionSource() }
+    val press = rememberInsetPress()
     Box(
         Modifier
             .heightIn(min = KitGeometry.ROW_MIN)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .then(press.button(onClick = onClick))
             .padding(start = if (below) 0.dp else 12.dp)
             .padding(vertical = if (below) 8.dp else 0.dp)
             .testTag(tag)
@@ -288,9 +283,8 @@ internal fun UndoPill(label: String, onClick: () -> Unit, tag: String, below: Bo
         Box(
             Modifier
                 .testTag("$tag-pill")
-                .clip(RoundedCornerShape(StatusCornerLimit))
+                .then(press.face(RoundedCornerShape(StatusCornerLimit), filled = true))
                 .background(Surface.ink)
-                .indication(interaction, filledHighlight())
                 .heightIn(min = 32.dp)
                 .padding(horizontal = 14.dp, vertical = if (below) 4.dp else 0.dp),
             contentAlignment = Alignment.Center,

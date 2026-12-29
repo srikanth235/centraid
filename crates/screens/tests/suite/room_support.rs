@@ -207,6 +207,7 @@ pub fn lifecycle(handle: &Handle, phase: wire::room_lifecycle::Phase) -> wire::R
         handle,
         wire::room_request::Kind::Lifecycle(wire::RoomLifecycle {
             phase: phase as i32,
+            ..Default::default()
         }),
     )
 }

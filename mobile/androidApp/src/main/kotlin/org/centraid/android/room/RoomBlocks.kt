@@ -161,6 +161,7 @@ import org.centraid.android.kit.KitWords
 import org.centraid.android.kit.SheetRow
 import org.centraid.android.kit.StateColor
 import org.centraid.android.kit.Surface
+import org.centraid.android.kit.rememberInsetPress
 import org.centraid.android.kit.appAccent
 import org.centraid.android.kit.kitCard
 import org.centraid.android.kit.navigationChevron
@@ -174,7 +175,6 @@ import org.centraid.android.theme.centraidColor
 import org.centraid.android.theme.centraidDark
 import org.centraid.design.CentraidScale
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.ui.text.TextStyle
@@ -373,11 +373,12 @@ private fun RoomCheckView(
     val ink = appAccent()
     val accent = if (check.hue_key.isEmpty()) ink.fill else hueColor(check.hue_key)
     val shape = if (check.square) RoundedCornerShape(6.dp.grown()) else CircleShape
+    val press = rememberInsetPress()
+    val face = Modifier.size(22.dp.grown()).then(press.face(shape, filled = check.state == RoomCheckState.ROOM_CHECK_STATE_ON))
     Box(
         modifier
             .size(maxOf(KitGeometry.ROW_MIN, 22.dp.grown()))
-            .clip(shape)
-            .clickable(enabled = check.selector_id.isNotEmpty()) { onTap(check.selector_id) }
+            .then(press.button(check.selector_id.isNotEmpty(), Role.Checkbox) { onTap(check.selector_id) })
             .testTag(check.selector_id.ifEmpty { "room-check" })
             .semantics {
                 role = Role.Checkbox
@@ -400,24 +401,24 @@ private fun RoomCheckView(
     ) {
         when (check.state) {
             RoomCheckState.ROOM_CHECK_STATE_ON -> Box(
-                Modifier.size(22.dp.grown()).clip(shape).background(accent),
+                face.background(accent),
                 contentAlignment = Alignment.Center,
             ) {
                 CentraidIcon("Check", tint = ink.onFill, size = 14.dp.grown())
             }
             RoomCheckState.ROOM_CHECK_STATE_MIXED -> Box(
-                Modifier.size(22.dp.grown()).clip(shape).background(Surface.fill).border(1.5.dp, Surface.border, shape),
+                face.background(Surface.fill).border(1.5.dp, Surface.border, shape),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(Modifier.width(10.dp.grown()).height(2.dp.grown()).background(Surface.meta))
             }
             RoomCheckState.ROOM_CHECK_STATE_PARTIAL -> Box(
-                Modifier.size(22.dp.grown()).clip(shape).border(1.5.dp, accent, shape),
+                face.border(1.5.dp, accent, shape),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(Modifier.size(10.dp.grown()).clip(shape).background(accent))
             }
-            else -> Box(Modifier.size(22.dp.grown()).clip(shape).border(1.5.dp, if (check.hue_key.isEmpty()) Surface.meta else accent, shape))
+            else -> Box(face.border(1.5.dp, if (check.hue_key.isEmpty()) Surface.meta else accent, shape))
         }
     }
 }
@@ -1179,11 +1180,12 @@ internal fun RoomActionsBlock(
                 val filled = action.primary && action.enabled
                 val tonal = action.tonal && action.enabled && !filled
                 val appTone = appAccent()
+                val press = rememberInsetPress()
                 Column(
                     Modifier
                         .weight(1f, fill = false)
                         .width(keyWidth)
-                        .clickable(enabled = action.enabled) { onTap(action.selector_id) }
+                        .then(press.button(action.enabled) { onTap(action.selector_id) })
                         .semantics {
                             role = Role.Button
                             contentDescription = action.label
@@ -1195,7 +1197,7 @@ internal fun RoomActionsBlock(
                     Box(
                         Modifier
                             .size(52.dp)
-                            .clip(CircleShape)
+                            .then(press.face(filled = filled))
                             .background(if (filled) appAccent("").fill else if (tonal) appTone.tint ?: appTone.wash(centraidDark()) else Surface.card, CircleShape)
                             .border(1.dp, Surface.border, CircleShape),
                         contentAlignment = Alignment.Center,
@@ -1258,10 +1260,11 @@ internal fun RoomActionsBlock(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             pills.actions.forEach { action ->
+                val press = rememberInsetPress()
                 Box(
                     Modifier
                         .heightIn(min = 48.dp)
-                        .clickable(enabled = action.enabled, role = Role.Button) { onTap(action.selector_id) }
+                        .then(press.button(action.enabled) { onTap(action.selector_id) })
                         .semantics { selected = action.primary }
                         .testTag(action.selector_id),
                     contentAlignment = Alignment.Center,
@@ -1270,8 +1273,7 @@ internal fun RoomActionsBlock(
                         action.label,
                         KitType.Row,
                         if (action.primary) accent.onFill else Surface.ink,
-                        Modifier
-                            .clip(CircleShape)
+                        press.face(filled = action.primary)
                             .background(if (action.primary) accent.fill else Surface.card)
                             .border(1.dp, if (action.primary) Color.Transparent else Surface.border, CircleShape)
                             .padding(horizontal = 14.dp, vertical = 7.dp),
@@ -1534,22 +1536,25 @@ private fun RoomPaletteChoice(choice: RoomChoice, pick: (String) -> Unit) {
             choice.options.filter { it !== none }.chunked(columns).forEach { line ->
                 Row(Modifier.fillMaxWidth()) {
                     line.forEach { option ->
+                        val press = rememberInsetPress()
                         val hue = if (swatch) resolveCanvasHueColor(option.id, Surface.border) else if (option.selected && picked.isNotEmpty()) resolveCanvasHueColor(picked, Surface.body) else Surface.body
                         Box(
                             Modifier
                                 .weight(1f)
                                 .heightIn(min = KitGeometry.ROW_MIN)
-                                .selectable(selected = option.selected, role = Role.RadioButton) { pick(option.id) }
+                                .then(press.radio(option.selected) { pick(option.id) })
                                 .semantics { contentDescription = option.label }
                                 .testTag("${choice.selector_id}-${option.id.ifEmpty { "none" }}"),
                             contentAlignment = Alignment.Center,
                         ) {
                             if (swatch) {
-                                Box(Modifier.size(28.dp).clip(CircleShape).background(hue))
+                                Box(Modifier.size(28.dp).then(press.face()).background(hue))
                                 if (option.selected) Box(Modifier.size(40.dp).border(2.5.dp, Surface.ink, CircleShape))
                             } else {
-                                if (option.selected) Box(Modifier.size(44.dp).clip(CircleShape).background(Surface.fill))
-                                CentraidIcon(iconKey = option.id, tint = hue, size = 22.dp)
+                                Box(
+                                    Modifier.size(44.dp).then(press.face()).background(if (option.selected) Surface.fill else Color.Transparent),
+                                    contentAlignment = Alignment.Center,
+                                ) { CentraidIcon(iconKey = option.id, tint = hue, size = 22.dp) }
                             }
                         }
                     }
@@ -1666,11 +1671,12 @@ internal fun RoomChoiceBlock(
             RoomChoiceStyle.ROOM_CHOICE_STYLE_DAYS -> HoldGridText {
                 Row(Modifier.fillMaxWidth()) {
                     choice.options.forEach { option ->
+                        val press = rememberInsetPress()
                         Box(
                             Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
-                                .toggleable(value = option.selected, role = Role.Checkbox) { pick(option.id) }
+                                .then(press.toggle(option.selected, Role.Checkbox) { pick(option.id) })
                                 .semantics { contentDescription = option.label }
                                 .testTag("${choice.selector_id}-${option.id}"),
                             contentAlignment = Alignment.Center,
@@ -1678,7 +1684,7 @@ internal fun RoomChoiceBlock(
                             Box(
                                 Modifier
                                     .size(40.dp)
-                                    .clip(CircleShape)
+                                    .then(press.face(filled = option.selected))
                                     .background(if (option.selected) appAccent().fill else Surface.fill),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -2294,7 +2300,8 @@ internal fun RoomMediaBlock(
     // A file path is not necessarily a picture. If the document decoder could not
     // produce a preview (for example, a locked PDF), keep the tappable file glyph.
     val path = rememberResolvedPath(media.thumb?.ref?.takeUnless { media.kind == RoomMediaKind.ROOM_MEDIA_KIND_FILE })
-    val docPreview = rememberDocPreview(media.thumb)
+    val opens = media.open_label.isNotEmpty() && media.selector_id.isNotEmpty()
+    val docPreview = rememberDocPreview(media.thumb, countPages = opens)
     val movie = path?.takeIf { it.startsWith("file://") }
     val poster = movie?.let { rememberStoredPoster(it) }
     val icon = when (media.kind) {
@@ -2306,10 +2313,22 @@ internal fun RoomMediaBlock(
         modifier
             .fillMaxWidth()
             .padding(horizontal = blockMargin())
+            .then(if (opens) Modifier.clickable(role = Role.Button) { onTap(media.selector_id) } else Modifier)
             .testTag(media.selector_id.ifEmpty { "block-media" }),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        val tap = if (media.selector_id.isNotEmpty()) {
+        if (opens) {
+            val pages = (docPreview as? DocPreview.Picture)?.pages ?: 0
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = KitGeometry.ROW_MIN),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                KitText(media.open_label, KitType.Key, Surface.ink, Modifier.weight(1f))
+                if (pages > 0) KitText(KitWords.pageOf("1", pages.toString()), KitType.Meta, Surface.meta)
+            }
+        }
+        val tap = if (!opens && media.selector_id.isNotEmpty()) {
             Modifier
                 .clickable { onTap(media.selector_id) }
                 .semantics {

@@ -8,12 +8,18 @@ import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.lifecycle.Lifecycle
+import androidx.media3.common.PlaybackException
+import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import centraid.core.v1.ShellPreviewFile
 import centraid.core.v1.ShellPreviewKind
 import java.io.File
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -52,6 +58,28 @@ class MediaPlaybackTest {
     }
 
     @Test
+    fun detailsClosesADirectPlayerWithItsOwnReply() {
+        val file = ShellPreviewFile(
+            path = File("../../crates/demo/assets/clip.mp4").absolutePath,
+            name = "Movie.mp4",
+            media_type = "video/mp4",
+            kind = ShellPreviewKind.SHELL_PREVIEW_KIND_VIDEO,
+            play_on_open = true,
+        )
+        val door = DocumentPreviewDoor()
+        rule.setContent { CentraidTheme(dark = false) { door.Host() } }
+        val shown = CoroutineScope(Dispatchers.Main).async { door.show(file) }
+        rule.waitUntil { rule.onAllNodes(androidx.compose.ui.test.hasTestTag("doc-preview-details")).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("doc-preview-details").assertIsDisplayed().performClick()
+        rule.waitUntil {
+            shadowOf(Looper.getMainLooper()).idle()
+            shown.isCompleted
+        }
+        assertEquals(true, runBlocking { shown.await() }.preview_closed?.open_details)
+        rule.onNodeWithTag("doc-preview").assertDoesNotExist()
+    }
+
+    @Test
     fun backgroundClosesOpenMediaAndDoesNotReopenLateRequests() {
         val file = ShellPreviewFile(
             path = File("../../crates/demo/assets/clip.mp4").absolutePath,
@@ -65,6 +93,7 @@ class MediaPlaybackTest {
         rule.waitUntil(5_000) { rule.onAllNodes(androidx.compose.ui.test.hasTestTag("doc-preview")).fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("doc-preview").assertIsDisplayed()
         rule.onNodeWithTag("doc-preview-back").assertContentDescriptionEquals("Back")
+        rule.onNodeWithTag("doc-preview-details").assertDoesNotExist()
         rule.runOnIdle { door.setBackground(true) }
         rule.waitUntil(5_000) {
             shadowOf(Looper.getMainLooper()).idle()
@@ -134,8 +163,9 @@ class MediaPlaybackTest {
     @Test
     fun aDirectFileTapPlaysOnceAndStaysPausedAfterBackgrounding() {
         lateinit var media: MediaPlayback
-        val clip = File("../../crates/demo/assets/clip.mp4").absolutePath
+        val clip = silentWav()
         rule.setContent { media = rememberMediaPlayback(clip, playOnOpen = true) }
+        awaitAudioTrack(rule.runOnIdle { media })
         rule.runOnIdle { assertTrue(media.player.playWhenReady) }
         rule.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
         rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
@@ -146,10 +176,11 @@ class MediaPlaybackTest {
     fun playbackIsOptInStopsWhenLeavingAndIsReleasedOnDismissal() {
         val open = mutableStateOf(true)
         lateinit var media: MediaPlayback
-        val clip = File("../../crates/demo/assets/clip.mp4").absolutePath
+        val clip = silentWav()
         rule.setContent {
             if (open.value) media = rememberMediaPlayback(clip)
         }
+        awaitAudioTrack(rule.runOnIdle { media })
         rule.runOnIdle {
             assertFalse(media.player.playWhenReady)
             media.toggle()
@@ -165,5 +196,53 @@ class MediaPlaybackTest {
             open.value = false
         }
         rule.runOnIdle { assertTrue(media.player.isReleased) }
+    }
+
+    @Test
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun aSourceErrorStopsAutoplayAndCannotBeToggledOn() {
+        val clip = silentWav()
+        lateinit var media: MediaPlayback
+        rule.setContent { media = rememberMediaPlayback(clip, playOnOpen = true) }
+        awaitAudioTrack(rule.runOnIdle { media })
+        rule.runOnIdle {
+            assertTrue(media.player.playWhenReady)
+            media.player.createMessage { _, _ ->
+                throw ExoPlaybackException.createForSource(IOException("Read failed"), PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
+            }.send()
+        }
+        rule.waitUntil(5_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            media.failed
+        }
+        rule.runOnIdle {
+            assertEquals(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, media.player.playerError?.errorCode)
+            assertFalse(media.player.playWhenReady)
+            media.toggle()
+            assertFalse(media.player.playWhenReady)
+        }
+    }
+
+    private fun awaitAudioTrack(media: MediaPlayback) {
+        rule.waitUntil(5_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            media.failed || media.hasVideo != null
+        }
+        rule.runOnIdle {
+            assertFalse(media.failed)
+            assertEquals(false, media.hasVideo)
+        }
+    }
+
+    private fun silentWav(): String {
+        val sampleRate = 8_000
+        val bytesPerSecond = sampleRate * Short.SIZE_BYTES
+        val wav = ByteBuffer.allocate(44 + bytesPerSecond).order(ByteOrder.LITTLE_ENDIAN)
+            .put("RIFF".toByteArray()).putInt(36 + bytesPerSecond)
+            .put("WAVEfmt ".toByteArray()).putInt(16)
+            .putShort(1).putShort(1).putInt(sampleRate).putInt(bytesPerSecond)
+            .putShort(Short.SIZE_BYTES.toShort()).putShort(Short.SIZE_BITS.toShort())
+            .put("data".toByteArray()).putInt(bytesPerSecond)
+        return File(rule.activity.cacheDir, "silence.wav").apply { writeBytes(wav.array()) }.absolutePath
     }
 }

@@ -2,7 +2,6 @@ package org.centraid.android.room
 
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -46,9 +45,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomChange
@@ -62,9 +59,10 @@ import org.centraid.android.kit.KitText
 import org.centraid.android.kit.KitType
 import org.centraid.android.kit.KitWords
 import org.centraid.android.kit.Surface
+import org.centraid.android.kit.rememberInsetPress
 import org.centraid.android.kit.appAccent
-import org.centraid.android.kit.kitTextStyle
 import org.centraid.android.kit.kitBorderedCard
+import org.centraid.android.kit.kitTextStyle
 
 private val TagTarget = 48.dp
 private val TagHeight = 32.dp
@@ -159,14 +157,15 @@ private fun TagChipRow(tags: RoomTags, onTap: (String) -> Unit, onChange: (RoomC
         val add = tags.add
         if (add != null && add.label.isNotEmpty()) {
             val shape = RoundedCornerShape(percent = 50)
+            val press = rememberInsetPress()
             val edge = Surface.border
             Row(
                 Modifier
                     .sizeIn(minWidth = TagTarget, minHeight = TagTarget)
-                    .clip(shape)
-                    .clickable(enabled = add.enabled, role = Role.Button) { onTap(add.selector_id) }
+                    .then(press.button(add.enabled) { onTap(add.selector_id) })
                     .testTag(add.selector_id)
                     .padding(vertical = TagEdge)
+                    .then(press.face(shape))
                     .drawBehind {
                         val stroke = 1.dp.toPx()
                         drawRoundRect(
@@ -193,6 +192,7 @@ internal fun TagChip(chip: RoomChip, onTap: (String) -> Unit, onCard: Boolean = 
     val shape = RoundedCornerShape(TagHeight / 2)
     val removable = chip.remove_selector_id.isNotEmpty()
     val actionable = removable || chip.selector_id.isNotEmpty()
+    val press = if (actionable) rememberInsetPress() else null
     val edge = if (actionable) TagEdge else 0.dp
     val inset = if (removable) TagInset else 0.dp
     Box(Modifier.clip(shape)) {
@@ -200,19 +200,20 @@ internal fun TagChip(chip: RoomChip, onTap: (String) -> Unit, onCard: Boolean = 
             Modifier
                 .matchParentSize()
                 .padding(top = edge, bottom = edge, end = inset)
-                .then(if (onCard) Modifier.clip(shape).background(Surface.fill) else Modifier.kitBorderedCard(shape)),
+                .then(if (onCard) Modifier.clip(shape).background(Surface.fill) else Modifier.kitBorderedCard(shape))
+                .then(press?.face(shape) ?: Modifier),
         )
         Row(Modifier.heightIn(min = TagHeight), verticalAlignment = Alignment.CenterVertically) {
             Row(
                 Modifier
                     .weight(1f, fill = false)
                     .then(
-                        if (chip.selector_id.isEmpty()) {
+                        if (chip.selector_id.isEmpty() || press == null) {
                             Modifier
                         } else {
                             Modifier
                                 .sizeIn(minWidth = TagTarget, minHeight = TagTarget)
-                                .clickable(role = Role.Button) { onTap(chip.selector_id) }
+                                .then(press.button { onTap(chip.selector_id) })
                                 .testTag(chip.selector_id)
                         },
                     )
@@ -228,11 +229,11 @@ internal fun TagChip(chip: RoomChip, onTap: (String) -> Unit, onCard: Boolean = 
                     color = if (chip.icon.isEmpty()) Surface.ink else Surface.meta,
                 )
             }
-            if (removable) {
+            if (removable && press != null) {
                 Box(
                     Modifier
                         .size(TagTarget)
-                        .clickable(role = Role.Button) { onTap(chip.remove_selector_id) }
+                        .then(press.button { onTap(chip.remove_selector_id) })
                         .semantics { contentDescription = KitWords.removeChip(chip.label) }
                         .testTag(chip.remove_selector_id)
                         // Only the glyph occupies the leading half. Both actions keep their full width.

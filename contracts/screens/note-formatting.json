@@ -32,6 +32,20 @@
     { "name": "tag after word", "action": "tag", "before": "Pack", "start": 4, "end": 4, "after": "Pack #", "newStart": 6, "newEnd": 6, "trigger": "#" },
     { "name": "tag after space", "action": "tag", "before": "Pack ", "start": 5, "end": 5, "after": "Pack #", "newStart": 6, "newEnd": 6, "trigger": "#" }
   ],
+  "returns": [
+    { "before": "- [x] Tea", "caret": 9, "after": "- [x] Tea\n- [ ] ", "newCaret": 16 },
+    { "before": "- [ ] 🫖Coffee", "caret": 8, "after": "- [ ] 🫖\n- [ ] Coffee", "newCaret": 15 },
+    { "before": "- [ ] Tea\n- [ ] ", "caret": 16, "after": "- [ ] Tea\n", "newCaret": 10 },
+    { "before": "- [ ]", "caret": 5, "after": "", "newCaret": 0 },
+    { "before": "  * [X] Milk", "caret": 12, "after": "  * [X] Milk\n  * [ ] ", "newCaret": 21 },
+    { "before": "  + Tea", "caret": 7, "after": "  + Tea\n  + ", "newCaret": 12 },
+    { "before": "9. nine", "caret": 7, "after": "9. nine\n10. ", "newCaret": 12 },
+    { "before": "- milk\nb", "caret": 6, "after": "- milk\n- \nb", "newCaret": 9 },
+    { "before": "- milk\n2. ", "caret": 10, "after": "- milk\n", "newCaret": 7 },
+    { "before": "plain", "caret": 5, "after": "plain\n", "newCaret": 6 },
+    { "before": "# Heading", "caret": 9, "after": "# Heading\n", "newCaret": 10 },
+    { "before": "- [ ] Tea\n", "caret": 10, "after": "- [ ] Tea\n\n", "newCaret": 11 }
+  ],
   "styles": [
     { "body": "# Plan", "start": 3, "end": 3, "on": ["heading"] },
     { "body": "- **Milk** and *eggs*", "start": 5, "end": 7, "on": ["bullet", "bold"] },

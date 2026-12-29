@@ -247,11 +247,12 @@ fn connect_card(
     health_connect: String,
     by_hand: (&str, String),
 ) -> wire::RoomBlock {
-    let (sentence, label) = if b.door.reminders_source() {
-        (apple, home_words::tile_empty_health(EN))
+    let sentence = if b.door.reminders_source() {
+        apple
     } else {
-        (health_connect, home_words::tile_empty_health_connect(EN))
+        health_connect
     };
+    let label = connect_label(b.door);
     first::first_open(
         b,
         first::FirstOpen {
@@ -598,11 +599,11 @@ fn read_caption(status: &wire::FollowStatus, door: &dyn Door, day: &str) -> Stri
 }
 
 fn store_name(door: &dyn Door) -> String {
-    if door.reminders_source() {
-        words::store_apple(EN)
-    } else {
-        words::store_connect(EN)
-    }
+    super::follow::store_name(door, "health")
+}
+
+pub(super) fn connect_label(door: &dyn Door) -> String {
+    fill(&words::connect_action(EN), &[("store", &store_name(door))])
 }
 
 fn summary_failed(b: &mut Build<'_>, refused: &str) -> wire::Room {
@@ -690,6 +691,15 @@ impl RoomScreen for SummaryRoom {
             if status.enrolled && blocks_out.is_empty() && super::follow::uncertain(&status) {
                 blocks_out.push(review_access(b));
             }
+            let mut add = blocks::action(
+                &mut b.sel,
+                "summary/add-reading",
+                &words::reading_add_first(EN),
+                "",
+                Handler::Open(NEW_READING.to_owned()),
+            );
+            add.link = true;
+            blocks_out.push(blocks::action_stack(vec![add]));
             let mut says_fields = Vec::new();
             for row in &totals {
                 if row.origin_id.is_some()

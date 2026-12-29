@@ -186,7 +186,7 @@ pub const LIST: Read<NoteRow> = read(
     ReadDecl {
         name: "notes.list",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, COALESCE(NULLIF(e.title, ''), COALESCE(NULLIF(substr(substr(n.body, 1, instr(n.body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled')) AS title, e.parent_id, e.updated_at AS at, \
+        sql: "SELECT e.id, n.sort_title AS title, e.parent_id, e.updated_at AS at, \
                      e.starred_at IS NOT NULL AS starred, n.journal_on, n.mood, \
                      n.teaching_starter, n.format='markdown' AS markdown, substr(n.body, 1, 600) AS head, \
                      (SELECT t.title FROM edge x JOIN entity t ON t.id = x.to_id \
@@ -385,7 +385,7 @@ pub const STARRED: Read<NoteRow> = read(
     ReadDecl {
         name: "notes.starred",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, COALESCE(NULLIF(e.title, ''), COALESCE(NULLIF(substr(substr(n.body, 1, instr(n.body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled')) AS title, e.parent_id, e.updated_at AS at, e.starred_at AS sort_key, \
+        sql: "SELECT e.id, n.sort_title AS title, e.parent_id, e.updated_at AS at, e.starred_at AS sort_key, \
                      1 AS starred, n.journal_on, n.mood, \
                      n.teaching_starter, n.format='markdown' AS markdown, substr(n.body, 1, 600) AS head, \
                      (SELECT t.title FROM edge x JOIN entity t ON t.id = x.to_id \
@@ -408,7 +408,7 @@ pub const IN_NOTEBOOK: Read<NoteRow> = read(
     ReadDecl {
         name: "notes.in_notebook",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, COALESCE(NULLIF(e.title, ''), COALESCE(NULLIF(substr(substr(n.body, 1, instr(n.body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled')) AS title, e.parent_id, e.updated_at AS at, \
+        sql: "SELECT e.id, n.sort_title AS title, e.parent_id, e.updated_at AS at, \
                      e.starred_at IS NOT NULL AS starred, n.journal_on, n.mood, \
                      n.teaching_starter, n.format='markdown' AS markdown, substr(n.body, 1, 600) AS head, \
                      (SELECT t.title FROM edge x JOIN entity t ON t.id = x.to_id \
@@ -431,7 +431,7 @@ pub const JOURNAL: Read<NoteRow> = read(
     ReadDecl {
         name: "notes.journal",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, COALESCE(NULLIF(e.title, ''), COALESCE(NULLIF(substr(substr(n.body, 1, instr(n.body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled')) AS title, e.parent_id, n.journal_on AS at, \
+        sql: "SELECT e.id, n.sort_title AS title, e.parent_id, n.journal_on AS at, \
                      e.starred_at IS NOT NULL AS starred, n.journal_on, n.mood, \
                      n.teaching_starter, n.format='markdown' AS markdown, substr(n.body, 1, 600) AS head, NULL AS about_title \
               FROM note n INDEXED BY note_by_journal CROSS JOIN entity e ON e.id = n.id \
@@ -658,7 +658,7 @@ pub const ABOUT_KIND: Read<NoteRow> = read(
     ReadDecl {
         name: "notes.about_kind",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, COALESCE(NULLIF(e.title, ''), COALESCE(NULLIF(substr(substr(n.body, 1, instr(n.body || char(10), char(10)) - 1), 1, 200), ''), 'Untitled')) AS title, e.parent_id, e.updated_at AS at, \
+        sql: "SELECT e.id, n.sort_title AS title, e.parent_id, e.updated_at AS at, \
                      e.starred_at IS NOT NULL AS starred, n.journal_on, n.mood, \
                      n.teaching_starter, n.format='markdown' AS markdown, substr(n.body, 1, 600) AS head, \
                      (SELECT t.title FROM edge x JOIN entity t ON t.id = x.to_id \

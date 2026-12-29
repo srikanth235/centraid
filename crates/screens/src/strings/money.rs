@@ -30,8 +30,7 @@ catalog! {
     plain more_categories_rules_meta = ("How payments are filed", "How payments are filed");
     plain more_plans = ("Budgets and recurring", "Budgets and recurring");
     plain more_plans_meta = ("Monthly plans and repeats", "Monthly plans and repeats");
-    plain more_import_export = ("Import and export", "Import and export");
-    plain more_import_export_meta = ("Statements in, spreadsheet out", "Statements in, spreadsheet out");
+    plain export_title = ("Export transactions", "Export transactions");
     plain more_rules = ("Rules", "Rules");
     plain more_categories = ("Categories", "Categories");
     plain more_import_csv = ("Import statement", "Import statement");
@@ -63,7 +62,6 @@ catalog! {
 
     plain empty_title = ("No transactions yet", "No transactions yet");
     plain empty_body = ("Import a statement or tap + to add one.", "Import a statement or tap + to add one.");
-    plain empty_action = ("Import statement", "Import statement");
     plain empty_filtered = ("No transactions match these filters.", "No transactions match these filters.");
 
     counted txn_count = ("1 transaction", "{n} transactions");
@@ -115,7 +113,6 @@ catalog! {
     plain field_more_details = ("More details", "More details");
     plain field_none = ("None", "None");
     plain value_date_same = ("Same as date", "Same as date");
-    plain import_instead = ("Import a statement instead", "Import a statement instead");
     plain field_category = ("Category", "Category");
     plain field_memo = ("Memo", "Memo");
     plain field_memo_hint = ("Add a note", "Add a note");
@@ -125,11 +122,12 @@ catalog! {
     plain status_posted = ("Posted", "Posted");
     plain status_pending = ("Pending", "Pending");
     plain field_amount_required = ("Enter an amount", "Enter an amount");
+    plain field_amount_currency = ("{amount} can’t be saved in {currency}. Edit the amount or change the account.", "{amount} can’t be saved in {currency}. Edit the amount or change the account.");
     plain field_amount_invalid = ("Enter a valid amount. Check the commas and decimal point.", "Enter a valid amount. Check the commas and decimal point.");
     plain field_amount_too_large = ("That amount is too large.", "That amount is too large.");
     plain field_account_required = ("Choose an account", "Choose an account");
     plain add_account_row = ("Add an account", "Add an account");
-    plain add_account_to_save = ("Add an account to save.", "Add an account to save.");
+    plain add_account_to_save = ("Save to a cash or bank account. Check the currency ({currency}).", "Save to a cash or bank account. Check the currency ({currency}).");
     plain split_left = ("Left to split: {amount}", "Left to split: {amount}");
     plain split_too_much = ("{amount} too much", "{amount} too much");
     plain split_incomplete = ("Each part needs a category and an amount", "Each part needs a category and an amount");

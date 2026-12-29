@@ -48,6 +48,12 @@ pub struct FolderRow {
     pub icon: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderSummary {
+    pub documents: i64,
+    pub connected: bool,
+}
+
 impl FolderRow {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
@@ -131,7 +137,6 @@ pub struct FollowedFolder {
     pub id: String,
     pub external_ref: String,
     pub label: String,
-    pub fills: Option<String>,
 }
 
 impl FollowedFolder {
@@ -140,7 +145,6 @@ impl FollowedFolder {
             id: id(row, "id")?,
             external_ref: row.get("ref")?,
             label: row.get("label")?,
-            fills: opt_id(row, "fills")?,
         })
     }
 }
@@ -539,11 +543,47 @@ pub const EXPIRING: Read<ExpiringDocRow> = read(
     ExpiringDocRow::of,
 );
 
+pub const FOLDER_SUMMARY: Read<FolderSummary> = read(
+    ReadDecl {
+        name: "docs.folder_summary",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) AS documents, \
+                     EXISTS(SELECT 1 FROM origin WHERE fills = :folder AND system = 'files' AND retired_at IS NULL) AS connected \
+              FROM entity INDEXED BY entity_by_home \
+              WHERE parent_id = :folder AND kind = 'document' AND deleted_at IS NULL",
+        params: &[param("folder", ParamTy::Id)],
+        reads: &["entity", "origin"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| {
+        Ok(FolderSummary {
+            documents: row.get("documents")?,
+            connected: row.get("connected")?,
+        })
+    },
+);
+
+pub const FOLLOWED_FOLDERS_COUNT: Read<i64> = read(
+    ReadDecl {
+        name: "docs.followed_folders_count",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) FROM origin WHERE system = 'files' AND retired_at IS NULL",
+        params: &[],
+        reads: &["origin"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get(0),
+);
+
 pub const FOLLOWED_FOLDERS: Read<FollowedFolder> = read(
     ReadDecl {
         name: "docs.followed_folders",
         shape: Shape::PagedList,
-        sql: "SELECT id, ref, label, fills \
+        sql: "SELECT id, ref, label \
               FROM origin WHERE system = 'files' AND retired_at IS NULL AND ref > :after_ref \
               ORDER BY ref ASC LIMIT :n",
         params: &[],
@@ -574,6 +614,8 @@ pub const READS: &[ReadDecl] = &[
     SUBFOLDERS.decl,
     BY_ID.decl,
     EXPIRING.decl,
+    FOLDER_SUMMARY.decl,
+    FOLLOWED_FOLDERS_COUNT.decl,
     FOLLOWED_FOLDERS.decl,
     TRASH.decl,
 ];

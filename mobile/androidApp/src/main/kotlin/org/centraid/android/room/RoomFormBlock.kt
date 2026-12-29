@@ -1,6 +1,7 @@
 package org.centraid.android.room
 
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import centraid.core.v1.RoomMark
 import org.centraid.android.kit.appAccent
 import androidx.compose.material3.MaterialTheme
@@ -102,6 +103,7 @@ import org.centraid.android.kit.NoAutofill
 import org.centraid.android.kit.SheetRoom
 import org.centraid.android.kit.StateColor
 import org.centraid.android.kit.Surface
+import org.centraid.android.kit.rememberInsetPress
 import org.centraid.android.kit.kitCard
 import org.centraid.android.kit.KitSwitch
 import org.centraid.android.kit.kitTextStyle
@@ -692,10 +694,11 @@ private fun RoomMomentField(
 
 @Composable
 private fun MomentKey(label: String, words: String, ink: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val press = rememberInsetPress()
     Box(
         modifier
-            .heightIn(min = KitGeometry.ROW_MIN)
-            .clickable(role = Role.Button, onClick = onClick)
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .then(press.button(onClick = onClick))
             .semantics(mergeDescendants = true) { contentDescription = "$label, $words" },
         contentAlignment = Alignment.Center,
     ) {
@@ -703,8 +706,7 @@ private fun MomentKey(label: String, words: String, ink: Color, modifier: Modifi
             words,
             KitType.Row,
             ink,
-            Modifier
-                .clip(RoundedCornerShape(10.dp))
+            press.face(RoundedCornerShape(10.dp))
                 .background(Surface.fill)
                 .padding(horizontal = 12.dp, vertical = 7.dp),
         )

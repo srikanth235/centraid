@@ -364,7 +364,7 @@ enum NoteMarkdownFormat {
     }
 
     // swiftlint:disable:next force_try
-    private static let lineStart = try! NSRegularExpression(pattern: #"^( *)(#{1,3} |- \[[ xX]\] |[-*] |\d+\. )?"#)
+    private static let lineStart = try! NSRegularExpression(pattern: #"^( *)(#{1,3} |[-*+] \[[ xX]\](?: |$)|[-*+] |[0-9]{1,9}\. )?"#)
 
     private static func lineMark(_ source: NSString, _ line: NSRange) -> (action: Action?, range: NSRange) {
         let words = source.substring(with: line)
@@ -378,6 +378,31 @@ enum NoteMarkdownFormat {
             : text.contains("[") ? .checklist
             : text.first?.isNumber == true ? .number : .bullet
         return (action, NSRange(location: line.location + mark.location, length: mark.length))
+    }
+
+    /// Replace a single Return before the next keystroke can outrun the core's list continuation.
+    static func listReturn(in body: String, range: NSRange, replacement: String) -> (range: NSRange, text: String)? {
+        guard replacement == "\n", range.length == 0 else { return nil }
+        let source = body as NSString
+        guard range.location <= source.length else { return nil }
+        let line = source.lineRange(for: range)
+        let head = NSRange(location: line.location, length: range.location - line.location)
+        let mark = lineMark(source, head)
+        let next: String
+        switch mark.action {
+        case .checklist: next = String(source.substring(with: mark.range).prefix(2)) + "[ ] "
+        case .bullet: next = source.substring(with: mark.range)
+        case .number:
+            guard let number = Int(source.substring(with: mark.range).dropLast(2)) else { return nil }
+            next = prefix(.number, number + 1)
+        default: return nil
+        }
+        let words = NSRange(location: NSMaxRange(mark.range), length: NSMaxRange(line) - NSMaxRange(mark.range))
+        if source.substring(with: words).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return (head, "")
+        }
+        let indent = NSRange(location: line.location, length: mark.range.location - line.location)
+        return (range, "\n" + source.substring(with: indent) + next)
     }
 
     private static func lines(in source: NSString, selection: NSRange) -> [NSRange] {
@@ -495,12 +520,30 @@ final class NoteChipLayoutManager: NSLayoutManager {
 }
 
 enum NoteChecklistMetrics {
-    static let circle: CGFloat = 22
-    static let gap: CGFloat = 12
+    static let circle: CGFloat = 18
+    static let gap: CGFloat = 10
     static let indent: CGFloat = circle + gap
-    static let rowPad: CGFloat = 6
     static let stackGap: CGFloat = 4
     static let separator: CGFloat = 6
+
+    static func rowHeight(_ lineHeight: CGFloat) -> CGFloat {
+        max(lineHeight, CentraidGeometry.targetMinFine - stackGap)
+    }
+
+    static func rowPad(_ lineHeight: CGFloat) -> CGFloat {
+        (rowHeight(lineHeight) - lineHeight) / 2
+    }
+
+    /// Keep the full hit area unless the next item or the start of the text is closer.
+    static func hitFrame(at index: Int, centers: [CGFloat]) -> CGRect {
+        let side = CentraidGeometry.targetMinCoarse
+        let center = centers[index]
+        let top = center - side / 2
+        let bottom = center + side / 2
+        let start = index == 0 ? top : max(top, (centers[index - 1] + center) / 2)
+        let end = index == centers.count - 1 ? bottom : min(bottom, (center + centers[index + 1]) / 2)
+        return CGRect(x: indent - side, y: start, width: side, height: end - start)
+    }
 }
 
 /// How far a list's mark stands before its words, the same while reading and while writing.
@@ -538,6 +581,7 @@ struct NoteBodyTextEditor: UIViewRepresentable {
     @Binding var caret: CGRect?
     var chipStyles: [String: NoteChipStyle] = [:]
     var places: ProsePlaces?
+    var continuesLists = true
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -711,7 +755,7 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         storage.endEditing()
         view.typingAttributes[.foregroundColor] = ink
         if let font = view.font { view.typingAttributes[.font] = font }
-        coordinator.placeBoxes(plan.checks, in: view)
+        coordinator.placeBoxes(plan.checks, in: view, lineHeight: lineHeight)
     }
 
     static func ordinaryParagraphStyle(lineHeight: CGFloat) -> NSParagraphStyle {
@@ -734,8 +778,8 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         style.firstLineHeadIndent = NoteChecklistMetrics.indent
         style.headIndent = NoteChecklistMetrics.indent
         style.minimumLineHeight = lineHeight
-        style.paragraphSpacingBefore = NoteChecklistMetrics.rowPad
-        style.paragraphSpacing = NoteChecklistMetrics.rowPad + NoteChecklistMetrics.stackGap + max(0, NoteChecklistMetrics.circle - lineHeight)
+        style.paragraphSpacingBefore = NoteChecklistMetrics.rowPad(lineHeight)
+        style.paragraphSpacing = NoteChecklistMetrics.rowPad(lineHeight) + NoteChecklistMetrics.stackGap
         return style
     }
 
@@ -777,32 +821,38 @@ struct NoteBodyTextEditor: UIViewRepresentable {
 
         init(_ parent: NoteBodyTextEditor) { self.parent = parent }
 
-        func placeBoxes(_ checks: [NoteMarkupPlan.Check], in view: UITextView) {
+        func placeBoxes(_ checks: [NoteMarkupPlan.Check], in view: UITextView, lineHeight: CGFloat) {
             let layout = view.layoutManager
             layout.ensureLayout(for: view.textContainer)
+            let centers = checks.map { check in
+                let glyph = layout.glyphIndexForCharacter(at: check.line.location)
+                let rect = layout.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
+                return rect.minY + lineHeight / 2 + view.textContainerInset.top
+            }
             while boxes.count < checks.count {
                 let host = UIHostingController(rootView: NoteEditCheck(done: false, label: "", identifier: "", action: {}))
                 host.view.backgroundColor = .clear
-                host.view.frame.size = CGSize(width: 44, height: 44)
                 view.addSubview(host.view)
                 boxes.append(host)
             }
             for (index, host) in boxes.enumerated() {
                 guard index < checks.count else { host.view.isHidden = true; continue }
                 let check = checks[index]
-                let glyph = layout.glyphIndexForCharacter(at: check.line.location)
-                let rect = layout.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
+                let frame = NoteChecklistMetrics.hitFrame(at: index, centers: centers)
                 host.view.isHidden = false
-                host.view.frame.origin = CGPoint(x: -11, y: rect.minY + NoteChecklistMetrics.circle / 2 - 22 + view.textContainerInset.top)
+                host.view.frame = frame
                 let at = check.prefix.location
                 host.rootView = NoteEditCheck(
                     done: check.checked,
                     label: KitWords.DONE,
                     identifier: "note-check/\(check.line.location)",
+                    markOffset: CGSize(width: NoteChecklistMetrics.circle / 2 - frame.midX, height: centers[index] - frame.midY),
                     action: { [weak self, weak view] in
                         guard let self, let view, let next = NoteMarkup.toggled(view.text ?? "", prefixAt: at) else { return }
+                        let selection = view.selectedRange
                         view.text = next
-                        self.parent.onEdit(next, view.selectedRange)
+                        view.selectedRange = selection
+                        self.parent.onEdit(next, selection)
                     }
                 )
             }
@@ -864,6 +914,22 @@ struct NoteBodyTextEditor: UIViewRepresentable {
                 let rect = textView.convert(caret, to: scrollView).insetBy(dx: 0, dy: -12)
                 scrollView.scrollRectToVisible(rect, animated: false)
             }
+        }
+
+        func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            guard !updating, parent.continuesLists, text == "\n", view.markedTextRange == nil,
+                  view.undoManager?.isUndoing != true, view.undoManager?.isRedoing != true,
+                  let change = NoteMarkdownFormat.listReturn(in: view.text, range: range, replacement: text),
+                  let start = view.position(from: view.beginningOfDocument, offset: change.range.location),
+                  let end = view.position(from: start, offset: change.range.length),
+                  let target = view.textRange(from: start, to: end) else { return true }
+            // A single UIKit edit keeps the Return and its marker together in keyboard Undo.
+            updating = true
+            view.replace(target, withText: change.text)
+            view.selectedRange = NSRange(location: change.range.location + change.text.utf16.count, length: 0)
+            updating = false
+            textViewDidChange(view)
+            return false
         }
 
         func textViewDidChange(_ textView: UITextView) {
@@ -1045,11 +1111,7 @@ struct NoteEditorCanvasView: View {
         .overlay(alignment: .topLeading) { suggestionOverlay }
         .onAppear {
             if editor.focused && !editor.readOnly {
-                if localTitle.isEmpty && !editor.bodyOnly {
-                    focusedField = .title
-                } else {
-                    bodyEditing = true
-                }
+                bodyEditing = true
             }
         }
         .onChange(of: bodySelection) { _, _ in
@@ -1162,7 +1224,8 @@ struct NoteEditorCanvasView: View {
                     accessibilityID: "\(editor.selectorID)-body",
                     caret: $caretRect,
                     chipStyles: NoteChipStyle.map(editor.rich),
-                    places: places
+                    places: places,
+                    continuesLists: !editor.bodyOnly
                 )
                     .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
                     .overlay(alignment: .topLeading) {

@@ -37,7 +37,7 @@ catalog! {
     plain section_tags = ("Tags", "Tags");
     plain section_properties = ("Properties", "Properties");
     plain section_mentions = ("Mentions", "Mentions");
-    plain section_starters = ("To get you started", "To get you started");
+    plain section_starters = ("Examples · Edit to count as notes", "Examples · Edit to count as notes");
 
     plain empty_notes_title = ("No notes yet", "No notes yet");
     plain empty_notes_body = ("Write down what matters.", "Write down what matters.");
@@ -92,7 +92,7 @@ catalog! {
 
     plain footer_add_link = ("Add link", "Add link");
 
-    plain field_title = ("Title", "Title");
+    plain field_title = ("Title (optional)", "Title (optional)");
     plain field_title_required = ("Enter a title", "Enter a title");
     plain field_body = ("Note", "Note");
     plain field_body_hint = ("Start writing", "Start writing");

@@ -57,6 +57,12 @@ catalog! {
     plain capture_notes = ("Add note", "Add note");
     plain capture_remind = ("Remind", "Remind");
     plain capture_list = ("List", "List");
+    plain capture_tomorrow_at = ("Tomorrow, {time}", "Tomorrow, {time}");
+    plain capture_no_alert = ("No alert", "No alert");
+    plain capture_due_alert = ("Alert at due time", "Alert at due time");
+    plain past_alert_title = ("Save with a past alert?", "Save with a past alert?");
+    plain past_alert_body = ("The alert time has passed. It was set for {when}.", "The alert time has passed. It was set for {when}.");
+    plain capture_remind_me = ("Remind me", "Remind me");
     plain capture_remind_on = ("Remind me {day}", "Remind me {day}");
     plain capture_remind_at = ("Remind at {time}", "Remind at {time}");
     plain capture_in_list = ("In {list}", "In {list}");

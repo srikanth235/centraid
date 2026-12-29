@@ -164,6 +164,9 @@ fn an_empty_calendar_opens_on_the_offer_to_connect_whatever_view_was_chosen() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "calendar-empty-reopened");
     let shown = open(&handle, "calendar", true);
+    let first = text(&shown);
+    assert!(first.contains("calendar_grid day"), "{first}");
+    assert!(first.contains("#first/calendar/also"), "{first}");
     let month = then(&handle, shown.instance, "header/period");
     assert!(text(&month).contains("calendar_grid month"));
 

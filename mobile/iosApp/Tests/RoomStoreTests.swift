@@ -1978,6 +1978,22 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(store.lockTimer, current)
     }
 
+    func testMinuteWaitUsesTheWallBoundaryEvenWhenTheClockMovesDuringARequest() {
+        func wait(_ start: TimeInterval, _ now: TimeInterval) -> Duration {
+            RoomStore.nextMinuteWait(
+                start: Date(timeIntervalSince1970: start),
+                now: Date(timeIntervalSince1970: now)
+            )
+        }
+        XCTAssertEqual(wait(60, 60), .seconds(60))
+        XCTAssertEqual(wait(60, 91), .seconds(29))
+        XCTAssertEqual(wait(119, 119.75), .milliseconds(250))
+        XCTAssertEqual(wait(119, 119.9999), .milliseconds(1))
+        XCTAssertEqual(wait(119, 120), .milliseconds(1))
+        XCTAssertEqual(wait(120, 31), .milliseconds(1))
+        XCTAssertEqual(wait(31, 31), .seconds(29))
+    }
+
     func testTheFrontRoomThatSaysHowLongAgoIsAskedWhenItComesInFrontAndEachMinuteAfter() async {
         var home = shown(instance: 1, depth: 1, key: "home", secure: false, transition: .replace, revision: 1)
         home.room.tellsTime = true
@@ -1994,7 +2010,7 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(store.agingInstance, 1)
 
         let waits = OSAllocatedUnfairLock(initialState: 0)
-        store.waitForMinute = {
+        store.waitForMinute = { _ in
             let count = waits.withLock { $0 += 1; return $0 }
             if count == 3 { throw CancellationError() }
         }

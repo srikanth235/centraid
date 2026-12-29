@@ -379,7 +379,9 @@ internal class ShellEffects(
                 val system = effect.open_settings!!.system
                 val intent = settingsIntent(system, context.packageName)
                 val opened = start(intent)
-                if (opened.done == null && intent.action != Settings.ACTION_APPLICATION_DETAILS_SETTINGS) {
+                if (opened.done == null && system == "screen_lock") {
+                    asShell(start(Intent(Settings.ACTION_SETTINGS)))
+                } else if (opened.done == null && intent.action != Settings.ACTION_APPLICATION_DETAILS_SETTINGS) {
                     asShell(start(appDetailsIntent(context.packageName)))
                 } else {
                     asShell(opened)
@@ -807,6 +809,7 @@ private fun appDetailsIntent(packageName: String) =
     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
 
 internal fun settingsIntent(system: String, packageName: String): Intent = when {
+    system == "screen_lock" -> Intent(Settings.ACTION_SECURITY_SETTINGS)
     system == "exact_alarms" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
         Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.fromParts("package", packageName, null))
     system == "notifications" ->

@@ -418,8 +418,13 @@ internal class RoomClient internal constructor(
         }
     }
 
-    private suspend fun callLifecycle(phase: RoomLifecycle.Phase): CoreOutcome<Envelope> =
-        callCore(Envelope(request_id = 0, request = Request(room = RoomRequest(lifecycle = RoomLifecycle(phase = phase)))))
+    private suspend fun callLifecycle(phase: RoomLifecycle.Phase): CoreOutcome<Envelope> {
+        val lifecycle = RoomLifecycle(
+            phase = phase,
+            biometry = if (phase == RoomLifecycle.Phase.PHASE_FOREGROUND) biometry else "",
+        )
+        return callCore(Envelope(request_id = 0, request = Request(room = RoomRequest(lifecycle = lifecycle))))
+    }
 
     private var lockTimer: Job? = null
 
@@ -436,11 +441,17 @@ internal class RoomClient internal constructor(
         }
     }
 
-    /** Says the times on [instance] as of now, and again each minute until it is cancelled. */
+    internal var minuteClock: () -> Long = System::currentTimeMillis
+
+    /** Ask now, then at each wall-minute boundary while this room is in front. */
     suspend fun keepTime(instance: Long) {
         while (true) {
+            val start = minuteClock()
             sendRequest(RoomRequest(send = RoomSend(instance = instance, event = RoomEvent(minute = RoomMinute()))))
-            delay(60_000)
+            val now = minuteClock()
+            // A slow request or a clock adjustment crossed a minute. Catch up once before sleeping.
+            val sameMinute = start.floorDiv(60_000L) == now.floorDiv(60_000L)
+            delay(if (sameMinute) 60_000L - now.mod(60_000L) else 1L)
         }
     }
 

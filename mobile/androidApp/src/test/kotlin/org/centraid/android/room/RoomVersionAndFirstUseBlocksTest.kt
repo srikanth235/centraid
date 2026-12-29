@@ -130,7 +130,7 @@ class RoomVersionAndFirstUseBlocksTest {
         show(
             RoomBlock(
                 banner = RoomBanner(
-                    title = "Centraid can’t see your contacts.",
+                    title = "Access to phone contacts is off. People you add here stay visible.",
                     tone = RoomTone.ROOM_TONE_NEUTRAL,
                     action = RoomAction(selector_id = "access/settings", label = "Open Settings", enabled = true),
                 ),
@@ -138,7 +138,7 @@ class RoomVersionAndFirstUseBlocksTest {
             taps = taps,
         )
 
-        rule.onNodeWithText("Centraid can’t see your contacts.").assertIsDisplayed()
+        rule.onNodeWithText("Access to phone contacts is off. People you add here stay visible.").assertIsDisplayed()
         rule.onNodeWithText("Open Settings").performClick()
         assertEquals(listOf("access/settings"), taps)
     }

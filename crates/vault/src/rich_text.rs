@@ -178,6 +178,14 @@ pub fn continue_list(before: &str, after: &str, caret: usize) -> Option<String> 
     Some(format!("{}{next}{}", &after[..caret], &after[caret..]))
 }
 
+#[must_use]
+pub fn blank_checklist(body: &str) -> bool {
+    body.lines().all(|line| {
+        let (kind, mark) = block_mark(line);
+        matches!(kind, LineKind::Blank | LineKind::Check(false)) && line[mark..].trim().is_empty()
+    })
+}
+
 fn parse_line(index: usize, raw: &str) -> Line {
     let (content, tail) = match raw.strip_suffix('\r') {
         Some(rest) => (rest, "\r"),

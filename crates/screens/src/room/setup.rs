@@ -29,9 +29,12 @@ pub const NOT_NOW: &str = "setup.not-now";
 pub const LANDED: &str = "setup.backup-landed";
 pub const OPEN_TAG: &str = "courtyard:open";
 pub const LANDED_TAG: &str = "setup:landed";
+const SKIPPED: &str = "skipped";
+pub const SKIP_TAG: &str = "connect:skip";
 pub const CONNECTED_TAG: &str = "connect:done";
 pub const WELCOME_TAG: &str = "connect:welcome";
 pub const UNDER_WAY: &str = "0";
+const RESUME: &str = "courtyard:resume:";
 const LATER: &str = "courtyard:later:";
 const PAIR: &str = "courtyard:pair";
 
@@ -138,7 +141,10 @@ impl State {
 
     #[must_use]
     pub fn mark(&self) -> wire::CourtyardMark {
-        let looks = self.looks();
+        let mut looks = self.looks();
+        if looks[0] == Look::NotNow && self.stores.iter().any(|store| store.link == Link::Held) {
+            looks[0] = Look::Partial;
+        }
         let mask = |want: Look| {
             looks
                 .iter()
@@ -268,13 +274,18 @@ pub fn read(
                 .max_by_key(|(at, _)| *at)
         })
         .map(|(_, label)| label);
+    let mut deferred = not_now(b.door);
+    if !stores.iter().any(Store::connecting) && b.door.device_get(ASKED).as_deref() == Some(SKIPPED)
+    {
+        deferred |= ROOM_A;
+    }
     State {
         stores,
         backup,
         assistant: chat_live::model_downloaded(b.door),
         import,
         restored: b.door.device_get(RESTORED).is_some(),
-        not_now: not_now(b.door),
+        not_now: deferred,
     }
 }
 
@@ -321,8 +332,12 @@ pub fn card(b: &mut Build<'_>, state: &State) -> Option<wire::RoomBlock> {
     Some(blocks::block(wire::room_block::Kind::Setup(
         wire::RoomSetup {
             title: words::courtyard_title(EN),
-            body: fill(&words::courtyard_next(EN), &[("step", &step)]),
-            progress: fill(&words::courtyard_progress(EN), &[("n", &done.to_string())]),
+            body: step,
+            progress: if done == 0 {
+                words::courtyard_optional(EN)
+            } else {
+                fill(&words::courtyard_progress(EN), &[("n", &done.to_string())])
+            },
             selector_id: b.sel.on("setup/open", Handler::Open(COURTYARD.to_owned())),
         },
     )))
@@ -368,7 +383,8 @@ impl RoomScreen for ConnectedApps {
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let stores = stores(b, None);
-        let rows = store_rows(b, &stores);
+        let mut rows = store_rows(b, &stores);
+        rows.push(super::docs::connected_folders_row(b));
         let list = blocks::section(&mut b.sel, "apps/stores", "")
             .blocks(rows)
             .into_block();
@@ -441,14 +457,14 @@ impl Courtyard {
     }
 
     /// The one row a step set aside keeps, with the key that takes it up again.
-    fn skipped(b: &mut Build<'_>, at: usize, title: &str) -> wire::RoomBlock {
+    fn skipped(b: &mut Build<'_>, at: usize, title: &str, detail: &str) -> wire::RoomBlock {
         blocks::still_row(&mut b.sel, &format!("courtyard/{at}"), title)
-            .meta(&words::courtyard_skipped(EN))
+            .meta(detail)
             .trailing_key(
                 &mut b.sel,
                 &format!("courtyard/{at}/go"),
                 &words::courtyard_set_up(EN),
-                Handler::Tag(format!("{LATER}{at}")),
+                Handler::Tag(format!("{RESUME}{at}")),
             )
             .into_block()
     }
@@ -476,7 +492,16 @@ impl Courtyard {
     fn apps(b: &mut Build<'_>, state: &State) -> wire::RoomBlock {
         let look = state.looks()[0];
         let rows = if look == Look::NotNow {
-            vec![Self::skipped(b, 0, &words::courtyard_next_apps(EN))]
+            let mut detail = words::courtyard_skipped(EN);
+            if !state.stores.iter().any(Store::connecting) {
+                detail = format!("{detail} · {}", follow_words::not_connected(EN));
+            }
+            vec![Self::skipped(
+                b,
+                0,
+                &words::courtyard_next_apps(EN),
+                &detail,
+            )]
         } else {
             store_rows(b, &state.stores)
         };
@@ -487,7 +512,12 @@ impl Courtyard {
         let look = state.looks()[3];
         let title = words::courtyard_import(EN);
         if look == Look::NotNow {
-            let row = Self::skipped(b, 3, &words::courtyard_next_data(EN));
+            let row = Self::skipped(
+                b,
+                3,
+                &words::courtyard_next_data(EN),
+                &words::courtyard_skipped(EN),
+            );
             return Self::section(b, 3, look, &title, vec![row]);
         }
         let mut rows = Vec::new();
@@ -602,13 +632,8 @@ impl RoomScreen for Courtyard {
             ),
         );
         let data = Self::data(b, &state);
-        let title = if state.looks().iter().all(|look| *look == Look::Done) {
-            words::courtyard_done_title(EN)
-        } else {
-            words::courtyard_title(EN)
-        };
         room(wire::RoomKind::Sheet, COURTYARD)
-            .title(&title)
+            .title(&words::courtyard_title(EN))
             .mark(state.mark())
             .back(&mut b.sel, &shared::kit_dismiss(EN))
             .ready(vec![apps, backups, chat, data])
@@ -618,10 +643,22 @@ impl RoomScreen for Courtyard {
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
         if let Some(at) = tag
             .strip_prefix(LATER)
+            .or_else(|| tag.strip_prefix(RESUME))
             .and_then(|at| at.parse::<usize>().ok())
         {
             if let Some(room) = ROOMS.get(at) {
-                set_not_now(e.door, not_now(e.door) ^ room);
+                if *room == ROOM_A {
+                    let _ = e.door.device_put(ASKED, "1");
+                }
+                let mask = not_now(e.door);
+                set_not_now(
+                    e.door,
+                    if tag.starts_with(RESUME) {
+                        mask & !room
+                    } else {
+                        mask | room
+                    },
+                );
             }
             return Outcome::default();
         }
@@ -642,7 +679,9 @@ impl RoomScreen for Courtyard {
 /// Onboarding's one step after Welcome: a switch per store; switching one on asks the phone then.
 /// Back returns to Welcome, and a store already connected stays connected.
 pub fn connect(b: &mut Build<'_>) -> wire::Room {
-    let rows: Vec<_> = stores(b, None)
+    let stores = stores(b, None);
+    let any_connected = stores.iter().any(Store::connecting);
+    let rows: Vec<_> = stores
         .into_iter()
         .map(|store| {
             let on = store.connecting();
@@ -671,7 +710,14 @@ pub fn connect(b: &mut Build<'_>) -> wire::Room {
         "connect/continue",
         &words::connect_continue(EN),
         "",
-        Handler::Tag(CONNECTED_TAG.to_owned()),
+        Handler::Tag(
+            if any_connected {
+                CONNECTED_TAG
+            } else {
+                SKIP_TAG
+            }
+            .to_owned(),
+        ),
     );
     room(wire::RoomKind::PushedPage, CONNECT)
         .title(&words::connect_title(EN))
@@ -702,8 +748,8 @@ pub fn under_way(door: &dyn Door) -> bool {
     door.device_get(ASKED).as_deref() == Some(UNDER_WAY) && door.device_get(RESTORED).is_none()
 }
 
-pub fn connected(door: &dyn Door) -> Outcome {
-    let _ = door.device_put(ASKED, "1");
+pub fn connected(door: &dyn Door, skipped: bool) -> Outcome {
+    let _ = door.device_put(ASKED, if skipped { SKIPPED } else { "1" });
     Outcome::replace(shell::HOME)
 }
 
@@ -864,7 +910,7 @@ mod tests {
         let _ = back_to_welcome(&phone);
         assert!(!first::welcomed(&phone));
         assert!(under_way(&phone), "going back answers nothing");
-        let _ = connected(&phone);
+        let _ = connected(&phone, false);
         assert!(!under_way(&phone));
         begin(&phone);
         assert!(!under_way(&phone), "it is asked once");

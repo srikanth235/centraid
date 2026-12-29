@@ -398,7 +398,7 @@ struct RoomView: View {
         .environment(\.platesOverPhotos, showsPhotos)
         .environment(\.roomPageTitle, titleInContent && !heroFirst ? room.header.title : "")
         .fullScreenCover(item: documentPreview.binding(for: shown.instance)) { showing in
-            DocumentViewer(showing: showing) { documentPreview.binding(for: shown.instance).wrappedValue = nil }
+            DocumentViewer(showing: showing) { details in documentPreview.close(showing, details: details) }
                 .kitRootTint()
         }
         .sheet(
@@ -1210,33 +1210,45 @@ private struct RoomCrumbBar: View {
     }
 }
 
+private struct RoomLeadButton: View {
+    let lead: Centraid_Core_V1_RoomKey
+    let tint: Color
+    let onTap: (String) -> Void
+
+    var body: some View {
+        Button { onTap(lead.selectorID) } label: {
+            HStack(spacing: 4) {
+                Text(lead.label)
+                    .kitType(.meta)
+                    .kitHeld()
+                    .foregroundStyle(tint)
+                    .fixedSize(horizontal: false, vertical: true)
+                CentraidIconView(iconKey: lead.icon, tint: tint, size: 12)
+            }
+            .contentShape(Rectangle().inset(by: -12))
+        }
+        .buttonStyle(.plain)
+        .disabled(!lead.enabled)
+        .accessibilityLabel(lead.a11YLabel.isEmpty ? lead.label : lead.a11YLabel)
+        .accessibilityIdentifier(lead.selectorID)
+    }
+}
+
 private struct RoomSubtitleBar: View {
     let header: Centraid_Core_V1_RoomHeader
     let onTap: (String) -> Void
 
     var body: some View {
         HStack(spacing: 6) {
-            if header.hasLead {
-                Button { onTap(header.lead.selectorID) } label: {
-                    HStack(spacing: 4) {
-                        Text(header.lead.label)
-                            .kitType(.meta)
-                            .kitHeld()
-                            .foregroundStyle(Surface.meta)
-                            .fixedSize(horizontal: false, vertical: true)
-                        CentraidIconView(iconKey: header.lead.icon, tint: Surface.meta, size: 12)
-                    }
-                    .contentShape(Rectangle().inset(by: -12))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(header.lead.a11YLabel.isEmpty ? header.lead.label : header.lead.a11YLabel)
-                .accessibilityIdentifier(header.lead.selectorID)
-            } else {
+            if !header.subtitle.isEmpty {
                 Text(header.subtitle)
                     .kitType(.meta)
                     .kitHeld()
                     .foregroundStyle(Surface.meta)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if header.hasLead {
+                RoomLeadButton(lead: header.lead, tint: Surface.meta, onTap: onTap)
             }
             if !header.subtitleClearSelectorID.isEmpty {
                 Button { onTap(header.subtitleClearSelectorID) } label: {
@@ -1403,13 +1415,13 @@ struct RoomFilterButton: View {
     var body: some View {
         Button(action: open) {
             if filter.filtering {
-                CentraidIconView(iconKey: "SortFilter", tint: Theme.color("bg", scheme), size: 18)
+                CentraidIconView(iconKey: "Sliders", tint: Theme.color("bg", scheme), size: 18)
                     .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
                     .background(Circle().fill(Theme.color("text", scheme)))
                     .contentShape(Rectangle())
                     .mediaKeyPlateWhenOver()
             } else {
-                CentraidIconView(iconKey: "SortFilter", tint: Theme.color("text", scheme), size: 18)
+                CentraidIconView(iconKey: "Sliders", tint: Theme.color("text", scheme), size: 18)
                     .headerKeyPlate()
             }
         }
@@ -2020,13 +2032,18 @@ struct PhotoLibraryHeader: View {
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("kit-header-title")
             }
-            Text(scrollState?.subtitle(fallback: header.subtitle) ?? header.subtitle)
-                .kitType(.meta)
-                .foregroundStyle(overPhotos ? Color.white : Surface.meta)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                .padding(.horizontal, CentraidGeometry.pageMargin)
-                .accessibilityIdentifier("photo-subtitle")
+            HStack(spacing: 12) {
+                Text(scrollState?.subtitle(fallback: header.subtitle) ?? header.subtitle)
+                    .kitType(.meta)
+                    .foregroundStyle(overPhotos ? Color.white : Surface.meta)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("photo-subtitle")
+                if header.hasLead {
+                    RoomLeadButton(lead: header.lead, tint: overPhotos ? Color.white : Surface.meta, onTap: onTap)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+            .padding(.horizontal, CentraidGeometry.pageMargin)
             if header.filter.hasChip {
                 RoomFilterChipBar(chip: header.filter.chip, onTap: onTap)
             }

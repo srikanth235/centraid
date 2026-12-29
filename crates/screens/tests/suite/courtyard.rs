@@ -1,5 +1,5 @@
 //! THE COURTYARD (owner rulings 2026-12-09 and 2026-12-10): Welcome's four rooms, Connect your apps,
-//! Home's courtyard mark and day-one card, the "Finish setting up" sheet, and the settings row that
+//! Home's courtyard mark and day-one card, the "Your setup" sheet, and the settings row that
 //! picks the app's icon.
 
 use std::sync::Arc;
@@ -118,6 +118,8 @@ fn get_started_asks_to_connect_the_apps_once_then_home_names_the_next_step() {
     let rendered = text(&connect);
     assert_eq!(super::room_support::key_of(&connect), "connect");
     assert!(rendered.contains("Connect your apps"), "{rendered}");
+    assert!(rendered.contains("Connections are optional."));
+    assert!(rendered.contains("Leave everything off to skip."));
     assert!(rendered.contains("connect/calendar"), "{rendered}");
     assert_eq!(
         connect
@@ -131,14 +133,14 @@ fn get_started_asks_to_connect_the_apps_once_then_home_names_the_next_step() {
     let home = super::room_support::first(tap(&handle, connect.instance, "connect/continue"));
     assert_eq!(super::room_support::key_of(&home), "home");
     let card = setup_of(&home).expect("day one draws the card");
-    assert_eq!(card.title, "Finish setting up");
-    assert_eq!(card.body, "Next: Connect your apps");
-    assert_eq!(card.progress, "0 of 4 set up");
+    assert_eq!(card.title, "Your setup");
+    assert_eq!(card.body, "Download the assistant");
+    assert_eq!(card.progress, "Optional");
     assert_eq!(card.selector_id, "setup/open");
     assert_eq!(
         mark_of(&home),
-        (0, 0, 1),
-        "a fresh vault reads as a start: room A dashed, the rest unlit"
+        (0, 0, 4),
+        "skipping every switch leaves apps unlit and never asks twice"
     );
     let lockup = lockup_of(&home);
     assert_eq!(lockup.courtyard_selector_id, "home/courtyard");
@@ -162,9 +164,11 @@ fn the_mark_opens_your_courtyard_with_four_rooms_each_with_its_action() {
     let home = welcomed_home(&handle);
     let sheet = super::room_support::first(tap(&handle, home.instance, "home/courtyard"));
     assert_eq!(super::room_support::key_of(&sheet), "courtyard");
+    assert!(text(&sheet).contains("Skipped"));
+    let sheet = super::room_support::first(tap(&handle, sheet.instance, "courtyard/0/go"));
     let rendered = text(&sheet);
     for said in [
-        "Finish setting up",
+        "Your setup",
         "Apps",
         "Backups",
         "Chat",
@@ -197,7 +201,7 @@ fn the_mark_opens_your_courtyard_with_four_rooms_each_with_its_action() {
         .expect("the sheet's header");
     assert!(header.mark.is_some(), "the small mark leads the title");
     assert!(header.back.is_some(), "the sheet has a dismiss key");
-    assert_eq!(header.title, "Finish setting up");
+    assert_eq!(header.title, "Your setup");
     assert!(!rendered.contains("hero"), "{rendered}");
     let statement = tap(&handle, sheet.instance, "courtyard/import/statement");
     assert!(
@@ -224,15 +228,16 @@ fn not_now_sets_a_room_aside_and_the_card_moves_to_the_next_step() {
     let handle = phone(dir.path(), "courtyard-not-now");
     let home = welcomed_home(&handle);
     let sheet = super::room_support::first(tap(&handle, home.instance, "home/courtyard"));
+    let sheet = super::room_support::first(tap(&handle, sheet.instance, "courtyard/0/go"));
     let sheet = super::room_support::first(tap(&handle, sheet.instance, "courtyard/0/later"));
     let rendered = text(&sheet);
     assert!(rendered.contains("Set up"), "{rendered}");
     assert!(rendered.contains("Skipped"), "{rendered}");
     let home = open(&handle, "home", true);
     let card = setup_of(&home).expect("card");
-    assert_eq!(card.body, "Next: Download the assistant");
+    assert_eq!(card.body, "Download the assistant");
     assert_eq!(
-        card.progress, "0 of 4 set up",
+        card.progress, "Optional",
         "a step set aside is not one done"
     );
     assert_eq!(
@@ -243,10 +248,7 @@ fn not_now_sets_a_room_aside_and_the_card_moves_to_the_next_step() {
     let sheet = super::room_support::first(tap(&handle, home.instance, "home/courtyard"));
     tap(&handle, sheet.instance, "courtyard/0/go");
     let card = setup_of(&open(&handle, "home", true)).expect("card");
-    assert_eq!(
-        card.body, "Next: Connect your apps",
-        "Set up brings it back"
-    );
+    assert_eq!(card.body, "Connect your apps", "Set up brings it back");
 }
 
 #[test]
@@ -276,6 +278,7 @@ fn a_vault_with_imported_contacts_has_no_card_and_its_mark_agrees_with_the_tiles
     let sheet = super::room_support::first(tap(&handle, home.instance, "home/courtyard"));
     let rendered = text(&sheet);
     assert!(rendered.contains("Last import: contacts.vcf"), "{rendered}");
+    assert!(rendered.contains("Skipped · Not connected"), "{rendered}");
     assert!(rendered.contains("Not connected"), "{rendered}");
     assert!(
         !rendered.contains("Partly"),
@@ -385,6 +388,7 @@ fn a_skipped_step_keeps_its_name_says_skipped_and_has_one_key() {
     let handle = phone(dir.path(), "courtyard-skipped");
     let home = welcomed_home(&handle);
     let sheet = super::room_support::first(tap(&handle, home.instance, "home/courtyard"));
+    let sheet = super::room_support::first(tap(&handle, sheet.instance, "courtyard/0/go"));
     let sheet = super::room_support::first(tap(&handle, sheet.instance, "courtyard/2/later"));
     let rendered = text(&sheet);
     let row = rendered
@@ -429,6 +433,27 @@ fn back_from_connect_your_apps_returns_to_welcome_and_keeps_what_came_in() {
     assert!(prose_starts_on_one_edge(&connect));
     let home = super::room_support::first(tap(&handle, connect.instance, "connect/continue"));
     assert_eq!(super::room_support::key_of(&home), "home");
+}
+
+#[test]
+fn settings_reopens_setup_and_resumes_skipped_connections_without_requesting_access() {
+    for platform in ["android", "ios"] {
+        let dir = tempfile::tempdir().expect("dir");
+        let handle = phone(dir.path(), "setup-in-settings");
+        welcomed_home(&handle);
+        let (settings, said) = settings_text(&handle, platform);
+        assert!(said.contains("Your setup"));
+        let opened = tap(&handle, settings.instance, "row/setup");
+        assert!(opened.effects.is_empty());
+        let sheet = super::room_support::first(opened);
+        assert_eq!(super::room_support::key_of(&sheet), "courtyard");
+        assert!(text(&sheet).contains("Skipped"));
+        let resume = tap(&handle, sheet.instance, "courtyard/0/go");
+        assert!(resume.effects.is_empty());
+        assert!(text(&super::room_support::first(resume)).contains("Not connected"));
+        let home = open(&handle, "home", true);
+        assert_eq!(setup_of(&home).expect("setup").body, "Connect your apps");
+    }
 }
 
 #[test]

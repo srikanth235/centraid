@@ -16,6 +16,7 @@ const EN: Locale = Locale::En;
 const PREFIX: &str = "attachment:pick:";
 
 const PREVIEWED: &str = "previewed";
+const PREVIEWED_DOCUMENT: &str = "previewed-document:";
 const PLAY_DOCUMENT: &str = "play-document:";
 
 pub(super) fn playable(media_type: &str, name: &str) -> bool {
@@ -32,6 +33,16 @@ pub(super) fn play_document(id: &str) -> Handler {
 pub(super) fn handle_preview(e: &Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
     if tag == PREVIEWED {
         return Some(previewed(input));
+    }
+    if let Some(id) = tag.strip_prefix(PREVIEWED_DOCUMENT) {
+        return Some(match super::export::effect_outcome(input) {
+            Some(wire::shell_effect_result::Outcome::PreviewClosed(result))
+                if result.open_details =>
+            {
+                Outcome::push(&format!("docs/doc/{id}"))
+            }
+            _ => previewed(input),
+        });
     }
     let id = tag.strip_prefix(PLAY_DOCUMENT)?;
     if e.ui.search_open() {
@@ -75,6 +86,7 @@ fn preview_kind(media_type: &str, name: &str) -> wire::ShellPreviewKind {
             match doc_kind::kind_of("", name.trim()) {
                 Kind::Audio => Preview::Audio,
                 Kind::Video => Preview::Video,
+                Kind::Pdf => Preview::Pdf,
                 _ => Preview::Unspecified,
             }
         }
@@ -113,9 +125,14 @@ pub(super) fn preview_file(
     media_type: String,
     play_on_open: bool,
 ) -> Option<Outcome> {
+    let tag = if play_on_open && reference.owner_type == "document" {
+        format!("{PREVIEWED_DOCUMENT}{}", reference.owner_id)
+    } else {
+        PREVIEWED.to_owned()
+    };
     let path = original_path(e.door, reference)?;
     Some(Outcome::effect(
-        PREVIEWED,
+        &tag,
         wire::shell_effect::Kind::PreviewFile(wire::ShellPreviewFile {
             kind: preview_kind(&media_type, &name) as i32,
             path,
@@ -160,7 +177,7 @@ pub fn ask(kind: &str, home: &str) -> Outcome {
         "picture" => Outcome::effect(
             &format!("{PREFIX}{suffix}"),
             wire::shell_effect::Kind::PickFile(wire::ShellPickFile {
-                types: vec!["image/*".to_owned()],
+                types: vec!["image/*".to_owned(), "video/*".to_owned()],
                 multiple: false,
                 temporary: false,
             }),
@@ -239,11 +256,7 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
                     Err(refused) => Outcome::refuse(&refused.0),
                 });
             }
-            let is_image = media_type.starts_with("image/");
-            if kind == "edited" && !is_image {
-                return Some(Outcome::refuse(&shared::attachment_unavailable(EN)));
-            }
-            let Some((command, arrived_via)) = content_route(kind, is_image) else {
+            let Some((command, arrived_via)) = content_route(kind, media_type, &title) else {
                 return Some(Outcome::refuse(&shared::attachment_unavailable(EN)));
             };
             let mut input = json!({
@@ -317,11 +330,19 @@ fn place_in(e: &Event<'_>, item: &str, command: &str) -> &'static str {
     }
 }
 
-fn content_route(kind: &str, is_image: bool) -> Option<(&'static str, &'static str)> {
-    match (kind, is_image) {
-        ("photo" | "edited" | "camera" | "picture", true) => Some(("photo.add", "picker")),
-        ("scan", true) => Some(("photo.add", "scan")),
-        ("scan", false) => Some(("document.add", "scan")),
+fn content_route(kind: &str, media_type: &str, name: &str) -> Option<(&'static str, &'static str)> {
+    use centraid_vault::commands::photo::Form;
+    match (kind, Form::of(media_type)) {
+        ("photo" | "edited" | "camera" | "picture", Some(Form::Photo)) => {
+            Some(("photo.add", "picker"))
+        }
+        ("picture", Some(Form::Video))
+            if preview_kind(media_type, name) == wire::ShellPreviewKind::Video =>
+        {
+            Some(("photo.add", "picker"))
+        }
+        ("scan", Some(Form::Photo)) => Some(("photo.add", "scan")),
+        ("scan", _) => Some(("document.add", "scan")),
         ("file", _) => Some(("document.add", "upload")),
         _ => None,
     }
@@ -535,23 +556,36 @@ mod tests {
     #[test]
     fn imported_content_uses_a_via_allowed_for_its_document_or_photo_kind() {
         assert_eq!(
-            content_route("file", false),
+            content_route("file", "application/pdf", "scan.pdf"),
             Some(("document.add", "upload"))
         );
         assert_eq!(
-            content_route("file", true),
+            content_route("file", "image/jpeg", "tree.jpg"),
             Some(("document.add", "upload"))
         );
-        assert_eq!(content_route("scan", false), Some(("document.add", "scan")));
-        assert_eq!(content_route("scan", true), Some(("photo.add", "scan")));
-        assert_eq!(content_route("edited", true), Some(("photo.add", "picker")));
-        assert_eq!(content_route("camera", true), Some(("photo.add", "picker")));
         assert_eq!(
-            content_route("picture", true),
-            Some(("photo.add", "picker"))
+            content_route("scan", "application/pdf", "scan.pdf"),
+            Some(("document.add", "scan"))
         );
-        assert_eq!(content_route("picture", false), None);
-        assert_eq!(content_route("edited", false), None);
-        assert_eq!(content_route("unknown", false), None);
+        assert_eq!(
+            content_route("scan", "image/png", "scan.png"),
+            Some(("photo.add", "scan"))
+        );
+        let picker = Some(("photo.add", "picker"));
+        for kind in ["photo", "camera", "picture", "edited"] {
+            assert_eq!(content_route(kind, "image/jpeg", "tree.jpg"), picker);
+            assert_eq!(content_route(kind, "application/pdf", "tree.pdf"), None);
+            assert_eq!(content_route(kind, "audio/mpeg", "song.mp3"), None);
+            assert_eq!(
+                content_route(kind, "video/mp4", "tree.mp4"),
+                if kind == "picture" { picker } else { None }
+            );
+        }
+        assert_eq!(
+            content_route("picture", "video/quicktime", "tree.mov"),
+            picker
+        );
+        assert_eq!(content_route("picture", "video/mp4", "network.m3u8"), None);
+        assert_eq!(content_route("unknown", "image/png", "file.png"), None);
     }
 }

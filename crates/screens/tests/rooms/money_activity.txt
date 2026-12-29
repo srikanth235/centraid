@@ -52,7 +52,8 @@ room app_place key="money"
         item "Accounts" secondary="Balances and statement checks" sym="Card" chevron #more/accounts
         item "Categories and rules" secondary="How payments are filed" sym="Tag" chevron #more/categories-rules
         item "Budgets and recurring" secondary="Monthly plans and repeats" sym="BarChart2" chevron #more/plans
-        item "Import and export" secondary="Statements in, spreadsheet out" sym="Download" chevron #more/import-export
+        item "Import statement" secondary="CSV, OFX or QFX" sym="Download" chevron #more/import
+        item "Export" secondary="Transactions as a spreadsheet" sym="Upload" chevron #more/export
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
     choice link "Month" #month

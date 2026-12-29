@@ -30,6 +30,7 @@ use gallery::{Gallery, Scope};
 
 pub const PHOTOS: &str = "photos";
 pub const COLLECTIONS: &str = "photos/collections";
+const UTILITIES: &str = "photos/utilities";
 const SHELF_STARRED: &str = "photos/shelf/starred";
 const SHELF_VIDEOS: &str = "photos/shelf/videos";
 const SHELF_ARCHIVED: &str = "photos/shelf/archived";
@@ -71,6 +72,7 @@ pub fn registry() -> Registry {
             })
         })
         .exact(ROLL_GONE, || Box::new(RollGoneReview))
+        .exact(UTILITIES, || Box::new(Utilities))
         .with(Box::new(move |key| {
             let shelf = |scope| -> Option<Box<dyn RoomScreen>> {
                 Some(Box::new(ShelfPage {
@@ -1009,9 +1011,27 @@ fn photos_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
     )
 }
 
-/// The last section of Collections, holding what other apps keep in More, in More's order: the
-/// camera roll's row, the app's own rows, Export and Trash.
-fn utilities(b: &mut Build<'_>) -> wire::RoomBlock {
+struct Utilities;
+
+impl RoomScreen for Utilities {
+    fn key(&self) -> String {
+        UTILITIES.to_owned()
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        room(wire::RoomKind::PushedPage, UTILITIES)
+            .title(&words::section_utilities(EN))
+            .back_from(b, &words::title(EN))
+            .ready(vec![utilities(b, "")])
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        handle_nav(e, tag).unwrap_or_default()
+    }
+}
+
+fn utilities(b: &mut Build<'_>, title: &str) -> wire::RoomBlock {
     let following = super::follow::items(b, "camera_roll");
     let roll_gone = roll_gone_rows(b).len();
     let free_space = b.door.photo_delete_supported();
@@ -1080,7 +1100,7 @@ fn utilities(b: &mut Build<'_>) -> wire::RoomBlock {
         .chevron()
         .into_block(),
     );
-    blocks::section(sel, "section/utilities", &words::section_utilities(EN))
+    blocks::section(sel, "section/utilities", title)
         .style(wire::RoomSectionStyle::Title)
         .blocks(rows)
         .into_block()
@@ -1170,7 +1190,6 @@ fn grid_action(e: &mut Event<'_>, tag: &str, loaded: &mut usize) -> Outcome {
     Outcome::default()
 }
 
-/// The plus: a photo taken now or a picture from a file. Both are kept in the vault only.
 fn add_menu(sel: &mut Sel, camera: bool) -> wire::RoomMenu {
     let mut item = |kind: &str, label: String, icon: &str| wire::RoomMenuItem {
         icon: icon.to_owned(),
@@ -1425,7 +1444,7 @@ impl RoomScreen for LibraryPage {
                     &words::empty_library_title(EN),
                 ));
             } else {
-                content.push(first::first_open(
+                content.push(first::first_open_local(
                     b,
                     first::FirstOpen {
                         app: "photos",
@@ -1437,7 +1456,10 @@ impl RoomScreen for LibraryPage {
                             home_words::first_open_import_photos(EN),
                             "Download",
                         ),
-                        also: None,
+                        also: Some((
+                            Handler::Tag("attach:picture".to_owned()),
+                            words::choose_photo_or_video(EN),
+                        )),
                     },
                 ));
             }
@@ -1509,9 +1531,7 @@ impl RoomScreen for LibraryPage {
         }
 
         if !selecting && term.is_empty() {
-            // The grid runs under the Library's header, which draws the line there.
-            let at = usize::from(!rows.is_empty());
-            content.splice(at..at, first::access_off(b, "photos"));
+            content.extend(first::access_off(b, "photos"));
         }
 
         let count_line = if let Some(sentence) = restore_line.filter(|_| !selecting) {
@@ -1558,6 +1578,18 @@ impl RoomScreen for LibraryPage {
             frame = frame.filter(&mut b.sel, filter_menu, Vec::new(), b.ui);
         }
         if term.is_empty() {
+            if !selecting {
+                frame = frame.lead(wire::RoomKey {
+                    selector_id: b
+                        .sel
+                        .on("header/utilities", Handler::Open(UTILITIES.to_owned())),
+                    role: wire::RoomKeyRole::Verb as i32,
+                    label: words::section_utilities(EN),
+                    icon: "ChevronRight".to_owned(),
+                    enabled: true,
+                    ..Default::default()
+                });
+            }
             let camera = b.door.has_camera();
             let add = add_menu(&mut b.sel, camera);
             frame = frame.add_menu(&mut b.sel, "header/add", &words::add_photo(EN), add);
@@ -3149,27 +3181,20 @@ impl RoomScreen for Collections {
                 .into_block(),
         );
 
+        let empty = albums.rows.is_empty();
         let new_album = blocks::action(
             &mut b.sel,
-            "albums/new",
+            if empty { "empty/add" } else { "albums/new" },
             &words::add_album(EN),
             "Plus",
             Handler::Open(NEW_ALBUM.to_owned()),
         );
-        let album_block = if albums.rows.is_empty() {
-            blocks::empty(
-                glyph("Layers", "photos"),
-                &words::empty_albums_body(EN),
-                Some(blocks::action(
-                    &mut b.sel,
-                    "empty/add",
-                    &words::add_album(EN),
-                    "Plus",
-                    Handler::Open(NEW_ALBUM.to_owned()),
-                )),
-            )
+        let sec = blocks::section(&mut b.sel, "section/albums", &words::section_albums(EN))
+            .style(wire::RoomSectionStyle::Title);
+        let mut sec = if empty {
+            sec.block(blocks::action_stack(vec![new_album]))
         } else {
-            blocks::photo_shelves(
+            sec.trailing(new_album).block(blocks::photo_shelves(
                 albums
                     .rows
                     .iter()
@@ -3186,18 +3211,14 @@ impl RoomScreen for Collections {
                         )
                     })
                     .collect(),
-            )
+            ))
         };
-        let mut sec = blocks::section(&mut b.sel, "section/albums", &words::section_albums(EN))
-            .style(wire::RoomSectionStyle::Title)
-            .trailing(new_album)
-            .blocks(vec![album_block]);
         if albums.next.is_some() {
             sec = sec.next_page(&mut b.sel, "section/albums/more");
         }
         content.push(sec.into_block());
 
-        content.push(utilities(b));
+        content.push(utilities(b, &words::section_utilities(EN)));
 
         let band = photos_band(b, COLLECTIONS);
         room(wire::RoomKind::AppPlace, COLLECTIONS)

@@ -55,7 +55,7 @@ public object KitWords {
     public const val NOTE_ADD_TAG: String = "Add a tag"
     public const val NOTE_HIDE_KEYBOARD: String = "Hide keyboard"
     public const val JUMP_TO_SECTION: String = "Jump to section"
-    public const val NOTE_EDITOR_TITLE: String = "Title"
+    public const val NOTE_EDITOR_TITLE: String = "Title (optional)"
     public const val NOTE_EDITOR_BODY: String = "Note"
     public const val NOTE_EDITOR_BODY_HINT: String = "Start writing"
     public const val OPEN: String = "Open"

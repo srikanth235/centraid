@@ -62,6 +62,12 @@ struct VaultBinding {
 }
 
 impl RoomRuntime {
+    fn update_biometry(&self, word: &str) {
+        if !word.is_empty() {
+            word.clone_into(&mut self.biometry.lock().unwrap_or_else(PoisonError::into_inner));
+        }
+    }
+
     #[must_use]
     pub fn new(registry: Registry) -> Self {
         Self {
@@ -1413,11 +1419,7 @@ impl RoomHost for RoomRuntime {
                         &mut self.currency.lock().unwrap_or_else(PoisonError::into_inner),
                     );
                 }
-                if !open.biometry.is_empty() {
-                    open.biometry.clone_into(
-                        &mut self.biometry.lock().unwrap_or_else(PoisonError::into_inner),
-                    );
-                }
+                self.update_biometry(&open.biometry);
                 if !open.time_zone.is_empty() {
                     centraid_vault::time::FireZone::named(&open.time_zone).map_err(|_| {
                         CoreError::InvalidRequest {
@@ -1485,6 +1487,7 @@ impl RoomHost for RoomRuntime {
                         shown
                     }
                     Some(wire::room_lifecycle::Phase::Foreground) => {
+                        self.update_biometry(&lifecycle.biometry);
                         rooms.returned(&door, || ctx.locker_lock())
                     }
                     Some(wire::room_lifecycle::Phase::Idle)

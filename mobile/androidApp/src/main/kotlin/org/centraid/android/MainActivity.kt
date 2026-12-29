@@ -103,6 +103,7 @@ public class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        RoomClient.biometry = OwnerPrompt.biometryWord(this)
         OwnerPrompt.resumed.value = true
         AppSession.current.value?.foreground()
     }

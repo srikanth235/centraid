@@ -352,6 +352,7 @@ internal fun NoteEditorCanvas(
         MarkdownHighlightTransformation(
             density = density,
             rowFontSize = rowStyle.fontSize,
+            rowLineHeight = rowStyle.lineHeight,
             widthOf = { measurer.measure(it, rowStyle).size.width },
             ink = inkColor,
             meta = metaColor,
@@ -480,11 +481,12 @@ internal fun NoteEditorCanvas(
                             BasicTextField(
                                 value = bodyValue,
                                 onValueChange = { incoming ->
-                                    val edited = incoming.text != bodyValue.text
-                                    bodyValue = incoming
+                                    val next = if (bodyOnly) incoming else continueNoteList(bodyValue, incoming)
+                                    val edited = next.text != bodyValue.text
+                                    bodyValue = next
                                     emitEdit()
-                                    if (incoming.composition == null) {
-                                        checkTrigger(incoming, afterEdit = edited)
+                                    if (next.composition == null) {
+                                        checkTrigger(next, afterEdit = edited)
                                     }
                                 },
                                 textStyle = kitTextStyle(KitType.Row).copy(color = Surface.ink),
@@ -788,7 +790,7 @@ internal fun KeyboardKey(
     }
 }
 
-private val LINE_MARK = Regex("^( *)(#{1,3} |- \\[[ xX]] |[-*] |\\d+\\. )?")
+private val LINE_MARK = Regex("^( *)(#{1,3} |[-*+] \\[[ xX]](?: |$)|[-*+] |[0-9]{1,9}\\. )?")
 
 private fun lineMark(text: String, start: Int, end: Int): Pair<MarkdownFormatAction?, IntRange> {
     val found = LINE_MARK.find(text.substring(start, end))
@@ -802,6 +804,32 @@ private fun lineMark(text: String, start: Int, end: Int): Pair<MarkdownFormatAct
         else -> MarkdownFormatAction.BULLET
     }
     return action to (from until from + mark.length)
+}
+
+/** Apply a single Return before the next keystroke can outrun the core's list continuation. */
+internal fun continueNoteList(before: TextFieldValue, typed: TextFieldValue): TextFieldValue {
+    val text = before.text
+    val caret = typed.selection.start
+    val at = caret - 1
+    if (typed.composition != null || !typed.selection.collapsed || !before.selection.collapsed ||
+        typed.text.length != text.length + 1 || typed.text.getOrNull(at) != '\n' ||
+        !typed.text.regionMatches(0, text, 0, at) || !typed.text.regionMatches(caret, text, at, text.length - at)
+    ) return typed
+
+    val start = text.lastIndexOf('\n', at - 1) + 1
+    val (kind, range) = lineMark(text, start, at)
+    val next = when (kind) {
+        MarkdownFormatAction.CHECKLIST -> text.substring(range).take(2) + "[ ] "
+        MarkdownFormatAction.BULLET -> text.substring(range)
+        MarkdownFormatAction.NUMBER -> (text.substring(range).dropLast(2).toInt() + 1).toString() + ". "
+        else -> return typed
+    }
+    val end = text.indexOf('\n', at).let { if (it < 0) text.length else it }
+    if (text.substring(range.last + 1, end).isBlank()) {
+        return TextFieldValue(text.removeRange(start, at), TextRange(start))
+    }
+    val prefix = text.substring(start, range.first) + next
+    return TextFieldValue(typed.text.replaceRange(caret, caret, prefix), TextRange(caret + prefix.length))
 }
 
 private fun selectedMarks(text: String, start: Int, end: Int): List<Pair<MarkdownFormatAction?, IntRange>> = buildList {
@@ -945,6 +973,7 @@ internal class MarkdownHighlightTransformation(
     private val caret: IntRange,
     private val density: Density,
     private val rowFontSize: TextUnit,
+    private val rowLineHeight: TextUnit,
     private val widthOf: (String) -> Int,
 ) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
@@ -994,7 +1023,12 @@ internal class MarkdownHighlightTransformation(
                     span(SpanStyle(letterSpacing = (drawn + NOTE_LIST_GAP.toPx() - widthOf(mark) - space).toSp()), after, after + 1)
                 }
                 val start = NOTE_CHECK_TEXT_START.toSp()
-                val paragraph = noteCheckParagraphStyle(start, (start.value - rowFontSize.value * NOTE_CHECK_SLOT.length).sp, (NOTE_CHECK_PITCH.toSp().value - 2f * NOTE_CHECK_SEAM_HEIGHT.value).sp)
+                val pitch = maxOf(NOTE_CHECK_PITCH.toPx(), rowLineHeight.toPx() + NOTE_STACK_GAP.toPx())
+                val paragraph = noteCheckParagraphStyle(
+                    start,
+                    (start.toPx() - rowFontSize.toPx() * NOTE_CHECK_SLOT.length).toSp(),
+                    (pitch - 2f * NOTE_CHECK_SEAM_HEIGHT.toPx()).toSp(),
+                )
                 markup.checks.forEach { check ->
                     val newline = raw.indexOf('\n', check.from)
                     val lineEnd = if (newline < 0) raw.length else newline
@@ -1124,9 +1158,10 @@ internal fun noteChipTail(next: Char?): Dp = if (next != null && next in ".,;:!?
 
 internal val NOTE_LIST_GAP = 10.dp
 internal val NOTE_LIST_STEP = 20.dp
-internal val NOTE_CHECK_SIZE = 22.dp
-internal val NOTE_CHECK_ROW = 48.dp
-internal val NOTE_CHECK_PITCH = NOTE_CHECK_ROW + 6.dp
+internal val NOTE_STACK_GAP = 6.dp
+internal val NOTE_CHECK_SIZE = 18.dp
+internal val NOTE_CHECK_PITCH = 34.dp
+internal val NOTE_CHECK_TARGET = 48.dp
 internal val NOTE_CHECK_TEXT_START = NOTE_CHECK_SIZE + NOTE_LIST_GAP
 
 internal val NOTE_CHECK_SEAM_HEIGHT = 1.sp
@@ -1153,8 +1188,8 @@ private fun Modifier.noteCheckBoxes(
     tick: Color,
     onToggle: (NoteCheck) -> Unit,
 ): Modifier = composed {
-    val size = with(androidx.compose.ui.platform.LocalDensity.current) { NOTE_CHECK_SIZE.toPx() }
-    val rowPx = with(androidx.compose.ui.platform.LocalDensity.current) { NOTE_CHECK_ROW.toPx() }
+    val checkDensity = LocalDensity.current
+    val size = with(checkDensity) { NOTE_CHECK_SIZE.toPx() }
     fun boxes(): List<Pair<NoteCheck, androidx.compose.ui.geometry.Rect>> {
         val result = layout() ?: return emptyList()
         return markup.checks.mapNotNull { check ->
@@ -1185,10 +1220,14 @@ private fun Modifier.noteCheckBoxes(
                 }
             }
         }
-        .pointerInput(markup) {
+        .pointerInput(markup, checkDensity) {
             awaitEachGesture {
                 val down = awaitFirstDown(pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                val hit = boxes().firstOrNull { (_, box) -> box.inflate((rowPx - size) / 2f).contains(down.position) }?.first
+                val hit = if (down.position.x < NOTE_CHECK_TEXT_START.toPx()) {
+                    boxes().minByOrNull { (_, box) -> kotlin.math.abs(box.center.y - down.position.y) }
+                        ?.takeIf { (_, box) -> kotlin.math.abs(box.center.y - down.position.y) <= NOTE_CHECK_TARGET.toPx() / 2f }
+                        ?.first
+                } else null
                 if (hit != null) {
                     down.consume()
                     val up = waitForUpOrCancellation(pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)

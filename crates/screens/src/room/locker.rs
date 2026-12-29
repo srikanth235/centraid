@@ -822,6 +822,15 @@ impl LockerItemsRoom {
     }
 }
 
+fn locked_page(b: &mut Build<'_>, wall: wire::RoomBlock) -> wire::Room {
+    room(wire::RoomKind::AppPlace, LOCKER)
+        .title(&words::title(EN))
+        .secure()
+        .band(locker_band(&mut b.sel, LOCKER, false))
+        .ready(vec![wall])
+        .build()
+}
+
 impl RoomScreen for LockerItemsRoom {
     fn key(&self) -> String {
         LOCKER.to_owned()
@@ -852,7 +861,25 @@ impl RoomScreen for LockerItemsRoom {
                 (Some(persisted), latest) => format!("{persisted}\n{latest}"),
                 (None, latest) => latest.to_owned(),
             };
-            let (wall_body, wall_unlock, wall_icon) = match b.door.biometry().as_str() {
+            let biometry = b.door.biometry();
+            if biometry == "unsecured" && b.door.platform() == "android" {
+                let setup = blocks::action(
+                    &mut b.sel,
+                    "wall/settings",
+                    &words::wall_settings(EN),
+                    "",
+                    Handler::Tag("locker:screen-lock".to_owned()),
+                );
+                let wall = blocks::wall(
+                    &home_words::locker_first_title(EN),
+                    &words::wall_setup(EN),
+                    &words::wall_return(EN),
+                    setup,
+                    &failure,
+                );
+                return locked_page(b, wall);
+            }
+            let (wall_body, wall_unlock, wall_icon) = match biometry.as_str() {
                 "fingerprint" | "touch" => (
                     words::wall_body_fingerprint(EN),
                     words::wall_unlock_fingerprint(EN),
@@ -904,12 +931,7 @@ impl RoomScreen for LockerItemsRoom {
                     &failure,
                 )
             };
-            return room(wire::RoomKind::AppPlace, LOCKER)
-                .title(&words::title(EN))
-                .secure()
-                .band(locker_band(&mut b.sel, LOCKER, false))
-                .ready(vec![wall])
-                .build();
+            return locked_page(b, wall);
         }
 
         // Search only unlocked, indexed plaintext metadata. Never query the index from the wall.
@@ -1031,6 +1053,26 @@ impl RoomScreen for LockerItemsRoom {
         }
         if tag == "locker:lock" {
             return lock_outcome(e);
+        }
+        if tag == "locker:screen-lock" {
+            return match input {
+                Input::Tap => Outcome::effect(
+                    tag,
+                    wire::shell_effect::Kind::OpenSettings(wire::ShellOpenSettings {
+                        system: "screen_lock".to_owned(),
+                        choose: false,
+                    }),
+                ),
+                Input::Effect(result)
+                    if matches!(
+                        result.outcome,
+                        Some(wire::shell_effect_result::Outcome::Failed(_))
+                    ) =>
+                {
+                    Outcome::refuse(&words::wall_settings_unavailable(EN))
+                }
+                _ => Outcome::default(),
+            };
         }
         if tag == "locker:unlock" {
             if let Input::Effect(result) = input {

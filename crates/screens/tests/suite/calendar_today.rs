@@ -23,6 +23,56 @@ fn grid(shown: &wire::RoomShown) -> &wire::RoomCalendarGrid {
 }
 
 #[test]
+fn a_minute_moves_only_the_clock_on_the_visible_day_and_week() {
+    let dir = tempfile::tempdir().expect("dir");
+    let clock = Arc::new(FixedClock::at(NOW));
+    let handle = phone_at(dir.path(), "calendar-minute", clock.clone());
+    command(
+        &handle,
+        "event.propose",
+        json!({ "title": "Lunch", "starts": "2026-11-26T12:00", "ends": "2026-11-26T13:00", "timing": "floating" }),
+        "event",
+    );
+    let page = open(&handle, "calendar", true);
+    let tick = || {
+        super::promise_support::send(
+            &handle,
+            &page,
+            wire::room_event::Kind::Minute(wire::RoomMinute {}),
+        )
+    };
+    for lens in ["day", "week"] {
+        let menu = format!("key/view/menu/{lens}");
+        let before = shown_at(&tap(&handle, page.instance, &menu), "calendar");
+        assert!(before.room.as_ref().expect("room").tells_time);
+        assert!(tick().shown.is_empty());
+        let mut expected = grid(&before).clone();
+        clock.advance_ms(60_000);
+        expected.now_minute += 1;
+        let after = shown_at(&tick(), "calendar");
+        assert_eq!(after.instance, page.instance);
+        assert_eq!(grid(&after), &expected);
+        assert!(tick().shown.is_empty());
+    }
+    clock.advance_days(1);
+    let next = shown_at(&tick(), "calendar");
+    let today = grid(&next)
+        .days
+        .iter()
+        .find(|day| day.today)
+        .expect("today");
+    assert_eq!(today.day, "2026-11-27");
+    assert_eq!(grid(&next).anchor_day, "2026-11-26");
+    let month = shown_at(
+        &tap(&handle, page.instance, "key/view/menu/month"),
+        "calendar",
+    );
+    assert!(!month.room.as_ref().expect("room").tells_time);
+    clock.advance_ms(60_000);
+    assert!(tick().shown.is_empty());
+}
+
+#[test]
 fn a_calendar_built_before_the_day_is_known_moves_to_today() {
     let dir = tempfile::tempdir().expect("dir");
     let clock = Arc::new(FixedClock::at(0));

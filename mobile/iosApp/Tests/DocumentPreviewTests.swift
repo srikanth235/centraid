@@ -5,6 +5,43 @@ import XCTest
 
 final class DocumentPreviewTests: XCTestCase {
     @MainActor
+    func testDetailsClosesOnlyItsDirectPlayerAndCannotReuseAStaleReply() throws {
+        let original = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: original) }
+        try Data("test".utf8).write(to: original)
+        let preview = DocumentPreview()
+        var replies = [Bool]()
+        func start() throws -> DocumentPreview.Showing {
+            preview.show(.with {
+                $0.kind = .video
+                $0.playOnOpen = true
+                $0.name = "Clip.mp4"
+                $0.mediaType = "video/mp4"
+                $0.path = original.path
+            }, in: 8) { reply in
+                guard case .previewClosed(let closed) = reply else {
+                    XCTFail("Unexpected reply")
+                    return
+                }
+                replies.append(closed.openDetails)
+            }
+            return try XCTUnwrap(preview.showing)
+        }
+        let first = try start()
+        XCTAssertTrue(replies.isEmpty)
+        preview.close(first, details: true)
+        XCTAssertEqual(replies, [true])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.url.path))
+        let second = try start()
+        preview.close(first, details: true)
+        XCTAssertEqual(preview.showing?.id, second.id)
+        preview.dismissPlayback()
+        XCTAssertEqual(replies, [true, false])
+        XCTAssertNil(preview.showing)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: original.path))
+    }
+
+    @MainActor
     func testRemoteAndBrokenFilesCannotStartPlayback() async throws {
         let remote = try XCTUnwrap(URL(string: "https://example.invalid/video.mp4"))
         let rejected = await MediaPlayback.attachment(at: remote, mediaType: "video/mp4")
@@ -115,13 +152,44 @@ final class DocumentPreviewTests: XCTestCase {
         XCTAssertEqual(empty?.cut, false)
     }
 
-    func testAPDFsFirstPageIsDrawnAsItsFace() {
+    @MainActor
+    func testAPDFsFirstPageIsDrawnAsItsFace() async throws {
         let bounds = CGRect(x: 0, y: 0, width: 612, height: 792)
         let pdf = UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
             context.beginPage()
             UIColor.black.setFill()
             UIRectFill(CGRect(x: 0, y: 0, width: 612, height: 100))
+            context.beginPage()
         }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try pdf.write(to: file)
+        let media = Centraid_Core_V1_RoomMedia.with {
+            $0.openLabel = "Open PDF"
+            $0.thumb.ref = UUID().uuidString
+            $0.thumb.contentHash = String(repeating: "a", count: 64)
+            $0.thumb.mediaType = "application/pdf"
+        }
+        for cached in [true, false] {
+            let preview = await RoomMediaBlock.previewLocation(
+                for: media,
+                resolve: { refs in
+                    XCTAssertEqual(refs, [media.thumb.ref])
+                    return cached ? [media.thumb.ref: PhotoContentLocation(path: file.path, assetIdentifier: nil)] : [:]
+                },
+                documentFile: { hash in
+                    XCTAssertFalse(cached)
+                    XCTAssertEqual(hash, media.thumb.contentHash)
+                    return file.path
+                }
+            )
+            let path = try XCTUnwrap(preview?.path)
+            let pages = await DocPreviewView.pageCount(of: path)
+            XCTAssertEqual(pages, 2)
+        }
+        try Data("unreadable".utf8).write(to: file)
+        let missingCount = await DocPreviewView.pageCount(of: file.path)
+        XCTAssertEqual(missingCount, 0)
         let face = ImageCache.firstPage(ofPDF: pdf, longest: 600)
         XCTAssertEqual(face?.size, CGSize(width: 464, height: 600))
         XCTAssertNil(ImageCache.firstPage(ofPDF: Data("not a pdf".utf8)))

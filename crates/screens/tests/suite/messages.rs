@@ -128,7 +128,7 @@ fn an_apps_first_page_has_the_apps_name_and_every_other_page_its_own() {
         ("health", "Health", ""),
         ("notes/journal", "Journal", ""),
         ("people", "People", "1 person"),
-        ("people/touch", "Touch", ""),
+        ("people/touch", "Activity", ""),
     ] {
         let shown = open(&handle, route, true);
         let room = shown.room.as_ref().expect("room");

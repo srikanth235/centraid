@@ -56,6 +56,14 @@ struct DocPreviewView: View {
         }
     }
 
+    static func pageCount(of path: String) async -> Int {
+        await files.run {
+            guard !Task.isCancelled, let pdf = CGPDFDocument(URL(fileURLWithPath: path) as CFURL),
+                  pdf.isUnlocked else { return 0 }
+            return pdf.numberOfPages
+        }
+    }
+
     static func head(of path: String) async -> String? {
         await files.run {
             guard !Task.isCancelled, let handle = FileHandle(forReadingAtPath: path) else { return nil }

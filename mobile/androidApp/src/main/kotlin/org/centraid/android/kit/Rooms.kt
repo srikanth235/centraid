@@ -696,11 +696,11 @@ public fun IconKey(
     val card = Surface.card
     val border = Surface.border
     val ink = if (enabled) tint ?: Surface.ink else Surface.meta
+    val press = rememberInsetPress()
     Box(
         modifier
             .size(KitGeometry.ROW_MIN * factor)
-            .clip(CircleShape)
-            .clickable(enabled = enabled, onClick = onPress)
+            .then(press.button(enabled, onClick = onPress))
             .testTag(testTag)
             .clearAndSetSemantics {
                 contentDescription = label
@@ -712,9 +712,10 @@ public fun IconKey(
         Box(
             Modifier
                 .size(38.dp * factor)
+                .then(press.face())
                 .then(
                     if (bordered) {
-                        Modifier.clip(CircleShape).background(card).border(KitGeometry.HAIRLINE, border, CircleShape)
+                        Modifier.background(card).border(KitGeometry.HAIRLINE, border, CircleShape)
                     } else {
                         Modifier
                     },
@@ -780,7 +781,7 @@ public fun HeaderKey(
             )
             .clip(CircleShape)
             .background(plate)
-            .clickable(enabled = enabled, onClick = onPress)
+            .filledClickable(enabled = enabled, filled = active, onClick = onPress)
             .testTag(testTag)
             .clearAndSetSemantics {
                 contentDescription = label

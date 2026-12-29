@@ -326,6 +326,15 @@ impl RoomScreen for Settings {
         .mark(blocks::glyph_mark("Download", "graphite"))
         .chevron()
         .into_block();
+        let setup_row = blocks::row(
+            &mut b.sel,
+            "row/setup",
+            &home_words::courtyard_title(EN),
+            Handler::Open(super::setup::COURTYARD.to_owned()),
+        )
+        .mark(blocks::glyph_mark("Sliders", "graphite"))
+        .chevron()
+        .into_block();
         let apps_row = blocks::row(
             &mut b.sel,
             "row/apps",
@@ -390,6 +399,7 @@ impl RoomScreen for Settings {
             )
             .style(wire::RoomSectionStyle::Eyebrow)
             .block(apps_row)
+            .block(setup_row)
             .into_block(),
             blocks::section(
                 &mut b.sel,

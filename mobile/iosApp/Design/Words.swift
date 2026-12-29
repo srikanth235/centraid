@@ -55,7 +55,7 @@ public enum KitWords {
     public static let NOTE_ADD_TAG = "Add a tag"
     public static let NOTE_HIDE_KEYBOARD = "Hide keyboard"
     public static let JUMP_TO_SECTION = "Jump to section"
-    public static let NOTE_EDITOR_TITLE = "Title"
+    public static let NOTE_EDITOR_TITLE = "Title (optional)"
     public static let NOTE_EDITOR_BODY = "Note"
     public static let NOTE_EDITOR_BODY_HINT = "Start writing"
     public static let OPEN = "Open"

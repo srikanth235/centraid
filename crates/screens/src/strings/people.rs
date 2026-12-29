@@ -5,7 +5,7 @@ catalog! {
     plain title = ("People", "People");
     plain lists_title = ("Lists", "Lists");
     plain tab_people = ("People", "People");
-    plain tab_touch = ("Touch", "Touch");
+    plain tab_touch = ("Activity", "Activity");
     plain more_lists = ("Lists", "Lists");
     plain filter_overdue = ("Overdue", "Overdue");
     plain overdue_chip = ("Overdue", "Overdue");
@@ -72,14 +72,14 @@ catalog! {
     counted people_count = ("1 person", "{n} people");
     counted selected_count = ("1 selected", "{n} selected");
 
-    plain catch_up = ("Log a touch", "Log a touch");
+    plain catch_up = ("Log interaction", "Log interaction");
     plain touch_edit = ("Edit touch", "Edit touch");
     plain touch_type = ("Type", "Type");
     plain touch_when = ("When", "When");
     plain touch_note = ("Note", "Note");
     plain touch_remove = ("Remove touch", "Remove touch");
     plain touch_gone = ("That touch is no longer here.", "That touch is no longer here.");
-    plain catch_up_logged = ("Touch logged · {kind}", "Touch logged · {kind}");
+    plain catch_up_logged = ("Interaction logged · {kind}", "Interaction logged · {kind}");
     plain menu_edit = ("Edit", "Edit");
     plain menu_star = ("Star", "Star");
     plain menu_merge = ("Merge", "Merge");

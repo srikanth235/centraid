@@ -52,6 +52,7 @@ import centraid.core.v1.RoomChatThread
 import org.centraid.android.kit.CentraidIcon
 import org.centraid.android.kit.KitGeometry
 import org.centraid.android.kit.Surface
+import org.centraid.android.kit.rememberInsetPress
 import org.centraid.android.kit.appAccent
 import org.centraid.android.kit.rememberLargestText
 import org.centraid.android.kit.rememberReducedMotion
@@ -141,18 +142,19 @@ internal fun ChatTranscript(thread: RoomChatThread, env: ChatEnv, modifier: Modi
             Spacer(Modifier.height(spacer))
         }
         if (awayFromBottom && thread.latest_label.isNotEmpty()) {
+            val press = rememberInsetPress()
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 4.dp + latestLift)
                     .size(CHAT_TARGET)
-                    .clickable(role = Role.Button) { scope.launch { scroll.animateScrollTo(scroll.maxValue) } }
+                    .then(press.button { scope.launch { scroll.animateScrollTo(scroll.maxValue) } })
                     .semantics { contentDescription = thread.latest_label }
                     .testTag("chat-latest"),
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
-                    Modifier.size(40.dp).kitBorderedCard(CircleShape),
+                    Modifier.size(40.dp).kitBorderedCard(CircleShape).then(press.face()),
                     contentAlignment = Alignment.Center,
                 ) { CentraidIcon(iconKey = "ArrowDown", tint = Surface.ink, size = 18.dp) }
             }

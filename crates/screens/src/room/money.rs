@@ -112,7 +112,7 @@ pub const CATEGORIES: &str = "money/categories";
 const NEW_RULE: &str = "money/rules/new";
 const NEW_CATEGORY: &str = "money/categories/new";
 pub const CATEGORIES_RULES: &str = "money/categories-rules";
-pub const IMPORT_EXPORT: &str = "money/import-export";
+pub const EXPORT: &str = "money/export";
 pub const TRASH: &str = "money/trash";
 const BUDGET: &str = "money/budget";
 const CATEGORIZE: &str = "money/categorize/";
@@ -169,7 +169,7 @@ pub fn registry() -> Registry {
             })
         })
         .exact(CATEGORIES_RULES, || Box::new(CategoriesRulesRoom))
-        .exact(IMPORT_EXPORT, || Box::new(ImportExportRoom))
+        .exact(EXPORT, || Box::new(ExportRoom))
         .with(Box::new(|key| {
             if let Some((category, month)) = key
                 .strip_prefix("money/budget/")
@@ -742,6 +742,10 @@ enum AmountEdit {
     Valid,
     Invalid(String),
     TooLarge(String),
+    CurrencyMismatch {
+        minor: i64,
+        places: u8,
+    },
 }
 
 impl AmountEdit {
@@ -753,6 +757,30 @@ impl AmountEdit {
 
     fn valid(&self) -> bool {
         matches!(self, Self::Valid)
+    }
+
+    fn change_places(&mut self, minor: &mut i64, raw: &mut Option<i64>, old: u8, new: u8) {
+        let (original, places) = match self {
+            Self::Valid => (raw.unwrap_or(*minor), old),
+            Self::CurrencyMismatch { minor, places } => (*minor, *places),
+            Self::Invalid(_) | Self::TooLarge(_) => return,
+        };
+        let numerator = i128::from(original) * 10_i128.pow(u32::from(new));
+        if let Some(denominator) = 10_i128.checked_pow(u32::from(places))
+            && numerator % denominator == 0
+            && let Ok(scaled) = i64::try_from(numerator / denominator)
+        {
+            *self = Self::Valid;
+            *minor = scaled.checked_abs().unwrap_or_default();
+            *raw = (scaled == i64::MIN).then_some(scaled);
+        } else {
+            *self = Self::CurrencyMismatch {
+                minor: original,
+                places,
+            };
+            *minor = 0;
+            *raw = None;
+        }
     }
 
     fn read(&mut self, input: &Input, currency: &str) -> Option<i64> {
@@ -792,6 +820,13 @@ impl AmountEdit {
         let field = form::money(sel, name, label, minor, currency, exponent, display);
         match self {
             Self::Valid => field,
+            Self::CurrencyMismatch { minor, places } => {
+                let amount = fmt_money::amount_text(*minor, u32::from(*places));
+                field.money_entry(&amount).error(&fill(
+                    &words::field_amount_currency(EN),
+                    &[("amount", &amount), ("currency", currency)],
+                ))
+            }
             Self::Invalid(text) => field
                 .money_entry(text)
                 .error(&words::field_amount_invalid(EN)),
@@ -1088,11 +1123,19 @@ pub(super) fn money_band(sel: &mut Sel, active_tab: &str) -> wire::RoomBand {
         ),
         row(
             sel,
-            "more/import-export",
-            &words::more_import_export(EN),
-            &words::more_import_export_meta(EN),
+            "more/import",
+            &words::more_import_csv(EN),
+            &words::more_import_meta(EN),
             "Download",
-            Handler::Open(IMPORT_EXPORT.to_owned()),
+            Handler::Open(IMPORT_CSV.to_owned()),
+        ),
+        row(
+            sel,
+            "more/export",
+            &words::more_export(EN),
+            &words::more_export_meta(EN),
+            "Upload",
+            Handler::Open(EXPORT.to_owned()),
         ),
         super::more::trash(sel, Handler::Open(TRASH.to_owned())),
     ];
@@ -1204,7 +1247,7 @@ fn first_open(b: &mut Build<'_>) -> wire::RoomBlock {
             sentence: home_words::first_open_money(EN),
             action: (
                 Handler::Open(IMPORT_CSV.to_owned()),
-                words::empty_action(EN),
+                words::more_import_csv(EN),
                 "Download",
             ),
             also: Some((Handler::Open(NEW_TXN.to_owned()), words::new_txn_title(EN))),
@@ -3720,6 +3763,7 @@ impl TxnForm {
             .collect();
         let mut map = Map::new();
         map.insert("amount_minor".to_owned(), json!(self.amount_minor));
+        map.insert("currency".to_owned(), json!(self.currency));
         map.insert("amount_edit".to_owned(), json!(self.edit));
         map.insert("is_income".to_owned(), json!(self.is_income));
         map.insert("account_id".to_owned(), json!(self.account_id));
@@ -3784,6 +3828,9 @@ impl TxnForm {
             return false;
         };
         self.edit = AmountEdit::restored(&parsed["fields"]);
+        if let Some(currency) = fields.get("currency").and_then(Value::as_str) {
+            currency.clone_into(&mut self.currency);
+        }
         if let Some(minor) = fields.get("amount_minor").and_then(Value::as_i64) {
             self.amount_minor = minor;
         }
@@ -4013,6 +4060,21 @@ impl RoomScreen for TxnForm {
                 }
             }
         };
+        let from = fmt_money::minor_units(&self.currency);
+        let to = fmt_money::minor_units(&currency);
+        if !self.currency.is_empty() && from != to {
+            self.splits_edited |= !self.splits.is_empty() || !self.category_id.is_empty();
+            self.edit
+                .change_places(&mut self.amount_minor, &mut self.raw_amount_minor, from, to);
+            for split in self.splits.values_mut() {
+                split.edit.change_places(
+                    &mut split.amount_minor,
+                    &mut split.raw_amount_minor,
+                    from,
+                    to,
+                );
+            }
+        }
         let signed_minor = self.raw_amount_minor.unwrap_or_else(|| {
             if self.is_income {
                 self.amount_minor
@@ -4200,7 +4262,7 @@ impl RoomScreen for TxnForm {
         if let Some(add) = splits_repeat.add.as_mut() {
             add.quiet = true;
         }
-        if !self.splits.is_empty() {
+        if !self.splits.is_empty() && self.amounts_valid() {
             let (note, tone) = self.parts_note();
             splits_repeat.note = note;
             splits_repeat.note_tone = tone as i32;
@@ -4236,18 +4298,8 @@ impl RoomScreen for TxnForm {
                 .build(),
             );
         }
-        match account_field {
-            Some(account_field) => fields.push(account_field.build()),
-            None => fields.push(
-                form::item_pick(
-                    &mut b.sel,
-                    "add_account",
-                    &words::field_account(EN),
-                    &words::add_account_row(EN),
-                    "account",
-                )
-                .build(),
-            ),
+        if let Some(account) = account_field {
+            fields.push(account.build());
         }
         fields.push(date_field.build());
         let mut more_field = form::disclosure(
@@ -4273,23 +4325,40 @@ impl RoomScreen for TxnForm {
         }
         let mut content = Vec::new();
         if accounts.is_empty() {
-            content.push(blocks::quiet(&words::add_account_to_save(EN)));
-        }
-        content.push(form::ready_to_type(
-            form::stacked(form::form(fields, repeats, save)),
-            self.editing_id.is_none(),
-        ));
-        if self.more && self.editing_id.is_none() {
+            let mut rows = vec![menu_row(
+                &mut b.sel,
+                "field/add_account",
+                &words::add_account_row(EN),
+                &fill(&words::add_account_to_save(EN), &[("currency", &currency)]),
+                "Card",
+                Handler::Tag("add_account".to_owned()),
+            )];
+            if self.editing_id.is_none() {
+                rows.push(menu_row(
+                    &mut b.sel,
+                    "new/import",
+                    &words::more_import_csv(EN),
+                    &words::more_import_meta(EN),
+                    "Download",
+                    Handler::Open(IMPORT_CSV.to_owned()),
+                ));
+            }
+            content.extend(menu_section(b, rows));
+        } else if self.editing_id.is_none() {
             let mut import = blocks::action(
                 &mut b.sel,
                 "new/import",
-                &words::import_instead(EN),
+                &words::more_import_csv(EN),
                 "",
                 Handler::Open(IMPORT_CSV.to_owned()),
             );
             import.link = true;
             content.push(blocks::action_stack(vec![import]));
         }
+        content.push(form::ready_to_type(
+            form::stacked(form::form(fields, repeats, save)),
+            self.editing_id.is_none(),
+        ));
         room(wire::RoomKind::Editor, &self.key())
             .title(&title)
             .ready(content)
@@ -8836,36 +8905,25 @@ impl RoomScreen for CategoriesRulesRoom {
     }
 }
 
-/// Statements in, the ledger out.
-struct ImportExportRoom;
+struct ExportRoom;
 
-impl RoomScreen for ImportExportRoom {
+impl RoomScreen for ExportRoom {
     fn key(&self) -> String {
-        IMPORT_EXPORT.to_owned()
+        EXPORT.to_owned()
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let rows = vec![
-            menu_row(
-                &mut b.sel,
-                "page/import",
-                &words::more_import_csv(EN),
-                &words::more_import_meta(EN),
-                "Download",
-                Handler::Open(IMPORT_CSV.to_owned()),
-            ),
-            menu_row(
-                &mut b.sel,
-                "page/export",
-                &words::more_export(EN),
-                &words::more_export_meta(EN),
-                "Upload",
-                Handler::Tag("page:export".to_owned()),
-            ),
-        ];
-        let mut content = menu_section(b, rows);
+        let row = menu_row(
+            &mut b.sel,
+            "page/export",
+            &words::more_export(EN),
+            &words::more_export_meta(EN),
+            "Upload",
+            Handler::Tag("page:export".to_owned()),
+        );
+        let mut content = menu_section(b, vec![row]);
         content.push(blocks::footnote(&words::export_open_note(EN)));
-        menu_page(b, IMPORT_EXPORT, &words::more_import_export(EN), content)
+        menu_page(b, EXPORT, &words::export_title(EN), content)
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
