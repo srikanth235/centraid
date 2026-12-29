@@ -642,12 +642,6 @@ world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
 
-[MoneyRecurring]
-room = "money/recurring"
-world = "demo"
-platforms = ["ios", "android"]
-reach = "launch"
-
 [MoneyBudget]
 reach = "manual: needs an item id, typed text or a staged state"
 
@@ -2165,31 +2159,70 @@ reach = "launch"
 reach = "manual: not built yet (target)"
 
 [MoneyTransferNew]
-reach = "manual: not built yet (target)"
+reach = "manual: on New transaction choose Transfer"
 
 [MoneyRepeat]
-reach = "manual: not built yet (target)"
+reach = "manual: open a transaction and tap Repeat this"
 
 [MoneyComingUp]
-reach = "manual: not built yet (target)"
+room = "money/recurring"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [MoneyGoals]
-reach = "manual: not built yet (target)"
+room = "money/goals"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [MoneyGoalNew]
-reach = "manual: not built yet (target)"
+room = "money/goals/new"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [MoneyReport]
-reach = "manual: not built yet (target)"
+room = "money/report"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [MoneyReportCategory]
-reach = "manual: not built yet (target)"
+room = "money/report/category:food.groceries/INR/3"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [MoneyStartBalance]
-reach = "manual: not built yet (target)"
+room = "money/account/new"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [MoneyLoan]
-reach = "manual: not built yet (target)"
+room = "money/account/{account:Car loan}"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[MoneyLoans]
+room = "money/loans"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[MoneyLoanTerms]
+room = "money/account/{account:Car loan}/loan"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[MoneyLoanPay]
+room = "money/account/{account:Car loan}/loan/pay"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [HealthGym]
 reach = "manual: in Health's More tap Gym, then start a workout"

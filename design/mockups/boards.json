@@ -348,7 +348,7 @@
           ]
         },
         {
-          "title": "Money, planning (target)",
+          "title": "Money, planning",
           "boards": [
             {"name": "MoneyTransferNew", "title": "Money · Move money between accounts in one step"},
             {"name": "MoneyRepeat", "title": "Money · Repeat a transaction"},
@@ -358,11 +358,14 @@
             {"name": "MoneyReport", "title": "Money · Report by category"},
             {"name": "MoneyReportCategory", "title": "Money · One category over time"},
             {"name": "MoneyStartBalance", "title": "Money · Start an account from what is in it today"},
-            {"name": "MoneyLoan", "title": "Money · A loan, and when it ends"}
+            {"name": "MoneyLoan", "title": "Money · A loan, and when it ends"},
+            {"name": "MoneyLoans", "title": "Money · Loans"},
+            {"name": "MoneyLoanTerms", "title": "Money · What the lender set"},
+            {"name": "MoneyLoanPay", "title": "Money · Record a loan payment"}
           ]
         },
         {
-          "title": "Money, more: accounts, categories, rules, recurring, budget, import, search",
+          "title": "Money, more: accounts, categories, rules, budget, import, search",
           "boards": [
             {"name": "BackupNotifyOff", "title": "4 · Backup, notifications off (#1188)"},
             {"name": "MoneyAccounts", "title": "1 · Accounts"},
@@ -372,7 +375,6 @@
             {"name": "MoneyCategories", "title": "2 · Categories"},
             {"name": "MoneyCategoryDelete", "title": "2 · Delete a category"},
             {"name": "MoneyRules", "title": "3 · Rules"},
-            {"name": "MoneyRecurring", "title": "4 · Recurring"},
             {"name": "MoneyBill", "title": "Confirm a bill reminder"},
             {"name": "MoneyBudget", "title": "5 · Budget"},
             {"name": "MoneyImport", "title": "6 · Import statement"},
@@ -695,7 +697,7 @@
             {"name": "MoreHealth", "title": "2 · Health More, with Trash"},
             {"name": "MoreMoney", "title": "3 · Money More, with What Money may read and Trash"},
             {"name": "MoneyCategoriesRules", "title": "3 · Categories and rules"},
-            {"name": "MoneyPlans", "title": "3 · Budgets and recurring"},
+            {"name": "MoneyPlans", "title": "3 · Budgets and plans"},
             {"name": "MoneyExport", "title": "3 · Export transactions"},
             {"name": "MoneyReview", "title": "3 · To review"},
             {"name": "UndoNotes", "title": "4 · Notes, after a delete"},
