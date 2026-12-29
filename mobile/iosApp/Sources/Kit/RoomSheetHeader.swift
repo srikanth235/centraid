@@ -6,6 +6,9 @@ struct RoomSheetHeader: View {
     let cancelFallback: String
     let onTap: (String) -> Void
     var mark: Centraid_Core_V1_CourtyardMark?
+    var subtitle = ""
+    /// Stands where Save does, for a page that changes nothing.
+    var menuKey: Centraid_Core_V1_RoomKey?
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -67,12 +70,23 @@ struct RoomSheetHeader: View {
         }
     }
 
-    private var headerTitle: some View {
-        Text(title)
+    @ViewBuilder private var headerTitle: some View {
+        let words = Text(title)
             .kitType(.sheetTitle)
             .foregroundStyle(Surface.ink)
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("kit-header-title")
+        if subtitle.isEmpty {
+            words
+        } else {
+            VStack(alignment: dynamicTypeSize >= .xxxLarge ? .leading : .center, spacing: 0) {
+                words
+                Text(subtitle)
+                    .kitType(.meta)
+                    .foregroundStyle(Surface.body)
+                    .accessibilityIdentifier("room-header-subtitle")
+            }
+        }
     }
 
     @ViewBuilder private var cancelButton: some View {
@@ -108,6 +122,10 @@ struct RoomSheetHeader: View {
             .buttonStyle(RoomSheetSaveStyle())
             .disabled(!save.saveEnabled)
             .accessibilityIdentifier(save.saveSelectorID)
+        } else if let menuKey {
+            RoomHeaderKeyView(key: menuKey, onTap: onTap)
+        } else if !subtitle.isEmpty {
+            Color.clear.frame(width: CentraidGeometry.targetMinCoarse, height: 1).accessibilityHidden(true)
         }
     }
 }

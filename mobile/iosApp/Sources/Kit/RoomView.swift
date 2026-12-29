@@ -579,14 +579,27 @@ struct RoomView: View {
         return Centraid_Core_V1_RoomBlock.explicitSave(in: ready.blocks)
     }
 
+    /// A picture or a PDF page being worked on has Close, its title and Save on one line of the page's own.
+    private var workedOn: Bool {
+        guard room.kind == .editor, case .ready(let ready)? = room.state else { return false }
+        return ready.blocks.contains { block in
+            switch block.kind {
+            case .photoCrop?, .pdfPage?, .pdfPages?: return true
+            default: return false
+            }
+        }
+    }
+
     private var editorHeaderSave: Centraid_Core_V1_RoomExplicitSave? {
-        guard room.kind == .editor, case .ready(let ready)? = room.state,
-              ready.blocks.contains(where: { if case .photoCrop? = $0.kind { return true }; return false }),
-              let saveKey = room.header.keys.first(where: { $0.role == .verb }) else { return nil }
+        guard workedOn else { return nil }
+        let saveKey = room.header.keys.first { $0.role == .verb }
+        guard saveKey != nil || room.header.hasBack else { return nil }
         return .with {
-            $0.saveLabel = saveKey.label
-            $0.saveSelectorID = saveKey.selectorID
-            $0.saveEnabled = saveKey.enabled
+            if let saveKey {
+                $0.saveLabel = saveKey.label
+                $0.saveSelectorID = saveKey.selectorID
+                $0.saveEnabled = saveKey.enabled
+            }
             $0.cancelLabel = KitWords.CANCEL
             $0.cancelSelectorID = room.header.back.selectorID
         }
@@ -618,10 +631,13 @@ struct RoomView: View {
                     title: room.header.title,
                     save: save,
                     cancelFallback: room.header.hasBack ? room.header.back.selectorID : "",
-                    onTap: callbacks.tap
+                    onTap: callbacks.tap,
+                    subtitle: workedOn ? room.header.subtitle : "",
+                    menuKey: workedOn ? room.header.keys.first { $0.role == .menu } : nil
                 )
             }
             roomBodyContent(readable: true)
+                .environment(\.keyboardRaised, workedOn && keyboardUp)
                 .hardTopScrollEdge()
                 .overlayPreferenceValue(CropPreviewBounds.self) { preview in
                     if let preview {
@@ -640,6 +656,9 @@ struct RoomView: View {
         }
         .environment(\.saveInHeader, save != nil)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .safeAreaInset(edge: .bottom, spacing: 0) { if workedOn { workBars } }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
         .background(Surface.page.ignoresSafeArea())
         .navigationTitle(editorTitleBelow || barAutosaveWords != nil ? "" : room.header.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -668,6 +687,23 @@ struct RoomView: View {
         .toolbar(save == nil ? .automatic : .hidden, for: .navigationBar)
         .onPreferenceChange(PageToolbarHeight.self) { toolbarHeight = $0 }
         .onPreferenceChange(NoteHistoryShown.self) { history = $0 }
+    }
+
+    /// The tools of a page being worked on. The keyboard leaves room only for the bar that goes with typing.
+    @ViewBuilder private var workBars: some View {
+        let tools = room.hasActionBar && !keyboardUp
+        if room.hasFloatBar || tools {
+            VStack(spacing: 0) {
+                if room.hasFloatBar {
+                    RoomFloatBarView(bar: room.floatBar, callbacks: callbacks)
+                        .padding(.bottom, tools ? 0 : BandMetrics.keyboardGap)
+                }
+                if tools { RoomToolBar(bar: room.actionBar, onTap: callbacks.tap) }
+            }
+            .readableColumn()
+            .bandStrip()
+            .environment(\.keyboardRaised, keyboardUp)
+        }
     }
 
     private var sheetRoom: some View {
@@ -993,7 +1029,7 @@ struct RoomReadyContent: View {
                 return !chart.bare
             case .photoGrid(let grid)?:
                 return !grid.inPage
-            case .noteEditor?, .photoCrop?, .chatThread?:
+            case .noteEditor?, .photoCrop?, .chatThread?, .pdfPage?:
                 return true
             default:
                 return false

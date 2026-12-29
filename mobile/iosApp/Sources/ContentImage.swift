@@ -1,4 +1,5 @@
 import Observation
+import PDFKit
 import SwiftUI
 
 #if canImport(UIKit)
@@ -265,26 +266,8 @@ final class ImageCache: NSObject, PHPhotoLibraryChangeObserver {
 
     /// A PDF's first page on white, a document's face where a photograph's would be.
     nonisolated static func firstPage(ofPDF data: Data, longest: CGFloat = 1200) -> UIImage? {
-        guard data.starts(with: Array("%PDF".utf8)),
-              let provider = CGDataProvider(data: data as CFData),
-              let document = CGPDFDocument(provider),
-              let page = document.page(at: 1)
-        else { return nil }
-        let box = page.getBoxRect(.cropBox)
-        guard box.width > 0, box.height > 0 else { return nil }
-        let scale = longest / max(box.width, box.height)
-        let size = CGSize(width: (box.width * scale).rounded(), height: (box.height * scale).rounded())
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        return UIGraphicsImageRenderer(size: size, format: format).image { context in
-            UIColor.white.setFill()
-            context.fill(CGRect(origin: .zero, size: size))
-            let cg = context.cgContext
-            cg.translateBy(x: 0, y: size.height)
-            cg.scaleBy(x: scale, y: -scale)
-            cg.translateBy(x: -box.minX, y: -box.minY)
-            cg.drawPDFPage(page)
-        }
+        guard data.starts(with: Array("%PDF".utf8)), let page = PDFDocument(data: data)?.page(at: 0) else { return nil }
+        return PdfFiles.drawn(page, longest: longest)
     }
 }
 

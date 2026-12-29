@@ -344,9 +344,9 @@ private fun RoomStandardLayout(
     val isEditor = room.kind == RoomKind.ROOM_KIND_EDITOR
     val showBand = !isEditor && room.band != null && room.selection?.on != true && room.search?.open_ != true
     val pinned = room.ready?.blocks.orEmpty().mapNotNull { it.section }.filter { it.pinned }
-    val hasBar = showBand || room.selection?.on == true || room.search?.open_ == true || room.foot != null || room.action_bar != null || room.timer != null ||
-        pinned.any { !it.ruled }
-    val solidFoot = room.action_bar != null || pinned.any { it.ruled }
+    val hasBar = showBand || room.selection?.on == true || room.search?.open_ == true || room.foot != null || room.action_bar != null ||
+        room.timer != null || room.float_bar != null || pinned.any { !it.ruled }
+    val solidFoot = room.action_bar?.labelled == false || pinned.any { it.ruled }
     val walled = room.ready?.blocks?.firstOrNull()?.wall != null
     val listState = key(walled) { rememberRoomListState(dense = room.key == "notes") }
     val photoAway = remember(room.key) { mutableStateOf(false) }
@@ -392,7 +392,7 @@ private fun RoomStandardLayout(
     val preview = readyBlocks.firstOrNull()
     val messageAnchor = if (preview?.photo_crop?.slider_only == false) remember(room.key) { CanvasMessageAnchor() } else null
     val density = LocalDensity.current
-    val canvasFoot = if (hasBar && readyBlocks.any { it.calendar_grid != null && fillsPage(it) }) {
+    val canvasFoot = if (hasBar && readyBlocks.any { it.note_editor == null && it.photo_grid == null && fillsPage(it) }) {
         with(density) { footerHeightPx.toDp() } + FOOT_REST
     } else {
         0.dp
@@ -783,6 +783,9 @@ private fun RoomStandardLayout(
                     }
                 }
                 room.timer?.let { RoomTimerCard(it, onTap) }
+                // The keyboard leaves room only for the bar that goes with typing.
+                val typing = WindowInsets.ime.getBottom(density) > 0
+                room.float_bar?.let { RoomFloatBarSlot(it, onTap, onChange) }
                 when {
                     room.selection?.on == true -> RoomSelectionSlot(room.selection!!, onTap)
                     room.search?.open_ == true -> RoomSearchSlot(
@@ -791,6 +794,7 @@ private fun RoomStandardLayout(
                         onChange,
                     )
                     room.foot != null -> RoomFoot(room, onTap, Modifier.background(roomGround()))
+                    room.action_bar?.labelled == true -> if (!typing) RoomToolBarSlot(room.action_bar!!, onTap)
                     room.action_bar != null -> RoomActionBarSlot(room.action_bar!!, onTap)
                     showBand -> RoomBandSlot(
                         remember(room.band) { room.band!! },
@@ -1724,6 +1728,8 @@ internal fun rememberRoomListState(dense: Boolean = false) = rememberLazyListSta
 
 private fun fillsPage(block: RoomBlock): Boolean =
     block.note_editor?.read_only == false ||
+        block.pdf_pages != null ||
+        block.pdf_page != null ||
         block.photo_grid?.viewer != null ||
         block.calendar_grid?.view == RoomCalendarView.ROOM_CALENDAR_VIEW_DAY ||
         block.calendar_grid?.view == RoomCalendarView.ROOM_CALENDAR_VIEW_WEEK ||

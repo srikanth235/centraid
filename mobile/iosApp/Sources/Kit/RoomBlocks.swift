@@ -140,6 +140,12 @@ struct RoomBlockView: View {
             ChartCanvasView(chart: chart, onCanvas: callbacks.canvas)
         case .photoCrop(let crop)?:
             PhotoCropCanvasView(crop: crop, callbacks: callbacks)
+        case .pdfPages(let grid)?:
+            RoomPdfPagesBlock(grid: grid, callbacks: callbacks)
+        case .pdfPage(let page)?:
+            PdfPageCanvasView(page: page, callbacks: callbacks)
+        case .signature(let signature)?:
+            RoomSignatureBlock(signature: signature, callbacks: callbacks)
         case .lockerCode(let code)?:
             RoomLockerCodeBlock(code: code, onTap: callbacks.tap)
         case .chatThread(let thread)?:
@@ -1366,6 +1372,10 @@ struct RoomRowBlock: View {
         let line = layout {
             if row.picking {
                 RoomPickBox(on: row.selected)
+            }
+            if row.moveGrip {
+                CentraidIconView(iconKey: "Grip", tint: Surface.meta, size: 20)
+                    .accessibilityHidden(true)
             }
             if row.hasMark {
                 RoomMarkView(

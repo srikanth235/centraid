@@ -34,6 +34,7 @@ import centraid.core.v1.FollowRequest
 import centraid.core.v1.ShareInRequest
 import centraid.core.v1.ShareInResponse
 import org.centraid.android.kit.EffectReason
+import org.centraid.android.kit.searchesPdfPages
 import org.centraid.android.session.PendingFolderGrant
 import org.centraid.android.session.RoomShellEffectPerformer
 import org.centraid.android.share.ShareInboxWriter
@@ -165,6 +166,7 @@ internal class RoomClient internal constructor(
                                 first_weekday = firstWeekday(),
                                 currency = regionCurrency(),
                                 no_camera = noCamera,
+                                no_pdf_search = !searchesPdfPages(),
                                 cannot_open = cannotOpen,
                             ),
                         ),
@@ -344,7 +346,10 @@ internal class RoomClient internal constructor(
             Envelope(
                 request_id = 0,
                 request = Request(
-                    fetch_original = centraid.core.v1.FetchOriginalRequest(content_hash = contentHash.lowercase().decodeHex()),
+                    fetch_original = centraid.core.v1.FetchOriginalRequest(
+                        content_hash = contentHash.lowercase().decodeHex(),
+                        paint_marks = true,
+                    ),
                 ),
             ),
         )
@@ -476,6 +481,7 @@ internal class RoomClient internal constructor(
                 first_weekday = firstWeekday(),
                 currency = regionCurrency(),
                 no_camera = noCamera,
+                no_pdf_search = !searchesPdfPages(),
                 cannot_open = cannotOpen,
                 owner_vault_id = ownerVaultId,
             ),

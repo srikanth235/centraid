@@ -122,7 +122,11 @@ internal fun HostScreenEffects(
     val shareScope = rememberCoroutineScope()
     previewDoor.onShare = { file ->
         shareScope.launch {
-            val item = centraid.core.v1.ShellShareItem(name = file.name, media_type = file.media_type, path = file.path)
+            val item = centraid.core.v1.ShellShareItem(
+                name = file.name,
+                media_type = file.media_type,
+                path = file.original_path.ifEmpty { file.path },
+            )
             session.effects.performShell(ShellEffect(share = centraid.core.v1.ShellShare(items = listOf(item))))
         }
     }
