@@ -429,6 +429,37 @@ impl Book {
         Ok(())
     }
 
+    /// Many forms leave a value without a drawing and expect the reader to make one.
+    pub(super) fn draw_values(&mut self) -> Result<()> {
+        for field in self.fields().unwrap_or_default() {
+            let FieldValue::Text(value) = &field.value else {
+                continue;
+            };
+            if field.kind == FieldKind::Radio || value.is_empty() {
+                continue;
+            }
+            let words = field
+                .options
+                .iter()
+                .find(|o| o.value == *value)
+                .map_or(value, |o| &o.label);
+            for widget in &field.widgets {
+                let dict = self.doc.get_dictionary(widget.object)?;
+                if dict.has(b"AP") {
+                    continue;
+                }
+                let rect = bounds(&self.doc, dict.get(b"Rect")?)?;
+                let at = field.words_at(rect[3] - rect[1]);
+                match text_appearance(&mut self.doc, rect, 0, words, at, Colour::Black) {
+                    Ok(ap) => self.doc.get_dictionary_mut(widget.object)?.set("AP", ap),
+                    Err(Error::Text) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn retain_fields(&mut self) -> Result<()> {
         let Some(form) = self.form_dict()? else {
             return Ok(());

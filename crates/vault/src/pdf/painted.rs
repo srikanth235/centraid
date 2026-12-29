@@ -15,6 +15,7 @@ struct Drawn {
 #[must_use]
 pub fn painted(data: &[u8]) -> Option<Vec<u8>> {
     let mut book = Book::load(data).ok()?;
+    book.draw_values().ok()?;
     let mut any = false;
     for at in 0..book.pages.len() {
         any |= book.paint(book.pages[at]).ok()?;

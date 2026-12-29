@@ -505,6 +505,38 @@ fn marks_and_form_values_are_painted_into_a_copy_for_a_renderer_that_skips_them(
 }
 
 #[test]
+fn a_form_value_that_came_without_a_drawing_is_painted_too() {
+    let mut doc = form();
+    for (_, object) in &mut doc.objects {
+        let Ok(field) = object.as_dict_mut() else {
+            continue;
+        };
+        match field.get(b"FT").and_then(Object::as_name) {
+            Ok(b"Tx") => field.set("V", text_string("Asha")),
+            Ok(b"Ch") => field.set("V", text_string("M")),
+            _ => {}
+        }
+    }
+    let copy = Document::load_mem(&painted(&serialize(doc)).expect("a painted copy")).unwrap();
+    let drawn: Vec<String> = copy
+        .objects
+        .values()
+        .filter_map(|object| object.as_stream().ok())
+        .map(|stream| {
+            let words = stream.decompressed_content();
+            String::from_utf8_lossy(&words.unwrap_or_else(|_| stream.content.clone())).into_owned()
+        })
+        .collect();
+    for words in ["Asha", "Member"] {
+        let shown = format!("<{}> Tj", hex::encode(words));
+        assert!(
+            drawn.iter().any(|stream| stream.contains(&shown)),
+            "{words}"
+        );
+    }
+}
+
+#[test]
 fn removing_a_page_removes_its_fields_and_combining_does_not_alias_form_names() {
     let w = world("pdf-form-pages");
     let id = add(&w, &serialize(form()), "application/pdf");
