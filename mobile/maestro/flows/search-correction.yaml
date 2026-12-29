@@ -37,7 +37,7 @@ name: search-correction
 - inputText: "zzqxv"
 - extendedWaitUntil:
     visible:
-      id: "block-empty"
+      id: "(block-empty|kit-empty)"
     timeout: 5000
 - assertVisible: "No matches"
 - assertNotVisible:

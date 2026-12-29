@@ -1,67 +1,60 @@
-# First launch: a device that holds no vault opens onto Welcome, not Home.
-#
-# THE POINT OF THIS FLOW is that the first frame a new member sees is the way to make a vault. The
-# springboard behind it would have nothing to read, so Welcome stands in its place, and what is
-# asserted here is the one thing a unit test cannot: that the two RENDER differently, and that no
-# system prompt lands on top of it. Ids are the room's own (`crates/screens/tests/rooms/day_one_welcome.txt`).
+# Run only on a disposable installation with no existing vault or saved key.
 appId: org.centraid.Centraid
 name: first-launch
 ---
-# Every grant denied: Maestro grants all by default, and a made vault would then import the phone's
-# photos, contacts and calendar on the way to Home.
 - launchApp:
     clearState: true
     permissions:
       all: deny
-- assertVisible:
-    id: "room-welcome"
-- assertNotVisible:
-    id: "block-widgets"
-# ONE WELCOME SCREEN, not a deck: the title, the four points and both doors are on the first frame.
 - assertVisible: "Welcome to Centraid"
-- assertVisible:
-    id: "welcome/point/0"
-- assertVisible:
-    id: "welcome/point/1"
-- assertVisible:
-    id: "welcome/point/2"
-- assertVisible:
-    id: "welcome/point/3"
+- assertNotVisible:
+    id: "(block-widgets|home-grid)"
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - assertVisible:
+          id: "room-welcome"
+      - assertVisible:
+          id: "welcome/point/0"
+      - assertVisible:
+          id: "welcome/point/1"
+      - assertVisible:
+          id: "welcome/point/2"
+      - assertVisible:
+          id: "welcome/point/3"
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - assertVisible: "Apps, on this phone.*"
+      - assertVisible: "Backups, encrypted.*"
+      - assertVisible: "Chat, kept private.*"
+      - assertVisible: "Data, always yours.*"
 - assertVisible:
     id: "welcome/restore"
 - assertVisible: "Restore backup"
 - assertVisible:
     id: "welcome/start"
-# GET STARTED. Where the keychain synchronises the key is kept without being shown and Home comes up
-# with no sheet in between. Where it stays on this phone alone, the key shows once with Save a copy,
-# and the round X returns to Welcome.
 - tapOn:
     id: "welcome/start"
-- runFlow:
-    when:
-      visible:
-        id: "words-shown"
-    commands:
-      - assertVisible: "Your recovery key"
-      - assertVisible:
-          id: "words-save-copy"
-      - tapOn:
-          id: "words-make-secondary"
-      - assertVisible:
-          id: "room-welcome"
-- runFlow:
-    when:
-      notVisible:
-        id: "room-welcome"
-    commands:
-      # CONNECT YOUR APPS: one screen after Welcome, a switch per store; Continue goes Home.
-      - extendedWaitUntil:
-          visible:
-            id: "connect/continue"
-          timeout: 30000
-      - tapOn:
-          id: "connect/continue"
-      - extendedWaitUntil:
-          visible:
-            id: "block-widgets"
-          timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: "connect/continue"
+    timeout: 30000
+- assertNotVisible:
+    id: "words-shown"
+- assertVisible:
+    id: "connect/people"
+- assertVisible:
+    id: "connect/calendar"
+- tapOn:
+    id: "connect/continue"
+- extendedWaitUntil:
+    visible:
+      id: "(block-widgets|home-grid)"
+    timeout: 30000
+- assertVisible:
+    id: "home/(courtyard|status)"
+- assertVisible:
+    id: "tab/home"

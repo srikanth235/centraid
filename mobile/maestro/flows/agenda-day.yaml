@@ -1,4 +1,4 @@
-# The seeded Calendar opens on Day. Month and Year put the picker beside the grid.
+# Use a seeded Calendar that opens on Day. Reopen View after each change to check the selected item.
 appId: org.centraid.Centraid
 name: agenda-day
 ---
@@ -14,8 +14,14 @@ name: agenda-day
       id: "tile/calendar"
 - tapOn:
     id: "tile/calendar"
-- assertVisible:
-    id: "room-calendar"
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - assertVisible:
+          id: "room-calendar"
+      - assertVisible:
+          id: "canvas-calendar-grid"
 - assertVisible:
     id: "tab/calendar"
 - assertVisible:
@@ -25,34 +31,55 @@ name: agenda-day
 - assertVisible:
     id: "band[-/]search"
 - assertVisible:
-    id: "canvas-calendar-grid"
+    id: "(calendar-view-day|cal/grid)"
 - tapOn:
     id: "key/view"
+- assertVisible:
+    id: "key/view/menu/day"
+    selected: true
 - tapOn:
     id: "key/view/menu/week"
 - assertVisible:
-    id: "canvas-calendar-grid"
+    id: "(calendar-view-week|cal/grid)"
 - tapOn:
     id: "key/view"
+- assertVisible:
+    id: "key/view/menu/week"
+    selected: true
 - tapOn:
     id: "key/view/menu/month"
 - assertVisible:
-    id: "(calendar-view-month|cal/prev)"
-- tapOn:
-    id: "(key|cal)/view"
-- tapOn:
-    id: "(key/view/menu|cal/view)/year"
+    id: "(calendar-view-month|cal/grid)"
 - assertVisible:
-    id: "(calendar-view-year|cal/next)"
-- tapOn:
-    id: "(key|cal)/view"
-- tapOn:
-    id: "(key/view/menu|cal/view)/list"
-- assertVisible:
-    id: "key/add"
+    id: "header/period"
 - tapOn:
     id: "key/view"
+- assertVisible:
+    id: "key/view/menu/month"
+    selected: true
+- tapOn:
+    id: "key/view/menu/year"
+- assertVisible:
+    id: "(calendar-view-year|cal/grid)"
+- assertNotVisible:
+    id: "header/period"
+- tapOn:
+    id: "key/view"
+- assertVisible:
+    id: "key/view/menu/year"
+    selected: true
+- tapOn:
+    id: "key/view/menu/list"
+- assertVisible:
+    id: "key/add"
+- assertNotVisible:
+    id: "(canvas-calendar-grid|cal/grid)"
+- tapOn:
+    id: "key/view"
+- assertVisible:
+    id: "key/view/menu/list"
+    selected: true
 - tapOn:
     id: "key/view/menu/day"
 - assertVisible:
-    id: "canvas-calendar-grid"
+    id: "(calendar-view-day|cal/grid)"

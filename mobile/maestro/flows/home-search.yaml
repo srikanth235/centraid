@@ -26,7 +26,7 @@ name: home-search
 - inputText: "zzqxv"
 - extendedWaitUntil:
     visible:
-      id: "block-empty"
+      id: "(block-empty|kit-empty)"
     timeout: 5000
 - assertNotVisible:
     text: "Including results for .*"
@@ -34,4 +34,4 @@ name: home-search
 - tapOn:
     id: "search/close"
 - assertVisible:
-    id: "block-widgets"
+    id: "(block-widgets|home-grid)"
