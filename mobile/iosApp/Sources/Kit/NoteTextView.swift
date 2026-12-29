@@ -237,17 +237,27 @@ enum NoteWords: Equatable {
     }
 }
 
-/// Letters typed before the core has said where a key put the caret wait here, and are then written there.
-/// A core that never answers holds them no longer than `patience`.
+/// Letters typed before the core has said where a key put the caret, or while the page writes to the editor,
+/// wait here and are then written at the caret. A core that never answers holds them no longer than `patience`.
 @MainActor
-final class NoteHeldLetters {
+final class NoteTyping {
     private static let patience: TimeInterval = 2
 
+    /// Counts what the member did. SwiftUI may still draw the page as it was some letters ago.
+    private(set) var turn = 0
     private var seq: UInt64?
     private var until = Date.distantPast
     private(set) var letters = ""
 
+    static let backspace: Character = "\u{8}"
+
     var waits: Bool { seq != nil && Date.now < until }
+    var holds: Bool { waits || !letters.isEmpty }
+
+    func next() -> Int {
+        turn += 1
+        return turn
+    }
 
     func wait(for seq: UInt64) {
         self.seq = seq
@@ -258,26 +268,36 @@ final class NoteHeldLetters {
         if let asked = self.seq, seq >= asked { self.seq = nil }
     }
 
-    func take(_ typed: String) -> Bool {
-        guard waits || !letters.isEmpty else { return false }
-        letters += typed
-        return true
+    func take(_ typed: String) { letters += typed }
+
+    func takeBack() {
+        if letters.isEmpty || letters.last == Self.backspace { letters.append(Self.backspace) } else { letters.removeLast() }
     }
 
-    func takeBack() -> Bool {
-        guard waits || !letters.isEmpty else { return false }
-        letters = String(letters.dropLast())
-        return true
-    }
-
-    func release() -> String {
+    /// Each Return and Backspace alone, the letters between them together.
+    func release() -> [String] {
         defer { letters = "" }
-        return letters
+        return letters.reduce(into: []) { runs, letter in
+            let alone = letter.isNewline || letter == Self.backspace
+            if !alone, let last = runs.last?.last, !last.isNewline, last != Self.backspace {
+                runs[runs.count - 1].append(letter)
+            } else {
+                runs.append(String(letter))
+            }
+        }
+    }
+}
+
+/// A line of code is never wrapped. A text view that does not scroll sets its container to its own size.
+final class NoteCodeContainer: NSTextContainer {
+    override var size: CGSize {
+        get { CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude) }
+        set { _ = newValue }
     }
 }
 
 final class NoteTextView: UITextView {
-    var back: (Int) -> Bool = { _ in false }
+    var back: (NSRange) -> Bool = { _ in false }
     var rewrapped: () -> Void = {}
     private var wrapped: CGFloat = 0
 
@@ -289,7 +309,7 @@ final class NoteTextView: UITextView {
     }
 
     override func deleteBackward() {
-        if selectedRange.length == 0, back(selectedRange.location) { return }
+        if back(selectedRange) { return }
         super.deleteBackward()
     }
 }
@@ -313,7 +333,9 @@ struct NoteBodyTextEditor: UIViewRepresentable {
     var places: ProsePlaces?
     var continuesLists = true
     var minHeight: CGFloat = 0
-    var held = NoteHeldLetters()
+    var typing = NoteTyping()
+    /// The turn of `typing` this page was drawn for.
+    var turn = 0
     var answered: UInt64 = 0
 
     @Environment(\.colorScheme) private var scheme
@@ -325,7 +347,7 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         let storage = NSTextStorage()
         let layoutManager = NoteLayoutManager()
         storage.addLayoutManager(layoutManager)
-        let container = NSTextContainer(size: .zero)
+        let container = words == .code ? NoteCodeContainer(size: .zero) : NSTextContainer(size: .zero)
         container.widthTracksTextView = words != .code
         layoutManager.addTextContainer(container)
         let view = NoteTextView(frame: .zero, textContainer: container)
@@ -336,7 +358,6 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         view.adjustsFontForContentSizeCategory = true
         view.clipsToBounds = false
         if words == .code {
-            container.size = CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
             view.autocorrectionType = .no
             view.autocapitalizationType = .none
             view.smartQuotesType = .no
@@ -353,12 +374,15 @@ struct NoteBodyTextEditor: UIViewRepresentable {
     func updateUIView(_ view: NoteTextView, context: Context) {
         let coordinator = context.coordinator
         coordinator.parent = self
+        guard turn == typing.turn else { return }
         coordinator.updating = true
         defer { coordinator.updating = false }
         view.accessibilityIdentifier = accessibilityID
         view.back = { [weak coordinator] in
-            guard let parent = coordinator?.parent else { return false }
-            return parent.held.takeBack() || parent.onBack($0)
+            guard let coordinator else { return false }
+            guard coordinator.holds else { return $0.length == 0 && coordinator.parent.onBack($0.location) }
+            coordinator.parent.typing.takeBack()
+            return true
         }
         view.rewrapped = { [weak coordinator, weak view] in view.map { coordinator?.placeBoxes(in: $0) } }
         let length = (text as NSString).length
@@ -370,16 +394,15 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         }
         coordinator.draw(view, scheme, typeSize)
         coordinator.settleFocus(view)
-        held.answer(answered)
+        typing.answer(answered)
         coordinator.writeHeld(in: view)
         coordinator.publishCaret(view)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: NoteTextView, context: Context) -> CGSize? {
         if words == .code {
-            let layout = uiView.layoutManager
-            layout.ensureLayout(for: uiView.textContainer)
-            let used = layout.usedRect(for: uiView.textContainer)
+            uiView.layoutManager.ensureLayout(for: uiView.textContainer)
+            let used = uiView.layoutManager.usedRect(for: uiView.textContainer)
             let line = words.type(typeSize, scheme).lineHeight
             return CGSize(width: max(ceil(used.width) + 2, proposal.width ?? 0), height: max(ceil(used.height), line))
         }
@@ -432,6 +455,7 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         var parent: NoteBodyTextEditor
         /// The page is writing to the view: its own changes are not the member's.
         var updating = false
+        var holds: Bool { updating || parent.typing.holds }
         private(set) var drawings = 0
         private var drawn: Drawn?
         private var focusAsked = false
@@ -570,11 +594,13 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         }
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
-            guard !updating else { return true }
-            if textView.markedTextRange == nil, parent.held.take(text) {
+            if textView.markedTextRange == nil, holds {
+                // Autocorrect puts its word in the place of one that is written already: that word stays.
+                if range == textView.selectedRange { parent.typing.take(text) }
                 writeHeld(in: textView)
                 return false
             }
+            guard !updating else { return true }
             guard text.contains(where: \.isNewline) else { return true }
             switch parent.words {
             case .code: return true
@@ -591,12 +617,15 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         }
 
         func writeHeld(in view: UITextView) {
-            guard parent.isFocused, !parent.held.waits, !parent.held.letters.isEmpty else { return }
+            guard parent.isFocused, !parent.typing.waits, !parent.typing.letters.isEmpty else { return }
             DispatchQueue.main.async { [weak self, weak view] in
-                guard let self, let view, parent.isFocused, view.isFirstResponder, !parent.held.waits else { return }
-                for letter in parent.held.release().map(String.init)
-                where textView(view, shouldChangeTextIn: view.selectedRange, replacementText: letter) {
-                    view.insertText(letter)
+                guard let self, let view, parent.isFocused, view.isFirstResponder, !parent.typing.waits else { return }
+                for run in parent.typing.release() {
+                    if run.last == NoteTyping.backspace {
+                        view.deleteBackward()
+                    } else if textView(view, shouldChangeTextIn: view.selectedRange, replacementText: run) {
+                        view.insertText(run)
+                    }
                 }
             }
         }

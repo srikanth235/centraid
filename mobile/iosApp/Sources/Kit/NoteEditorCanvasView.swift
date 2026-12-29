@@ -141,8 +141,10 @@ struct NoteEditorCanvasView: View {
     @State private var writesOnAfterSheet = false
     @State private var keyboardUp = false
     @State private var places = ProsePlaces()
-    @State private var held = NoteHeldLetters()
+    @State private var typing = NoteTyping()
+    @State private var turn = 0
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.pageAsks) private var asks
 
     init(
         editor: Centraid_Core_V1_RoomNoteEditor,
@@ -261,6 +263,11 @@ struct NoteEditorCanvasView: View {
         }
         .onChange(of: editor) { _, _ in takeFromCore() }
         .onChange(of: writing) { _, _ in takeFromCore() }
+        .onChange(of: asks) { _, asks in
+            guard !asks else { return }
+            takeFromCore()
+            writesOnAfterSheet = false
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
     }
@@ -450,7 +457,10 @@ struct NoteEditorCanvasView: View {
             text: page.words(here),
             selection: spot == here ? page.words(selection, in: here) : nil,
             onEdit: { write($0, $1, in: here) },
-            onSelect: { if spot == here { selection = page.place($0, in: here) } },
+            onSelect: {
+                let place = page.place($0, in: here)
+                if spot == here, place != selection { select(place) }
+            },
             onNext: { format(.nextCell) },
             onBack: { back(from: here, at: $0) },
             isFocused: Binding(get: { bodyEditing && spot == here }, set: { on in
@@ -469,7 +479,8 @@ struct NoteEditorCanvasView: View {
             places: places,
             continuesLists: !editor.bodyOnly,
             minHeight: page.parts.count == 1 && kind == .text ? Self.leastHeight : 0,
-            held: held,
+            typing: typing,
+            turn: turn,
             answered: editor.acceptedSeq
         )
     }
@@ -559,7 +570,7 @@ struct NoteEditorCanvasView: View {
             writesOnAfterSheet = bodyEditing
             return
         }
-        held.wait(for: asked.seq)
+        typing.wait(for: asked.seq)
         self.spot = spot
         self.selection = selection
         bodyEditing = true
@@ -602,11 +613,16 @@ struct NoteEditorCanvasView: View {
         let old = page
         page.write(words, at: spot)
         self.spot = spot
-        selection = page.place(place, in: spot)
+        select(page.place(place, in: spot))
         guard page.body != old.body else { return }
         let seq = sendEdit()
-        if let seq, page.opensOrLeavesCode(spot, words: old.words(spot), caret: place.location) { held.wait(for: seq) }
+        if let seq, page.opensOrLeavesCode(spot, words: old.words(spot), caret: place.location) { typing.wait(for: seq) }
         emitTriggerIfNeeded(afterEdit: true)
+    }
+
+    private func select(_ place: NSRange) {
+        selection = place
+        turn = typing.next()
     }
 
     @discardableResult

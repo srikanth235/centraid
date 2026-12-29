@@ -311,6 +311,7 @@ final class NotePartsTests: XCTestCase {
 @MainActor
 private final class NoteCore: ObservableObject {
     @Published var editor = Trip.editor
+    @Published var asks = false
     var formats: [Centraid_Core_V1_RoomNoteFormatted] = []
     var edits: [Centraid_Core_V1_RoomNoteEdited] = []
 }
@@ -326,6 +327,7 @@ private struct NoteScreen: View {
             default: break
             }
         })
+        .environment(\.pageAsks, core.asks)
     }
 }
 
@@ -450,25 +452,105 @@ final class NoteWritingTests: XCTestCase {
         XCTAssertEqual(core.edits.last?.body, Trip.body.replacingOccurrences(of: "Ana", with: "Ana xz"))
     }
 
-    func testALinkFromTheSheetGoesBackToWritingAfterIt() throws {
-        let (core, window) = try open(at: NSRange(location: 6, length: 0))
-        defer { window.isHidden = true }
+    private func askForALink(_ core: NoteCore, in window: UIWindow) throws {
         core.editor.keys = [.with { $0.place = .text; $0.keys = [Trip.key("Link", .link)] }]
-        turn()
         AccessibilityTree.turnOn()
         turn()
         let link = try drawn { AccessibilityTree.element("editor/Link", in: window) }
         XCTAssertTrue(link.accessibilityActivate())
         XCTAssertEqual(core.formats.last?.format, .link)
         core.editor.acceptedSeq = try XCTUnwrap(core.formats.last).seq
+        core.asks = true
         window.endEditing(true)
         _ = try drawn { editors(in: window).contains { $0.isFirstResponder } ? nil : true }
+    }
 
+    private func answerWithALink(_ core: NoteCore) {
         core.editor.body = Trip.body.replacingOccurrences(of: "Before", with: "Before [a](https://a.org)")
         core.editor.parts = []
         core.editor.caret = 25
+    }
+
+    func testALinkFromTheSheetGoesBackToWritingAfterIt() throws {
+        let (core, window) = try open(at: NSRange(location: 6, length: 0))
+        defer { window.isHidden = true }
+        try askForALink(core, in: window)
+        answerWithALink(core)
+        core.asks = false
         let words = try drawn { editors(in: window).first { $0.isFirstResponder } }
         XCTAssertEqual(words.selectedRange, NSRange(location: 25, length: 0))
+    }
+
+    func testAChangeAfterACancelledSheetDoesNotOpenTheKeyboard() throws {
+        let (core, window) = try open(at: NSRange(location: 6, length: 0))
+        defer { window.isHidden = true }
+        try askForALink(core, in: window)
+        core.asks = false
+        turn()
+        answerWithALink(core)
+        turn(0.5)
+        XCTAssertFalse(editors(in: window).contains { $0.isFirstResponder })
+    }
+
+    func testAPageDrawnForAnEarlierLetterIsNotWrittenOverTheLaterOnes() throws {
+        let typing = NoteTyping()
+        func page(_ text: String, turn: Int) -> some View {
+            NoteBodyTextEditor(
+                text: text, selection: nil, onEdit: { _, _ in }, onSelect: { _ in }, isFocused: .constant(false),
+                accessibilityID: "words", caret: .constant(nil), typing: typing, turn: turn
+            )
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: page("O", turn: 0))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let words = try drawn { editors(in: window).first }
+        words.insertText("ne")
+        XCTAssertEqual(typing.next(), 1)
+        host.rootView = page("On", turn: 0)
+        turn()
+        XCTAssertEqual(words.text, "One")
+        host.rootView = page("One pair", turn: 1)
+        turn()
+        XCTAssertEqual(words.text, "One pair")
+    }
+
+    func testLettersTypedWhileThePageDrawsAreKept() throws {
+        let (core, window) = try open(at: NSRange(location: 6, length: 0))
+        defer { window.isHidden = true }
+        let first = try editor("editor-body", in: window)
+        turn()
+        let coordinator = try XCTUnwrap(first.delegate as? NoteBodyTextEditor.Coordinator)
+        coordinator.updating = true
+        for letter in " wex" {
+            XCTAssertFalse(coordinator.textView(first, shouldChangeTextIn: first.selectedRange, replacementText: String(letter)))
+        }
+        first.deleteBackward()
+        XCTAssertFalse(coordinator.textView(first, shouldChangeTextIn: NSRange(location: 0, length: 6), replacementText: "Beefier"))
+        coordinator.updating = false
+        core.editor.autosave.label = "Saving"
+        _ = try drawn { first.text == "Before we\n" ? true : nil }
+        XCTAssertEqual(core.edits.last?.body, Trip.body.replacingOccurrences(of: "Before", with: "Before we"))
+    }
+
+    func testCodeIsAsTallAsItsLinesWhileItIsWritten() throws {
+        let (_, window) = try open(at: NSRange(location: Int(Trip.range("ls").1), length: 0))
+        defer { window.isHidden = true }
+        let code = try editor("editor-body-3", in: window)
+        turn()
+        let line = NoteWords.code.type(.large, .light).lineHeight
+        XCTAssertEqual(code.frame.height, line, accuracy: 1)
+        code.insertText("\nrsync --archive --verbose photos/ backup:/volume/photos/2026")
+        turn()
+        code.insertText("\n")
+        turn()
+        XCTAssertEqual(code.frame.height, 3 * line, accuracy: 1)
+        XCTAssertGreaterThan(code.frame.width, window.bounds.width)
+        let caret = code.caretRect(for: code.endOfDocument)
+        XCTAssertGreaterThan(caret.height, line / 2)
+        XCTAssertGreaterThan(caret.minY, 2 * line - 2)
     }
 
     func testBackspaceAtTheStartOfTheWordsAfterATableIsAKey() throws {

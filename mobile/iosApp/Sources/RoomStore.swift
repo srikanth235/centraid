@@ -132,6 +132,8 @@ final class RoomStore: ObservableObject {
     /// What the member's own act came to when no room could say it. Work the phone does by itself never
     /// lands here: it is logged, and the app that owns it says how it stands.
     @Published private(set) var notice: Centraid_Core_V1_RoomStatusLine?
+    /// The room whose photo picker is up, until the core has its answer.
+    @Published private(set) var picking: UInt64?
     private var noticeSeq: UInt64 = 0
     private static let logger = Logger(subsystem: "org.centraid.Centraid", category: "Rooms")
 
@@ -3282,8 +3284,10 @@ final class RoomStore: ObservableObject {
             }
         case .pickPhoto(let pick)?:
             let pickPhotos = pick.camera ? { FilePerformer.takePhoto($0) } : { FilePerformer.pickPhotos(pick, $0) }
+            picking = instance
             pickPhotos { [weak self] result in
                 Task { @MainActor in
+                    defer { self?.donePicking() }
                     switch result {
                     case .success(let items):
                         let prepared: [Centraid_Core_V1_ShellPickedItem]?
@@ -3527,6 +3531,14 @@ final class RoomStore: ObservableObject {
         result.effectID = effect.effectID
         result.outcome = outcome
         send(instance: instance, event: .effectResult(result))
+    }
+
+    private func donePicking() {
+        let answered = sendChain
+        Task { [weak self] in
+            await answered?.value
+            self?.picking = nil
+        }
     }
 
     private static func followGrant(_ reason: String) -> Centraid_Core_V1_FollowGrant {

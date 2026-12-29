@@ -20,6 +20,10 @@ private struct RoomsCoveredKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct PageAsksKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 private struct ChatStatusKey: EnvironmentKey {
     static let defaultValue: Centraid_Core_V1_RoomStatusLine? = nil
 }
@@ -32,6 +36,12 @@ extension EnvironmentValues {
     }
 
     /// Another place (Backup) is drawn over the rooms: their bars stand down.
+    /// Something the page asked for, a sheet or the photo picker, is up and may still answer.
+    var pageAsks: Bool {
+        get { self[PageAsksKey.self] }
+        set { self[PageAsksKey.self] = newValue }
+    }
+
     var roomsCovered: Bool {
         get { self[RoomsCoveredKey.self] }
         set { self[RoomsCoveredKey.self] = newValue }
@@ -805,6 +815,7 @@ struct RoomView: View {
                 pullsMark: lockedUp
             )
             .environment(\.pagePlace, PagePlace(places: store.places, page: shown.instance))
+            .environment(\.pageAsks, !isFront || store.picking == shown.instance)
         } else if let search {
             ScrollView {
                 VStack(spacing: 0) {
