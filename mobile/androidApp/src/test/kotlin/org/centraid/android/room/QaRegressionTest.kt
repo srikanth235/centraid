@@ -288,35 +288,39 @@ class QaRegressionTest {
             ),
             RoomField(selector_id = "field/capture_notes", hint = "Notes", text = RoomText()),
         )))
-        val rows = (1..24).map { index ->
+        var rowCount by mutableStateOf(24)
+        val rows = (1..29).map { index ->
             RoomBlock(row = RoomRow(selector_id = "inbox-task/$index", title = "Existing reminder $index"))
         }
-        val inbox = Room(
+        fun inbox() = Room(
             key = "reminders/inbox",
             kind = RoomKind.ROOM_KIND_PUSHED_PAGE,
             hue_key = "reminders",
             header_ = RoomHeader(title = "Inbox"),
             band = RoomBand(home_selector_id = "band/home", more_selector_id = "band/more"),
             ready = RoomReady(blocks = listOf(
-                RoomBlock(section = RoomSection(selector_id = "section/inbox", blocks = rows + capture)),
+                RoomBlock(section = RoomSection(selector_id = "section/inbox", blocks = rows.take(rowCount) + capture)),
             )),
         )
         rule.setContent {
             CentraidTheme(dark = false) {
                 Column(Modifier.height(732.dp)) {
-                    RoomView(room = inbox, onTap = {}, onChange = {}, modifier = Modifier.weight(1f))
+                    RoomView(room = inbox(), onTap = {}, onChange = {}, modifier = Modifier.weight(1f))
                     Box(Modifier.fillMaxWidth().height(keyboard).testTag("keyboard"))
                 }
             }
         }
         rule.waitForIdle()
         rule.runOnIdle { keyboard = 296.dp }
-        rule.waitForIdle()
-        val title = rule.onNodeWithTag("field/quick").fetchSemanticsNode().boundsInRoot
-        val notes = rule.onNodeWithTag("field/capture_notes").fetchSemanticsNode().boundsInRoot
-        val footer = rule.onNodeWithTag("room-glass-footer").fetchSemanticsNode().boundsInRoot
-        assertTrue("the empty title is visible before typing", title.height > 0f && title.bottom <= footer.top)
-        assertTrue("Notes stays above the footer", notes.height > 0f && notes.bottom <= footer.top)
+        for (count in 24..29) {
+            rule.runOnIdle { rowCount = count }
+            rule.waitForIdle()
+            val title = rule.onNodeWithTag("field/quick").fetchSemanticsNode().boundsInRoot
+            val notes = rule.onNodeWithTag("field/capture_notes").fetchSemanticsNode().boundsInRoot
+            val footer = rule.onNodeWithTag("room-glass-footer").fetchSemanticsNode().boundsInRoot
+            assertTrue("the empty title stays visible at $count rows", title.height > 0f && title.bottom <= footer.top)
+            assertTrue("Notes stays above the footer at $count rows", notes.height > 0f && notes.bottom <= footer.top)
+        }
     }
 
 

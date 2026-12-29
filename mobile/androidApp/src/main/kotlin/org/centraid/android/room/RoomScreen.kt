@@ -409,19 +409,19 @@ private fun RoomStandardLayout(
         val index = recents.size + containers.size + captureItem
         LaunchedEffect(listState, index) {
             androidx.compose.runtime.withFrameNanos { }
-            // The capture form ends its section. A focus scroll can be cancelled while the IME
-            // resizes the viewport, so align the section against the measured unobscured edge.
+            if (listState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
+                listState.scrollToItem(index)
+            }
+            // Return can grow the same section without changing the keyboard or footer.
             snapshotFlow {
                 val layout = listState.layoutInfo
-                layout.viewportEndOffset - layout.afterContentPadding
-            }.collect { bottom ->
+                val item = layout.visibleItemsInfo.firstOrNull { it.index == index } ?: return@snapshotFlow null
+                (layout.viewportEndOffset - layout.afterContentPadding) to item.size
+            }.filterNotNull().distinctUntilChanged().collect { (bottom, height) ->
                 if (bottom <= 0) return@collect
-                if (listState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
-                    listState.scrollToItem(index)
-                }
                 val item = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
-                if (item != null && item.offset + item.size > bottom) {
-                    listState.scrollToItem(index, (item.size - bottom).coerceAtLeast(0))
+                if (item != null && item.offset + height > bottom) {
+                    listState.scrollToItem(index, (height - bottom).coerceAtLeast(0))
                 }
             }
         }
