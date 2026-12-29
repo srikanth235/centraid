@@ -180,7 +180,7 @@ fn totals(b: &mut Build<'_>, ahead: &ComingUp, today: &str) -> Vec<wire::RoomBlo
                     || words::ahead_none(EN),
                     |minor| {
                         i64::try_from(minor).map_or_else(
-                            |_| words::unavailable(EN),
+                            |_| words::not_available(EN),
                             |minor| fmt_minor(minor, currency),
                         )
                     },

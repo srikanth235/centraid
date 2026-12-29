@@ -77,3 +77,26 @@ impl TypedMoney {
         .money_entry(&self.0)
     }
 }
+
+fn whole(minor: i64, currency: &str, up: bool) -> String {
+    let unit = 10_i64.pow(u32::from(fmt_money::minor_units(currency)));
+    let over = minor.rem_euclid(unit);
+    let whole = if over == 0 || minor.abs() < unit {
+        minor
+    } else if up || over * 2 >= unit {
+        minor.saturating_add(unit - over)
+    } else {
+        minor - over
+    };
+    fmt_minor(whole, currency)
+}
+
+/// A figure worked out here, to the nearest whole unit of its money.
+pub(in super::super) fn about_minor(minor: i64, currency: &str) -> String {
+    whole(minor, currency, false)
+}
+
+/// A figure that has to be enough, so never rounded down.
+pub(in super::super) fn up_minor(minor: i64, currency: &str) -> String {
+    whole(minor, currency, true)
+}

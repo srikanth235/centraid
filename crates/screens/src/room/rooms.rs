@@ -102,6 +102,7 @@ const RESUMABLE_DRAFTS: &[(&str, &str)] = &[
     ("txn", "money/new"),
     ("album", "photos/albums/new"),
     ("account", "money/account/new"),
+    ("goal", "money/goals/new"),
     ("checkpoint", "money/account/"),
     ("category", "money/categories/new"),
     ("rule", "money/rules/new"),

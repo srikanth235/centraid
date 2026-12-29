@@ -297,6 +297,7 @@ pub(super) fn kind_word(kind: &str) -> String {
         "note" => shared::link_kind_note(EN),
         "person" => shared::link_kind_person(EN),
         "account" => shared::link_kind_account(EN),
+        "goal" => shared::link_kind_goal(EN),
         "place" => shared::link_kind_place(EN),
         "event" => shared::link_kind_event(EN),
         "photo" => shared::link_kind_photo(EN),

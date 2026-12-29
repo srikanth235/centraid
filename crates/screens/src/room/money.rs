@@ -121,6 +121,7 @@ const PICK_CATEGORY: &str = "money/pick-category/";
 
 mod ahead;
 mod entry;
+mod goal;
 mod repeat;
 mod transfer;
 
@@ -129,6 +130,7 @@ use super::repeat_sheet::{Plan, RepeatSheet};
 pub(super) use ahead::RECURRING;
 use centraid_domain::apps::money::repeats::REPEAT_OF_TXN;
 use entry::TypedMoney;
+pub(super) use goal::GOALS_PAGE;
 pub(super) use repeat::{DUE, repeat_words, waiting_count, waiting_row};
 
 const EN: Locale = Locale::En;
@@ -295,6 +297,7 @@ pub fn registry() -> Registry {
             }
             None
         }))
+        .with(Box::new(goal::resolve))
         .merge(super::money_metrics::registry())
 }
 
@@ -7006,6 +7009,17 @@ impl RoomScreen for AccountDetailRoom {
                     .block(row)
                     .into_block(),
             );
+        }
+
+        match goal::aside_row(b, &acc.id, balance, &acc.currency) {
+            Ok(row) => blocks_out.extend(row),
+            Err(refused) => {
+                return room(wire::RoomKind::PushedPage, &self.key())
+                    .title(&words::accounts_title(EN))
+                    .back(&mut b.sel, &words::title(EN))
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
         }
 
         if !checkpoints.is_empty() {

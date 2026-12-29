@@ -183,6 +183,7 @@ catalog! {
     counted held_documents = ("1 document", "{n} documents");
     counted held_events = ("1 event", "{n} events");
     counted held_folders = ("1 folder", "{n} folders");
+    counted held_goals = ("1 goal", "{n} goals");
     counted held_items = ("1 item", "{n} items");
     counted held_lists = ("1 list", "{n} lists");
     counted held_filters = ("1 filter", "{n} filters");
@@ -222,6 +223,7 @@ catalog! {
     plain trash_noun_document = ("document", "document");
     plain trash_noun_account = ("account", "account");
     plain trash_noun_folder = ("folder", "folder");
+    plain trash_noun_goal = ("goal", "goal");
     plain trash_noun_notebook = ("notebook", "notebook");
     plain trash_noun_reminder = ("reminder", "reminder");
     plain trash_noun_touch = ("catch-up", "catch-up");
@@ -399,6 +401,7 @@ catalog! {
     plain link_kind_note = ("Note", "Note");
     plain link_kind_person = ("Person", "Person");
     plain link_kind_account = ("Account", "Account");
+    plain link_kind_goal = ("Goal", "Goal");
     plain link_kind_place = ("Place", "Place");
     plain link_kind_event = ("Event", "Event");
     plain link_kind_photo = ("Photo", "Photo");

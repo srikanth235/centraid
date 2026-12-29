@@ -343,6 +343,7 @@ pub(crate) fn kind_icon(kind: &str) -> &'static str {
         "photo" => "Image",
         "locker_item" => "Key",
         "txn" | "account" => "Coin",
+        "goal" => "Flag",
         "workout" => "Gym",
         "folder" => "Folder",
         "album" => "Image",

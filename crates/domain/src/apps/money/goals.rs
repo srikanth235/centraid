@@ -13,6 +13,14 @@ pub struct Goal {
     pub starting_minor: i64,
     pub monthly_minor: Option<i64>,
     pub saved_minor: i64,
+    /// The day of the first entry, if there is one.
+    pub first_day: Option<String>,
+}
+
+fn months_between(from: &str, to: &str) -> Option<i64> {
+    let whole = |day: &str| parse_wall_iso(day).filter(|_| day.len() == 10);
+    let (from, to) = (whole(from)?, whole(to)?);
+    Some((to.year - from.year) * 12 + to.month - from.month)
 }
 
 impl Goal {
@@ -21,11 +29,22 @@ impl Goal {
         (self.target_minor - self.saved_minor).max(0)
     }
 
+    /// Calendar months to the goal's date, at least one.
+    #[must_use]
+    pub fn months_left(&self, today: &str) -> Option<i64> {
+        months_between(today, self.by_day.as_deref()?).map(|months| months.max(1))
+    }
+
+    /// What the entries come to for each month since the first one.
+    #[must_use]
+    pub fn adding_minor(&self, today: &str) -> Option<i64> {
+        let months = months_between(self.first_day.as_deref()?, today)?.max(0) + 1;
+        Some((self.saved_minor - self.starting_minor) / months).filter(|minor| *minor > 0)
+    }
+
     #[must_use]
     pub fn monthly_needed_minor(&self, today: &str) -> Option<i64> {
-        let target = parse_wall_iso(self.by_day.as_deref()?)?;
-        let now = parse_wall_iso(today).filter(|_| today.len() == 10)?;
-        let months = ((target.year - now.year) * 12 + target.month - now.month).max(1);
+        let months = self.months_left(today)?;
         let remaining = self.still_to_go_minor();
         Some(remaining / months + i64::from(remaining % months != 0))
     }
@@ -42,6 +61,7 @@ impl Goal {
             starting_minor: row.get("starting_minor")?,
             monthly_minor: row.get("monthly_minor")?,
             saved_minor: row.get("saved_minor")?,
+            first_day: row.get("first_day")?,
         })
     }
 }
@@ -53,18 +73,26 @@ pub struct Entry {
     pub amount_minor: i64,
 }
 
+macro_rules! goal_columns {
+    () => {
+        "SELECT e.id AS id,e.title AS title,e.parent_id AS account_id,a.currency AS currency,e.edit_version AS rev,
+             g.target_minor AS target_minor,g.by_day AS by_day,g.starting_minor AS starting_minor,g.monthly_minor AS monthly_minor,"
+    };
+}
+
 pub const GOALS: Read<Goal> = read(
     ReadDecl {
         name: "money.goals",
         shape: Shape::PagedList,
-        sql: "SELECT e.id AS id,e.title AS title,e.parent_id AS account_id,a.currency AS currency,e.edit_version AS rev, \
-             g.target_minor AS target_minor,g.by_day AS by_day,g.starting_minor AS starting_minor,g.monthly_minor AS monthly_minor, \
-             g.starting_minor+COALESCE(SUM(x.amount_minor),0) AS saved_minor \
-             FROM entity e INDEXED BY entity_by_title \
-             CROSS JOIN goal g ON g.id=e.id CROSS JOIN account a ON a.id=e.parent_id \
-             LEFT JOIN goal_entry x ON x.goal_id=g.id \
-             WHERE e.kind='goal' AND e.deleted_at IS NULL AND (e.title,e.id)>(:after_title,:after_id) \
-             GROUP BY e.title,e.id ORDER BY e.title,e.id LIMIT :n",
+        sql: concat!(
+            goal_columns!(),
+            "g.starting_minor+COALESCE(SUM(x.amount_minor),0) AS saved_minor,MIN(x.day) AS first_day
+             FROM entity e INDEXED BY entity_by_title
+             CROSS JOIN goal g ON g.id=e.id CROSS JOIN account a ON a.id=e.parent_id
+             LEFT JOIN goal_entry x ON x.goal_id=g.id
+             WHERE e.kind='goal' AND e.deleted_at IS NULL AND (e.title,e.id)>(:after_title,:after_id)
+             GROUP BY e.title,e.id ORDER BY e.title,e.id LIMIT :n"
+        ),
         params: &[],
         reads: &["goal", "account", "goal_entry"],
         across: &["entity"],
@@ -72,6 +100,69 @@ pub const GOALS: Read<Goal> = read(
         cursor: &[asc("title", "after_title"), asc_id("id", "after_id")],
     },
     Goal::of,
+);
+
+pub const GOAL_BY_ID: Read<Goal> = read(
+    ReadDecl {
+        name: "money.goal_by_id",
+        shape: Shape::Aggregate,
+        sql: concat!(
+            goal_columns!(),
+            "g.starting_minor+COALESCE((SELECT SUM(x.amount_minor) FROM goal_entry x WHERE x.goal_id=g.id),0) AS saved_minor,
+             (SELECT MIN(x.day) FROM goal_entry x WHERE x.goal_id=g.id) AS first_day
+             FROM entity e CROSS JOIN goal g ON g.id=e.id CROSS JOIN account a ON a.id=e.parent_id
+             WHERE e.id=:id AND e.deleted_at IS NULL"
+        ),
+        params: &[param("id", ParamTy::Id)],
+        reads: &["goal", "account", "goal_entry"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    Goal::of,
+);
+
+/// An account and what its goals hold of its balance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetAside {
+    pub account_id: String,
+    pub title: String,
+    pub currency: String,
+    pub held_minor: i64,
+    pub balance_minor: i64,
+}
+
+pub const SET_ASIDE: Read<SetAside> = read(
+    ReadDecl {
+        name: "money.set_aside",
+        shape: Shape::PagedList,
+        sql: "SELECT e.id AS id,e.title AS title,a.currency AS currency,
+             (SELECT SUM(g.starting_minor+COALESCE((SELECT SUM(x.amount_minor) FROM goal_entry x WHERE x.goal_id=g.id),0))
+              FROM entity held INDEXED BY entity_by_home CROSS JOIN goal g ON g.id=held.id
+              WHERE held.parent_id=e.id AND held.kind='goal' AND held.deleted_at IS NULL) AS held_minor,
+             a.opening_minor+COALESCE((SELECT SUM(t.amount_minor) FROM txn t INDEXED BY txn_by_account_day
+              CROSS JOIN entity line ON line.id=t.id
+              WHERE t.account_id=e.id AND t.posted_on>COALESCE(a.opening_on,'') AND t.status='posted'
+              AND line.deleted_at IS NULL),0) AS balance_minor
+             FROM entity e INDEXED BY entity_by_title CROSS JOIN account a ON a.id=e.id
+             WHERE e.kind='account' AND e.deleted_at IS NULL AND EXISTS(SELECT 1 FROM entity held INDEXED BY entity_by_home
+              WHERE held.parent_id=e.id AND held.kind='goal' AND held.deleted_at IS NULL)
+             AND (e.title,e.id)>(:after_title,:after_id) ORDER BY e.title,e.id LIMIT :n",
+        params: &[],
+        reads: &["goal", "account", "goal_entry", "txn"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("title", "after_title"), asc_id("id", "after_id")],
+    },
+    |row| {
+        Ok(SetAside {
+            account_id: id(row, "id")?,
+            title: row.get("title")?,
+            currency: row.get("currency")?,
+            held_minor: row.get("held_minor")?,
+            balance_minor: row.get("balance_minor")?,
+        })
+    },
 );
 
 pub const ENTRIES: Read<Entry> = read(

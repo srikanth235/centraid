@@ -2200,6 +2200,8 @@ pub const READS: &[ReadDecl] = &[
     REVISIONS_COUNT.decl,
     ENTITY_REF.decl,
     goals::GOALS.decl,
+    goals::GOAL_BY_ID.decl,
+    goals::SET_ASIDE.decl,
     goals::ENTRIES.decl,
     goals::HELD.decl,
     TRASH.decl,

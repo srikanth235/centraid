@@ -81,15 +81,17 @@ fn walk_pages<R: 'static>(
 pub(super) enum Plans {
     Budgets,
     Recurring,
+    Goals,
 }
 
 impl Plans {
-    const ALL: [Self; 2] = [Self::Budgets, Self::Recurring];
+    const ALL: [Self; 3] = [Self::Budgets, Self::Recurring, Self::Goals];
 
     const fn route(self) -> &'static str {
         match self {
             Self::Budgets => money::BUDGETS,
             Self::Recurring => money::RECURRING,
+            Self::Goals => money::GOALS_PAGE,
         }
     }
 
@@ -97,6 +99,7 @@ impl Plans {
         match self {
             Self::Budgets => words::plans_budgets(EN),
             Self::Recurring => words::plans_recurring(EN),
+            Self::Goals => words::plans_goals(EN),
         }
     }
 }

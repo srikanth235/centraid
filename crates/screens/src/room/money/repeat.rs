@@ -700,22 +700,24 @@ impl RoomScreen for PaymentForm {
             repeat.starts_group = true;
             fields.push(repeat);
         }
-        let save = Save::Explicit(form::explicit(
-            &mut b.sel,
-            Explicit {
-                save_label: &if self.day.is_some() {
-                    words::due_add(EN)
-                } else {
-                    shared::kit_save(EN)
-                },
-                save: Handler::Tag("save".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-                save_enabled: self.payment(&b.ui.fields).is_some(),
-                dirty: self.dirty,
-                drafted: false,
+        let spec = Explicit {
+            save_label: &if self.day.is_some() {
+                words::due_add(EN)
+            } else {
+                shared::kit_save(EN)
             },
-        ));
+            save: Handler::Tag("save".to_owned()),
+            cancel_label: &shared::kit_cancel(EN),
+            cancel: Handler::Back,
+            save_enabled: self.payment(&b.ui.fields).is_some(),
+            dirty: self.dirty,
+            drafted: false,
+        };
+        let save = Save::Explicit(if self.day.is_some() {
+            form::done(&mut b.sel, spec)
+        } else {
+            form::explicit(&mut b.sel, spec)
+        });
         let day = self
             .day
             .as_deref()
