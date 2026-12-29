@@ -2,7 +2,7 @@ use crate::error::Result;
 use crate::model::Kind;
 use rusqlite::{Connection, OptionalExtension};
 
-pub const SEARCHABLE: [Kind; 19] = Kind::SEARCHABLE;
+pub const SEARCHABLE: [Kind; Kind::SEARCHABLE.len()] = Kind::SEARCHABLE;
 
 #[derive(Default)]
 pub(super) struct Fields {
