@@ -150,9 +150,11 @@ fn preflight_event(
     if let Some(reminders) = fields.get("reminders") {
         let parsed: Vec<i64> =
             serde_json::from_value(reminders.clone()).map_err(|_| "invalid_reminder")?;
+        let all_day = fields.get("timing").and_then(Json::as_str) == Some("all-day");
+        let least = crate::alerts::least_lead(all_day);
         if parsed
             .iter()
-            .any(|minutes| !(0..=reminder::MAX_OFFSET_MIN).contains(minutes))
+            .any(|minutes| !(least..=reminder::MAX_OFFSET_MIN).contains(minutes))
         {
             return Err("invalid_reminder");
         }

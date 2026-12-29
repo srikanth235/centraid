@@ -620,9 +620,13 @@ fn parse_ics_moment(params: &str, value: &str) -> Option<(String, &'static str, 
     None
 }
 
+/// The minutes before the event's start that a relative trigger names, negative for after it.
 fn parse_trigger_minutes(value: &str) -> Option<i64> {
     let v = value.trim();
-    let rest = v.strip_prefix("-P").or_else(|| v.strip_prefix("P"))?;
+    let (sign, rest) = match v.strip_prefix("-P") {
+        Some(rest) => (1, rest),
+        None => (-1, v.strip_prefix("+P").or_else(|| v.strip_prefix("P"))?),
+    };
     let mut mins: i64 = 0;
     let mut num = String::new();
     let mut in_time = false;
@@ -647,7 +651,7 @@ fn parse_trigger_minutes(value: &str) -> Option<i64> {
         };
         mins = mins.checked_add(component)?;
     }
-    Some(mins.clamp(0, 525_600))
+    Some(sign * mins)
 }
 
 fn day_before(iso_day: &str) -> Option<String> {
@@ -774,13 +778,14 @@ pub fn parse_ics_calendar(text: &str) -> IcsCalendar {
                             Value::Array(std::mem::take(&mut guests)),
                         );
                     }
-                    if !reminders.is_empty() {
-                        reminders.sort_unstable();
-                        reminders.dedup();
-                        obj.insert(
-                            "reminders".to_owned(),
-                            Value::Array(reminders.iter().map(|m| json!(*m)).collect()),
-                        );
+                    let all_day = obj.get("timing").and_then(Value::as_str) == Some("all-day");
+                    let leads: Vec<i64> =
+                        centraid_vault::alerts::longest_first(std::mem::take(&mut reminders))
+                            .into_iter()
+                            .filter_map(|m| centraid_vault::alerts::lead_from_file(m, all_day))
+                            .collect();
+                    if !leads.is_empty() {
+                        obj.insert("reminders".to_owned(), json!(leads));
                     }
                     calendar.events.push(Value::Object(obj));
                 } else {

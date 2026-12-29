@@ -54,7 +54,14 @@ const BATCH_CHUNK: usize = 250;
 pub const FLOATING_SLACK_MS: i64 = 36 * 60 * MINUTE_MS;
 /// When the alert of a day with no time sounds, on that day, wherever the member is (#1188, NA6).
 pub const DAY_ALERT_TIME: &str = "09:00";
-const DAY_ALERT_MS: i64 = 9 * 60 * MINUTE_MS;
+/// [`DAY_ALERT_TIME`] in minutes after midnight: an all-day event's lead of this many minutes sounds
+/// at midnight, and a lower one later on the day itself.
+pub const DAY_LEAD_MIN: i64 = 9 * 60;
+const DAY_ALERT_MS: i64 = DAY_LEAD_MIN * MINUTE_MS;
+/// The lead of the last minute of the day itself, the lowest an all-day event takes.
+pub const LAST_DAY_LEAD_MIN: i64 = DAY_LEAD_MIN - (24 * 60 - 1);
+/// The most alerts a member puts on one event. An imported event keeps as many as it came with.
+pub const MAX_ALERTS: usize = 10;
 /// How far ahead a repeating item looks for its next firing.
 const HORIZON_MS: i64 = 3 * 366 * DAY_MS;
 /// The most occurrences one look expands.
@@ -72,6 +79,29 @@ pub fn longest_first(mut leads: Vec<i64>) -> Vec<i64> {
     leads.sort_unstable_by(|a, b| b.cmp(a));
     leads.dedup();
     leads
+}
+
+/// The least lead an event takes: an all-day one can alert later on its day than [`DAY_ALERT_TIME`],
+/// and one with a time not after it starts.
+#[must_use]
+pub const fn least_lead(all_day: bool) -> i64 {
+    if all_day { LAST_DAY_LEAD_MIN } else { 0 }
+}
+
+/// The lead a calendar file's trigger stands for. A file counts an all-day event's alerts from
+/// midnight. `None` for an alert the event cannot hold.
+#[must_use]
+pub fn lead_from_file(before_start: i64, all_day: bool) -> Option<i64> {
+    let lead = before_start.saturating_add(if all_day { DAY_LEAD_MIN } else { 0 });
+    (least_lead(all_day)..=crate::commands::reminder::MAX_OFFSET_MIN)
+        .contains(&lead)
+        .then_some(lead)
+}
+
+/// [`lead_from_file`] the other way round.
+#[must_use]
+pub const fn lead_for_file(lead: i64, all_day: bool) -> i64 {
+    if all_day { lead - DAY_LEAD_MIN } else { lead }
 }
 
 /// The time of a commit, in milliseconds.

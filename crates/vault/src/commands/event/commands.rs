@@ -8,6 +8,7 @@ use crate::commands::reminder::{self, MAX_OFFSET_MIN};
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency, Risk};
 use crate::error::{Result, VaultError};
 use crate::model::{DEFAULT_CALENDAR_ID, Kind};
+use crate::time::recurrence::Semantics;
 use crate::time::rrule;
 
 use super::guests::{self, GuestIn};
@@ -15,7 +16,7 @@ use super::split;
 use super::times::{
     DayTimes, Times, day_times, occurrence_at, rekey_stranded, row_of, rule_refusal, times,
 };
-use super::{AttachmentIn, NewEvent, found, set_attachments};
+use super::{AttachmentIn, NewEvent, found, reminders_held, set_attachments};
 
 // ---------------------------------------------------------------------------
 // Preconditions
@@ -123,18 +124,21 @@ fn references_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     {
         return Ok(Some(sentence));
     }
-    if let Some(leads) = ctx.input.get("reminders").and_then(Json::as_array)
-        && leads.iter().any(|lead| {
-            !lead
-                .as_i64()
-                .is_some_and(|m| (0..=MAX_OFFSET_MIN).contains(&m))
-        })
-    {
-        return Ok(Some(
-            "Choose a reminder time up to a year before.".to_owned(),
-        ));
-    }
     Ok(None)
+}
+
+/// Why the alerts a command states cannot go on an event of that timing which holds `held` now.
+fn leads_refusal(ctx: &CommandCtx<'_, '_>, timing: Semantics, held: usize) -> Option<String> {
+    let leads = ctx.input.get("reminders").and_then(Json::as_array)?;
+    let within = crate::alerts::least_lead(timing == Semantics::AllDay)..=MAX_OFFSET_MIN;
+    if leads
+        .iter()
+        .any(|lead| !lead.as_i64().is_some_and(|m| within.contains(&m)))
+    {
+        return Some("Choose an alert time up to a year before.".to_owned());
+    }
+    let most = held.max(crate::alerts::MAX_ALERTS);
+    (leads.len() > most).then(|| format!("An event can have up to {most} alerts."))
 }
 
 fn guests_stated(ctx: &CommandCtx<'_, '_>) -> Result<Option<Vec<GuestIn>>> {
@@ -179,7 +183,10 @@ fn pre_propose(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(sentence) = references_refusal(ctx)? {
         return Ok(Some(sentence));
     }
-    Ok(times(ctx, None).err())
+    Ok(match times(ctx, None) {
+        Ok(after) => leads_refusal(ctx, after.timing, 0),
+        Err(sentence) => Some(sentence),
+    })
 }
 
 /// The page and the write transaction agree even if the calendar starts
@@ -226,7 +233,11 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         return Ok(Some(sentence));
     }
     let row = row_of(ctx.connection(), ctx.required_str("id")?)?;
-    Ok(times(ctx, Some(&row.times)).err())
+    let held = reminders_held(ctx.connection(), ctx.required_str("id")?)?.len();
+    Ok(match times(ctx, Some(&row.times)) {
+        Ok(after) => leads_refusal(ctx, after.timing, held),
+        Err(sentence) => Some(sentence),
+    })
 }
 
 fn pre_split(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -601,6 +612,12 @@ fn write_event(ctx: &CommandCtx<'_, '_>, input: &EditInput, after: &Times) -> Re
     }
     if let Some(reminders) = &input.reminders {
         reminder::set_leads(ctx, id, reminders.as_deref().unwrap_or_default())?;
+    } else if after.timing != Semantics::AllDay {
+        let held = reminders_held(connection, id)?;
+        if held.iter().any(|lead| *lead < 0) {
+            let leads: Vec<i64> = held.into_iter().map(|lead| lead.max(0)).collect();
+            reminder::set_leads(ctx, id, &leads)?;
+        }
     }
     if let Some(title) = input.title.as_deref() {
         entity::rename(ctx, id, title.trim())?;
@@ -957,8 +974,8 @@ const PROPOSE_SCHEMA: &str = concat!(
     "conference_url": { "type": ["string", "null"], "maxLength": 2048 },
     "travel_min": { "type": ["integer", "null"], "minimum": 0,
       "description": "Minutes of travel to allow before it starts." },
-    "reminders": { "type": ["array", "null"], "items": { "type": "integer", "minimum": 0, "maximum": 525600 },
-      "description": "Minutes before it starts, one per alert. An event has no alert unless it is given one." },
+    "reminders": { "type": ["array", "null"], "items": { "type": "integer", "minimum": -899, "maximum": 525600 },
+      "description": "Minutes before it starts, one per alert. An all-day event counts back from 09:00 on its day, and takes a negative one for later that day. An event has no alert unless it is given one." },
     "guests": "#,
     guests_schema!(),
     r#",
@@ -1008,7 +1025,7 @@ macro_rules! edit_schema {
     "url": { "type": ["string", "null"] },
     "conference_url": { "type": ["string", "null"], "maxLength": 2048 },
     "travel_min": { "type": ["integer", "null"], "minimum": 0 },
-    "reminders": { "type": ["array", "null"], "items": { "type": "integer", "minimum": 0, "maximum": 525600 } },
+    "reminders": { "type": ["array", "null"], "items": { "type": "integer", "minimum": -899, "maximum": 525600 } },
     "guests": "#,
             guests_schema!(),
             r#",

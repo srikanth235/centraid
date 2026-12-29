@@ -174,7 +174,8 @@ struct RoomFormBlock: View {
         switch field.input {
         case .choice(let choice)?: return choice.style == .menu && field.hint.isEmpty
         case .toggle(let toggle)?: return toggle.disclosure
-        case .item(let pick)?: return pick.clearSelectorID_p.isEmpty
+        case .item(let pick)?:
+            return pick.clearSelectorID_p.isEmpty && (!pick.valueAtEnd || field.hint.isEmpty)
         case .file(let pick)?: return pick.clearSelectorID_p.isEmpty
         default: return false
         }
@@ -508,6 +509,16 @@ struct RoomFieldView: View {
                 .accessibilityIdentifier(field.selectorID)
                 fieldHint
 
+            case .item(let pick)? where pick.valueAtEnd:
+                RoomValueRow(
+                    selectorID: field.selectorID,
+                    label: field.label,
+                    value: pick.display,
+                    onTap: callbacks.tap,
+                    buttonFrame: buttonFrame
+                )
+                .padding(.horizontal, margin)
+                fieldHint
             case .item(let pick)?:
                 picker(display: pick.display, clear: pick.clearSelectorID_p)
             case .file(let pick)?:
@@ -838,6 +849,50 @@ struct RoomStackedValue: View {
                 .kitType(.row)
                 .foregroundStyle(Surface.ink)
         }
+    }
+}
+
+/// A setting's row: its label, then its value at the end of the line, or under it when they do not fit.
+private struct RoomValueRow: View {
+    let selectorID: String
+    let label: String
+    let value: String
+    let onTap: (String) -> Void
+    let buttonFrame: RoomFieldFrame
+
+    private var words: some View {
+        Text(value).kitType(.row).foregroundStyle(Surface.meta)
+    }
+
+    var body: some View {
+        Button { onTap(selectorID) } label: {
+            HStack(spacing: 8) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        name.fixedSize()
+                        Spacer(minLength: 0)
+                        words.fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        name
+                        words.fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
+            }
+            .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+            .modifier(buttonFrame)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(KitRowPress())
+        .accessibilityLabel(label)
+        .accessibilityValue(value)
+        .accessibilityIdentifier(selectorID)
+    }
+
+    private var name: some View {
+        Text(label).kitType(.row).foregroundStyle(Surface.ink)
     }
 }
 

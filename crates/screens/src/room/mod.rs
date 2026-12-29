@@ -7,6 +7,7 @@
 //! handler map the build made.
 
 mod acted;
+mod alert_sheet;
 mod around;
 pub(crate) mod attachments;
 pub mod blocks;

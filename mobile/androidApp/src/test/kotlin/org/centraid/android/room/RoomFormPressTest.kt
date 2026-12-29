@@ -12,7 +12,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
@@ -156,5 +158,31 @@ class RoomFormPressTest {
         rule.onNodeWithTag(more.selector_id).performTouchInput { click(Offset(right - 2.dp.toPx(), centerY)) }
         rule.onNodeWithTag("field/flag-switch").performClick()
         assertEquals(listOf("field/more", "field/flag"), changes.map { it.selector_id })
+    }
+
+    @Test
+    fun aValueAtTheEndSharesTheLabelsLineAndDropsUnderItWhenItDoesNotFit() {
+        val alerts = RoomField(
+            selector_id = "field/alerts",
+            label = "Alerts",
+            item = RoomItemPick(display = "1 day before", value_at_end = true),
+        )
+        val long = alerts.copy(
+            selector_id = "field/long",
+            hint = "This alert time has passed.",
+            item = RoomItemPick(display = "At 09:00, 2 weeks before and 9 more alerts after it", value_at_end = true),
+        )
+        show(RoomForm(fields = listOf(alerts, long)))
+        checkPress(alerts.selector_id)
+        fun bounds(text: String) = rule.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val label = rule.onAllNodesWithText("Alerts", useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot }
+        val value = bounds(alerts.item!!.display)
+        assertEquals(label[0].center.y, value.center.y, 2f)
+        assertTrue(value.left > view.width / 2f)
+        assertTrue(bounds(long.item!!.display).top >= label[1].bottom - 1f)
+        assertTrue(bounds(long.hint).top >= bounds(long.item!!.display).bottom)
+        rule.onNodeWithTag(alerts.selector_id).performClick()
+        rule.onNodeWithTag(long.selector_id).performClick()
+        assertEquals(listOf("field/alerts", "field/long"), taps)
     }
 }

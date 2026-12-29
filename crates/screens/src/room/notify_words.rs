@@ -7,7 +7,7 @@ use centraid_vault::time::recurrence::parse_instant_ms;
 use centraid_vault::time::zone::FireZone;
 
 use crate::kit::civil::{self, HourCycle};
-use crate::strings::{Locale, fill, room as words};
+use crate::strings::{Locale, fill, reminders, room as words};
 
 pub struct Catalogue {
     pub locale: Locale,
@@ -200,6 +200,41 @@ impl Words for Catalogue {
     fn backup_channel_name(&self) -> String {
         words::notify_backup_channel(self.locale)
     }
+}
+
+/// An alert's lead as the member reads it, `at_zero` for one with no lead.
+pub(super) fn lead(minutes: i64, at_zero: &str) -> String {
+    match minutes.unsigned_abs() {
+        0 => at_zero.to_owned(),
+        n if n % 10_080 == 0 => reminders::alert_weeks_before(Locale::En, n / 10_080),
+        n if n % 1440 == 0 => reminders::alert_days_before(Locale::En, n / 1440),
+        n if n % 60 == 0 => reminders::alert_hours_before(Locale::En, n / 60),
+        n => words::lead_minutes(Locale::En, n),
+    }
+}
+
+/// The lead of an alert on a day with no time, which counts back from the vault's day alert time.
+pub(super) fn day_only_lead(minutes: i64, cycle: HourCycle) -> String {
+    let (days, clock) = day_minute(minutes);
+    let time = civil::time_for(Locale::En, &clock, cycle);
+    match days {
+        0 => fill(&words::lead_on_the_day(Locale::En), &[("time", &time)]),
+        -1 => fill(&words::lead_the_day_before(Locale::En), &[("time", &time)]),
+        days => fill(
+            &words::lead_at_time(Locale::En),
+            &[("time", &time), ("lead", &lead(days * 1440, ""))],
+        ),
+    }
+}
+
+/// The day such an alert sounds, counted from the item's own, and its time.
+pub(super) fn day_minute(minutes: i64) -> (i64, String) {
+    let at = centraid_vault::alerts::DAY_LEAD_MIN - minutes;
+    let clock = at.rem_euclid(1440);
+    (
+        at.div_euclid(1440),
+        format!("{:02}:{:02}", clock / 60, clock % 60),
+    )
 }
 
 pub(super) fn window_hint(door: &dyn super::door::Door, day: &str) -> Option<String> {

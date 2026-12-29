@@ -1203,6 +1203,8 @@ message RoomItemPick {
   string display = 1;
   string noun = 2;
   string clear_selector_id = 3;
+  // The value ends the label's line, and the field's hint is a quiet line under them.
+  bool value_at_end = 4;
 }
 
 message RoomFilePick {

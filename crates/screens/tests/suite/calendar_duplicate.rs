@@ -71,6 +71,10 @@ fn a_duplicate_is_a_week_later_with_its_details_and_without_its_guests_links_or_
         assert!(!drawn.contains(missing), "{missing}: {drawn}");
     }
     assert!(drawn.contains("month_open"), "{drawn}");
+    assert!(
+        !drawn.contains("save_disabled"),
+        "an unchanged copy can be added: {drawn}"
+    );
     assert_eq!(
         titled(&handle, "Dentist"),
         [id.clone()],

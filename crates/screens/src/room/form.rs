@@ -204,6 +204,7 @@ pub fn item_pick(sel: &mut Sel, name: &str, label: &str, display: &str, noun: &s
             display: display.to_owned(),
             noun: noun.to_owned(),
             clear_selector_id: String::new(),
+            value_at_end: false,
         }),
     )
 }
@@ -418,6 +419,15 @@ impl Field {
         self
     }
 
+    /// The value picked ends the label's line, as in a list of settings.
+    #[must_use]
+    pub fn value_at_end(mut self) -> Self {
+        if let Some(I::Item(pick)) = &mut self.0.input {
+            pick.value_at_end = true;
+        }
+        self
+    }
+
     /// A card row: the label leads and the value (or `hint`) follows on its line.
     #[must_use]
     pub fn row(mut self, hint: &str) -> Self {
@@ -579,7 +589,7 @@ pub struct Explicit<'a> {
     pub drafted: bool,
 }
 
-/// Cancel and Save. Save stays off until a field has changed (`dirty`), in every structured form.
+/// Cancel and Save. Save stays off until a field has changed (`dirty`).
 pub fn explicit(sel: &mut Sel, spec: Explicit<'_>) -> wire::RoomExplicitSave {
     let dirty = spec.dirty || spec.drafted;
     let save_enabled = spec.save_enabled && dirty;
@@ -593,7 +603,7 @@ pub fn explicit(sel: &mut Sel, spec: Explicit<'_>) -> wire::RoomExplicitSave {
     )
 }
 
-/// A sheet's Done: on whenever the sheet says so, changed or not.
+/// A sheet's Done, or Add on a filled copy: on whenever the screen says so, changed or not.
 pub fn done(sel: &mut Sel, spec: Explicit<'_>) -> wire::RoomExplicitSave {
     wire::RoomExplicitSave {
         save_label: spec.save_label.to_owned(),

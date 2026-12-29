@@ -1036,7 +1036,6 @@ fn an_events_alerts_are_reminder_rows_set_changed_and_moved_with_the_event() {
         json!({ "id": &id, "starts": "2099-03-06T10:00" }),
     );
     assert_eq!(fire(&w), vec!["2099-03-05T10:00", "2099-03-06T09:50"]);
-    // A reminder is a lead of 0 minutes to a year before, and nothing else (the input schema says so).
     assert!(
         w.vault()
             .execute(
@@ -1053,6 +1052,56 @@ fn an_events_alerts_are_reminder_rows_set_changed_and_moved_with_the_event() {
     // Clearing the reminders removes their rows and derived alerts.
     w.ok("event.edit", json!({ "id": &id, "reminders": null }));
     assert!(leads(&w).is_empty() && fire(&w).is_empty());
+}
+
+#[test]
+fn an_event_takes_ten_alerts_and_one_that_came_with_more_keeps_them() {
+    let w = World::new("event_alert_limit");
+    let start = json!({ "title": "Launch", "starts": "2099-03-05T10:00", "timing": "floating" });
+    let with = |leads: Vec<i64>| {
+        let mut input = start.clone();
+        input["reminders"] = json!(leads);
+        input
+    };
+    let refused = |name: &str, input: Value| w.refused(name, input);
+    let limit = "An event can have up to 10 alerts.";
+    assert!(refused("event.propose", with((1..=11).collect())).contains(limit));
+    let id = event(&w, with((1..=10).collect()));
+    let edit = |leads: Vec<i64>| json!({ "id": &id, "reminders": leads });
+    assert!(refused("event.edit", edit((1..=11).collect())).contains(limit));
+    w.commit(|tx| {
+        for lead in 11..=12 {
+            tx.connection().execute(
+                "INSERT INTO reminder (id, entity_id, entity_kind, offset_min) VALUES (randomblob(16), ?1, 'event', ?2)",
+                rusqlite::params![common::bind_param(&id), lead],
+            )?;
+        }
+        Ok(())
+    });
+    w.ok("event.edit", edit((2..=13).collect()));
+    assert!(refused("event.edit", edit((1..=13).collect())).contains("up to 12 alerts"));
+}
+
+#[test]
+fn an_all_day_event_can_alert_later_on_its_day_until_it_gets_a_time() {
+    let w = World::new("event_alert_later");
+    let id = event(
+        &w,
+        json!({ "title": "Fair", "starts": "2099-03-05", "timing": "all-day", "reminders": [-180, 1440] }),
+    );
+    let fire = |w: &World| {
+        w.strings(
+            "SELECT a.fire_key FROM alert a JOIN reminder r ON r.id = a.reminder_id
+              WHERE r.entity_id = ?1 ORDER BY a.fire_key",
+            &[&id],
+        )
+    };
+    assert_eq!(fire(&w), ["2099-03-04T09:00", "2099-03-05T12:00"]);
+    w.ok(
+        "event.edit",
+        json!({ "id": &id, "starts": "2099-03-05T18:00", "timing": "floating" }),
+    );
+    assert_eq!(fire(&w), ["2099-03-04T18:00", "2099-03-05T18:00"]);
 }
 
 #[test]

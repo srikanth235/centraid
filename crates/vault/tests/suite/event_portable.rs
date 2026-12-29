@@ -116,7 +116,8 @@ fn all_day_and_floating_events_keep_their_reading() {
     let w = World::new("ics_forms");
     w.ok(
         "event.propose",
-        json!({ "title": "Holiday", "starts": "2026-03-05", "ends": "2026-03-06", "busy": false }),
+        json!({ "title": "Holiday", "starts": "2026-03-05", "ends": "2026-03-06", "busy": false,
+                "reminders": [1440, 540, -180] }),
     );
     w.ok(
         "event.propose",
@@ -128,6 +129,9 @@ fn all_day_and_floating_events_keep_their_reading() {
     assert!(has(&l, "DTSTART;VALUE=DATE:20260305"));
     assert!(has(&l, "DTEND;VALUE=DATE:20260307"));
     assert!(has(&l, "TRANSP:TRANSPARENT"));
+    for trigger in ["TRIGGER:-PT900M", "TRIGGER:PT0S", "TRIGGER:PT720M"] {
+        assert!(has(&l, trigger), "{trigger}: {text}");
+    }
     assert!(has(&l, "DTSTART:20260304T123000"));
     assert!(has(&l, "DTEND:20260304T130000"));
 }

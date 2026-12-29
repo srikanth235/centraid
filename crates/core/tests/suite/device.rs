@@ -200,6 +200,34 @@ fn malformed_ics_dates_and_extreme_alarm_durations_are_refused_without_panicking
 }
 
 #[test]
+fn every_alert_of_an_ics_event_is_read_before_or_after_its_start() {
+    let file = |start: &str, triggers: &[&str]| {
+        let alarms: String = triggers
+            .iter()
+            .map(|at| format!("BEGIN:VALARM\r\nTRIGGER:{at}\r\nEND:VALARM\r\n"))
+            .collect();
+        let text = format!(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\n{start}\r\n{alarms}END:VEVENT\r\nEND:VCALENDAR"
+        );
+        inbox::parse_ics_events(&text).remove(0)["reminders"].clone()
+    };
+    assert_eq!(
+        file(
+            "DTSTART:20260615T180000Z",
+            &["-PT15M", "PT0S", "-P1D", "PT5M", "-PT15M"]
+        ),
+        json!([1440, 15, 0])
+    );
+    assert_eq!(
+        file(
+            "DTSTART;VALUE=DATE:20260615",
+            &["-PT15H", "PT12H", "PT0S", "P1D"]
+        ),
+        json!([1440, 540, -180])
+    );
+}
+
+#[test]
 fn ics_projection_keeps_uid_sequence_and_reports_unsupported_batch_semantics() {
     let publish = "BEGIN:VCALENDAR\r\nMETHOD:PUBLISH\r\nBEGIN:VEVENT\r\nUID:stable-1\r\nSEQUENCE:7\r\nDTSTART:20260615T180000Z\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nDTSTART:20260616T180000Z\r\nEND:VEVENT\r\nEND:VCALENDAR";
     let calendar = inbox::parse_ics_calendar(publish);

@@ -138,7 +138,7 @@ private fun RoomField.hasSingleTarget(): Boolean {
     return when {
         choice != null -> choice!!.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_MENU && hint.isEmpty()
         toggle != null -> toggle!!.disclosure
-        item != null -> item!!.clear_selector_id.isEmpty()
+        item != null -> item!!.clear_selector_id.isEmpty() && (!item!!.value_at_end || hint.isEmpty())
         file_ != null -> file_!!.clear_selector_id.isEmpty()
         else -> false
     }
@@ -393,6 +393,10 @@ private fun RoomFieldBody(
             onChange = onChange,
             modifier = modifier,
         )
+        field.item?.value_at_end == true -> Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            RoomValueRow(field, field.item!!.display, onTap)
+            if (field.hint.isNotEmpty()) KitText(field.hint, KitType.Meta, Surface.meta)
+        }
         field.item != null -> RoomPickField(
             field,
             display = field.item!!.display,
@@ -843,6 +847,30 @@ private fun RoomToggleField(
 
 internal val LABELLED_FIELD_MIN = 54.dp
 private val CARET_WIDTH = 2.dp
+
+/** A setting's row: its label, then its value at the end of the line, or under it when they do not fit. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun RoomValueRow(field: RoomField, value: String, onTap: (String) -> Unit) {
+    val tap = Modifier.clickable(role = Role.Button) { onTap(field.selector_id) }.testTag(field.selector_id)
+    FieldTarget(tap) { press ->
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = KitGeometry.ROW_MIN).then(press),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FlowRow(
+                Modifier.weight(1f),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                KitText(field.label, KitType.Row, Surface.ink, Modifier.padding(end = 12.dp))
+                KitText(value, KitType.Row, Surface.meta)
+            }
+            CentraidIcon("ChevronRight", tint = Surface.meta, size = 16.dp)
+        }
+    }
+}
 
 @Composable
 private fun RoomPickField(

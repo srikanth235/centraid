@@ -8,6 +8,7 @@ use centraid_search::page::{PageCursor, PageRequest};
 use centraid_search::{Answer as SearchAnswer, SearchRequest};
 use serde_json::{Map, Value, json};
 
+use super::alert_sheet::{self, AlertSheet, event_lead};
 use super::blocks::{self, Confirm, glyph};
 use super::calendar_chrome as chrome;
 use super::door::{Door, Refused};
@@ -15,6 +16,7 @@ use super::first;
 use super::form::{self, Explicit, Save};
 use super::frame::{self, room};
 use super::item_menu::{self, ItemMenu};
+use super::notify_words;
 use super::reminders::{LIST_ICONS as STYLE_ICONS, color_options};
 use super::repeat_sheet::{Heard, RepeatSheet};
 use super::screen::{Build, Event, Input, LastPage, Outcome, Registry, RoomScreen};
@@ -22,6 +24,7 @@ use super::search_view;
 use super::selector::{Act, Handler};
 use crate::kit::civil::{self, days_to_ymd, ymd_to_days};
 use crate::strings::{Locale, calendar as words, fill, home as home_words, shared};
+use centraid_vault::alerts::longest_first;
 use centraid_vault::lookups::ListColor;
 use centraid_vault::model::DEFAULT_CALENDAR_ID;
 
@@ -3473,7 +3476,7 @@ impl RoomScreen for EventDetailRoom {
         if let Some(minutes) = event.travel_min.filter(|m| *m > 0) {
             facts.push(blocks::fact(
                 &words::field_travel(EN),
-                &alert_label(minutes),
+                &notify_words::lead(minutes, &words::alert_none(EN)),
                 wire::RoomFactKind::Text,
             ));
         }
@@ -3521,7 +3524,7 @@ impl RoomScreen for EventDetailRoom {
 
         let ahead = rule.is_some() || start.get(..10).is_some_and(|day| day >= &*b.door.today());
         if ahead && !canceled && !alerts.is_empty() {
-            content.extend(super::notify_words::alert_off(b));
+            content.extend(notify_words::alert_off(b));
         }
         if let Ok(block) = super::organize::tag_block(b, std::slice::from_ref(&self.id), false) {
             content.push(block);
@@ -3618,7 +3621,7 @@ impl RoomScreen for EventDetailRoom {
             let alert_rows: Vec<wire::RoomBlock> = alerts
                 .iter()
                 .map(|a| {
-                    let label = day_alert_label(b.door, a.offset_min, event.timing == "all-day");
+                    let label = event_lead(b.door, a.offset_min, event.timing == "all-day");
                     blocks::still_row(&mut b.sel, &format!("alert/{}", a.id), &label).into_block()
                 })
                 .collect();
@@ -3873,7 +3876,7 @@ impl RoomScreen for EventDetailRoom {
         if let Some(outcome) = super::attachments::on(e, tag, input, &self.id) {
             return outcome;
         }
-        if let Some(outcome) = super::notify_words::alert_settings(tag) {
+        if let Some(outcome) = notify_words::alert_settings(tag) {
             return outcome;
         }
         if let Some(outcome) = super::link_picker::handle(e, tag, &self.id) {
@@ -4046,67 +4049,12 @@ fn when_line(
     }
 }
 
-/// An alert's lead as the member reads it. An all-day item has no moment: its alert counts back
-/// from the vault's day alert time, so "at time" is "On the day, 09:00".
-fn day_alert_label(door: &dyn Door, offset_min: i64, all_day: bool) -> String {
-    if !all_day {
-        return alert_label(offset_min);
-    }
-    let (days, time) = day_alert_time(offset_min);
-    let clock = door.time_at(&time);
-    if days == 0 {
-        fill(&words::alert_on_the_day(EN), &[("time", &clock)])
-    } else {
-        fill(
-            &words::alert_before_day(EN),
-            &[
-                ("when", &words::alert_days(EN, days.unsigned_abs())),
-                ("time", &clock),
-            ],
-        )
-    }
-}
-
-fn day_alert_time(offset_min: i64) -> (i64, String) {
-    let anchor = centraid_vault::alerts::DAY_ALERT_TIME;
-    let (hour, minute) = anchor.split_once(':').expect("day alert clock");
-    let minutes = (hour.parse::<i64>().expect("hour") * 60
-        + minute.parse::<i64>().expect("minute"))
-    .saturating_sub(offset_min);
-    let clock = minutes.rem_euclid(1440);
-    (
-        minutes.div_euclid(1440),
-        format!("{:02}:{:02}", clock / 60, clock % 60),
-    )
-}
-
-fn alert_label(offset_min: i64) -> String {
-    match offset_min {
-        0 => words::alert_at_time(EN),
-        60 => words::alert_1_hour(EN),
-        120 => words::alert_2_hours(EN),
-        1440 => words::alert_1_day(EN),
-        2880 => words::alert_2_days(EN),
-        other => fill(
-            &words::alert_before_minutes(EN),
-            &[("minutes", &other.to_string())],
-        ),
-    }
-}
-
-/// The leads a reminder offers, in minutes before the start.
-const REMINDER_LEADS: &[i64] = &[0, 5, 10, 15, 30, 60, 120, 1440, 2880];
 /// The travel times the editor offers, in minutes before the start.
 const TRAVEL_LEADS: &[i64] = &[5, 10, 15, 30, 45, 60, 90, 120];
 
-/// A lead menu: None, the presets, and the loaded lead when it is none of them.
-fn lead_options(
-    door: &dyn Door,
-    selected: &str,
-    presets: &[i64],
-    all_day: bool,
-) -> Vec<wire::RoomOption> {
-    let mut leads = presets.to_vec();
+/// The travel menu: None, the presets, and the loaded time when it is none of them.
+fn travel_options(selected: &str) -> Vec<wire::RoomOption> {
+    let mut leads = TRAVEL_LEADS.to_vec();
     if let Ok(own) = selected.parse::<i64>()
         && !leads.contains(&own)
     {
@@ -4118,11 +4066,11 @@ fn lead_options(
         &words::alert_none(EN),
         selected == "none",
     )];
-    options.extend(leads.into_iter().map(|lead| {
-        let code = lead.to_string();
+    options.extend(leads.into_iter().map(|minutes| {
+        let code = minutes.to_string();
         blocks::option(
             &code,
-            &day_alert_label(door, lead, all_day),
+            &notify_words::lead(minutes, &words::alert_none(EN)),
             selected == code,
         )
     }));
@@ -4332,8 +4280,9 @@ struct EventForm {
     repeat: String,
     /// The rule behind "custom": loaded, or built by the Custom repeat sheet.
     rule: Option<String>,
-    alert: String,
-    alert2: String,
+    /// The alerts to save, in the order they sound.
+    alerts: Vec<i64>,
+    alert_sheet: Option<AlertSheet>,
     busy: bool,
     travel: String,
     zone: String,
@@ -4753,7 +4702,7 @@ impl OccurrenceTimeForm {
         if !leads.is_empty() {
             let alerts = leads
                 .iter()
-                .map(|lead| day_alert_label(b.door, *lead, self.all_day))
+                .map(|lead| event_lead(b.door, *lead, self.all_day))
                 .collect::<Vec<_>>()
                 .join(", ");
             facts.push(blocks::fact(&words::field_reminder(EN), &alerts, text));
@@ -5290,8 +5239,8 @@ impl EventForm {
             guest_results: Vec::new(),
             repeat: "none".to_owned(),
             rule: None,
-            alert: "none".to_owned(),
-            alert2: "none".to_owned(),
+            alerts: Vec::new(),
+            alert_sheet: None,
             busy: true,
             travel: "none".to_owned(),
             zone: String::new(),
@@ -5311,7 +5260,7 @@ impl EventForm {
     fn new_event(day: Option<String>) -> Self {
         Self {
             initial_day: day,
-            alert: "10".to_owned(),
+            alerts: vec![10],
             ..Self::blank()
         }
     }
@@ -5399,11 +5348,7 @@ impl EventForm {
             .zone
             .or_else(|| b.door.time_zone().map(|zone| zone.name().to_owned()))
             .unwrap_or_default();
-        let mut leads: Vec<i64> = alerts.iter().map(|alert| alert.offset_min).collect();
-        leads.sort_unstable_by(|a, b| b.cmp(a));
-        let lead = |at: usize| leads.get(at).map_or("none".to_owned(), i64::to_string);
-        self.alert = lead(0);
-        self.alert2 = lead(1);
+        self.alerts = longest_first(alerts.iter().map(|alert| alert.offset_min).collect());
         self.busy = event.busy;
         self.travel = event
             .travel_min
@@ -5459,17 +5404,6 @@ impl EventForm {
         }
     }
 
-    /// The reminders to save, longest first, without repeats.
-    fn reminder_leads(&self) -> Vec<i64> {
-        let mut leads: Vec<i64> = [&self.alert, &self.alert2]
-            .iter()
-            .filter_map(|lead| lead.parse::<i64>().ok())
-            .collect();
-        leads.sort_unstable_by(|a, b| b.cmp(a));
-        leads.dedup();
-        leads
-    }
-
     /// The rule the Repeats row stands for.
     fn chosen_rule(&self) -> Option<String> {
         if self.repeat == "custom" {
@@ -5503,8 +5437,7 @@ impl EventForm {
             "all_day": self.all_day,
             "repeat": self.repeat,
             "rule": self.rule,
-            "alert": self.alert,
-            "alert2": self.alert2,
+            "alerts": self.alerts,
             "busy": self.busy,
             "travel": self.travel,
             "zone": self.zone,
@@ -5529,8 +5462,7 @@ impl EventForm {
             self.calendar_id.clone(),
             self.repeat.clone(),
             self.rule.clone().unwrap_or_default(),
-            self.alert.clone(),
-            self.alert2.clone(),
+            format!("{:?}", self.alerts),
             self.busy.to_string(),
             self.travel.clone(),
             self.zone.clone(),
@@ -5583,6 +5515,11 @@ impl RoomScreen for EventForm {
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         if let Some(sheet) = &self.sheet {
             return sheet.room(b, &self.key());
+        }
+        if let Some(sheet) = &self.alert_sheet {
+            let day = b.ui.fields.value("starts").unwrap_or("").get(..10);
+            let day = day.map_or_else(|| b.door.today(), str::to_owned);
+            return sheet.room(b, &self.key(), &day);
         }
         let calendars = match b.all(&reads::CALENDARS, &Args::new()) {
             Ok(calendars) => calendars,
@@ -5721,14 +5658,8 @@ impl RoomScreen for EventForm {
                         self.rule.clone_from(&ev.rule);
                     }
                     self.original_rule = ev.rule;
-                    let mut leads: Vec<i64> = reminders
-                        .iter()
-                        .map(|reminder| reminder.offset_min)
-                        .collect();
-                    leads.sort_unstable_by(|a, b| b.cmp(a));
-                    let lead = |at: usize| leads.get(at).map_or("none".to_owned(), i64::to_string);
-                    self.alert = lead(0);
-                    self.alert2 = lead(1);
+                    self.alerts =
+                        longest_first(reminders.iter().map(|alert| alert.offset_min).collect());
                     self.busy = ev.busy;
                     self.original_busy = ev.busy;
                     self.travel = ev.travel_min.map_or("none".to_owned(), |m| m.to_string());
@@ -5807,8 +5738,6 @@ impl RoomScreen for EventForm {
                     }
                     let text = |name: &str| fields.get(name).and_then(Value::as_str);
                     for (name, slot) in [
-                        ("alert", &mut self.alert),
-                        ("alert2", &mut self.alert2),
                         ("travel", &mut self.travel),
                         ("zone", &mut self.zone),
                         ("calendar_id", &mut self.calendar_id),
@@ -5816,6 +5745,10 @@ impl RoomScreen for EventForm {
                         if let Some(value) = text(name) {
                             value.clone_into(slot);
                         }
+                    }
+                    if let Some(leads) = fields.get("alerts").and_then(Value::as_array) {
+                        self.alerts =
+                            longest_first(leads.iter().filter_map(Value::as_i64).collect());
                     }
                     self.rule = text("rule").map(str::to_owned);
                     if let Some(busy) = fields.get("busy").and_then(Value::as_bool) {
@@ -5955,32 +5888,33 @@ impl RoomScreen for EventForm {
                 .build(),
             );
         }
-        let mut reminder = form::choice(
+        let mut alerts = form::item_pick(
             &mut b.sel,
-            "alert",
-            &words::field_reminder(EN),
-            wire::RoomChoiceStyle::Menu,
-            lead_options(b.door, &self.alert, REMINDER_LEADS, self.all_day),
-        );
+            "alerts",
+            &words::section_alerts(EN),
+            &alert_sheet::summary(b.door, &self.alerts, self.all_day),
+            "",
+        )
+        .value_at_end();
         if self.all_day
             && let Some(day) =
                 b.ui.fields
                     .value("starts")
                     .and_then(|value| value.get(..10))
-            && self.reminder_leads().iter().any(|lead| {
-                let (days, clock) = day_alert_time(*lead);
+            && self.alerts.iter().any(|lead| {
+                let (days, clock) = notify_words::day_minute(*lead);
                 format!("{}T{clock}", b.door.shift_day(day, days)) < b.door.now_local()
             })
         {
-            reminder = reminder.hint(&words::all_day_alert_past(EN));
+            alerts = alerts.hint(&words::all_day_alert_past(EN));
         }
-        if !self.reminder_leads().is_empty()
-            && let Some((line, open)) = super::notify_words::alert_note(b)
+        if !self.alerts.is_empty()
+            && let Some((line, open)) = notify_words::alert_note(b)
         {
-            reminder = reminder.note(&line).accessory(open);
+            alerts = alerts.note(&line).accessory(open);
         }
         let before_calendar = fields.len() - usize::from(copying && !calendars.is_empty());
-        fields.insert(before_calendar, reminder.build());
+        fields.insert(before_calendar, alerts.build());
         if self.editing_id.is_none() && !copying {
             let query = if self.guest_person_id.is_some() {
                 String::new()
@@ -6057,16 +5991,6 @@ impl RoomScreen for EventForm {
             fields.push(
                 form::choice(
                     &mut b.sel,
-                    "alert2",
-                    &words::field_reminder_second(EN),
-                    wire::RoomChoiceStyle::Menu,
-                    lead_options(b.door, &self.alert2, REMINDER_LEADS, self.all_day),
-                )
-                .build(),
-            );
-            fields.push(
-                form::choice(
-                    &mut b.sel,
                     "busy",
                     &words::field_show_as(EN),
                     wire::RoomChoiceStyle::Menu,
@@ -6095,7 +6019,7 @@ impl RoomScreen for EventForm {
                     "travel",
                     &words::field_travel(EN),
                     wire::RoomChoiceStyle::Menu,
-                    lead_options(b.door, &self.travel, TRAVEL_LEADS, false),
+                    travel_options(&self.travel),
                 )
                 .build(),
             );
@@ -6118,7 +6042,8 @@ impl RoomScreen for EventForm {
         }
 
         let dirty = self.is_dirty(&b.ui.fields);
-        let save_spec = form::explicit(
+        let save = if copying { form::done } else { form::explicit };
+        let save_spec = save(
             &mut b.sel,
             Explicit {
                 save_label: &if copying {
@@ -6232,7 +6157,7 @@ impl RoomScreen for EventForm {
             }
             return Outcome::default();
         }
-        if let Some(outcome) = super::notify_words::alert_settings(tag) {
+        if let Some(outcome) = notify_words::alert_settings(tag) {
             return outcome;
         }
         if tag == "more" {
@@ -6250,6 +6175,20 @@ impl RoomScreen for EventForm {
                     self.rule = Some(rule);
                     self.repeat_changed = true;
                     self.save_draft(e);
+                    Outcome::default()
+                }
+            };
+        }
+        if let Some(heard) = AlertSheet::on(&mut self.alert_sheet, e, tag, input) {
+            return match heard {
+                alert_sheet::Heard::Open(outcome) => outcome,
+                alert_sheet::Heard::Closed => Outcome::default(),
+                alert_sheet::Heard::Done(leads) => {
+                    if leads != self.alerts {
+                        self.alerts = leads;
+                        self.reminders_changed = true;
+                        self.save_draft(e);
+                    }
                     Outcome::default()
                 }
             };
@@ -6273,6 +6212,9 @@ impl RoomScreen for EventForm {
                         }
                         self.starts_changed = true;
                         self.ends_changed = true;
+                        let alerts = alert_sheet::for_timing(&self.alerts, *on);
+                        self.reminders_changed |= alerts != self.alerts;
+                        self.alerts = alerts;
                     }
                     self.all_day = *on;
                     mind_order(&e.ui.fields, self.all_day, &mut self.ends_error);
@@ -6306,18 +6248,22 @@ impl RoomScreen for EventForm {
                 self.save_draft(e);
                 Outcome::default()
             }
-            "alert" | "alert2" | "travel" | "zone" => {
+            "alerts" => {
+                self.alert_sheet = Some(AlertSheet::open(
+                    &self.alerts,
+                    self.all_day,
+                    &mut e.ui.fields,
+                ));
+                Outcome::default()
+            }
+            "travel" | "zone" => {
                 if let Input::Option(opt) = input {
-                    let slot = match tag {
-                        "alert" => &mut self.alert,
-                        "alert2" => &mut self.alert2,
-                        "travel" => &mut self.travel,
-                        _ => &mut self.zone,
+                    let slot = if tag == "travel" {
+                        &mut self.travel
+                    } else {
+                        &mut self.zone
                     };
                     opt.clone_into(slot);
-                    if tag.starts_with("alert") {
-                        self.reminders_changed = true;
-                    }
                 }
                 self.save_draft(e);
                 Outcome::default()
@@ -6661,7 +6607,7 @@ impl RoomScreen for EventForm {
                 } else if self.repeat_changed && rule != self.original_rule {
                     payload.insert("rule".to_owned(), rule.map_or(Value::Null, Value::String));
                 }
-                let leads = self.reminder_leads();
+                let leads = &self.alerts;
                 if self.editing_id.is_none() {
                     if !leads.is_empty() {
                         payload.insert("reminders".to_owned(), json!(leads));
@@ -6719,7 +6665,7 @@ impl RoomScreen for EventForm {
                     "event.propose"
                 };
 
-                if !self.reminder_leads().is_empty() {
+                if !self.alerts.is_empty() {
                     e.door.want_alerts();
                 }
                 match e.door.act(&Act::new(action_name, Value::Object(payload))) {
@@ -7288,34 +7234,25 @@ mod occurrence_time_tests {
 
 #[cfg(test)]
 mod day_alert_tests {
-    use super::{EventForm, day_alert_label};
+    use super::{EventForm, event_lead};
     use crate::kit::civil::HourCycle::{H12, H24};
     use crate::room::door::CycleDoor;
 
     #[test]
     fn an_all_day_alert_sounds_on_the_day_and_a_new_event_warns_ten_minutes_before() {
+        assert_eq!(event_lead(&CycleDoor(H24), 0, true), "On the day, 09:00");
+        assert_eq!(event_lead(&CycleDoor(H12), 0, true), "On the day, 9:00 AM");
+        assert_eq!(event_lead(&CycleDoor(H24), 10, true), "On the day, 08:50");
         assert_eq!(
-            day_alert_label(&CycleDoor(H24), 0, true),
-            "On the day, 09:00"
+            event_lead(&CycleDoor(H12), 1440, true),
+            "The day before, 9:00 AM"
         );
         assert_eq!(
-            day_alert_label(&CycleDoor(H12), 0, true),
-            "On the day, 9:00 AM"
+            event_lead(&CycleDoor(H24), 600, true),
+            "The day before, 23:00"
         );
-        assert_eq!(
-            day_alert_label(&CycleDoor(H24), 10, true),
-            "On the day, 08:50"
-        );
-        assert_eq!(
-            day_alert_label(&CycleDoor(H12), 1440, true),
-            "1 day before, 9:00 AM"
-        );
-        assert_eq!(
-            day_alert_label(&CycleDoor(H24), 600, true),
-            "1 day before, 23:00"
-        );
-        assert_eq!(day_alert_label(&CycleDoor(H24), 0, false), "At time");
-        assert_eq!(EventForm::new_event(None).alert, "10");
+        assert_eq!(event_lead(&CycleDoor(H24), 0, false), "At the start");
+        assert_eq!(EventForm::new_event(None).alerts, [10]);
     }
 }
 
