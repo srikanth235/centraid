@@ -39,6 +39,7 @@ mod health_cycle;
 mod health_edit_form;
 mod health_everyday;
 mod health_food;
+mod health_gym;
 mod health_medicines;
 mod health_vitals_period;
 mod health_water;

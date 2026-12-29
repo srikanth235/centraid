@@ -229,6 +229,8 @@ internal fun RoomBlockView(
         block.setup != null -> RoomSetupBlock(block.setup!!, onTap, modifier)
         block.photo_shelves != null -> RoomPhotoShelvesBlock(block.photo_shelves!!, onTap, modifier)
         block.health_metrics != null -> RoomHealthMetricsBlock(block.health_metrics!!, onTap, modifier)
+        block.month != null -> RoomMonthBlock(block.month!!, onTap, modifier)
+        block.sets != null -> RoomSetsBlock(block.sets!!, onTap, onChange, modifier, bringIntoViewBottomInset)
         block.trash != null -> RoomTrashBlock(block.trash!!, onTap, modifier)
         block.confirm != null -> RoomConfirmBlock(block.confirm!!, onTap, modifier)
         block.menu != null -> RoomMenuBlock(block.menu!!, onTap, modifier)
@@ -363,7 +365,7 @@ internal fun RoomMarkView(
 }
 
 @Composable
-private fun RoomCheckView(
+internal fun RoomCheckView(
     check: RoomCheck,
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,

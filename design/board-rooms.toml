@@ -2192,31 +2192,31 @@ reach = "manual: not built yet (target)"
 reach = "manual: not built yet (target)"
 
 [HealthGym]
-reach = "manual: not built yet (target)"
+reach = "manual: in Health's More tap Gym, then start a workout"
 
 [HealthExercises]
-reach = "manual: not built yet (target)"
+reach = "manual: in a running workout tap Add an exercise"
 
 [HealthMedicines]
-reach = "manual: not built yet (target)"
+reach = "manual: in Health's More tap Medicines, once a medicine is kept"
 
 [HealthMedicineNew]
-reach = "manual: not built yet (target)"
+reach = "manual: on Medicines tap Add a medicine"
 
 [HealthCycle]
-reach = "manual: not built yet (target)"
+reach = "manual: in Health's More tap Cycle"
 
 [HealthCycleLog]
-reach = "manual: not built yet (target)"
+reach = "manual: on Cycle tap a day"
 
 [HealthFood]
-reach = "manual: not built yet (target)"
+reach = "manual: in Health's More tap Food"
 
 [HealthFoodAdd]
-reach = "manual: not built yet (target)"
+reach = "manual: on Food tap Add food"
 
 [HealthWater]
-reach = "manual: not built yet (target)"
+reach = "manual: in Health's More tap Water"
 
 [WidgetMenu]
 reach = "manual: not built yet (target)"

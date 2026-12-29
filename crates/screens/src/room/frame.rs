@@ -171,6 +171,12 @@ impl Frame {
         self
     }
 
+    #[must_use]
+    pub fn timer(mut self, timer: Option<wire::RoomTimer>) -> Self {
+        self.0.timer = timer;
+        self
+    }
+
     /// The page's one verb, pinned under the scrolling blocks.
     #[must_use]
     pub fn foot(mut self, action: wire::RoomAction) -> Self {

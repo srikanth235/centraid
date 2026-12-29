@@ -62,9 +62,9 @@ fn weekdays(rule: &str) -> Option<Vec<&'static str>> {
 fn often(plan: &Plan) -> String {
     let times = match plan.times.as_slice() {
         [one] => match one.as_str() {
-            time if time < "12:00" => words::often_morning(EN),
-            time if time < "17:00" => words::often_afternoon(EN),
-            time if time < "21:00" => words::often_evening(EN),
+            time if ("04:00".."12:00").contains(&time) => words::often_morning(EN),
+            time if ("12:00".."17:00").contains(&time) => words::often_afternoon(EN),
+            time if ("17:00".."21:00").contains(&time) => words::often_evening(EN),
             _ => words::often_night(EN),
         },
         [_, _] => words::often_twice(EN),
@@ -208,6 +208,7 @@ fn now_section(b: &mut Build<'_>, due: &[&Due<'_>]) -> Option<wire::RoomBlock> {
     }
     Some(
         blocks::section(&mut b.sel, "section/now", &heading)
+            .style(wire::RoomSectionStyle::Card)
             .blocks(rows)
             .into_block(),
     )
@@ -566,7 +567,7 @@ impl MedicineForm {
                     form::When::Time(time),
                 )
                 .build();
-                let mut group = form::row_group(
+                let mut group = form::group(
                     &format!("time/{at}"),
                     vec![field],
                     Handler::Tag(format!("untime:{at}")),

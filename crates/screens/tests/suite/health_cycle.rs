@@ -66,7 +66,7 @@ fn notify(handle: &Handle, kind: wire::notify_request::Kind) -> wire::NotifyResp
     *answer
 }
 
-fn launched(handle: &Handle) -> wire::ScheduleNotifications {
+pub(super) fn launched(handle: &Handle) -> wire::ScheduleNotifications {
     let kind = wire::notify_request::Kind::Launched(wire::NotifyLaunched {
         pending_cap: 64,
         button_cap: 4,

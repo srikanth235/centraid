@@ -23,6 +23,7 @@ use crate::strings::{
 
 mod cycle;
 mod food;
+mod gym;
 mod medicines;
 mod water;
 
@@ -57,6 +58,7 @@ pub fn registry() -> Registry {
     Registry::new()
         .merge(cycle::registry())
         .merge(food::registry())
+        .merge(gym::registry())
         .merge(medicines::registry())
         .merge(water::registry())
         .exact(TRENDS, || Box::new(TrendsRoom::default()))
@@ -339,6 +341,14 @@ fn health_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
         ),
     ];
     let more_items = vec![
+        super::more::row(
+            sel,
+            "more/gym",
+            &words::gym_title(EN),
+            &words::more_gym_meta(EN),
+            "Gym",
+            Handler::Open(gym::GYM.to_owned()),
+        ),
         super::more::row(
             sel,
             "more/water",
@@ -840,6 +850,7 @@ impl RoomScreen for SummaryRoom {
 /// The pages the member fills by hand, each once it holds something.
 fn kept_section(b: &mut Build<'_>) -> Option<wire::RoomBlock> {
     let kept = [
+        ("gym", gym::GYM, "Gym", gym::summary(b)),
         ("water", water::WATER, "Water", water::summary(b)),
         ("food", food::FOOD, "Bowl", food::summary(b)),
         (
@@ -971,12 +982,13 @@ pub(super) fn workout_look(
 }
 
 fn latest_workout(b: &mut Build<'_>, units: Units) -> Option<wire::RoomBlock> {
+    let open = gym::under_way(b);
     let workout = b
         .run(&reads::WORKOUTS, &Args::new())
         .ok()?
         .rows
         .into_iter()
-        .next()?;
+        .find(|workout| Some(&workout.id) != open.as_ref())?;
     let row = workout_look(
         b.door,
         &mut b.sel,
@@ -2597,6 +2609,7 @@ impl RoomScreen for WorkoutsRoom {
             }
         };
         b.list(page.rows.iter().map(|workout| workout.id.clone()));
+        let open = gym::under_way(b);
         let selecting = b.ui.selecting();
         let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
         let unstar = !picked.is_empty()
@@ -2657,6 +2670,8 @@ impl RoomScreen for WorkoutsRoom {
                 .build();
                 let tap = if selecting {
                     Handler::Pick(id.clone())
+                } else if open.as_ref() == Some(id) {
+                    Handler::Open(gym::GYM.to_owned())
                 } else {
                     Handler::Open(format!("health/workout/{id}"))
                 };
@@ -3089,6 +3104,20 @@ impl RoomScreen for WorkoutDetailRoom {
             }
             blocks_out.push(blocks::health_metrics(cards));
         }
+        if detail.ends.is_none() && gym::under_way(b).as_ref() == Some(&self.id) {
+            blocks_out.push(
+                blocks::row(
+                    &mut b.sel,
+                    "gym/open",
+                    &words::gym_go_on(EN),
+                    Handler::Open(gym::GYM.to_owned()),
+                )
+                .mark(blocks::tinted_glyph_mark("Gym", "app.health"))
+                .chevron()
+                .into_block(),
+            );
+        }
+        blocks_out.extend(gym::done_section(b, &self.id));
         if let Some(device) = detail.recorded_by.as_deref().filter(|s| !s.is_empty()) {
             blocks_out.push(blocks::prose(&fill(
                 &words::workout_recorded_line(EN),

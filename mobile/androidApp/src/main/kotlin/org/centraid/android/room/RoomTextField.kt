@@ -185,6 +185,7 @@ internal fun RoomTextField(
     bringIntoViewBottomInset: Dp? = 0.dp,
     editingSession: InlineEditing.Session? = null,
     finish: (() -> Unit)? = null,
+    centred: Boolean = false,
 ) {
     val typing = LocalRoomTyping.current
     val controller = rememberRoomText(field.selector_id, text.value_, text.accepted_seq, onChange)
@@ -401,7 +402,7 @@ internal fun RoomTextField(
                 minLines = text.lines.coerceAtLeast(1),
                 maxLines = if (text.lines > 0) text.lines else if (multiline) Int.MAX_VALUE else 1,
                 visualTransformation = lineTint(text, mention = appAccent("people"), read = appAccent(), dark = centraidDark()),
-                textStyle = kitTextStyle(textRung).copy(color = if (quietNote) Surface.meta else Surface.ink, textAlign = if (rowMode) TextAlign.End else if (unit) TextAlign.Center else TextAlign.Unspecified),
+                textStyle = kitTextStyle(textRung).copy(color = if (quietNote) Surface.meta else Surface.ink, textAlign = if (rowMode) TextAlign.End else if (unit || centred) TextAlign.Center else TextAlign.Unspecified),
                 cursorBrush = SolidColor(Surface.ink),
                 keyboardOptions = keyboardOptions,
                 keyboardActions = KeyboardActions(

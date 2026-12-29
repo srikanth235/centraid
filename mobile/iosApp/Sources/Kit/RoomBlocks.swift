@@ -105,6 +105,10 @@ struct RoomBlockView: View {
             RoomSetupBlock(setup: setup, onTap: callbacks.tap)
         case .healthMetrics(let metrics)?:
             RoomHealthMetricsBlock(metrics: metrics, onTap: callbacks.tap)
+        case .month(let month)?:
+            RoomMonthBlock(month: month, onTap: callbacks.tap)
+        case .sets(let sets)?:
+            RoomSetsBlock(sets: sets, callbacks: callbacks)
         case .trash(let trash)?:
             RoomTrashBlock(trash: trash, onTap: callbacks.tap)
         case .confirm(let confirm)?:

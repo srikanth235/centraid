@@ -179,19 +179,19 @@ impl Month<'_> {
     }
 
     fn card(&self, b: &mut Build<'_>) -> wire::RoomBlock {
-        let mut step = |id: &str, label: String, by: i64| {
+        let mut step = |id: &str, label: String, icon: &str, by: i64| {
             blocks::action(
                 &mut b.sel,
                 &format!("month/{id}"),
                 &label,
-                "",
+                icon,
                 Handler::Tag(format!("month:{}", month_after(self.first, by))),
             )
         };
-        let earlier = step("earlier", words::cycle_month_before(EN), -1);
+        let earlier = step("earlier", words::cycle_month_before(EN), "ChevronLeft", -1);
         let furthest = month_after(&month_start(self.today), MONTHS_AHEAD);
         let later = (self.first < furthest.as_str())
-            .then(|| step("later", words::cycle_month_after(EN), 1));
+            .then(|| step("later", words::cycle_month_after(EN), "ChevronRight", 1));
         let starts = b.door.first_weekday();
         let lead = (civil::iso_weekday_of(self.first).unwrap_or(1) + 7 - starts) % 7;
         let sunday = shift_day(self.first, -i64::from(lead));
@@ -226,7 +226,6 @@ impl Month<'_> {
             weekdays,
             lead,
             days,
-            hue_key: "app.health".to_owned(),
             legend,
         })
     }
@@ -493,7 +492,7 @@ impl RoomScreen for CycleDayForm {
                 blocks::option(token, &feeling_label(token), self.feelings.contains(token))
             })
             .collect();
-        let feelings = blocks::choice(
+        let mut feelings = blocks::choice(
             &mut b.sel,
             "feelings",
             &words::cycle_feel(EN),
@@ -502,6 +501,7 @@ impl RoomScreen for CycleDayForm {
             feelings,
             "feelings",
         );
+        feelings.label_hidden = true;
         let feelings = blocks::section(&mut b.sel, "section/feelings", &words::cycle_feel(EN))
             .block(blocks::choice_block(feelings))
             .into_block();

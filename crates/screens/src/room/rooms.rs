@@ -2391,6 +2391,7 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
                     },
                 },
             );
+            entry.screen.invalidate_reads();
             if undo_creation && entry.status.as_ref().is_some_and(|status| !status.refused) {
                 Then::Go(Nav::Pop)
             } else {

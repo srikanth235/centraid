@@ -311,7 +311,7 @@
           ]
         },
         {
-          "title": "Health, everyday (target)",
+          "title": "Health, everyday",
           "boards": [
             {"name": "HealthGym", "title": "4 · Gym: sets, reps, weight and a rest timer"},
             {"name": "HealthExercises", "title": "4 · Choose exercises"},

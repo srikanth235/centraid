@@ -312,9 +312,8 @@ message RoomMonth {
   // The empty cells before day one.
   uint32 lead = 5;
   repeated RoomMonthDay days = 6;
-  string hue_key = 7;
   // What each mark says, under the days.
-  repeated RoomMonthKey legend = 8;
+  repeated RoomMonthKey legend = 7;
 }
 
 message RoomMonthDay {
@@ -358,17 +357,16 @@ message RoomSetRow {
 }
 
 // A COUNTDOWN AT THE FOOT, drawn from the instant it ends, so leaving the app never stretches it. A
-// screen reader reads it when asked and hears `ended_a11y` once; it is not told each second.
+// screen reader reads it when asked and is not told each second.
 message RoomTimer {
   string label = 1;
   int64 ends_at_ms = 2;
   uint32 total_seconds = 3;
-  RoomAction less = 4;
-  RoomAction more = 5;
-  RoomAction skip = 6;
+  repeated RoomKey keys = 4;
+  // Read aloud when asked; "{time}" stands for what is left.
+  string left_a11y = 5;
   // Tapped once when it runs out.
-  string ended_selector_id = 7;
-  string ended_a11y = 8;
+  string ended_selector_id = 6;
 }
 
 // THE BAND ON AN EARLIER VERSION ("As it was on Mon 3 March · 09:30", the read-only line under it):

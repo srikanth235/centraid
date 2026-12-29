@@ -231,7 +231,7 @@ struct RoomView: View {
 
     private var pageHasBar: Bool {
         (room.hasSelection && room.selection.on) || (room.hasSearch && room.search.open)
-            || room.hasActionBar || room.hasFoot
+            || room.hasActionBar || room.hasFoot || room.hasTimer
             || ChatBand.shown(hasBand: room.hasBand, isChat: room.kind == .chat, keyboardUp: keyboardUp)
     }
 
@@ -906,6 +906,9 @@ struct RoomView: View {
                             }
                     }
                 }
+            }
+            if room.hasTimer {
+                RoomTimerCard(timer: room.timer, onTap: callbacks.tap)
             }
             if room.hasSelection, room.selection.on {
                 RoomSelectionBar(selection: room.selection, onTap: callbacks.tap)

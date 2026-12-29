@@ -221,6 +221,7 @@ struct RoomTextField: View {
     var preview: Centraid_Core_V1_RoomGlyph?
     var prominent = false
     var bare = false
+    var centred = false
     var quiet = false
     var drawsSuggestions = true
     let onTap: (String) -> Void
@@ -344,7 +345,7 @@ struct RoomTextField: View {
                                 .kitType(rung)
                         }
                     }
-                    .multilineTextAlignment(text.row ? .trailing : hasUnit ? .center : .leading)
+                    .multilineTextAlignment(text.row ? .trailing : hasUnit || centred ? .center : .leading)
                     .accessibilityIdentifier(selectorID)
                     .accessibilityLabel(spokenLabel)
                     .accessibilityHint(error)

@@ -23,6 +23,11 @@ Compare whole days to the member’s own typical range. A day that is still runn
 
 Save only figures touched. A corrected daily total stays in force even if the sensor later agrees, until the member explicitly takes the phone value back (2026-12-01). Keep source evidence. A workout or reading can go to trash without reappearing after refresh. A daily total cannot.
 
+- **What you record yourself.** Water, food, medicines, the cycle and gym sets are typed here and never mixed with the figure the phone’s store reads. A day with nothing recorded is empty, and nothing sets a target, a score or a streak (#1301).
+- **Medicines.** The plan is a rule and only Taken or Skipped is a record: a missed dose records nothing. A changed plan changes only what comes next. Taken lowers a supply that is counted, and its Undo puts it back. The lock screen names a medicine only when alert details are on.
+- **Cycle.** The next date comes from the member’s own last six cycles, needs two whole ones, and is a range when they differ by more than a few days. It stays out of Home, widgets, search outside Health and Chat unless asked. Its alert is off until chosen, belongs to this phone and always says “A reminder from Health”.
+- **Gym.** Weights are stored in kilograms and shown in the member’s unit. A running workout stays open until it is finished, which writes one workout with one Undo. A rest is counted from the time it ends and never outlives its workout.
+
 ## Money
 
 A personal ledger keeps the statement as evidence. Use monthly activity, plans and totals. Plus starts a transaction with amount focused and the last account. Keep statement import available there, in More and on first open (#1219, 2026-12-02).

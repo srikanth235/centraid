@@ -209,6 +209,30 @@ pub fn render(room: &wire::Room) -> String {
             menu_item_of(&mut out, 2, item);
         }
     }
+    if let Some(timer) = &room.timer {
+        out.line(
+            1,
+            "timer",
+            &[
+                ("", q(&timer.label)),
+                ("ends", num(timer.ends_at_ms)),
+                ("of", num(timer.total_seconds)),
+                ("said", q(&timer.left_a11y)),
+                ("ended", sel(&timer.ended_selector_id)),
+            ],
+        );
+        for key in &timer.keys {
+            out.line(
+                2,
+                "key",
+                &[
+                    ("", sel(&key.selector_id)),
+                    ("", q(&key.label)),
+                    ("said", q(&key.a11y_label)),
+                ],
+            );
+        }
+    }
     if let Some(bar) = &room.action_bar {
         out.line(1, "action_bar", &[]);
         for key in &bar.keys {

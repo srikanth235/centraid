@@ -344,7 +344,7 @@ private fun RoomStandardLayout(
     val isEditor = room.kind == RoomKind.ROOM_KIND_EDITOR
     val showBand = !isEditor && room.band != null && room.selection?.on != true && room.search?.open_ != true
     val pinned = room.ready?.blocks.orEmpty().mapNotNull { it.section }.filter { it.pinned }
-    val hasBar = showBand || room.selection?.on == true || room.search?.open_ == true || room.foot != null || room.action_bar != null ||
+    val hasBar = showBand || room.selection?.on == true || room.search?.open_ == true || room.foot != null || room.action_bar != null || room.timer != null ||
         pinned.any { !it.ruled }
     val solidFoot = room.action_bar != null || pinned.any { it.ruled }
     val walled = room.ready?.blocks?.firstOrNull()?.wall != null
@@ -782,6 +782,7 @@ private fun RoomStandardLayout(
                         RoomBlockView(pinned, onTap = onTap, onChange = onChange, onCanvas = onCanvas)
                     }
                 }
+                room.timer?.let { RoomTimerCard(it, onTap) }
                 when {
                     room.selection?.on == true -> RoomSelectionSlot(room.selection!!, onTap)
                     room.search?.open_ == true -> RoomSearchSlot(
