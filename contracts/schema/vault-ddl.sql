@@ -1026,12 +1026,12 @@ CREATE TABLE money_repeat_day (
   repeat_id BLOB NOT NULL REFERENCES money_repeat(id) ON DELETE CASCADE CHECK (length(repeat_id) = 16),
   day TEXT NOT NULL CHECK (date(day) IS day),
   revision INTEGER NOT NULL CHECK (revision >= 0),
-  decision TEXT NOT NULL,
+  decision TEXT,
   decision_domain TEXT GENERATED ALWAYS AS ('repeat_decision') VIRTUAL,
   txn_id BLOB UNIQUE REFERENCES txn(id) ON DELETE SET NULL CHECK (txn_id IS NULL OR length(txn_id) = 16),
   other_id BLOB UNIQUE REFERENCES txn(id) ON DELETE SET NULL CHECK (other_id IS NULL OR length(other_id) = 16),
   CHECK (txn_id <> other_id),
-  CHECK (decision <> 'skip' OR (txn_id IS NULL AND other_id IS NULL)),
+  CHECK (decision IS NOT NULL OR (txn_id IS NULL AND other_id IS NULL)),
   FOREIGN KEY (decision, decision_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
   PRIMARY KEY (repeat_id, day)
 ) STRICT, WITHOUT ROWID;
