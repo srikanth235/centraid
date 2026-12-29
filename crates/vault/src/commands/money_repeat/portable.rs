@@ -171,7 +171,7 @@ pub(crate) fn export<W: Write>(
          ORDER BY t.repeat_id,t.effective_on"
     ))?;
     let mut decisions = connection.prepare_cached(export_rows!(
-        "SELECT d.repeat_id, d.day, d.decision, d.txn_id, d.other_id
+        "SELECT d.repeat_id, d.day, coalesce(d.decision,'skip'), d.txn_id, d.other_id
            FROM money_repeat_day d JOIN money_repeat r ON r.id=d.repeat_id",
         "ORDER BY d.repeat_id,d.day"
     ))?;

@@ -22,7 +22,7 @@ const AUTOMATIC: &str = "
                     ORDER BY n.effective_on,n.revision LIMIT 1),'-1 day'),?1)) AS last_day,
            (SELECT json_group_array(d.day) FROM money_repeat_day d
              WHERE d.repeat_id=t.repeat_id AND d.day BETWEEN t.effective_on AND ?1
-               AND d.decision<>'auto') AS handled
+               AND d.decision IS NOT 'auto') AS handled
       FROM money_repeat_term t
       CROSS JOIN money_repeat r ON r.id=t.repeat_id
       CROSS JOIN entity a ON a.id=r.account_id

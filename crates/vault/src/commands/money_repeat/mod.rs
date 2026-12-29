@@ -470,7 +470,7 @@ impl Decision {
     fn insert(&self, connection: &Connection, id: &str, rev: i64) -> Result<()> {
         connection.execute(
             "INSERT INTO money_repeat_day(repeat_id, day, revision, decision, txn_id, other_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+             VALUES (?1, ?2, ?3, nullif(?4,'skip'), ?5, ?6)",
             params![
                 parse_id_bytes(id)?,
                 self.day,
@@ -599,7 +599,7 @@ fn undo(ctx: &CommandCtx<'_, '_>) -> Result<(Held, Vec<String>, usize, bool)> {
     let id = parse_id_bytes(&held.accounts.id)?;
     let rev = held.rev;
     let mut stmt = connection.prepare_cached(
-        "SELECT d.txn_id, d.other_id, d.decision, e.edit_version, t.entered,
+        "SELECT d.txn_id, d.other_id, coalesce(d.decision, 'skip'), e.edit_version, t.entered,
                 dest.edit_version, other.entered, e.deleted_at, dest.deleted_at
            FROM money_repeat_day d
            LEFT JOIN entity e ON e.id=d.txn_id LEFT JOIN txn t ON t.id=d.txn_id
@@ -662,7 +662,7 @@ fn restore(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     if count > 0 {
         if automatic {
             connection.execute(
-                "UPDATE money_repeat_day SET decision='skip', txn_id=NULL, other_id=NULL
+                "UPDATE money_repeat_day SET decision=NULL, txn_id=NULL, other_id=NULL
                WHERE repeat_id=?1 AND revision=?2",
                 params![id, rev],
             )?;

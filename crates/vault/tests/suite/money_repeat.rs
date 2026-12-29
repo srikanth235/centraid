@@ -295,7 +295,7 @@ fn invalid_schedules_and_duplicate_days_leave_no_partial_posting() {
     assert_eq!(w.one::<i64>("SELECT count(*) FROM money_repeat", &[]), 0);
     w.ok("txn.add_repeat", input.clone());
     let duplicate=w.vault().commit(|tx| {
-        tx.connection().execute("INSERT INTO money_repeat_day(repeat_id,day,revision,decision) SELECT id,'2026-01-01',2,'skip' FROM money_repeat",[])?;
+        tx.connection().execute("INSERT INTO money_repeat_day(repeat_id,day,revision,decision) SELECT id,'2026-01-01',2,NULL FROM money_repeat",[])?;
         Ok(())
     });
     assert!(duplicate.is_err());
