@@ -42,6 +42,7 @@ final class MiniAppRegressionTests: XCTestCase {
                 )
                 if frame.midY > 65 && frame.midY < bottom {
                     target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                    if name == "photos" { app.goOnToPhotoLibrary() }
                     XCTAssertTrue(app.el("band/home").waitForExistence(timeout: 10), "\(name) root opens")
                     return
                 }

@@ -18,6 +18,13 @@ name: search-photos
       centraidUiTestRun: ${output.run}
 - tapOn:
     id: "tile/photos"
+- runFlow:
+    when:
+      visible:
+        id: "header/library"
+    commands:
+      - tapOn:
+          id: "header/library"
 - tapOn:
     id: "band[-/]search"
 - inputText: "flowres"

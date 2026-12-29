@@ -158,6 +158,7 @@ final class AccessibilityAuditTests: XCTestCase {
                 XCTFail("\(mode) / \(root.name): the page did not open (Home is still showing)")
                 continue
             }
+            if root.name == "Photos" { app.goOnToPhotoLibrary() }
             audit(app, mode: mode, screen: root.name)
             if root.more, app.el("band/more").exists {
                 let period = app.el("header/period")

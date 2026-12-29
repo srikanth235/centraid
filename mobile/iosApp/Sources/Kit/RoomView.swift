@@ -2040,6 +2040,7 @@ struct PhotoLibraryHeader: View {
             HStack(spacing: 12) {
                 Text(scrollState?.subtitle(fallback: header.subtitle) ?? header.subtitle)
                     .kitType(.meta)
+                    .dynamicTypeSize(...Theme.reflowSize)
                     .foregroundStyle(overPhotos ? Color.white : Surface.meta)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("photo-subtitle")

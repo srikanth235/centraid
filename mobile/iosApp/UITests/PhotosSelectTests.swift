@@ -1,6 +1,21 @@
 import XCTest
 
 extension XCUIApplication {
+    /// The Photos tile opens On this day when a past year has photos, and the Library otherwise.
+    func goOnToPhotoLibrary() {
+        let filter = buttons["photos-filter-menu"].firstMatch
+        let all = buttons["header/library"].firstMatch
+        let either = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in filter.exists || all.exists }, object: nil
+        )
+        _ = XCTWaiter().wait(for: [either], timeout: 10)
+        if all.exists {
+            XCTAssertEqual(all.label, "All photos")
+            all.tap()
+        }
+        XCTAssertTrue(filter.waitForExistence(timeout: 10))
+    }
+
     func openPhotoLibrary() {
         launchEnvironment["CENTRAID_DEV_SEED"] = ProcessInfo.processInfo.environment["CENTRAID_DEV_SEED"]
         launch()
@@ -12,7 +27,7 @@ extension XCUIApplication {
                 let target = title.exists ? title.frame : tile.frame
                 if target.minY > 80 && target.maxY < frame.maxY - 115 {
                     coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: target.midX, dy: target.midY)).tap()
-                    XCTAssertTrue(buttons["photos-filter-menu"].firstMatch.waitForExistence(timeout: 10))
+                    goOnToPhotoLibrary()
                     return
                 }
                 if target.minY <= 80 { swipeDown(); continue }
