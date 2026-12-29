@@ -51,7 +51,7 @@ pub use crate::palette::LIST_IDS;
 /// The shells call `Theme.color("…")` with these exact spellings (about 1500
 /// call sites), so the list is a contract and not a derivation: a role dropped
 /// from the file is refused by name.
-pub const NATIVE_COLOR_ROLES: [&str; 82] = [
+pub const NATIVE_COLOR_ROLES: [&str; 83] = [
     "accent",
     "accentDeep",
     "accentDeepHover",
@@ -88,6 +88,7 @@ pub const NATIVE_COLOR_ROLES: [&str; 82] = [
     "net",
     "netHover",
     "netWash",
+    "noteHighlight",
     "onAccent",
     "onStage",
     "onStageSoft",
@@ -945,8 +946,8 @@ mod tests {
         assert_eq!(tokens.brand["violet"], "#783CFF");
         assert_eq!(tokens.brand["gold"], "#FFB800");
         assert_eq!(tokens.brand["rose"], "#FF2D6C");
-        assert_eq!(tokens.native.colors.light.len(), 82);
-        assert_eq!(tokens.native.colors.dark.len(), 82);
+        assert_eq!(tokens.native.colors.light.len(), 83);
+        assert_eq!(tokens.native.colors.dark.len(), 83);
         assert!(!tokens.icons.is_empty());
         assert_eq!(tokens.native.app.len(), 9);
     }

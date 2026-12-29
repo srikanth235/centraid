@@ -199,6 +199,19 @@
           ]
         },
         {
+          "title": "Calendar, everyday (target)",
+          "boards": [
+            {"name": "CalendarDrag", "title": "1 · Move an event by dragging"},
+            {"name": "CalendarThree", "title": "1 · Three days side by side"},
+            {"name": "CalendarViewThree", "title": "1 · The view menu, with 3 days"},
+            {"name": "EventMenuCopy", "title": "12 · An event’s menu, with Duplicate"},
+            {"name": "EventCopy", "title": "12 · Duplicate an event, pick its day"},
+            {"name": "EventAlerts", "title": "12 · As many alerts as you need, any time ahead"},
+            {"name": "CalendarAlertDefault", "title": "9 · An alert on every new event"},
+            {"name": "EventZone", "title": "12 · Any city’s time zone"}
+          ]
+        },
+        {
           "title": "Locker, after Apple Passwords",
           "boards": [
             {"name": "Locker", "title": "1 · Locker home"},
@@ -210,6 +223,21 @@
             {"name": "LockerSearchNone", "title": "Locker search, no match"},
             {"name": "BackupStaleNotice", "title": "4 · Backup is stale: notification (#1188)"},
             {"name": "RestoreOpened", "title": "Home, restored, previews coming back (#1209)"}
+          ]
+        },
+        {
+          "title": "Locker, filling and files (target)",
+          "boards": [
+            {"name": "LockerFill", "title": "6 · Fill a password in another app"},
+            {"name": "LockerFillPick", "title": "6 · Choose the login, after the owner check"},
+            {"name": "LockerFillSave", "title": "6 · Save a new login, offered by Android"},
+            {"name": "LockerFillOn", "title": "6 · Turn on filling in other apps"},
+            {"name": "LockerPasskeyNew", "title": "7 · Create a passkey"},
+            {"name": "LockerPasskeyUse", "title": "7 · Sign in with a passkey"},
+            {"name": "LockerScanCode", "title": "3 · Scan the QR code for one-time codes"},
+            {"name": "LockerPhrase", "title": "3 · Generate words that are easy to type"},
+            {"name": "LockerPin", "title": "3 · Generate a PIN"},
+            {"name": "LockerFiles", "title": "2 · Files kept inside an item"}
           ]
         },
         {
@@ -230,6 +258,16 @@
           ]
         },
         {
+          "title": "People, everyday (target)",
+          "boards": [
+            {"name": "PersonRelationNew", "title": "2 · Add a relationship"},
+            {"name": "PersonPhotoMenu", "title": "2 · Give a person a photo"},
+            {"name": "PersonPhotoCrop", "title": "2 · Fit the photo in the circle"},
+            {"name": "PersonWays", "title": "2 · Every number, address and link does something"},
+            {"name": "PeopleBirthdays", "title": "7 · Birthday reminders for everyone"}
+          ]
+        },
+        {
           "title": "Docs, after Apple Files",
           "boards": [
             {"name": "Docs", "title": "1 · Docs home"},
@@ -240,6 +278,18 @@
             {"name": "DocMedia", "title": "2 · Playing a file from Docs"},
             {"name": "DocsTextEditing", "title": "Docs · Text document, editing"},
             {"name": "BackupCheckNotRun", "title": "4 · Check my backup, not checked (#1188)"}
+          ]
+        },
+        {
+          "title": "Docs, inside a PDF (target)",
+          "boards": [
+            {"name": "DocFind", "title": "2 · Find words inside a PDF"},
+            {"name": "DocHighlight", "title": "2 · Highlight and draw on a PDF"},
+            {"name": "DocFill", "title": "2 · Fill in a PDF form"},
+            {"name": "DocSign", "title": "2 · Draw your signature"},
+            {"name": "DocSignPlace", "title": "2 · Place the signature on the page"},
+            {"name": "DocPages", "title": "2 · Turn, move, remove and add pages"},
+            {"name": "DocMerge", "title": "1 · Combine documents into one"}
           ]
         },
         {
@@ -261,6 +311,32 @@
           ]
         },
         {
+          "title": "Health, everyday (target)",
+          "boards": [
+            {"name": "HealthGym", "title": "4 · Gym: sets, reps, weight and a rest timer"},
+            {"name": "HealthExercises", "title": "4 · Choose exercises"},
+            {"name": "HealthMedicines", "title": "4 · Medicines for today"},
+            {"name": "HealthMedicineNew", "title": "4 · Add a medicine and its times"},
+            {"name": "HealthCycle", "title": "4 · Cycle, with the likely next dates"},
+            {"name": "HealthCycleLog", "title": "4 · Note a day"},
+            {"name": "HealthFood", "title": "4 · What you ate today"},
+            {"name": "HealthFoodAdd", "title": "4 · Add food in one tap"},
+            {"name": "HealthWater", "title": "4 · Water, one tap a glass"}
+          ]
+        },
+        {
+          "title": "Reminders, everyday (target)",
+          "boards": [
+            {"name": "ReminderRepeat", "title": "11 · Repeat on chosen days, or from when it is done"},
+            {"name": "ReminderTyped", "title": "2 · Typed dates and repeats are understood"},
+            {"name": "ReminderSnooze", "title": "6 · Choose how long to snooze"},
+            {"name": "ReminderAlerts", "title": "6 · An alert at a place, and snooze choices on an alert"},
+            {"name": "RemindersFilters", "title": "2 · Saved filters on the Reminders page"},
+            {"name": "RemindersFilterNew", "title": "2 · Make a filter"},
+            {"name": "ReminderPlace", "title": "1 · Remind me at a place"}
+          ]
+        },
+        {
           "title": "Money, after Wallet and Copilot",
           "boards": [
             {"name": "Money", "title": "1 · Activity"},
@@ -269,6 +345,20 @@
             {"name": "MoneySpending", "title": "2 · Spending"},
             {"name": "MoneyCashflow", "title": "Cash flow · Labelled amounts"},
             {"name": "BackupNotifyAsk", "title": "4 · Backup, notification ask after pairing (#1188)"}
+          ]
+        },
+        {
+          "title": "Money, planning (target)",
+          "boards": [
+            {"name": "MoneyTransferNew", "title": "Money · Move money between accounts in one step"},
+            {"name": "MoneyRepeat", "title": "Money · Repeat a transaction"},
+            {"name": "MoneyComingUp", "title": "Money · What is coming up"},
+            {"name": "MoneyGoals", "title": "Money · Savings goals"},
+            {"name": "MoneyGoalNew", "title": "Money · Make a savings goal"},
+            {"name": "MoneyReport", "title": "Money · Report by category"},
+            {"name": "MoneyReportCategory", "title": "Money · One category over time"},
+            {"name": "MoneyStartBalance", "title": "Money · Start an account from what is in it today"},
+            {"name": "MoneyLoan", "title": "Money · A loan, and when it ends"}
           ]
         },
         {
@@ -330,6 +420,23 @@
           ]
         },
         {
+          "title": "Notes, richer text (target)",
+          "boards": [
+            {"name": "NoteRich", "title": "2 · A note with a link, a picture and a table"},
+            {"name": "NoteTextMarks", "title": "2 · Text style, with strikethrough and highlight"},
+            {"name": "NoteInsert", "title": "2 · Insert a photo, a table or code"},
+            {"name": "NoteTableEdit", "title": "2 · Writing in a table"},
+            {"name": "NoteTableColumn", "title": "2 · A table, the Column menu"},
+            {"name": "NoteTableRow", "title": "2 · A table, the Row menu"},
+            {"name": "NoteTableWide", "title": "2 · A table wider than the page"},
+            {"name": "NoteCode", "title": "2 · Writing in a code block"},
+            {"name": "NoteListIndent", "title": "2 · A list inside a list"},
+            {"name": "NoteWebLink", "title": "2 · Add a web link"},
+            {"name": "NoteLinkMenu", "title": "2 · A web link, held"},
+            {"name": "NotePictureMenu", "title": "2 · A picture in the text, held"}
+          ]
+        },
+        {
           "title": "Photos, after Apple Photos",
           "boards": [
             {"name": "PhotosLibrary", "title": "1 · Library"},
@@ -337,6 +444,17 @@
             {"name": "PhotoViewer", "title": "2 · A photo"},
             {"name": "PhotoViewerInfo", "title": "2 · A photo, details open"},
             {"name": "PhotosSearch", "title": "7 · Search, one grid for whatever matched"}
+          ]
+        },
+        {
+          "title": "Photos, editing (target)",
+          "boards": [
+            {"name": "PhotoEditAdjust", "title": "5 · Adjust brightness and colour"},
+            {"name": "PhotoEditAuto", "title": "5 · Auto-fix, held to compare"},
+            {"name": "PhotoEditFilters", "title": "5 · Filters, each seen on the photo"},
+            {"name": "PhotoEditDraw", "title": "5 · Draw and write on a photo"},
+            {"name": "VideoTrim", "title": "5 · Trim a video"},
+            {"name": "PhotoLive", "title": "2 · A Live Photo, playing"}
           ]
         },
         {

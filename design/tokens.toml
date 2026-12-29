@@ -527,6 +527,7 @@ textDeepOchre = "#503a1e"
 textDeepForest = "#2a4630"
 textDeepTeal = "#0e464c"
 textDeepSlate = "#2d4058"
+noteHighlight = "#F5DE94"
 
 [native.colors.dark]
 accent = "#EDEDEC"
@@ -612,6 +613,7 @@ textDeepOchre = "#dec5a8"
 textDeepForest = "#b6d2b8"
 textDeepTeal = "#a5d2d7"
 textDeepSlate = "#b8cbe3"
+noteHighlight = "#5E4C14"
 
 [native.geometry]
 # Geometry both shells need that the token table does not carry.
@@ -838,6 +840,7 @@ tint-wisteria = { light = "#F0ECF7", dark = "#2B1D44" }
 tint-lilac = { light = "#F3EFF8", dark = "#2E1D43" }
 tint-peach = { light = "#F6E3D6", dark = "#442D1D" }
 tint-straw = { light = "#F6EFD8", dark = "#443B1D" }
+highlight = { light = "#F5DE94", dark = "#5E4C14" }
 tint-blush = { light = "#F8E4EA", dark = "#441D29" }
 tint-coral = { light = "#FBE7E4", dark = "#44221D" }
 tint-petal = { light = "#FBE7ED", dark = "#441D29" }

@@ -1959,3 +1959,222 @@ reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell
 
 [CalendarMonthAway]
 reach = "manual: the view menu id does not change the view from a launch"
+
+[NoteRich]
+reach = "manual: not built yet (target)"
+
+[NoteTextMarks]
+reach = "manual: not built yet (target)"
+
+[NoteInsert]
+reach = "manual: not built yet (target)"
+
+[NoteTableEdit]
+reach = "manual: not built yet (target)"
+
+[NoteTableColumn]
+reach = "manual: not built yet (target)"
+
+[NoteTableRow]
+reach = "manual: not built yet (target)"
+
+[NoteTableWide]
+reach = "manual: not built yet (target)"
+
+[NoteCode]
+reach = "manual: not built yet (target)"
+
+[NoteListIndent]
+reach = "manual: not built yet (target)"
+
+[NoteWebLink]
+reach = "manual: not built yet (target)"
+
+[NoteLinkMenu]
+reach = "manual: not built yet (target)"
+
+[NotePictureMenu]
+reach = "manual: not built yet (target)"
+
+[PhotoEditAdjust]
+reach = "manual: not built yet (target)"
+
+[PhotoEditAuto]
+reach = "manual: not built yet (target)"
+
+[PhotoEditFilters]
+reach = "manual: not built yet (target)"
+
+[PhotoEditDraw]
+reach = "manual: not built yet (target)"
+
+[VideoTrim]
+reach = "manual: not built yet (target)"
+
+[PhotoLive]
+reach = "manual: not built yet (target)"
+
+[DocFind]
+reach = "manual: not built yet (target)"
+
+[DocHighlight]
+reach = "manual: not built yet (target)"
+
+[DocFill]
+reach = "manual: not built yet (target)"
+
+[DocSign]
+reach = "manual: not built yet (target)"
+
+[DocSignPlace]
+reach = "manual: not built yet (target)"
+
+[DocPages]
+reach = "manual: not built yet (target)"
+
+[DocMerge]
+reach = "manual: not built yet (target)"
+
+[LockerFill]
+reach = "manual: not built yet (target)"
+
+[LockerFillPick]
+reach = "manual: not built yet (target)"
+
+[LockerFillSave]
+reach = "manual: not built yet (target)"
+
+[LockerFillOn]
+reach = "manual: not built yet (target)"
+
+[LockerPasskeyNew]
+reach = "manual: not built yet (target)"
+
+[LockerPasskeyUse]
+reach = "manual: not built yet (target)"
+
+[LockerScanCode]
+reach = "manual: not built yet (target)"
+
+[LockerPhrase]
+reach = "manual: not built yet (target)"
+
+[LockerPin]
+reach = "manual: not built yet (target)"
+
+[LockerFiles]
+reach = "manual: not built yet (target)"
+
+[CalendarDrag]
+reach = "manual: not built yet (target)"
+
+[CalendarThree]
+reach = "manual: not built yet (target)"
+
+[CalendarViewThree]
+reach = "manual: not built yet (target)"
+
+[EventMenuCopy]
+reach = "manual: not built yet (target)"
+
+[EventCopy]
+reach = "manual: not built yet (target)"
+
+[EventAlerts]
+reach = "manual: not built yet (target)"
+
+[CalendarAlertDefault]
+reach = "manual: not built yet (target)"
+
+[EventZone]
+reach = "manual: not built yet (target)"
+
+[ReminderRepeat]
+reach = "manual: not built yet (target)"
+
+[ReminderTyped]
+reach = "manual: not built yet (target)"
+
+[ReminderSnooze]
+reach = "manual: not built yet (target)"
+
+[ReminderAlerts]
+reach = "manual: not built yet (target)"
+
+[RemindersFilters]
+reach = "manual: not built yet (target)"
+
+[RemindersFilterNew]
+reach = "manual: not built yet (target)"
+
+[ReminderPlace]
+reach = "manual: not built yet (target)"
+
+[PersonRelationNew]
+reach = "manual: not built yet (target)"
+
+[PersonPhotoMenu]
+reach = "manual: not built yet (target)"
+
+[PersonPhotoCrop]
+reach = "manual: not built yet (target)"
+
+[PersonWays]
+reach = "manual: not built yet (target)"
+
+[PeopleBirthdays]
+reach = "manual: not built yet (target)"
+
+[MoneyTransferNew]
+reach = "manual: not built yet (target)"
+
+[MoneyRepeat]
+reach = "manual: not built yet (target)"
+
+[MoneyComingUp]
+reach = "manual: not built yet (target)"
+
+[MoneyGoals]
+reach = "manual: not built yet (target)"
+
+[MoneyGoalNew]
+reach = "manual: not built yet (target)"
+
+[MoneyReport]
+reach = "manual: not built yet (target)"
+
+[MoneyReportCategory]
+reach = "manual: not built yet (target)"
+
+[MoneyStartBalance]
+reach = "manual: not built yet (target)"
+
+[MoneyLoan]
+reach = "manual: not built yet (target)"
+
+[HealthGym]
+reach = "manual: not built yet (target)"
+
+[HealthExercises]
+reach = "manual: not built yet (target)"
+
+[HealthMedicines]
+reach = "manual: not built yet (target)"
+
+[HealthMedicineNew]
+reach = "manual: not built yet (target)"
+
+[HealthCycle]
+reach = "manual: not built yet (target)"
+
+[HealthCycleLog]
+reach = "manual: not built yet (target)"
+
+[HealthFood]
+reach = "manual: not built yet (target)"
+
+[HealthFoodAdd]
+reach = "manual: not built yet (target)"
+
+[HealthWater]
+reach = "manual: not built yet (target)"
