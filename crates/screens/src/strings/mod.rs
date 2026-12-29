@@ -139,6 +139,7 @@ pub mod naming;
 pub mod notes;
 pub mod pairing;
 pub mod passes;
+pub mod pdf;
 pub mod people;
 pub mod permission;
 pub mod photos;

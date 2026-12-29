@@ -360,7 +360,7 @@ fn stored(e: &Event<'_>, id: &str) -> Result<reads::DocDetail, String> {
         .ok_or_else(|| words::not_found(EN))
 }
 
-fn not_on_this_phone(door: &dyn Door, id: &str, blob: &str) -> bool {
+pub(super) fn not_on_this_phone(door: &dyn Door, id: &str, blob: &str) -> bool {
     let located = door.call(&wire::Request {
         kind: Some(wire::request::Kind::ContentUrls(wire::ContentUrlRequest {
             refs: vec![document_ref(id, blob.to_owned())],
@@ -412,14 +412,9 @@ fn doc_row_menu(sel: &mut Sel, prefix: &str, doc: &reads::DocRow) -> wire::RoomM
     let id = &doc.id;
     let edit = editable_text(&doc.media_type, doc.size, doc.lead_text.as_deref())
         .then(|| Handler::Open(format!("docs/doc/{id}/edit")));
-    let mut menu = doc_menu(
-        sel,
-        &format!("{prefix}/{id}/menu"),
-        id,
-        doc.starred,
-        false,
-        edit,
-    );
+    let at = format!("{prefix}/{id}/menu");
+    let pdf = pdf_items(sel, &at, id, &doc.media_type);
+    let mut menu = doc_menu(sel, &at, id, doc.starred, false, edit).own_items(pdf);
     if super::attachments::opens_directly(&doc.media_type, &doc.title) {
         menu = menu.own(
             "details",
@@ -432,6 +427,14 @@ fn doc_row_menu(sel: &mut Sel, prefix: &str, doc: &reads::DocRow) -> wire::RoomM
         .select(id)
         .trash(item_menu::to_trash(id, false))
         .build()
+}
+
+fn pdf_items(sel: &mut Sel, at: &str, id: &str, media_type: &str) -> Vec<wire::RoomMenuItem> {
+    if super::pdf::is_pdf(media_type) {
+        super::pdf::menu_items(sel, at, id)
+    } else {
+        Vec::new()
+    }
 }
 
 fn name_of(title: &str) -> &str {
@@ -644,7 +647,11 @@ fn preview_mark(doc: &reads::DocRow, fallback: &str) -> wire::RoomMark {
     }
 }
 
-fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
+fn selection_actions(
+    sel: &mut Sel,
+    ids: &[String],
+    docs: &[reads::DocRow],
+) -> Vec<wire::RoomMenuItem> {
     let mut trash = blocks::menu_item(
         sel,
         "selection/trash",
@@ -672,6 +679,21 @@ fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
     ];
     if let Some(move_to) = super::organize::move_item(sel, "selection/move", "document", ids) {
         actions.insert(1, move_to);
+    }
+    let gives_pages = |id: &String| {
+        docs.iter()
+            .any(|doc| doc.id == *id && super::pdf::gives_pages(&doc.media_type))
+    };
+    if super::pdf::combines(ids.len()) && ids.iter().all(gives_pages) {
+        actions.push(blocks::iconed_item(
+            blocks::menu_item(
+                sel,
+                "selection/combine",
+                &crate::strings::pdf::combine(EN),
+                super::selecting::page(ids, super::pdf::combine_route),
+            ),
+            "Layers",
+        ));
     }
     actions
 }
@@ -973,7 +995,7 @@ impl RoomScreen for DocsList {
             content.push(sec.into_block());
         }
 
-        let sel_actions = selection_actions(&mut b.sel, &picked);
+        let sel_actions = selection_actions(&mut b.sel, &picked, &rows);
         let sel_label = words::selected_count(EN, picked.len() as u64);
         let band = docs_band(b, DOCS);
         let place = room(wire::RoomKind::AppPlace, DOCS)
@@ -1093,7 +1115,7 @@ impl RoomScreen for StarredList {
             }
             vec![sec.into_block()]
         };
-        let sel_actions = selection_actions(&mut b.sel, &picked);
+        let sel_actions = selection_actions(&mut b.sel, &picked, &answer.rows);
         let sel_label = words::selected_count(EN, picked.len() as u64);
         let band = docs_band(b, STARRED);
         let place = room(wire::RoomKind::AppPlace, STARRED)
@@ -1380,7 +1402,7 @@ impl RoomScreen for FoldersList {
                 content.push(sec.into_block());
             }
         }
-        let sel_actions = selection_actions(&mut b.sel, &picked);
+        let sel_actions = selection_actions(&mut b.sel, &picked, &loose.rows);
         let sel_label = words::selected_count(EN, picked.len() as u64);
         let band = docs_band(b, FOLDERS);
         let place = room(wire::RoomKind::AppPlace, FOLDERS)
@@ -1548,7 +1570,7 @@ impl RoomScreen for FolderDetail {
         } else {
             caption.clone()
         };
-        let sel_actions = selection_actions(&mut b.sel, &picked);
+        let sel_actions = selection_actions(&mut b.sel, &picked, &docs.rows);
         let sel_label = words::selected_count(EN, picked.len() as u64);
         let page = room(wire::RoomKind::PushedPage, &self.key())
             .title(&title)
@@ -2504,6 +2526,11 @@ impl RoomScreen for DocDetail {
 
         let edit = (!missing && editable).then(|| Handler::Tag("edit".to_owned()));
         let recorded = super::location::recorded(b, &self.id);
+        let pdf = if missing {
+            Vec::new()
+        } else {
+            pdf_items(&mut b.sel, "header/menu", &self.id, &doc.media_type)
+        };
         let mut menu = doc_menu(
             &mut b.sel,
             "header/menu",
@@ -2511,7 +2538,8 @@ impl RoomScreen for DocDetail {
             doc.starred,
             missing,
             edit,
-        );
+        )
+        .own_items(pdf);
         if !missing {
             menu = menu.share();
         }

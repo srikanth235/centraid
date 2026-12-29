@@ -660,6 +660,14 @@ impl Row {
         self
     }
 
+    /// A grip leads the row and drags it; a drop arrives as `tag`, naming the row it now stands before.
+    #[must_use]
+    pub fn grip(mut self, sel: &mut Sel, id: &str, tag: &str) -> Self {
+        self.0.move_selector_id = sel.on(id, Handler::Tag(tag.to_owned()));
+        self.0.move_grip = true;
+        self
+    }
+
     #[must_use]
     pub fn indent(mut self) -> Self {
         self.0.indent = true;

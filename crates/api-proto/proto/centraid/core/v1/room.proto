@@ -518,6 +518,8 @@ message RoomPdfField {
 message RoomPdfPages {
   repeated RoomPdfPageTile pages = 1;
   RoomAction add = 2;
+  // Said under the grid.
+  string caption = 3;
 }
 
 message RoomPdfPageTile {

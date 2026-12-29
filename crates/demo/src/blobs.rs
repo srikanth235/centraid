@@ -56,28 +56,149 @@ fn padded(head: &str, size: usize, filler: u8) -> Vec<u8> {
     bytes
 }
 
+fn pdf_text(text: &str) -> String {
+    text.replace(['(', ')', '\\'], " ")
+}
+
+fn pdf_lines(lines: &[&str]) -> String {
+    let mut y = 720.0;
+    let mut content = String::new();
+    for (at, line) in lines.iter().enumerate() {
+        let (size, step) = if at == 0 { (28, 44.0) } else { (14, 24.0) };
+        content.push_str(&format!(
+            "BT /F1 {size} Tf 64 {y} Td ({}) Tj ET\n",
+            pdf_text(line)
+        ));
+        y -= step;
+    }
+    content
+}
+
+/// One form field as its widget: a line of text, a tick or a list. `at` is its box on the page.
+fn pdf_field(field: &Value, page: usize) -> String {
+    let said = |name: &str| pdf_text(field.get(name).and_then(Value::as_str).unwrap_or_default());
+    let at: Vec<String> = field["at"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(Value::to_string)
+        .collect();
+    let kind = match field.get("kind").and_then(Value::as_str) {
+        Some("tick") => {
+            "/FT /Btn /V /Off /AS /Off /AP << /N << /Yes 4 0 R /Off 5 0 R >> >>".to_owned()
+        }
+        Some("choice") => {
+            let options: String = field["options"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(|option| format!("({})", pdf_text(option)))
+                .collect();
+            format!(
+                "/FT /Ch /Ff 131072 /Opt [{options}] /V ({}) /DA (/F1 13 Tf 0 g)",
+                said("value")
+            )
+        }
+        _ => format!("/FT /Tx /V ({}) /DA (/F1 13 Tf 0 g)", said("value")),
+    };
+    let name = said("name");
+    format!(
+        "<< /Type /Annot /Subtype /Widget /F 4 /P {page} 0 R /T ({name}) /TU ({name}) /Rect [{}] {kind} >>",
+        at.join(" ")
+    )
+}
+
+/// A PDF of one page that says its title, or of `pages`, each a list of lines, with `fields` on the first.
 fn pdf(spec: &Value) -> Vec<u8> {
     let title = spec
         .get("title")
         .and_then(Value::as_str)
         .unwrap_or("Document");
     let size = unit(spec, "size", 4096.0) as usize;
-    let text = title.replace(['(', ')', '\\'], " ");
-    let content = format!("BT /F1 28 Tf 72 700 Td ({text}) Tj ET\n");
-    let first = "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n";
-    let tail_objects = "endstream\nendobj\n5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n";
-    let fixed = first.len() + tail_objects.len() + 200;
-    let pad = size.saturating_sub(fixed + content.len());
-    let stream = format!("{content}{}", " ".repeat(pad));
-    let head = format!(
-        "{first}4 0 obj\n<< /Length {} >>\nstream\n{stream}",
-        stream.len()
+    let pages: Vec<Vec<&str>> = spec.get("pages").and_then(Value::as_array).map_or_else(
+        || vec![vec![title]],
+        |pages| {
+            pages
+                .iter()
+                .map(|lines| {
+                    lines
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .collect()
+                })
+                .collect()
+        },
     );
-    let mut body = format!("{head}{tail_objects}").into_bytes();
+    let fields = spec
+        .get("fields")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    let stream = |head: &str, content: String| {
+        format!(
+            "<< {head}/Length {} >>\nstream\n{content}\nendstream",
+            content.len() + 1
+        )
+    };
+    let first_page = 6;
+    let first_field = first_page + pages.len() * 2;
+    let refs = |ids: &mut dyn Iterator<Item = usize>| {
+        ids.map(|id| format!("{id} 0 R"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let widgets = refs(&mut (first_field..first_field + fields.len()));
+    let form = if fields.is_empty() {
+        String::new()
+    } else {
+        format!(" /AcroForm << /Fields [{widgets}] /DR << /Font << /F1 3 0 R >> >> >>")
+    };
+    let mark = "/Type /XObject /Subtype /Form /BBox [0 0 16 16] ";
+    let mut objects = vec![
+        format!("<< /Type /Catalog /Pages 2 0 R{form} >>"),
+        format!(
+            "<< /Type /Pages /Kids [{}] /Count {} >>",
+            refs(&mut (0..pages.len()).map(|at| first_page + at * 2)),
+            pages.len()
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+        stream(mark, "2 w 3 8 m 7 4 l 13 12 l S".to_owned()),
+        stream(mark, String::new()),
+    ];
+    for (at, lines) in pages.iter().enumerate() {
+        let id = first_page + at * 2;
+        let annots = if at == 0 && !fields.is_empty() {
+            format!(" /Annots [{widgets}]")
+        } else {
+            String::new()
+        };
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents {} 0 R /Resources << /Font << /F1 3 0 R >> >>{annots} >>",
+            id + 1
+        ));
+        objects.push(stream("", pdf_lines(lines)));
+    }
+    objects.extend(fields.iter().map(|field| pdf_field(field, first_page)));
+
+    let mut body = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    let held: usize = objects.iter().map(|object| object.len() + 24).sum();
+    let filler = size.saturating_sub(held + 300);
+    objects.push(stream("", " ".repeat(filler)));
+    for (at, object) in objects.iter().enumerate() {
+        offsets.push(body.len());
+        body.extend_from_slice(format!("{} 0 obj\n{object}\nendobj\n", at + 1).as_bytes());
+    }
     let xref = body.len();
+    let count = objects.len() + 1;
+    body.extend_from_slice(format!("xref\n0 {count}\n0000000000 65535 f \n").as_bytes());
+    for offset in offsets {
+        body.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
     body.extend_from_slice(
-        format!("xref\n0 6\n0000000000 65535 f \ntrailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n")
-            .as_bytes(),
+        format!("trailer\n<< /Size {count} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes(),
     );
     body
 }

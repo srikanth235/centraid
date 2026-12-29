@@ -1814,7 +1814,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
         }
         B::PdfPage(page) => pdf_page_of(out, depth, page),
         B::PdfPages(pages) => {
-            out.line(depth, "pdf_pages", &[]);
+            out.line(depth, "pdf_pages", &[("", q(&pages.caption))]);
             for tile in &pages.pages {
                 out.line(
                     depth + 1,

@@ -917,6 +917,7 @@ dependencies = [
  "centraid-ontology",
  "centraid-search",
  "centraid-vault",
+ "lopdf",
  "prost",
  "rand 0.9.5",
  "rusqlite",

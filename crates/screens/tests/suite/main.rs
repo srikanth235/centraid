@@ -86,6 +86,7 @@ mod one_byte_formatter;
 mod paging;
 mod pairing;
 mod passes_platform;
+mod pdf_rooms;
 mod people_import;
 mod people_picker;
 mod people_touch_kinds;

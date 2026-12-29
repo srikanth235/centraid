@@ -51,6 +51,7 @@ mod new_alerts;
 pub mod notes;
 pub mod notify_words;
 pub(crate) mod organize;
+mod pdf;
 pub mod people;
 mod people_doubles;
 mod people_relations;
