@@ -2058,7 +2058,6 @@ reach = "launch"
 
 [DocFill]
 room = "docs/doc/{document:School trip form}/fill"
-events = ["fields/next"]
 world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
