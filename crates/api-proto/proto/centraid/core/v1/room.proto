@@ -609,6 +609,162 @@ message RoomPhotoCrop {
   // This block draws only the straighten slider, no photo (it sits after the ratio and the summary);
   // the block above it draws the photo without a slider (its `straighten_label` is empty).
   bool slider_only = 13;
+  RoomPhotoColours colours = 14;
+  RoomPhotoDrawing drawing = 15;
+  RoomPhotoStage stage = 16;
+  // A tap shows the original or the edit again; holding the photo does the same until it is let go.
+  // Either way the crop stays and the colours and the drawing go.
+  RoomAction compare = 17;
+  // A pill on the photo ("Fixed").
+  string badge = 18;
+  // Answer once with `RoomPhotoHistogram`, all zeros when the photo cannot be read.
+  bool histogram_wanted = 19;
+  // The width over the height of the finished frame, in thousandths.
+  uint32 finished_aspect_milli = 20;
+  // Set on a video: the part that plays and whether it is heard.
+  RoomVideoCut cut = 21;
+  // Set alone with `selector_id` and `slider_only`: the block is this slider.
+  RoomPhotoSlider slider = 22;
+  // Set alone with `selector_id` and `slider_only`: the block is this filmstrip.
+  RoomVideoTrim trim = 23;
+  // The play key on a video ("Play the kept part"). The phone plays what `cut` keeps, with `colours`
+  // on it, and nothing is sent.
+  string play_label = 24;
+}
+
+enum RoomPhotoStage {
+  ROOM_PHOTO_STAGE_UNSPECIFIED = 0;
+  // The whole turned photo under the crop frame, which takes drags and pinches.
+  ROOM_PHOTO_STAGE_CROP = 1;
+  // The finished frame alone.
+  ROOM_PHOTO_STAGE_FINISHED = 2;
+  // The finished frame, which takes `RoomPhotoDrawn`.
+  ROOM_PHOTO_STAGE_DRAW = 3;
+}
+
+// THE EDIT, IN THE ORDER BOTH PHONES APPLY IT, in the preview and in the saved file alike. The
+// upright original (its own orientation applied) is W by H pixels. A photo of more than 24,000,000
+// pixels is first made smaller: each side is floor(side * sqrt(24000000 / (W*H))).
+//
+// 1. Flip left to right, then turn clockwise by `quarters`. The frame is now W' by H'.
+// 2. Turn clockwise by `straighten` degrees about the centre and grow by
+//   cos|a| + sin|a| * max(W'/H', H'/W'). The frame stays W' by H', so no corner is empty.
+// 3. Crop. A left or top edge is floor((milli * side + 500) / 1000) pixels. A width or height is
+//   rounded the same way, at least 1 and kept inside the frame. `ShellRenderEdit.out_width` and
+//   `out_height` are the size to save; scale to them when they differ.
+// 4. Colour, on 8-bit sRGB as it is encoded (gamma included, never linear light), red, green and
+//   blue each: v = curve[v], then for each row of the matrix
+//   clamp((m0*r + m1*g + m2*b + m3*a + m4 + 2048) >> 12, 0, 255), the shift rounding down.
+//   A still is exact. A video frame and a preview drawn on the graphics chip may be 1 away.
+// 5. The drawing, over the coloured frame and never coloured by it.
+//
+// `contracts/photos/edit-render.json` holds pictures and the pixels expected of them.
+message RoomPhotoColours {
+  // Four rows (red, green, blue, alpha) of five: red, green, blue, alpha, constant. 4096 is one, and
+  // the constant counts in 4096ths of a level. Every coefficient but the constant fits 16 bits.
+  repeated sint32 matrix = 1;
+  // 256 steps, one byte each, never falling.
+  bytes curve = 2;
+  // The matrix and the curve change nothing: keep the photo's own colour space and a video's range.
+  bool unchanged = 3;
+}
+
+// Places and lengths are in ten-thousandths of the finished frame (of the whole turned frame on the
+// crop stage), so nothing is mapped on the phone: across is of its width, down is of its height, and a
+// width or a size is of its longer side. A mark can lie partly outside, and is clipped there.
+message RoomPhotoDrawing {
+  // In the order they are drawn.
+  repeated RoomPhotoMark marks = 1;
+  RoomPhotoDrawTool tool = 2;
+  // What a stroke looks like while it is being drawn: a mark with no points. Absent while the tool
+  // draws no stroke and while the drawing is full.
+  RoomPhotoMark pen = 3;
+}
+
+enum RoomPhotoDrawTool {
+  ROOM_PHOTO_DRAW_TOOL_UNSPECIFIED = 0;
+  ROOM_PHOTO_DRAW_TOOL_PEN = 1;
+  ROOM_PHOTO_DRAW_TOOL_MARKER = 2;
+  ROOM_PHOTO_DRAW_TOOL_TEXT = 3;
+  ROOM_PHOTO_DRAW_TOOL_ERASER = 4;
+}
+
+message RoomPhotoMark {
+  string id = 1;
+  // 0xRRGGBB, sRGB.
+  uint32 rgb = 2;
+  // Mixed with what is under it on 8-bit sRGB as it is encoded. A stroke that crosses itself is no
+  // darker there.
+  uint32 opacity_percent = 3;
+  oneof kind {
+    RoomPhotoStroke stroke = 4;
+    RoomPhotoWords words = 5;
+  }
+  // Drawn with handles.
+  bool selected = 6;
+  // "Red pen line".
+  string a11y_label = 7;
+}
+
+// Round ends and round joins. One point is a dot.
+message RoomPhotoStroke {
+  uint32 width = 1;
+  // Across, down, across, down.
+  repeated sint32 points = 2;
+}
+
+// The system's bold face, upright whatever the photo was turned by, its lines centred on each other.
+message RoomPhotoWords {
+  string text = 1;
+  // The centre of the block of lines.
+  sint32 x = 2;
+  sint32 y = 3;
+  // The height of the face.
+  uint32 size = 4;
+  // Drawn dimmed while `text` is empty; never saved.
+  string placeholder = 5;
+}
+
+// One slider in a card: the label, the value and a track. A drag sends `RoomPhotoSlid`.
+message RoomPhotoSlider {
+  string label = 1;
+  // "+18".
+  string value_label = 2;
+  sint32 value = 3;
+  sint32 least = 4;
+  sint32 most = 5;
+  // Where the filled part of the track starts.
+  sint32 neutral = 6;
+}
+
+message RoomVideoCut {
+  uint64 start_ms = 1;
+  // 0 is the end of the video.
+  uint64 end_ms = 2;
+  bool keep_sound = 3;
+}
+
+// The filmstrip with its two handles. A drag sends `RoomVideoTrimmed`; the four steps move a handle by
+// one second for a keyboard and a screen reader.
+message RoomVideoTrim {
+  // 0 until the length is known: draw no handles.
+  uint64 length_ms = 1;
+  uint64 start_ms = 2;
+  uint64 end_ms = 3;
+  // The handles never come closer than this.
+  uint64 shortest_ms = 4;
+  // "0:11" and "0:43".
+  string start_label = 5;
+  string end_label = 6;
+  // "Keeps 0:32 of 1:00".
+  string kept_label = 7;
+  // What a screen reader calls each handle.
+  string start_name = 8;
+  string end_name = 9;
+  RoomAction start_earlier = 10;
+  RoomAction start_later = 11;
+  RoomAction end_earlier = 12;
+  RoomAction end_later = 13;
 }
 
 // A PERSON'S PICTURE BEING CUT (`PersonPhotoCrop`): the circle stays where it is, and the photo moves
@@ -971,6 +1127,10 @@ message RoomActions {
   bool keys = 5;
   // Things to pick from: round chips as wide as their words, wrapping onto further lines, the chosen one (`primary`) filled.
   bool wrap = 6;
+  // The page's tools as tabs pinned at its foot, each glyph over its word, the open one `primary`.
+  bool tabs = 7;
+  // What a screen reader calls the group ("Edit tools").
+  string a11y_label = 8;
 }
 
 message RoomAction {
@@ -987,6 +1147,8 @@ message RoomAction {
   bool link = 8;
   // Drawn filled in the app's tint (lavender in Money), under the primary's ink (Apply to earlier rows).
   bool tonal = 9;
+  // Drawn in a round key in place of its glyph ("+12"), and spoken after the label.
+  string value = 10;
 }
 
 message RoomChip {
@@ -1387,8 +1549,10 @@ message RoomOption {
   bool selected = 3;
   // A quieter line under the label, drawn by the radio rows.
   string meta = 4;
-  // 0xRRGGBB, the same on a light and a dark phone: a pen's colour in a `RoomFloatBar`.
-  uint32 rgb = 5;
+  // 0xRRGGBB, the same on a light and a dark phone: a pen's colour, or a dot whose `id` is not a
+  // colour key.
+  optional uint32 rgb = 5;
+  RoomPhotoColours colours = 6;
 }
 
 enum RoomChoiceStyle {
@@ -1407,6 +1571,8 @@ enum RoomChoiceStyle {
   ROOM_CHOICE_STYLE_RADIO = 63;
   // Weekdays: equal round keys across the whole width, each drawn as its label's first letter.
   ROOM_CHOICE_STYLE_DAYS = 64;
+  // A row that scrolls sideways: the choice's `mark` small, in each option's `colours`, over its label.
+  ROOM_CHOICE_STYLE_LOOKS = 65;
 }
 
 message RoomChoice {
@@ -2312,6 +2478,36 @@ message RoomPhotoViewer {
   uint32 slideshow_interval_ms = 20;
   // Why the last "Load the original" did not bring it back, drawn as one red line under the key.
   string original_error = 21;
+  // Set for a Live Photo. A slideshow shows its still.
+  RoomLivePhoto live = 22;
+}
+
+// The moving part of a Live Photo. The phone also plays it, from its start and with the same sound
+// setting, for as long as the photo is held, and shows the still again when it is let go; nothing is
+// sent for that, and it holds when the phone reduces motion, because the member asked.
+message RoomLivePhoto {
+  // The mark over the photo ("Live"), with its icon.
+  string badge = 1;
+  string badge_icon = 2;
+  // The clip: the `content_id` of a `ContentRef` with no owner. Empty while the clip is not on this
+  // phone, and then there is nothing to play, no `play` and no `sound`.
+  string motion_ref = 3;
+  // Play the clip once each time this is higher than the last one this room showed. It is 1 when a
+  // photo opens, and 0 when the phone reduces motion (`RoomDeviceFacts.reduce_motion`) or has not
+  // said yet.
+  uint32 plays = 4;
+  // "Hold the photo to play it again".
+  string hold_hint = 5;
+  // Plays it once without holding.
+  RoomAction play = 6;
+  // Off each time a photo opens, whatever the last one was.
+  RoomAction sound = 7;
+  bool sound_on = 8;
+  // Why the clip cannot play, with `get` when it can be fetched and, after a failed fetch, the
+  // reason in red under it.
+  string note = 9;
+  RoomAction get = 10;
+  string error = 11;
 }
 
 // The panel under the photo when Info is open: the caption field, the card that says when it was
@@ -2766,6 +2962,73 @@ message RoomCalendarMoved {
   uint32 from_minute = 4;
 }
 
+// What the phone read of the original when the stage opened it. Zero is "not known".
+message RoomPhotoMeasured {
+  // Upright pixels.
+  uint32 width = 1;
+  uint32 height = 2;
+  uint64 length_ms = 3;
+  bool high_dynamic_range = 4;
+  // The video has no sound to keep.
+  bool silent = 5;
+}
+
+// How many pixels of the phone's small copy of the original, before any edit, have each brightness:
+// 256 counts of floor((2126*r + 7152*g + 722*b + 5000) / 10000) over 8-bit sRGB.
+message RoomPhotoHistogram {
+  repeated uint32 counts = 1;
+}
+
+message RoomPhotoSlid {
+  sint32 value = 1;
+  // The finger is still down: this value and the ones after it are one Undo step.
+  bool moving = 2;
+}
+
+message RoomVideoTrimmed {
+  uint64 start_ms = 1;
+  uint64 end_ms = 2;
+  bool moving = 3;
+}
+
+// Sent once, when the finger lifts; the phone draws the way there. Places are in ten-thousandths of the
+// finished frame, as in `RoomPhotoDrawing`.
+message RoomPhotoDrawn {
+  oneof kind {
+    RoomPhotoPath draw = 1;
+    // Takes away every mark it touches.
+    RoomPhotoPath erase = 2;
+    // With the text tool: chooses `mark_id`, or puts new words here when it is empty.
+    RoomPhotoPoint tap = 3;
+    // Puts the centre of the chosen mark here.
+    RoomPhotoPoint move = 4;
+    // Words only.
+    RoomPhotoResized resize = 5;
+  }
+}
+
+message RoomPhotoPath {
+  // Across, down, across, down.
+  repeated sint32 points = 1;
+}
+
+message RoomPhotoPoint {
+  string mark_id = 1;
+  sint32 x = 2;
+  sint32 y = 3;
+}
+
+message RoomPhotoResized {
+  string mark_id = 1;
+  uint32 size = 2;
+}
+
+// How far the render named `job_id` has come. One whose job has ended is ignored.
+message RoomPhotoRendering {
+  string job_id = 1;
+  uint32 done_permille = 2;
+}
+
 message RoomCanvasEvent {
   string selector_id = 1;
   oneof kind {
@@ -2786,6 +3049,12 @@ message RoomCanvasEvent {
     RoomPdfRect pdf_moved = 67;
     RoomPdfFound pdf_found = 68;
     RoomCalendarMoved calendar_move = 71;
+    RoomPhotoMeasured photo_measured = 72;
+    RoomPhotoHistogram photo_histogram = 73;
+    RoomPhotoSlid photo_slid = 74;
+    RoomPhotoDrawn photo_drawn = 75;
+    RoomVideoTrimmed video_trimmed = 76;
+    RoomPhotoRendering photo_rendering = 77;
   }
 }
 
@@ -2949,15 +3218,17 @@ message RoomRequest {
   }
 }
 
-// THE PHONE'S FACTS for Chat's model (owner ruling 2026-12-01): network, free space, memory and
-// where the model files live. Rust keeps the latest and decides the phase from them; a zero is
-// "not said". Answered with the chat rooms that changed.
+// THE PHONE'S FACTS: for Chat's model (owner ruling 2026-12-01) its network, free space, memory and
+// where the model files live, and whether it reduces motion. Rust keeps the latest and decides from
+// them; a zero is "not said". Answered with the chat rooms that changed.
 message RoomDeviceFacts {
   AssistFacts facts = 1;
   // The directory the shell downloads model files into.
   string models_dir = 2;
   // The private, purgeable directory for the model's static prefix.
   string cache_dir = 3;
+  // The member asked the phone to reduce motion: a Live Photo does not play by itself.
+  bool reduce_motion = 4;
 }
 
 // A running `ShellModelDownload`, by file name. Not an effect result: the transfer's own effect
@@ -3237,9 +3508,11 @@ message ShellPickPhoto {
 // The document scanner. Answered with `ShellPicked` (one page per item).
 message ShellScanDocument {}
 
-// Draw an edited copy from exactly one local `path` or PhotoKit `os_ref`: flip, turn, then crop,
-// and encode it as a JPEG named `name`. The original is never written. Answered with `ShellPicked`
-// (the new file, staged), like a picked photo.
+// Draw an edited copy from exactly one local `path` or library `os_ref`, in the order
+// `RoomPhotoColours` states, and name it `name`: a JPEG of a photo, or a video when `cut` is set. The
+// original is never written. Answered with `ShellPicked` (the new file, staged), like a picked photo,
+// or with `ShellFailed`, whose `storage_full` and `too_large` reasons have words of their own. A
+// render that fails, is cancelled, or whose room has closed leaves no file behind.
 message ShellRenderEdit {
   string path = 1;
   string name = 2;
@@ -3255,9 +3528,26 @@ message ShellRenderEdit {
   uint32 crop_h_milli = 9;
   // Opaque operating-system photo-library reference; mutually exclusive with `path`.
   string os_ref = 10;
-  // The size to save. 0 keeps the crop's own.
+  RoomPhotoColours colours = 11;
+  RoomPhotoDrawing drawing = 12;
+  string job_id = 13;
+  // Set alone with `job_id`: stop that render. Its own answer is then ignored.
+  bool cancel = 14;
+  // Send `RoomPhotoRendering` to this selector as the render moves, no oftener than each hundredth.
+  // Empty for a photo.
+  string progress_selector_id = 15;
+  // The part of a video to keep. Absent for a photo.
+  RoomVideoCut cut = 16;
+  // No frame changes: the phone may cut without encoding again, as long as the new video starts and
+  // ends where `cut` says. When false, encode once, at the original's frame rate.
+  bool copy_frames = 17;
+  // The size to save. A video's are even. 0 when `copy_frames` is set, and when the original's size is
+  // not known: then the phone works them out by the same rounding, a video's down to even.
   uint32 out_width = 18;
   uint32 out_height = 19;
+  // The colours of a high dynamic range video change, so it is saved in the standard range. When
+  // false the range is kept.
+  bool standard_range = 20;
 }
 
 // Copy to the clipboard. `sealed` marks it sensitive; it is cleared after `lease_s` seconds if still ours.

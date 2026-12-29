@@ -773,11 +773,11 @@ impl Marks {
             .map(|colour| {
                 let (id, label) = name(colour);
                 wire::RoomOption {
-                    rgb: if slot == 0 {
+                    rgb: Some(if slot == 0 {
                         on_paper(colour)
                     } else {
                         rgb(colour.ink())
-                    },
+                    }),
                     ..blocks::option(id, &label, self.colours[slot] == colour)
                 }
             })

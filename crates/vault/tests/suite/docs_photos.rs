@@ -820,6 +820,38 @@ fn an_edit_keeps_the_originals_date_place_coordinates_and_caption() {
 }
 
 #[test]
+fn an_edited_copy_shows_the_people_the_original_shows() {
+    let w = world("dp_photo_edit_people");
+    let (ada, gone, later) = (w.person("Ada"), w.person("Gone"), w.person("Later"));
+    let original = id_of(&photo(&w, "original", json!({ "title": "Lake" })));
+    for who in [&ada, &gone] {
+        w.ok(
+            "edge.add",
+            json!({ "from": original, "rel": "depicts", "to": who }),
+        );
+    }
+    w.ok("entity.trash", json!({ "id": gone }));
+    let edit = id_of(&w.ok(
+        "photo.add",
+        json!({ "blob": bytes(&w, "cropped"), "media_type": "image/jpeg", "edited_from": original }),
+    ));
+    w.ok(
+        "edge.add",
+        json!({ "from": edit, "rel": "depicts", "to": later }),
+    );
+    let shown = |id: &str| {
+        w.one::<String>(
+            "SELECT COALESCE(group_concat(title, ', '), '') FROM (
+               SELECT e.title FROM edge x JOIN entity e ON e.id = x.to_id
+                WHERE x.from_id = ?1 AND x.rel = 'depicts' ORDER BY e.n)",
+            &[id],
+        )
+    };
+    assert_eq!(shown(&edit), "Ada, Later");
+    assert_eq!(shown(&original), "Ada, Gone", "the original is untouched");
+}
+
+#[test]
 fn a_live_photograph_keeps_its_clip_and_a_burst_is_one_index_seek() {
     let w = world("dp_photo_motion");
     let clip = w

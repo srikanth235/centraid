@@ -34,7 +34,8 @@
 //!
 //! What the bytes are is `photo.form` (a lookup: [`Form`]): the Videos and Scans shelves read
 //! `photo_by_form`. An edit made from another photograph names it in `edited_from` and **keeps the
-//! original's date, place, coordinates and caption** unless it says otherwise.
+//! original's date, place, coordinates and caption** unless it says otherwise, and shows the same
+//! people.
 //!
 //! ## Thumbnails
 //!
@@ -235,6 +236,22 @@ fn inherited(ctx: &CommandCtx<'_, '_>, source: Option<&str>) -> Result<Inherited
     )?)
 }
 
+fn depicted(ctx: &CommandCtx<'_, '_>, source: Option<&str>) -> Result<Vec<String>> {
+    let Some(source) = source else {
+        return Ok(Vec::new());
+    };
+    let source_bytes = crate::id::parse_id_bytes(source)?;
+    ctx.connection()
+        .prepare_cached(
+            "SELECT person.id FROM edge x JOIN entity person ON person.id = x.to_id
+              WHERE x.from_id = ?1 AND x.rel = 'depicts' AND person.deleted_at IS NULL
+              ORDER BY person.n",
+        )?
+        .query_map([source_bytes], |row| crate::id::get_id(row, 0))?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(Into::into)
+}
+
 /// The photograph the offered bytes already are in the same home (the library, or the item a
 /// capture is filed inside), by the hash read through `photo_by_blob`: the oldest one, in the trash
 /// or not, and whether it is in the trash.
@@ -432,6 +449,9 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     derive_image_tiers(ctx, &input.blob, &input.media_type)?;
     arrival::record(ctx, &id, Kind::Photo)?;
     edge::attach(ctx, input.attach_to.as_deref(), &id)?;
+    for person in depicted(ctx, input.edited_from.as_deref())? {
+        edge::put(ctx, &id, Rel::Depicts, &person, None, &Extras::default())?;
+    }
     Ok(serde_json::json!({ "id": id, "deduped": false, "trashed": false }))
 }
 

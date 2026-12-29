@@ -142,6 +142,8 @@ pub mod passes;
 pub mod pdf;
 pub mod people;
 pub mod permission;
+pub mod photo_editor;
+pub mod photo_live;
 pub mod photos;
 pub mod quantity;
 pub mod reminder_filters;

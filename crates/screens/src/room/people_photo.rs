@@ -365,7 +365,7 @@ impl PersonPhoto {
         self.drawing = true;
         Outcome::effect(
             CUT,
-            wire::shell_effect::Kind::RenderEdit(wire::ShellRenderEdit {
+            wire::shell_effect::Kind::RenderEdit(Box::new(wire::ShellRenderEdit {
                 path,
                 os_ref,
                 name: "person.jpg".to_owned(),
@@ -376,7 +376,7 @@ impl PersonPhoto {
                 out_width: SIDE,
                 out_height: SIDE,
                 ..Default::default()
-            }),
+            })),
         )
     }
 

@@ -151,21 +151,6 @@ catalog! {
     plain field_name_required = ("Enter a name", "Enter a name");
 
     plain removed_from_album = ("Removed from album", "Removed from album");
-    plain editor_title = ("Crop and rotate", "Crop and rotate");
-    plain edit_save = ("Save new photo", "Save new photo");
-    plain edit_crop = ("Crop", "Crop");
-    plain edit_ratio_original = ("Original", "Original");
-    plain edit_ratio_square = ("1 : 1", "1 : 1");
-    plain edit_ratio_three_two = ("3 : 2", "3 : 2");
-    plain edit_rotate = ("Rotate", "Rotate");
-    plain edit_flip = ("Flip", "Flip");
-    plain edit_reset = ("Reset", "Reset");
-    plain edit_crop_hint = ("Drag to move the crop, pinch to resize it", "Drag to move the crop, pinch to resize it");
-    plain edit_straighten = ("Straighten {degrees}", "Straighten {degrees}");
-    plain edit_explanation = ("Saves a new photo with the original’s date and place; the original stays untouched.", "Saves a new photo with the original’s date and place; the original stays untouched.");
-    plain edit_nothing = ("Crop, turn or flip the photo first.", "Crop, turn or flip the photo first.");
-    plain edit_not_a_photo = ("Crop and rotate work on photos only", "Crop and rotate work on photos only");
-    plain edit_saved = ("Saved as a new photo", "Saved as a new photo");
     plain edited_copy_action = ("Add edited copy", "Add edited copy");
     plain edited_copy_title = ("Add an edited copy", "Add an edited copy");
     plain edited_copy_body = ("Choose the edited image. It is added as a new photo, and the original stays.", "Choose the edited image. It is added as a new photo, and the original stays.");

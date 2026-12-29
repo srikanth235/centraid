@@ -450,6 +450,7 @@ fn action_of(out: &mut Out, depth: usize, name: &str, action: &wire::RoomAction)
         name,
         &[
             ("", q(&action.label)),
+            ("value", q(&action.value)),
             ("sym", q(&action.symbol())),
             ("destructive", flag(action.destructive)),
             ("primary", set(action.primary)),
@@ -1146,8 +1147,10 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 depth,
                 "actions",
                 &[
+                    ("", q(&pills.a11y_label)),
                     ("stacked", set(pills.stacked)),
                     ("toolbar", set(pills.toolbar)),
+                    ("tabs", set(pills.tabs)),
                 ],
             );
             for action in &pills.actions {
@@ -1738,6 +1741,9 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                         &[("", q(&viewer.original_error))],
                     );
                 }
+                if let Some(live) = &viewer.live {
+                    live_photo_of(out, depth + 2, live);
+                }
                 if let Some(info) = &viewer.info {
                     out.line(depth + 2, "info", &[("file", q(&info.file_name))]);
                     if let Some(field) = &info.caption {
@@ -1868,37 +1874,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 action_of(out, depth + 1, "remove", remove);
             }
         }
-        B::PhotoCrop(crop) => {
-            let photo = crop
-                .photo
-                .as_ref()
-                .map(|thumb| thumb.r#ref.clone())
-                .unwrap_or_default();
-            out.line(
-                depth,
-                "photo_crop",
-                &[
-                    ("", sel(&crop.selector_id)),
-                    ("photo", q(&photo)),
-                    ("aspect", num(crop.aspect_milli)),
-                    ("quarters", num(crop.quarters)),
-                    ("flip", flag(crop.flip_horizontal)),
-                    (
-                        "crop",
-                        format!(
-                            "{},{},{},{}",
-                            crop.crop_x_milli,
-                            crop.crop_y_milli,
-                            crop.crop_w_milli,
-                            crop.crop_h_milli
-                        ),
-                    ),
-                    ("straighten", num(crop.straighten)),
-                    ("hint", q(&crop.hint)),
-                    ("slider", q(&crop.straighten_label)),
-                ],
-            );
-        }
+        B::PhotoCrop(crop) => photo_crop_of(out, depth, crop),
         B::PhotoCircle(circle) => {
             let photo = circle.photo.clone().unwrap_or_default();
             out.line(
@@ -2088,6 +2064,186 @@ fn media_of(out: &mut Out, depth: usize, media: &wire::RoomMedia) {
     );
 }
 
+fn rgb_of(rgb: u32) -> String {
+    format!("{rgb:06x}")
+}
+
+fn colours_of(colours: Option<&wire::RoomPhotoColours>) -> String {
+    let Some(colours) = colours.filter(|colours| !colours.unchanged) else {
+        return String::new();
+    };
+    let matrix = colours
+        .matrix
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let curve = colours
+        .curve
+        .iter()
+        .step_by(51)
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("{matrix}/{curve}")
+}
+
+fn live_photo_of(out: &mut Out, depth: usize, live: &wire::RoomLivePhoto) {
+    out.line(
+        depth,
+        "live",
+        &[
+            ("", q(&live.badge)),
+            ("", q(&live.badge_icon)),
+            ("clip", set(!live.motion_ref.is_empty())),
+            ("plays", num(live.plays)),
+            ("sound", flag(live.sound_on)),
+            ("hint", q(&live.hold_hint)),
+            ("note", q(&live.note)),
+            ("error", q(&live.error)),
+        ],
+    );
+    for (name, action) in [
+        ("play", &live.play),
+        ("sound", &live.sound),
+        ("get", &live.get),
+    ] {
+        if let Some(action) = action {
+            action_of(out, depth + 1, name, action);
+        }
+    }
+}
+
+fn photo_crop_of(out: &mut Out, depth: usize, crop: &wire::RoomPhotoCrop) {
+    if let Some(trim) = &crop.trim {
+        out.line(
+            depth,
+            "trim",
+            &[
+                ("", sel(&crop.selector_id)),
+                ("", q(&trim.kept_label)),
+                ("start", num(trim.start_ms)),
+                ("", q(&trim.start_label)),
+                ("end", num(trim.end_ms)),
+                ("", q(&trim.end_label)),
+                ("length", num(trim.length_ms)),
+            ],
+        );
+        for (name, step) in [
+            (&trim.start_name, &trim.start_earlier),
+            (&trim.start_name, &trim.start_later),
+            (&trim.end_name, &trim.end_earlier),
+            (&trim.end_name, &trim.end_later),
+        ] {
+            if let Some(step) = step {
+                action_of(out, depth + 1, name, step);
+            }
+        }
+        return;
+    }
+    if let Some(slider) = &crop.slider {
+        out.line(
+            depth,
+            "slider",
+            &[
+                ("", sel(&crop.selector_id)),
+                ("", q(&slider.label)),
+                ("value", q(&slider.value_label)),
+                ("at", num(slider.value)),
+                ("least", num(slider.least)),
+                ("most", num(slider.most)),
+            ],
+        );
+        return;
+    }
+    let photo = crop
+        .photo
+        .as_ref()
+        .map(|thumb| thumb.r#ref.clone())
+        .unwrap_or_default();
+    let stage = match crop.stage() {
+        wire::RoomPhotoStage::Unspecified => String::new(),
+        stage => lower(stage.as_str_name(), "ROOM_PHOTO_STAGE_"),
+    };
+    out.line(
+        depth,
+        "photo_crop",
+        &[
+            ("", sel(&crop.selector_id)),
+            ("photo", q(&photo)),
+            ("stage", stage),
+            ("aspect", num(crop.aspect_milli)),
+            ("quarters", num(crop.quarters)),
+            ("flip", flag(crop.flip_horizontal)),
+            (
+                "crop",
+                format!(
+                    "{},{},{},{}",
+                    crop.crop_x_milli, crop.crop_y_milli, crop.crop_w_milli, crop.crop_h_milli
+                ),
+            ),
+            ("straighten", num(crop.straighten)),
+            ("colours", colours_of(crop.colours.as_ref())),
+            ("badge", q(&crop.badge)),
+            ("histogram_wanted", set(crop.histogram_wanted)),
+            ("hint", q(&crop.hint)),
+            ("slider", q(&crop.straighten_label)),
+            (
+                "cut",
+                crop.cut
+                    .as_ref()
+                    .map(|cut| {
+                        let sound = if cut.keep_sound { "sound" } else { "no sound" };
+                        format!("{}..{} {sound}", cut.start_ms, cut.end_ms)
+                    })
+                    .unwrap_or_default(),
+            ),
+            ("play", q(&crop.play_label)),
+        ],
+    );
+    if let Some(compare) = &crop.compare {
+        action_of(out, depth + 1, "compare", compare);
+    }
+    if let Some(drawing) = &crop.drawing {
+        drawing_of(out, depth + 1, drawing);
+    }
+}
+
+fn drawing_of(out: &mut Out, depth: usize, drawing: &wire::RoomPhotoDrawing) {
+    let tool = match drawing.tool() {
+        wire::RoomPhotoDrawTool::Unspecified => String::new(),
+        tool => lower(tool.as_str_name(), "ROOM_PHOTO_DRAW_TOOL_"),
+    };
+    out.line(
+        depth,
+        "drawing",
+        &[("tool", tool), ("pen", set(drawing.pen.is_some()))],
+    );
+    for mark in &drawing.marks {
+        let (name, at) = match mark.kind.as_ref() {
+            Some(wire::room_photo_mark::Kind::Stroke(stroke)) => (
+                "stroke",
+                format!("{}*{}", stroke.width, stroke.points.len() / 2),
+            ),
+            Some(wire::room_photo_mark::Kind::Words(words)) => {
+                ("words", format!("{}@{},{}", words.size, words.x, words.y))
+            }
+            None => continue,
+        };
+        out.line(
+            depth + 1,
+            name,
+            &[
+                ("", q(&mark.a11y_label)),
+                ("at", at),
+                ("rgb", rgb_of(mark.rgb)),
+                ("opacity", num(mark.opacity_percent)),
+                ("selected", set(mark.selected)),
+            ],
+        );
+    }
+}
+
 fn choice_of(out: &mut Out, depth: usize, head: &str, choice: &wire::RoomChoice) {
     let style = wire::RoomChoiceStyle::try_from(choice.style)
         .map(|style| lower(style.as_str_name(), "ROOM_CHOICE_STYLE_"))
@@ -2108,6 +2264,8 @@ fn choice_of(out: &mut Out, depth: usize, head: &str, choice: &wire::RoomChoice)
             &[
                 ("", q(&option.label)),
                 ("id", q(&option.id)),
+                ("rgb", option.rgb.map(rgb_of).unwrap_or_default()),
+                ("colours", colours_of(option.colours.as_ref())),
                 ("selected", flag(option.selected)),
             ],
         );
