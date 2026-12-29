@@ -145,6 +145,9 @@ pub(super) const COMING_UP: Read<Input> = read(
     Input::of,
 );
 
+/// What [`coming_up`] reads, for a page that builds from it.
+pub const DECL: &ReadDecl = &COMING_UP.decl;
+
 type Charge = (String, String, i64);
 
 #[derive(Default)]

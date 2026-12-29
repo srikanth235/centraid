@@ -28,8 +28,8 @@ catalog! {
     plain more_accounts = ("Accounts", "Accounts");
     plain more_categories_rules = ("Categories and rules", "Categories and rules");
     plain more_categories_rules_meta = ("How payments are filed", "How payments are filed");
-    plain more_plans = ("Budgets and recurring", "Budgets and recurring");
-    plain more_plans_meta = ("Monthly plans and repeats", "Monthly plans and repeats");
+    plain more_plans = ("Budgets and plans", "Budgets and plans");
+    plain more_plans_meta = ("Budgets, repeats, goals and loans", "Budgets, repeats, goals and loans");
     plain export_title = ("Export transactions", "Export transactions");
     plain more_rules = ("Rules", "Rules");
     plain more_categories = ("Categories", "Categories");
@@ -42,6 +42,22 @@ catalog! {
     plain export_open_note = ("The file you save is not protected. Anyone who opens it can read it.", "The file you save is not protected. Anyone who opens it can read it.");
     plain more_export = ("Export", "Export");
 
+    plain ahead_title = ("Coming up", "Coming up");
+    plain ahead_by = ("By {day}", "By {day}");
+    plain ahead_out = ("Going out", "Going out");
+    plain ahead_in = ("Coming in", "Coming in");
+    plain ahead_none = ("Nothing", "Nothing");
+    plain unavailable = ("Not available", "Not available");
+    plain ahead_repeats = ("repeats {repeat}", "repeats {repeat}");
+    plain ahead_asks = ("asks first", "asks first");
+    plain ahead_looks_weekly = ("Looks weekly", "Looks weekly");
+    plain ahead_looks_monthly = ("Looks monthly", "Looks monthly");
+    plain ahead_repeat_this = ("Repeat this", "Repeat this");
+    plain ahead_bill = ("bill reminder set", "bill reminder set");
+    plain ahead_later = ("Later", "Later");
+    plain ahead_hold = ("Hold one to skip it once, change it or stop it.", "Hold one to skip it once, change it or stop it.");
+    plain ahead_empty = ("Nothing is expected this month. Repeat a payment and it appears here.", "Nothing is expected this month. Repeat a payment and it appears here.");
+    plain bill_section = ("Bill reminders", "Bill reminders");
     plain bill_new = ("Add bill reminder", "Add bill reminder");
     plain bill_title = ("Bill reminder", "Bill reminder");
     plain bill_pay = ("Pay {name}", "Pay {name}");
@@ -53,12 +69,6 @@ catalog! {
     plain bill_past = ("Choose a later due date or a shorter lead time.", "Choose a later due date or a shorter lead time.");
     plain bill_duplicate = ("This bill already has a reminder for that day. Open it to change the alert.", "This bill already has a reminder for that day. Open it to change the alert.");
     plain bill_saved = ("Bill reminder added", "Bill reminder added");
-    plain recurring_basis = ("Choose a payment from the last 90 days to confirm a due date.", "Choose a payment from the last 90 days to confirm a due date.");
-    plain recurring_empty_body = ("No repeating statement charges were found in the last 90 days.", "No repeating statement charges were found in the last 90 days.");
-    plain recurring_weekly = ("Weekly", "Weekly");
-    plain recurring_monthly = ("Monthly", "Monthly");
-    counted recurring_payments = ("1 payment", "{n} payments");
-    plain recurring_meta = ("{cadence} · {payments} · {account}", "{cadence} · {payments} · {account}");
 
     plain match_confirmed = ("Kept the statement line", "Kept the statement line");
     plain match_dismissed = ("Marked different", "Marked different");

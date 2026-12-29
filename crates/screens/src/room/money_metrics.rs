@@ -15,14 +15,12 @@ use crate::strings::reminders as task_words;
 use crate::strings::{Locale, fill, money as words, shared};
 use serde_json::json;
 
-pub const RECURRING: &str = "money/recurring";
 pub const REVIEW: &str = "money/review";
 pub const DIFFERENT: &str = "money/review/different";
 const EN: Locale = Locale::En;
 
 pub(super) fn registry() -> Registry {
     Registry::new()
-        .exact(RECURRING, || Box::new(RecurringRoom))
         .with(Box::new(|key| {
             let route = key.strip_prefix("money/bill/")?;
             let source = match route {
@@ -79,245 +77,60 @@ fn walk_pages<R: 'static>(
     }
 }
 
-/// Budgets and recurring are one page with two segments; picking the other swaps the room.
-pub(super) fn plans_switch(sel: &mut Sel, recurring: bool) -> wire::RoomBlock {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Plans {
+    Budgets,
+    Recurring,
+}
+
+impl Plans {
+    const ALL: [Self; 2] = [Self::Budgets, Self::Recurring];
+
+    const fn route(self) -> &'static str {
+        match self {
+            Self::Budgets => money::BUDGETS,
+            Self::Recurring => money::RECURRING,
+        }
+    }
+
+    fn label(self) -> String {
+        match self {
+            Self::Budgets => words::plans_budgets(EN),
+            Self::Recurring => words::plans_recurring(EN),
+        }
+    }
+}
+
+/// The plans are one page with a segment each; picking another swaps the room.
+pub(super) fn plans_switch(sel: &mut Sel, current: Plans) -> wire::RoomBlock {
     let selector_id = sel.on("plans/switch", Handler::Field("plans".to_owned()));
     blocks::block(wire::room_block::Kind::Choice(wire::RoomChoice {
         selector_id,
         label: words::more_plans(EN),
         label_hidden: true,
         style: wire::RoomChoiceStyle::Segmented as i32,
-        options: vec![
-            blocks::option("budgets", &words::plans_budgets(EN), !recurring),
-            blocks::option("recurring", &words::plans_recurring(EN), recurring),
-        ],
+        options: Plans::ALL
+            .into_iter()
+            .map(|plans| blocks::option(plans.route(), &plans.label(), plans == current))
+            .collect(),
         ..wire::RoomChoice::default()
     }))
 }
 
-pub(super) fn plans_swap(tag: &str, input: &Input, recurring: bool) -> Option<Outcome> {
+pub(super) fn plans_swap(tag: &str, input: &Input, current: Plans) -> Option<Outcome> {
     let Input::Option(picked) = input else {
         return None;
     };
-    (tag == "plans" && (picked == "recurring") != recurring).then(|| Outcome {
-        nav: super::screen::Nav::Swap(if picked == "recurring" {
-            RECURRING.to_owned()
-        } else {
-            money::BUDGETS.to_owned()
-        }),
+    let plans = Plans::ALL
+        .into_iter()
+        .find(|plans| plans.route() == picked)?;
+    (tag == "plans" && plans != current).then(|| Outcome {
+        nav: super::screen::Nav::Swap(plans.route().to_owned()),
         ..Outcome::default()
     })
 }
 
-struct RecurringRoom;
-
-impl RoomScreen for RecurringRoom {
-    fn key(&self) -> String {
-        RECURRING.to_owned()
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        b.read(&reads::ACCOUNTS.decl);
-        b.read(&reads::RECURRING_OBSERVATIONS.decl);
-        b.read(&reminders::OPEN_BILLS.decl);
-        let today = b.door.today();
-        let from_day =
-            centraid_domain::civil::shift_day(&today, -89).unwrap_or_else(|| today.clone());
-        let reader = match b.reader() {
-            Ok(reader) => reader,
-            Err(_) => {
-                return failed(
-                    b,
-                    wire::RoomKind::PushedPage,
-                    RECURRING,
-                    &words::more_plans(EN),
-                    &words::title(EN),
-                );
-            }
-        };
-        let Ok(bills) = open_bills(reader) else {
-            return failed(
-                b,
-                wire::RoomKind::PushedPage,
-                RECURRING,
-                &words::more_plans(EN),
-                &words::title(EN),
-            );
-        };
-        let mut candidates: Vec<(String, centraid_domain::apps::money::RecurringCandidate)> =
-            Vec::new();
-        let accounts = walk_pages(reader, &reads::ACCOUNTS, Args::new(), |accounts| {
-            for account in accounts {
-                let mut accumulator = reads::RecurringAccumulator::default();
-                walk_pages(
-                    reader,
-                    &reads::RECURRING_OBSERVATIONS,
-                    Args::new()
-                        .text("account", &account.id)
-                        .day("from_day", &from_day)
-                        .day("to_day", &today),
-                    |rows| {
-                        accumulator.push_page(rows);
-                        Ok(())
-                    },
-                )?;
-                candidates.extend(
-                    accumulator
-                        .candidates()
-                        .into_iter()
-                        .map(|candidate| (account.title.clone(), candidate)),
-                );
-            }
-            Ok(())
-        });
-        if accounts.is_err() {
-            return failed(
-                b,
-                wire::RoomKind::PushedPage,
-                RECURRING,
-                &words::more_plans(EN),
-                &words::title(EN),
-            );
-        }
-        candidates.sort_by(|(account_a, a), (account_b, b)| {
-            (&a.normalized_payee, account_a, &a.currency, a.amount_minor).cmp(&(
-                &b.normalized_payee,
-                account_b,
-                &b.currency,
-                b.amount_minor,
-            ))
-        });
-        let content = if candidates.is_empty() {
-            vec![blocks::empty(
-                blocks::glyph("Repeat", "app.money"),
-                &words::recurring_empty_body(EN),
-                None,
-            )]
-        } else {
-            let rows = candidates
-                .iter()
-                .enumerate()
-                .map(|(index, (account, candidate))| {
-                    let cadence = match candidate.cadence {
-                        reads::RecurringCadence::Weekly => words::recurring_weekly(EN),
-                        reads::RecurringCadence::Monthly => words::recurring_monthly(EN),
-                    };
-                    let payments = words::recurring_payments(EN, candidate.occurrences as u64);
-                    let meta = fill(
-                        &words::recurring_meta(EN),
-                        &[
-                            ("cadence", &cadence),
-                            ("payments", &payments),
-                            ("account", account),
-                        ],
-                    );
-                    let frequency = if candidate.cadence == reads::RecurringCadence::Weekly {
-                        "weekly"
-                    } else {
-                        "monthly"
-                    };
-                    blocks::row(
-                        &mut b.sel,
-                        &format!("recurring/{index}"),
-                        &candidate.display_payee,
-                        Handler::Open(format!("money/bill/{frequency}/{}", candidate.source_id)),
-                    )
-                    .meta(&meta)
-                    .amount(
-                        &money::fmt_minor(candidate.amount_minor, &candidate.currency),
-                        wire::RoomTone::Neutral,
-                    )
-                    .into_block()
-                })
-                .collect::<Vec<_>>();
-            vec![
-                blocks::section(&mut b.sel, "section/recurring", "")
-                    .blocks(rows)
-                    .into_block(),
-            ]
-        };
-        let mut content = content;
-        content.insert(0, plans_switch(&mut b.sel, true));
-        if !candidates.is_empty() {
-            content.insert(1, blocks::footnote(&words::recurring_basis(EN)));
-        }
-        let mut rows = vec![
-            blocks::row(
-                &mut b.sel,
-                "bill/new",
-                &words::bill_new(EN),
-                Handler::Open("money/bill/new".to_owned()),
-            )
-            .chevron()
-            .into_block(),
-        ];
-        let has_alert = bills.iter().any(|bill| bill.alert);
-        for bill in bills {
-            let due = bill.due.as_deref().map_or_else(
-                || words::bill_no_due(EN),
-                |due| {
-                    let day = b.door.local_day(due);
-                    fill(
-                        &words::bill_due(EN),
-                        &[("day", &civil::short(EN, &day, &today))],
-                    )
-                },
-            );
-            let detail = bill
-                .description
-                .as_deref()
-                .and_then(|text| text.lines().next())
-                .filter(|text| !text.is_empty());
-            let mut meta = vec![due];
-            if !bill.alert {
-                meta.push(words::bill_no_alert(EN));
-            }
-            if let Some(detail) = detail {
-                meta.push(detail.to_owned());
-            }
-            rows.push(
-                blocks::row(
-                    &mut b.sel,
-                    &format!("bill/{}", bill.id),
-                    &bill.title,
-                    Handler::Open(format!("reminders/task/{}", bill.id)),
-                )
-                .meta(&meta.join(" · "))
-                .chevron()
-                .into_block(),
-            );
-        }
-        content.insert(
-            1,
-            blocks::section(&mut b.sel, "section/bills", "")
-                .blocks(rows)
-                .into_block(),
-        );
-        if has_alert && let Some(warning) = super::notify_words::alert_off(b) {
-            content.insert(2, warning);
-        }
-        room(wire::RoomKind::PushedPage, RECURRING)
-            .title(&words::more_plans(EN))
-            .back(&mut b.sel, &words::title(EN))
-            .ready(content)
-            .build()
-    }
-
-    fn on(&mut self, _e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(outcome) = super::notify_words::alert_settings(tag) {
-            return outcome;
-        }
-        if let Some(outcome) = plans_swap(tag, input, true) {
-            return outcome;
-        }
-        if let Some(outcome) = money::handle_band_nav(tag) {
-            return outcome;
-        }
-        Outcome::default()
-    }
-}
-
-fn open_bills(reader: &Reader) -> Result<Vec<reminders::Bill>, String> {
+pub(super) fn open_bills(reader: &Reader) -> Result<Vec<reminders::Bill>, String> {
     let mut bills = Vec::new();
     walk_pages(reader, &reminders::OPEN_BILLS, Args::new(), |rows| {
         bills.extend_from_slice(rows);

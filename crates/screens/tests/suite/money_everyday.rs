@@ -705,7 +705,7 @@ fn bill_reminder_uses_an_imported_charge_without_posting_or_duplicating_it() {
         "follow.statement",
         json!({
             "origin":{"ref":"bill-ref","label":"Checking","fills":account},
-            "records":(["2026-09-24","2026-10-24","2026-11-24"].map(|day|json!({
+            "records":(["2026-08-28","2026-09-28","2026-10-28"].map(|day|json!({
                  "external_id":format!("csv:{day}"),"fields":{"title":"Cloud storage","posted_on":day,"amount_minor":-1250}
             })))
         }),
@@ -719,19 +719,15 @@ fn bill_reminder_uses_an_imported_charge_without_posting_or_duplicating_it() {
     };
     let charges = || {
         reader(&handle)
-            .run(
-                &reads::RECURRING_OBSERVATIONS,
-                &Args::new()
-                    .text("account", &account)
-                    .day("from_day", "2026-08-30")
-                    .day("to_day", "2026-11-26"),
-            )
+            .run(&reads::TXN_ACTIVITY, &Args::new())
             .expect("charges")
             .rows
     };
     assert_eq!(charges().len(), 3);
+    let latest = charges()[0].id.clone();
+    let bill = format!("ahead/{latest}/2026-11-28/bill");
     let page = open(&handle, "money/recurring", true);
-    let sheet = first(tap(&handle, page.instance, "recurring/0"));
+    let sheet = first(tap(&handle, page.instance, &bill));
     assert!(
         text(&sheet).contains("Pay Cloud storage"),
         "{}",
@@ -743,15 +739,15 @@ fn bill_reminder_uses_an_imported_charge_without_posting_or_duplicating_it() {
         "money/recurring",
     );
     assert!(bills().is_empty());
-    let sheet = first(tap(&handle, cancelled.instance, "recurring/0"));
+    let sheet = first(tap(&handle, cancelled.instance, &bill));
     let saved = shown_at(
         &tap(&handle, sheet.instance, "form/save"),
         "money/recurring",
     );
     let held = bills();
     assert_eq!(held.len(), 1);
-    assert_eq!(held[0].due.as_deref(), Some("2026-12-24"));
-    let again = first(tap(&handle, saved.instance, "recurring/0"));
+    assert_eq!(held[0].due.as_deref(), Some("2026-11-28"));
+    let again = first(tap(&handle, saved.instance, &bill));
     change_text(&handle, again.instance, "field/title", "Cloud subscription");
     let refused = first(tap(&handle, again.instance, "form/save"));
     assert!(status_of(&refused).is_some_and(|status| status.refused));

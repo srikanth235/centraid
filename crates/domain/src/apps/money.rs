@@ -166,18 +166,6 @@ pub struct RecurringObservation {
     pub day: String,
 }
 
-impl RecurringObservation {
-    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
-        Ok(Self {
-            id: id(row, "id")?,
-            payee: row.get("payee")?,
-            currency: row.get("currency")?,
-            amount_minor: row.get("amount_minor")?,
-            day: row.get("day")?,
-        })
-    }
-}
-
 /// Incremental state for deriving candidates while consuming every page of the bounded 90-day
 /// observation read. It retains one summary per normalized payee/currency/amount group.
 #[derive(Debug, Default)]
@@ -858,39 +846,6 @@ const WINDOW_PARAMS: &[Param] = &[
 const MATCH_PROPOSAL_PARAMS: &[Param] =
     &[param("account", ParamTy::Id), param("days", ParamTy::Int)];
 const MATCH_CANDIDATE_PARAMS: &[Param] = &[param("hand", ParamTy::Id), param("days", ParamTy::Int)];
-const RECURRING_PARAMS: &[Param] = &[
-    param("account", ParamTy::Id),
-    param("from_day", ParamTy::Day),
-    param("to_day", ParamTy::Day),
-];
-
-/// Statement rows from the caller's 90-day window; candidates are derived by
-/// [`RecurringAccumulator`] and are not stored as member-confirmed facts.
-pub const RECURRING_OBSERVATIONS: Read<RecurringObservation> = read(
-    ReadDecl {
-        name: "money.recurring_observations",
-        shape: Shape::PagedList,
-        sql: "SELECT t.id AS id, e.title AS payee, a.currency AS currency, \
-                     t.amount_minor AS amount_minor, t.posted_on AS day \
-              FROM txn t INDEXED BY txn_by_account_day \
-              JOIN entity e ON e.id = t.id \
-              JOIN account a ON a.id = t.account_id \
-              WHERE t.account_id = :account AND t.entered = 'statement' \
-                AND t.status = 'posted' AND e.deleted_at IS NULL \
-                AND t.amount_minor < 0 \
-                AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id = t.id) \
-                AND t.posted_on >= :from_day AND t.posted_on <= :to_day \
-                AND (:after_day IS NULL OR (t.posted_on, t.id) < (:after_day, :after_id)) \
-              ORDER BY t.posted_on DESC, t.id DESC LIMIT :n",
-        params: RECURRING_PARAMS,
-        reads: &["txn", "transfer"],
-        across: &["entity", "account"],
-        bound: DEFAULT_PAGE,
-        cursor: &[desc("day", "after_day"), desc_id("id", "after_id")],
-    },
-    RecurringObservation::of,
-);
-
 /// Hand-entered and statement rows the vault's matcher considers possible pairs.
 pub const MATCH_PROPOSALS: Read<MatchProposalRow> = read(
     ReadDecl {
@@ -2239,7 +2194,6 @@ pub const READS: &[ReadDecl] = &[
     CHECKPOINTS.decl,
     MATCH_PROPOSALS.decl,
     MATCH_PROPOSAL_COUNT.decl,
-    RECURRING_OBSERVATIONS.decl,
     MATCH_DISMISSALS.decl,
     LINKED.decl,
     MENTIONED_IN.decl,

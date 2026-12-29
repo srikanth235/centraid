@@ -244,3 +244,101 @@ fn a_payment_that_asks_waits_for_add_change_or_skip() {
         1
     );
 }
+
+#[test]
+fn coming_up_joins_repeats_and_charges_that_look_monthly_up_to_the_end_of_the_month() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-coming-up");
+    let from = account(&handle, "Everyday");
+    let to = account(&handle, "Savings");
+    command(
+        &handle,
+        "follow.statement",
+        json!({
+            "origin": {"ref": "statement", "label": "Everyday", "fills": from},
+            "records": (["2026-08-29", "2026-09-29", "2026-10-29"].map(|day| json!({
+                "external_id": day,
+                "fields": {"title": "Internet", "posted_on": day, "amount_minor": -119_900}
+            })))
+        }),
+        "statement",
+    );
+    let repeat = |id: &str, to: Option<&str>, day: &str, rule: &str, title: &str, minor: i64| {
+        command(
+            &handle,
+            "txn.add_repeat",
+            json!({"id": id, "account_id": from, "to_account_id": to, "term": {
+                "starts_on": day, "rrule": rule, "mode": "auto",
+                "payment": {"title": title, "amount_minor": minor}
+            }}),
+            title,
+        );
+    };
+    let (rent, pay, yearly) = (
+        "01900000-0000-7000-8000-0000000000c1",
+        "01900000-0000-7000-8000-0000000000c2",
+        "01900000-0000-7000-8000-0000000000c3",
+    );
+    repeat(rent, None, "2026-11-27", "FREQ=MONTHLY", "Rent", -3_200_000);
+    repeat(pay, None, "2026-11-30", "FREQ=MONTHLY", "Salary", 9_400_000);
+    repeat(
+        yearly,
+        None,
+        "2027-05-05",
+        "FREQ=YEARLY",
+        "Insurance",
+        -500_000,
+    );
+    repeat(
+        "01900000-0000-7000-8000-0000000000c4",
+        Some(&to),
+        "2026-11-28",
+        "FREQ=MONTHLY",
+        "Transfer",
+        -1_000_000,
+    );
+    let page = open(&handle, "money/recurring", true);
+    let shown = text(&page);
+    for part in [
+        "By Mon 30 Nov",
+        "₹33,199",
+        "₹94,000",
+        "repeats monthly",
+        "-₹1,199 · Sun 29 Nov · Looks monthly",
+        "Everyday to Savings",
+        "Later",
+        "repeats yearly",
+    ] {
+        assert!(shown.contains(part), "no {part}: {shown}");
+    }
+    let skipped = first(tap(
+        &handle,
+        page.instance,
+        &format!("ahead/{rent}/2026-11-27/skip"),
+    ));
+    let after = text(&skipped);
+    assert!(
+        after.contains("₹1,199") && !after.contains("₹33,199"),
+        "{after}"
+    );
+    undo(&handle, &skipped);
+    let again = open(&handle, "money/recurring", true);
+    assert!(text(&again).contains("₹33,199"), "{}", text(&again));
+
+    let line = lines(&handle)
+        .into_iter()
+        .find(|line| line.posted_on == "2026-10-29")
+        .expect("the last charge");
+    let sheet = first(tap(
+        &handle,
+        again.instance,
+        &format!("ahead/{}/2026-11-29/repeat", line.id),
+    ));
+    let saved = shown_at(
+        &tap(&handle, sheet.instance, "form/save"),
+        "money/recurring",
+    );
+    let joined = text(&saved);
+    assert!(!joined.contains("Looks monthly"), "{joined}");
+    assert!(joined.contains("₹33,199"), "counted once: {joined}");
+}

@@ -119,11 +119,14 @@ const BUDGET: &str = "money/budget";
 const CATEGORIZE: &str = "money/categorize/";
 const PICK_CATEGORY: &str = "money/pick-category/";
 
+mod ahead;
 mod entry;
 mod repeat;
 mod transfer;
 
+use super::money_metrics::Plans;
 use super::repeat_sheet::{Plan, RepeatSheet};
+pub(super) use ahead::RECURRING;
 use centraid_domain::apps::money::repeats::REPEAT_OF_TXN;
 use entry::TypedMoney;
 pub(super) use repeat::{DUE, repeat_words, waiting_count, waiting_row};
@@ -160,6 +163,7 @@ pub fn registry() -> Registry {
         .exact(CASHFLOW, || Box::new(CashflowRoom::default()))
         .exact(NEW_TXN, || Box::new(TxnForm::new_txn()))
         .exact(NEW_REPEATING, || Box::new(TxnForm::repeating()))
+        .exact(RECURRING, || Box::new(ahead::ComingUpRoom))
         .exact(DUE, || Box::new(repeat::DueRoom))
         .exact(IMPORT_CSV, || Box::new(CsvImportRoom::default()))
         .exact(ACCOUNTS, || Box::new(AccountsRoom))
@@ -7650,7 +7654,10 @@ impl RoomScreen for BudgetsRoom {
             .back(&mut b.sel, &words::title(EN));
         match content {
             Ok(mut content) => {
-                content.insert(0, super::money_metrics::plans_switch(&mut b.sel, false));
+                content.insert(
+                    0,
+                    super::money_metrics::plans_switch(&mut b.sel, Plans::Budgets),
+                );
                 page.key(
                     &mut b.sel,
                     "key/add",
@@ -7669,7 +7676,7 @@ impl RoomScreen for BudgetsRoom {
     }
 
     fn on(&mut self, _: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        super::money_metrics::plans_swap(tag, input, false).unwrap_or_default()
+        super::money_metrics::plans_swap(tag, input, Plans::Budgets).unwrap_or_default()
     }
 }
 
