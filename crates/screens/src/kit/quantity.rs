@@ -244,16 +244,20 @@ pub(crate) fn round(value: f64) -> i64 {
 
 /// `8412` as `8,412`.
 #[must_use]
-pub(crate) fn grouped(value: i64) -> String {
+pub fn grouped(value: impl Into<i128>) -> String {
+    let value = value.into();
     let digits = value.unsigned_abs().to_string();
-    let mut out = String::new();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    if value < 0 {
+        out.push('−');
+    }
     for (index, digit) in digits.chars().enumerate() {
         if index > 0 && (digits.len() - index).is_multiple_of(3) {
             out.push(',');
         }
         out.push(digit);
     }
-    if value < 0 { format!("−{out}") } else { out }
+    out
 }
 
 /// One decimal, its zero kept: `71.4`, `5.0`, `1,204.3`.

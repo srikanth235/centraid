@@ -377,7 +377,7 @@ internal fun PhotoGridCanvas(
             fun centerOn(target: Int) {
                 send(RoomCanvasEvent(
                     selector_id = "photo-grid-scrub",
-                    photo_scrub = RoomPhotoScrubbed(position = target + 1, windowed = true),
+                    photo_scrub = RoomPhotoScrubbed(position = target + 1),
                 ))
             }
             LaunchedEffect(state, window.newer) {
@@ -515,9 +515,12 @@ internal fun PhotoGridCanvas(
             val viewportHeight = if (grid.library && maxHeight != Dp.Infinity) maxHeight else LocalConfiguration.current.screenHeightDp.dp
             val library = grid.library
             val selecting = grid.selecting
+            val selectingNow by rememberUpdatedState(selecting)
+            var heldRef by remember(resolverScope) { mutableStateOf<String?>(null) }
             val selectId = grid.select_selector_id
             val startSelection: ((String) -> Unit)? = if (!selecting && selectId.isNotBlank()) {
                 { ref ->
+                    heldRef = ref
                     send(
                         RoomCanvasEvent(
                             selector_id = selectId,
@@ -547,10 +550,10 @@ internal fun PhotoGridCanvas(
                         else -> estimatedContentHeight.coerceAtMost(viewportHeight)
                     },
                 )
-                .pointerInput(grid.zoom, selecting) {
-                    if (selecting) return@pointerInput
+                .pointerInput(grid.zoom) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        if (selectingNow) return@awaitEachGesture
                         var start = 0f
                         var ratio = 1f
                         while (true) {
@@ -574,10 +577,19 @@ internal fun PhotoGridCanvas(
                         }
                     }
                 }
-                .pointerInput(selecting) {
-                    if (!selecting) return@pointerInput
+                .pointerInput(resolverScope, library) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        val wasSelecting = selectingNow
+                        heldRef = null
+                        var change = down
+                        while ((change.position - down.position).getDistance() < viewConfiguration.touchSlop) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            change = event.changes.singleOrNull { it.pressed } ?: return@awaitEachGesture
+                            if (change.id != down.id) return@awaitEachGesture
+                        }
+                        val delta = change.position - down.position
+                        if (abs(delta.x) < abs(delta.y) || (!wasSelecting && heldRef == null)) return@awaitEachGesture
                         val rows = currentRows
                         val rowOffset = currentWindow.firstRow
                         val flat = (if (library) rows.asReversed() else rows)
@@ -590,29 +602,27 @@ internal fun PhotoGridCanvas(
                             val column = (point.x / (row.sideDp.dp + GRID_GAP).toPx()).toInt()
                             return row.tiles.getOrNull(column)?.let { refs.indexOf(it.thumb?.ref.orEmpty()) }
                         }
-                        val start = tileAt(down.position) ?: return@awaitEachGesture
-                        var run: PhotoRunDrag? = null
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) break
-                            val delta = change.position - down.position
-                            if (run == null) {
-                                if (delta.getDistance() < viewConfiguration.touchSlop) continue
-                                if (abs(delta.x) < abs(delta.y)) break
-                                run = PhotoRunDrag(refs, start, target = !flat[start].selected)
-                            }
+                        val start = if (wasSelecting) {
+                            tileAt(down.position) ?: return@awaitEachGesture
+                        } else {
+                            refs.indexOf(heldRef).takeIf { it >= 0 } ?: return@awaitEachGesture
+                        }
+                        val run = PhotoRunDrag(refs, start, target = !wasSelecting || !flat[start].selected)
+                        val selected = flat.filter { it.selected }.mapTo(mutableSetOf()) { it.thumb?.ref.orEmpty() }
+                        if (!wasSelecting) selected += refs[start]
+                        while (change.pressed) {
                             change.consume()
-                            val at = tileAt(change.position) ?: continue
-                            val selected = flat.associate { it.thumb?.ref.orEmpty() to it.selected }
-                            run.advance(at) { selected[it] ?: false }.forEach { (ids, picked) ->
-                                onCanvas(
+                            val at = tileAt(change.position)
+                            if (at != null) run.advance(at, selected::contains).forEach { (ids, picked) ->
+                                send(
                                     RoomCanvasEvent(
                                         selector_id = "photo-grid-run",
                                         photo_run = RoomPhotoRunPicked(photo_ids = ids, picked = picked),
                                     ),
                                 )
                             }
+                            change = awaitPointerEvent(PointerEventPass.Initial)
+                                .changes.firstOrNull { it.id == down.id } ?: break
                         }
                     }
                 }

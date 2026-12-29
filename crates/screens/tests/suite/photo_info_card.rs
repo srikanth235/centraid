@@ -133,7 +133,7 @@ fn the_card_is_not_read_while_the_details_are_closed() {
     assert!(!text.contains("Add a tag"), "{text}");
 }
 
-fn attach(
+pub(super) fn attach(
     handle: &Handle,
     shown: &wire::RoomShown,
     pick: &str,

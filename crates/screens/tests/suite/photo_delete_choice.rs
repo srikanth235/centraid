@@ -16,7 +16,12 @@ const TINY_PNG: &[u8] = &[
     0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
 ];
 
-fn open_on(handle: &Handle, key: &str, root: bool, delete_supported: bool) -> wire::RoomShown {
+pub(super) fn open_on(
+    handle: &Handle,
+    key: &str,
+    root: bool,
+    delete_supported: bool,
+) -> wire::RoomShown {
     call(
         handle,
         wire::room_request::Kind::Open(wire::RoomOpen {
@@ -50,7 +55,7 @@ fn add_photo(handle: &Handle, library_ref: Option<&str>, key: &str) -> String {
         .to_owned()
 }
 
-fn stage_from_library(
+pub(super) fn stage_from_library(
     handle: &Handle,
     os_ref: &str,
     media_type: &str,

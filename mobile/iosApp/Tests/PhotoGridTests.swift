@@ -57,6 +57,24 @@ final class PhotoGridTests: XCTestCase {
         XCTAssertLessThanOrEqual(side * 4 + PhotoGridMath.tileGap * 3, 390)
     }
 
+    func testLongPressUsesTheHeldTileAndBothEndsOfAHorizontalDrag() {
+        let ids = ["a", "b", "c", "d", "e"]
+        func held(_ tile: String, _ start: String?, _ end: String?, _ x: CGFloat, _ y: CGFloat) -> [String] {
+            PhotoRunMath.held(
+                ids: ids, tile: tile, start: start, end: end, translation: CGSize(width: x, height: y)
+            )
+        }
+        XCTAssertEqual(held("b", nil, nil, 0, 0), ["b"])
+        XCTAssertEqual(held("c", "c", "c", 4, -6), ["c"])
+        XCTAssertEqual(held("a", "a", "e", 290, 85), ids)
+        XCTAssertEqual(held("d", "d", "b", -180, 5), ["b", "c", "d"])
+        XCTAssertEqual(held("b", "b", "d", 5, 180), [])
+        XCTAssertEqual(held("b", "a", "d", 180, 5), [])
+        XCTAssertEqual(held("b", "b", nil, 180, 5), [])
+        XCTAssertEqual(held("b", "b", "stale", 180, 5), [])
+        XCTAssertEqual(held("stale", nil, nil, 0, 0), [])
+    }
+
     func testZoomLevelsChangeTheColumnCount() {
         let all = PhotoGridMath.squareRows(tiles: tiles(14), containerWidth: 390, zoom: .all)
         let months = PhotoGridMath.squareRows(tiles: tiles(14), containerWidth: 390, zoom: .months)
@@ -93,6 +111,33 @@ final class PhotoGridTests: XCTestCase {
         XCTAssertEqual(paged.last?.id, first.first?.id)
         XCTAssertEqual(paged.first?.date, "8 Aug 2012")
         XCTAssertEqual(paged.first?.heading, "")
+    }
+
+    func testSelectionKeepsTheSamePhotosUnderTheDragWhenItsHeaderChangesHeight() {
+        var section = Centraid_Core_V1_RoomPhotoSection()
+        section.tiles = (1...22).map { index in
+            var tile = Centraid_Core_V1_RoomPhotoTile()
+            tile.selectorID = "tile/\(index)"
+            return tile
+        }
+        func rows(_ size: CGSize) -> [[String]] {
+            PhotoGridMath.buildSections(
+                [section], containerWidth: size.width, zoom: .all, library: true, viewport: size.height
+            ).flatMap(\.rows).map { $0.items.map(\.id) }
+        }
+
+        let limited = CGSize(width: 402, height: 560)
+        let expanded = CGSize(width: 402, height: 690)
+        let landscape = CGSize(width: 874, height: 280)
+        XCTAssertEqual(rows(limited)[0].count, 2)
+        XCTAssertEqual(rows(expanded)[0].count, 4)
+        for (before, after) in [(limited, expanded), (expanded, limited)] {
+            let held = PhotoGridMath.packingSize(previous: before, measured: after, selecting: true)
+            XCTAssertEqual(rows(held), rows(before))
+            XCTAssertEqual(PhotoGridMath.packingSize(previous: held, measured: after, selecting: false), after)
+        }
+        XCTAssertEqual(PhotoGridMath.packingSize(previous: limited, measured: landscape, selecting: true), landscape)
+        XCTAssertEqual(PhotoGridMath.packingSize(previous: .zero, measured: expanded, selecting: true), expanded)
     }
 
     func testAllPacksTheWholeLibraryAsOneRunOfFullRows() {
@@ -505,6 +550,41 @@ private actor PhotoContentPathTestCore: ScreenCore {
 
 @MainActor
 final class PhotosLibraryTests: XCTestCase {
+    func testSearchGridTracksTheVisibleDragTargetsOnlyDuringSelection() throws {
+        func targets(_ view: UIView) -> [String] {
+            if let tile = view as? PhotoPlaceView { return [tile.ref] }
+            return view.subviews.flatMap { targets($0) }
+        }
+        let callbacks = RoomCallbacks(
+            tap: { _ in }, send: { _, _, _ in }, change: { _, _, _ in }, canvas: { _ in },
+            photoPaths: nil, photoTilePaths: nil, videoSource: nil, documentFile: nil, photoScope: ""
+        )
+        var search = grid(photos: 5)
+        search.library = false
+        search.inPage = true
+        let ids = (0..<5).map { "photo-\($0)" }
+        for (index, id) in ids.enumerated() {
+            search.sections[0].tiles[index].thumb.ref = id
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: PhotoGridCanvasView(grid: search, callbacks: callbacks))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        for selecting in [false, true, false] {
+            search.selecting = selecting
+            host.rootView = PhotoGridCanvasView(grid: search, callbacks: callbacks)
+            host.view.setNeedsLayout()
+            host.view.layoutIfNeeded()
+            settle()
+            XCTAssertEqual(targets(host.view).sorted(), selecting ? ids : [])
+        }
+    }
+
     func testCropStatusStaysInThePreviewAboveTheCaptionAndTools() throws {
         AccessibilityTree.turnOn()
         let shown = Centraid_Core_V1_RoomShown.with { shown in

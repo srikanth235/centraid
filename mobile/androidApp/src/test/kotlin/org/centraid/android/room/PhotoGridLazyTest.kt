@@ -614,6 +614,48 @@ class PhotoGridLazyTest {
     }
 
     @Test
+    fun holdingAndDraggingWithoutLiftingSelectsTheWholeRun() {
+        var marked by mutableStateOf(emptySet<String>())
+        val taps = mutableListOf<String>()
+        rule.setContent {
+            val tiles = (0 until 6).map {
+                RoomPhotoTile(selector_id = "tile/$it", thumb = RoomThumb(ref = "$it"), selected = "$it" in marked)
+            }
+            CentraidTheme(dark = false) {
+                PhotoGridCanvas(
+                    grid = RoomPhotoGrid(
+                        select_selector_id = if (marked.isEmpty()) "photo-grid-select" else "",
+                        selecting = marked.isNotEmpty(),
+                        sections = listOf(RoomPhotoSection(tiles = tiles)),
+                    ),
+                    onTap = taps::add,
+                    onChange = {},
+                    onCanvas = { event ->
+                        event.photo_run?.let { marked = if (it.picked) marked + it.photo_ids else marked - it.photo_ids.toSet() }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        val first = rule.onNodeWithTag("tile/0").assertIsDisplayed()
+        first.performTouchInput {
+            down(center)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 50)
+            moveBy(Offset.Zero)
+        }
+        rule.runOnIdle { assertEquals(setOf("0"), marked) }
+        first.performTouchInput {
+            moveBy(Offset(width.toFloat(), 0f))
+            moveBy(Offset(width.toFloat(), 0f))
+            up()
+        }
+        rule.runOnIdle {
+            assertEquals(emptyList<String>(), taps)
+            assertEquals(setOf("0", "1", "2"), marked)
+        }
+    }
+
+    @Test
     fun aDragMarksThePhotosUnderTheFingerAndASecondOneUnmarksThem() {
         var marked by mutableStateOf(emptySet<String>())
         rule.setContent {

@@ -76,7 +76,7 @@ impl Locale {
                     Plural::One => entry.one,
                     Plural::Other => entry.other,
                 };
-                form.replace("{n}", &n.to_string())
+                form.replace("{n}", &crate::kit::quantity::grouped(n))
             }
         }
     }

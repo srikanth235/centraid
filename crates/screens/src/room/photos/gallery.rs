@@ -10,7 +10,6 @@ use centraid_domain::read::{Args, Read};
 use super::super::door::{Door, Refused};
 use super::super::screen::Build;
 use super::{EN, on_this_day};
-use crate::backup::line::grouped;
 use crate::strings::{fill, photos as words, shared};
 
 /// How far the strip reaches to either side of the photo on screen.
@@ -432,27 +431,17 @@ pub(super) fn tiles(b: &mut Build<'_>, ids: &[String]) -> Result<Vec<reads::Phot
     Ok(tiles)
 }
 
-pub(super) fn photo_count(photos: u64) -> String {
-    fill(
-        &words::photos_count(EN, photos),
-        &[("count", &grouped(photos))],
-    )
-}
-
 pub(in crate::room) fn counted(total: usize, videos: usize) -> String {
     let photos = total.saturating_sub(videos) as u64;
     let videos = videos as u64;
     if videos == 0 {
-        return photo_count(photos);
+        return words::photos_count(EN, photos);
     }
-    let clips = fill(
-        &words::videos_count(EN, videos),
-        &[("count", &grouped(videos))],
-    );
+    let clips = words::videos_count(EN, videos);
     if photos == 0 {
         clips
     } else {
-        format!("{}, {clips}", photo_count(photos))
+        format!("{}, {clips}", words::photos_count(EN, photos))
     }
 }
 

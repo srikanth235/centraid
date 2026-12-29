@@ -104,6 +104,7 @@ pub fn registry() -> Registry {
             if let Some(ids) = key.strip_prefix(DELETE_CHOICE) {
                 return Some(Box::new(DeleteChoice {
                     ids: ids.split(',').map(str::to_owned).collect(),
+                    offered: Vec::new(),
                     pending: None,
                 }));
             }
@@ -735,11 +736,12 @@ fn build_photo_sections(
         .collect()
 }
 
-fn long_press(sel: &mut Sel, selecting: bool) -> String {
+fn grid_selection(sel: &mut Sel, selecting: bool) -> String {
+    sel.on("photo-grid-run", Handler::SelectPhotos { start: false });
     if selecting {
         String::new()
     } else {
-        sel.on("photo-grid-select", Handler::SelectPhoto)
+        sel.on("photo-grid-select", Handler::SelectPhotos { start: true })
     }
 }
 
@@ -766,7 +768,7 @@ fn grid_of(
         next_page_selector_id,
         selecting,
         select_selector_id: if selectable {
-            long_press(&mut b.sel, selecting)
+            grid_selection(&mut b.sel, selecting)
         } else {
             String::new()
         },
@@ -1123,7 +1125,7 @@ fn selection_actions(b: &mut Build<'_>, ids: &[String]) -> Vec<wire::RoomMenuIte
         sel,
         "selection/trash",
         &shared::trash_move(EN),
-        super::selecting::act(ids, Act::new("entity.trash", json!({ "ids": ids }))),
+        Handler::Tag("selection/trash".to_owned()),
     );
     trash.destructive = true;
     vec![
@@ -1152,6 +1154,22 @@ fn selection_actions(b: &mut Build<'_>, ids: &[String]) -> Vec<wire::RoomMenuIte
     ]
 }
 
+fn grid_action(e: &mut Event<'_>, tag: &str, loaded: &mut usize) -> Outcome {
+    match tag {
+        "selection/trash" if e.ui.picked_count() > 0 => {
+            let ids: Vec<_> = e.ui.picked().map(str::to_owned).collect();
+            let outcome = delete_entry(e, &ids, false);
+            if outcome.status.as_ref().is_none_or(|status| !status.refused) {
+                e.ui.select_mode(false);
+            }
+            return outcome;
+        }
+        "next:grid" => *loaded = loaded.saturating_add(PAGE),
+        _ => {}
+    }
+    Outcome::default()
+}
+
 /// The plus: a photo taken now or a picture from a file. Both are kept in the vault only.
 fn add_menu(sel: &mut Sel, camera: bool) -> wire::RoomMenu {
     let mut item = |kind: &str, label: String, icon: &str| wire::RoomMenuItem {
@@ -1170,9 +1188,6 @@ fn add_menu(sel: &mut Sel, camera: bool) -> wire::RoomMenu {
     items.push(item("picture", words::add_choose_file(EN), "FileText"));
     blocks::menu("photos-add", vec![blocks::menu_section("", items)], sel)
 }
-
-/// The most photos a drag of the scroll indicator loads at once; past it the grid pages as it scrolls.
-const JUMP_MAX_TILES: usize = 2_000;
 
 fn window_start(target: u32, total: usize) -> usize {
     let width = reads::LIBRARY_WINDOW.decl.bound;
@@ -1459,7 +1474,6 @@ impl RoomScreen for LibraryPage {
                 String::new()
             };
             blocks::canvas(&mut b.sel, "photo-grid-zoom", "zoom");
-            blocks::canvas(&mut b.sel, "photo-grid-run", "run");
             blocks::canvas(&mut b.sel, "photo-grid-scrub", "scrub");
             // Picking is done at full size, and the Years/Months/All pill would sit over the
             // selection bar: a grid without a zoom draws as All and carries no pill.
@@ -1481,7 +1495,7 @@ impl RoomScreen for LibraryPage {
             };
             content.push(blocks::photo_grid(wire::RoomPhotoGrid {
                 zoom: shown_zoom as i32,
-                select_selector_id: long_press(&mut b.sel, selecting),
+                select_selector_id: grid_selection(&mut b.sel, selecting),
                 sections,
                 next_page_selector_id: next_page,
                 viewer: None,
@@ -1514,7 +1528,7 @@ impl RoomScreen for LibraryPage {
             && !only_starred
             && first::refused(b.door, "photos")
         {
-            gallery::photo_count(0)
+            words::photos_count(EN, 0)
         } else {
             String::new()
         };
@@ -1563,59 +1577,12 @@ impl RoomScreen for LibraryPage {
         if let Some(out) = handle_nav(e, tag) {
             return out;
         }
-        if tag == "selection/trash" {
-            let ids: Vec<String> = e.ui.picked().map(str::to_owned).collect();
-            if ids.is_empty() {
-                return Outcome::default();
-            }
-            let outcome = delete_entry(e, &ids, false);
-            if outcome.status.as_ref().is_none_or(|status| !status.refused) {
-                e.ui.select_mode(false);
-            }
-            return outcome;
-        }
         if tag == "selection/send" {
             let ids: Vec<String> = e.ui.picked().map(str::to_owned).collect();
             return send::send(e, &ids);
         }
-        if tag == "selection/star" {
-            let ids: Vec<String> = e.ui.picked().map(str::to_owned).collect();
-            if ids.is_empty() {
-                return Outcome::default();
-            }
-            return match e.door.act(&Act::new(
-                "flag.set/starred",
-                json!({ "flag": "starred", "ids": ids }),
-            )) {
-                Ok(done) => {
-                    e.ui.select_mode(false);
-                    Outcome::done(&done.sentence, done.undo)
-                }
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
-        }
-        if let Input::Canvas(wire::room_canvas_event::Kind::PhotoRun(run)) = input {
-            if tag != "run" {
-                return Outcome::default();
-            }
-            let full = run
-                .photo_ids
-                .iter()
-                .fold(false, |full, id| e.ui.set_picked(id, run.picked) || full);
-            return if full {
-                Outcome::refuse(&shared::selection_limit(EN))
-            } else {
-                Outcome::default()
-            };
-        }
         if let Input::Canvas(wire::room_canvas_event::Kind::PhotoScrub(scrubbed)) = input {
-            if scrubbed.windowed {
-                self.window = Some(scrubbed.position.saturating_sub(1));
-            } else {
-                self.window = None;
-                let through = (scrubbed.position as usize).saturating_add(PAGE);
-                self.loaded = self.loaded.max(through.min(JUMP_MAX_TILES));
-            }
+            self.window = Some(scrubbed.position.saturating_sub(1));
             return Outcome::default();
         }
         if let Input::Canvas(wire::room_canvas_event::Kind::PhotoZoom(z)) = input {
@@ -1624,10 +1591,7 @@ impl RoomScreen for LibraryPage {
             save_zoom(e.door, next);
             return Outcome::default();
         }
-        if tag.starts_with("next:") {
-            self.loaded = self.loaded.saturating_add(50);
-        }
-        Outcome::default()
+        grid_action(e, tag, &mut self.loaded)
     }
 }
 
@@ -2792,11 +2756,8 @@ impl RoomScreen for AlbumDetail {
             .build()
     }
 
-    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if tag.starts_with("next:") {
-            self.loaded = self.loaded.saturating_add(50);
-        }
-        Outcome::default()
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        grid_action(e, tag, &mut self.loaded)
     }
 }
 
@@ -3334,10 +3295,16 @@ impl RoomScreen for ShelfPage {
             }
         };
         let Some(grid) = shelf.grid else {
+            let message = match self.scope {
+                Scope::Videos => words::empty_videos(EN),
+                Scope::Archived => words::empty_archived(EN),
+                Scope::Unplaced => words::empty_unplaced(EN),
+                _ => words::empty_starred(EN),
+            };
             return page
                 .ready(vec![blocks::empty(
                     glyph("Image", "photos"),
-                    &words::empty_filtered_photos(EN),
+                    &message,
                     None,
                 )])
                 .build();
@@ -3359,11 +3326,8 @@ impl RoomScreen for ShelfPage {
             .build()
     }
 
-    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if tag.starts_with("next:") {
-            self.loaded = self.loaded.saturating_add(PAGE);
-        }
-        Outcome::default()
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        grid_action(e, tag, &mut self.loaded)
     }
 }
 
@@ -3443,7 +3407,7 @@ impl RoomScreen for PlacesList {
                     );
                     card.count_label = found.map_or_else(
                         || words::count_empty(EN),
-                        |tally| gallery::photo_count(tally.count as u64),
+                        |tally| words::photos_count(EN, tally.count as u64),
                     );
                     if place.title.trim().is_empty() {
                         card.action = Some(blocks::action(
@@ -3977,7 +3941,7 @@ fn keep_section(b: &mut Build<'_>, loaded: usize) -> Result<Vec<wire::RoomBlock>
             let meta = if count == 0 {
                 words::count_empty(EN)
             } else {
-                gallery::photo_count(count as u64)
+                words::photos_count(EN, count as u64)
             };
             blocks::row(
                 &mut b.sel,
@@ -4079,7 +4043,7 @@ impl RoomScreen for FreeSpaceReview {
                 page,
             )
         } else {
-            let count = gallery::photo_count(photo_count as u64);
+            let count = words::photos_count(EN, photo_count as u64);
             let size_label = format_bytes(size);
             let summary = fill(
                 &words::free_up_space_batch(EN),
@@ -4194,6 +4158,7 @@ impl RoomScreen for FreeSpaceReview {
 /// photograph's backup, so removing here never deletes the phone's copy unless the member says so.
 struct DeleteChoice {
     ids: Vec<String>,
+    offered: Vec<wire::Releasable>,
     pending: Option<Vec<wire::Releasable>>,
 }
 
@@ -4214,6 +4179,10 @@ impl RoomScreen for DeleteChoice {
             }
             _ => words::delete_phone_items(EN, count),
         };
+        self.offered = match &originals {
+            Ok(photos) if b.door.photo_delete_supported() => library_items_of(b.door, photos),
+            _ => Vec::new(),
+        };
         let warning = match originals {
             Ok(photos) => match unbacked_photos(b.door, &photos) {
                 0 => String::new(),
@@ -4223,22 +4192,25 @@ impl RoomScreen for DeleteChoice {
             },
             Err(_) => words::unbacked_up_trash_many(EN, count),
         };
-        let mut content = vec![
-            blocks::hero(&title)
-                .line(&words::delete_phone_body(EN))
-                .block(),
-        ];
+        let body = if self.offered.is_empty() {
+            words::delete_phone_changed(EN)
+        } else {
+            words::delete_phone_body(EN, self.offered.len() as u64)
+        };
+        let mut content = vec![blocks::hero(&title).line(&body).block()];
         if !warning.is_empty() {
             content.push(blocks::prose(&warning));
         }
+        let mut both = blocks::destructive(
+            &mut b.sel,
+            "delete/both",
+            &words::delete_phone_both(EN),
+            "Trash",
+            Handler::Tag("both".to_owned()),
+        );
+        both.enabled = !self.offered.is_empty() && self.pending.is_none();
         content.push(blocks::action_stack(vec![
-            blocks::destructive(
-                &mut b.sel,
-                "delete/both",
-                &words::delete_phone_both(EN),
-                "Trash",
-                Handler::Tag("both".to_owned()),
-            ),
+            both,
             blocks::action(
                 &mut b.sel,
                 "delete/only",
@@ -4272,6 +4244,7 @@ impl RoomScreen for DeleteChoice {
             Err(refused) => Outcome::refuse(&refused.0),
         };
         match tag {
+            "only" | "both" if self.pending.is_some() => Outcome::default(),
             "only" => trash(e, &self.ids),
             "both" => {
                 if !e.door.photo_delete_supported() {
@@ -4281,8 +4254,8 @@ impl RoomScreen for DeleteChoice {
                     return Outcome::refuse(&words::delete_phone_failed(EN));
                 };
                 let items = library_items_of(e.door, &photos);
-                if items.is_empty() {
-                    return trash(e, &self.ids);
+                if items.is_empty() || items != self.offered {
+                    return Outcome::refuse(&words::delete_phone_changed(EN));
                 }
                 let requests = items
                     .iter()
@@ -4333,7 +4306,7 @@ impl RoomScreen for DeleteChoice {
                         {
                             Ok(done) => {
                                 let sentence = fill(
-                                    &words::delete_phone_done(EN),
+                                    &words::delete_phone_done(EN, self.ids.len() as u64),
                                     &[("moved", &done.sentence)],
                                 );
                                 let mut out = Outcome::done(&sentence, done.undo);

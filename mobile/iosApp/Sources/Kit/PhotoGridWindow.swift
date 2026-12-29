@@ -118,7 +118,6 @@ struct PhotoGridWindow: Equatable, Sendable {
     func scrub(to index: Int) -> Centraid_Core_V1_RoomPhotoScrubbed {
         var request = Centraid_Core_V1_RoomPhotoScrubbed()
         request.position = UInt32(clamping: max(total - max(index, 0), 1))
-        request.windowed = true
         return request
     }
 }

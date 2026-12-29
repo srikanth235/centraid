@@ -596,6 +596,11 @@ mod tests {
         assert_eq!(ui.picked_count(), MAX_TARGETS);
         assert!(prior.iter().all(|id| ui.is_picked(id)));
         assert!(ui.is_picked("a") && ui.is_picked("c") && !ui.is_picked("b"));
+        assert!(ui.set_picked("b", true));
+        assert!(!ui.set_picked("c", true));
+        assert!(!ui.set_picked("c", false));
+        assert!(!ui.set_picked("b", true));
+        assert_eq!(ui.picked_count(), MAX_TARGETS);
         ui.list(["a", "b", "c"].map(str::to_owned));
         assert!(!ui.pick_all());
         assert_eq!(ui.picked().collect::<Vec<_>>(), ["a", "b", "c"]);

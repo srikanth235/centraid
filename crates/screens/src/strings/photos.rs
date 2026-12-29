@@ -78,6 +78,10 @@ catalog! {
     plain empty_album_title = ("This album is empty.", "This album is empty.");
     plain empty_places_body = ("Name a place to see its photos, events and workouts.", "Name a place to see its photos, events and workouts.");
     plain empty_place_body = ("Photos, events and workouts at this place appear here.", "Photos, events and workouts at this place appear here.");
+    plain empty_videos = ("No videos yet.", "No videos yet.");
+    plain empty_starred = ("No starred items yet.", "No starred items yet.");
+    plain empty_archived = ("No archived items yet.", "No archived items yet.");
+    plain empty_unplaced = ("No items without a place.", "No items without a place.");
     plain empty_filtered_photos = ("No photos match these filters.", "No photos match these filters.");
 
     plain not_found = ("This photo isn’t here.", "This photo isn’t here.");
@@ -87,8 +91,8 @@ catalog! {
     plain starred_chip = ("Starred", "Starred");
     plain video_chip = ("Video", "Video");
     plain scan_chip = ("Scan", "Scan");
-    counted photos_count = ("{count} photo", "{count} photos");
-    counted videos_count = ("{count} video", "{count} videos");
+    counted photos_count = ("{n} photo", "{n} photos");
+    counted videos_count = ("{n} video", "{n} videos");
     plain add_photo = ("Add a photo", "Add a photo");
     plain add_take = ("Take a photo", "Take a photo");
     plain add_choose_file = ("Choose a file", "Choose a file");
@@ -186,10 +190,10 @@ catalog! {
     counted delete_phone_title = ("Delete this photo?", "Delete {n} photos?");
     counted delete_phone_videos = ("Delete this video?", "Delete {n} videos?");
     counted delete_phone_items = ("Delete this item?", "Delete {n} items?");
-    plain delete_phone_body = ("It is in this phone’s camera roll too. This phone asks you to confirm before it deletes there.", "It is in this phone’s camera roll too. This phone asks you to confirm before it deletes there.");
+    counted delete_phone_body = ("This phone will ask before deleting 1 copy from Photos.", "This phone will ask before deleting {n} copies from Photos.");
     plain delete_phone_both = ("Delete from Centraid and this phone", "Delete from Centraid and this phone");
     plain delete_phone_only = ("Move to Trash in Centraid only", "Move to Trash in Centraid only");
-    plain delete_phone_done = ("{moved}. The phone’s copy is in its Recently Deleted.", "{moved}. The phone’s copy is in its Recently Deleted.");
+    counted delete_phone_done = ("{moved}. Undo restores only the copy in Centraid.", "{moved}. Undo restores only the copies in Centraid.");
     plain roll_gone_entry = ("Deleted on your phone", "Deleted on your phone");
     plain roll_gone_body = ("These photos are no longer in your camera roll. Centraid still has them.", "These photos are no longer in your camera roll. Centraid still has them.");
     plain roll_gone_empty = ("Nothing was deleted on your phone.", "Nothing was deleted on your phone.");
@@ -197,7 +201,8 @@ catalog! {
     plain roll_gone_delete = ("Delete here too", "Delete here too");
     plain roll_gone_keep = ("Keep", "Keep");
     plain roll_gone_kept = ("Kept in Centraid", "Kept in Centraid");
-    plain delete_phone_failed = ("Couldn’t delete from this phone. Nothing was removed.", "Couldn’t delete from this phone. Nothing was removed.");
+    plain delete_phone_failed = ("Couldn’t finish deleting. Check Photos on this phone.", "Couldn’t finish deleting. Check Photos on this phone.");
+    plain delete_phone_changed = ("Photos changed on this phone. Check the copies before deleting.", "Photos changed on this phone. Check the copies before deleting.");
     counted purge_photos_title = ("Delete this photo forever?", "Delete {n} photos forever?");
 
     plain merge_place_title = ("Merge place", "Merge place");

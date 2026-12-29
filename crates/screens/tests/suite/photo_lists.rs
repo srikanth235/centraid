@@ -6,6 +6,7 @@ use centraid_core::Handle;
 use centraid_domain::read::Args;
 use serde_json::{Value, json};
 
+use super::photo_delete_choice::{open_on, stage_from_library};
 use super::photo_info_card::TINY_PNG;
 use super::promise_support::{
     command, last, open, phone, push, read, rendered, send, stage_bytes, tap, text_change,
@@ -154,6 +155,18 @@ fn selection_count(shown: &wire::RoomShown) -> u32 {
         .count
 }
 
+fn photo_run(selector: &str, ids: &[String], picked: bool) -> wire::room_event::Kind {
+    wire::room_event::Kind::Canvas(wire::RoomCanvasEvent {
+        selector_id: selector.to_owned(),
+        kind: Some(wire::room_canvas_event::Kind::PhotoRun(
+            wire::RoomPhotoRunPicked {
+                photo_ids: ids.to_vec(),
+                picked,
+            },
+        )),
+    })
+}
+
 #[test]
 fn library_drags_only_change_shown_tiles_and_keep_live_picks_across_windows() {
     use centraid_domain::apps::photos::{LIBRARY_WINDOW, TILES_AT_ONCE};
@@ -175,12 +188,7 @@ fn library_drags_only_change_shown_tiles_and_keep_live_picks_across_windows() {
             }),
         ))
     };
-    let scrub = |position| {
-        PhotoScrub(wire::RoomPhotoScrubbed {
-            position,
-            windowed: true,
-        })
-    };
+    let scrub = |position| PhotoScrub(wire::RoomPhotoScrubbed { position });
     let run = |photo_ids, picked| PhotoRun(wire::RoomPhotoRunPicked { photo_ids, picked });
     let library = open(&handle, "photos");
     let newest = event(&library, "photo-grid-scrub", scrub(1));
@@ -196,7 +204,7 @@ fn library_drags_only_change_shown_tiles_and_keep_live_picks_across_windows() {
     assert!(!selector.is_empty());
     for bad in [
         run(vec![outside.clone()], true),
-        run(picks.clone(), true),
+        run(vec!["unknown".to_owned(), outside.clone()], true),
         run(vec![picks[0].clone()], false),
     ] {
         let reply = send(
@@ -209,7 +217,11 @@ fn library_drags_only_change_shown_tiles_and_keep_live_picks_across_windows() {
         );
         assert!(reply.shown.iter().all(|room| selection_count(room) == 0));
     }
-    let started = event(&newest, selector, run(vec![picks[0].clone()], true));
+    let started = event(
+        &newest,
+        selector,
+        run(vec![picks[0].clone(), outside.clone()], true),
+    );
     assert_eq!(selection_count(&started), 1);
     let grid = grids(blocks(&started))[0];
     assert!(grid.selecting && grid.select_selector_id.is_empty() && grid.viewer.is_none());
@@ -260,55 +272,66 @@ fn library_drags_only_change_shown_tiles_and_keep_live_picks_across_windows() {
     assert_eq!(selection_count(&unpicked), 0);
 }
 
-#[test]
-fn a_long_press_picks_the_pressed_photo_in_a_search_an_album_and_a_shelf() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let handle = phone(dir.path(), "photos-long-press");
-    let ids = four(&handle);
+fn photo_grids(handle: &Handle, ids: &[String]) -> [String; 4] {
     let album = made(
-        &handle,
+        handle,
         "container.create",
         json!({ "kind": "album", "title": "Holidays" }),
         "album",
     );
+    for id in ids {
+        command(
+            handle,
+            "edge.add",
+            json!({ "from": album, "rel": "contains", "to": id }),
+            &format!("member-{id}"),
+        );
+    }
     command(
-        &handle,
-        "edge.add",
-        json!({ "from": album, "rel": "contains", "to": ids[2] }),
-        "member",
-    );
-    command(
-        &handle,
+        handle,
         "flag.set",
-        json!({"flag":"starred","ids":[ids[2]]}),
+        json!({"flag":"starred","ids":ids}),
         "star",
     );
-    for route in [
-        "photos",
-        "photos/shelf/starred",
-        &format!("photos/album/{album}"),
-    ] {
-        let page = open(&handle, route);
-        let page = if route == "photos" {
-            super::search_rows::results_from(&handle, &page, "Beach")
-        } else {
-            page
-        };
+    [
+        "photos".to_owned(),
+        "photos/shelf/starred".to_owned(),
+        format!("photos/album/{album}"),
+        "search".to_owned(),
+    ]
+}
+
+fn photo_grid(handle: &Handle, route: &str) -> wire::RoomShown {
+    if route == "search" {
+        super::search_rows::results_from(handle, &open_on(handle, "photos", true, true), "Beach")
+    } else {
+        open_on(handle, route, true, true)
+    }
+}
+
+#[test]
+fn a_single_hold_and_drag_selects_the_whole_run_in_every_grid() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "photos-press-run");
+    let ids = four(&handle);
+    for route in photo_grids(&handle, &ids) {
+        let page = photo_grid(&handle, &route);
+        let selector = &grids(blocks(&page))[0].select_selector_id;
+        let selected = last(send(&handle, &page, photo_run(selector, &ids[1..], true)));
+        assert_eq!(selection_count(&selected), 3, "{route}");
+    }
+}
+
+#[test]
+fn a_long_press_starts_drag_selection_in_the_library_a_search_an_album_and_a_shelf() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "photos-long-press");
+    let ids = four(&handle);
+    for route in photo_grids(&handle, &ids[1..=2]) {
+        let page = photo_grid(&handle, &route);
         let selector = &grids(blocks(&page))[0].select_selector_id;
         assert!(!selector.is_empty(), "{route}");
-        let selected = last(send(
-            &handle,
-            &page,
-            wire::room_event::Kind::Canvas(wire::RoomCanvasEvent {
-                selector_id: selector.clone(),
-                kind: Some(wire::room_canvas_event::Kind::PhotoRun(
-                    wire::RoomPhotoRunPicked {
-                        photo_ids: vec![ids[2].clone()],
-                        picked: true,
-                    },
-                )),
-            }),
-        ));
+        let selected = last(send(&handle, &page, photo_run(selector, &ids[2..=2], true)));
         assert_eq!(selection_count(&selected), 1, "{route}");
         let grid = grids(blocks(&selected))[0];
         assert!(
@@ -322,9 +345,166 @@ fn a_long_press_picks_the_pressed_photo_in_a_search_an_album_and_a_shelf() {
             .find(|t| t.selected)
             .expect("pressed tile");
         assert_eq!(tile.selector_id, format!("tile/{}", ids[2]));
-        let closed = last(send(&handle, &selected, tap("selection/done")));
+        let run = [ids[1].clone(), ids[2].clone(), "unknown".to_owned()];
+        let both = last(send(
+            &handle,
+            &selected,
+            photo_run("photo-grid-run", &run, true),
+        ));
+        assert_eq!(selection_count(&both), 2, "{route}");
+        let cleared = last(send(
+            &handle,
+            &both,
+            photo_run("photo-grid-run", &run, false),
+        ));
+        assert_eq!(selection_count(&cleared), 0, "{route}");
+        let closed = last(send(&handle, &cleared, tap("selection/done")));
         assert!(!grids(blocks(&closed))[0].selecting, "{route}");
     }
+}
+
+fn two_roll_and_two_vault_photos(handle: &Handle) -> Vec<String> {
+    let ids = four(handle);
+    for n in 1..=2 {
+        let name = format!("Beach {n}");
+        stage_from_library(
+            handle,
+            &name,
+            "image/png",
+            &[TINY_PNG, name.as_bytes()].concat(),
+        );
+    }
+    ids
+}
+
+#[test]
+fn every_selectable_grid_asks_before_trashing_two_camera_roll_photos() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "two-roll-photos");
+    let ids = two_roll_and_two_vault_photos(&handle);
+    for route in photo_grids(&handle, &ids[1..=2]) {
+        let page = photo_grid(&handle, &route);
+        let selector = &grids(blocks(&page))[0].select_selector_id;
+        let first = last(send(&handle, &page, photo_run(selector, &ids[1..=1], true)));
+        let both = last(send(&handle, &first, tap(&format!("tile/{}", ids[2]))));
+        assert_eq!(selection_count(&both), 2, "{route}");
+        let reply = send(&handle, &both, tap("selection/trash"));
+        assert!(reply.effects.is_empty());
+        let asked = last(reply);
+        let text = rendered(&asked);
+        for expected in [
+            "Delete 2 photos?",
+            "deleting 2 copies from Photos",
+            "delete/both",
+            "delete/only",
+            "delete/cancel",
+        ] {
+            assert!(text.contains(expected), "{route}: {text}");
+        }
+        let cancelled = last(send(&handle, &asked, tap("delete/cancel")));
+        let visible = tiles(&cancelled);
+        assert!(ids[1..=2].iter().all(|id| visible.contains(id)), "{route}");
+    }
+}
+
+fn trash_all(handle: &Handle) -> wire::RoomShown {
+    let page = photo_grid(handle, "photos");
+    let selecting = last(send(handle, &page, tap("filter/select")));
+    let all = last(send(handle, &selecting, tap("selection/all")));
+    last(send(handle, &all, tap("selection/trash")))
+}
+
+#[test]
+fn deleting_both_never_expands_the_number_of_phone_copies_after_the_question() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "changed-roll-photos");
+    let ids = two_roll_and_two_vault_photos(&handle);
+    let asked = trash_all(&handle);
+    stage_from_library(
+        &handle,
+        "Beach 3",
+        "image/png",
+        &[TINY_PNG, b"Beach 3"].concat(),
+    );
+    let reply = send(&handle, &asked, tap("delete/both"));
+    assert!(reply.effects.is_empty());
+    let changed = last(reply);
+    assert!(rendered(&changed).contains("deleting 3 copies from Photos"));
+    let only = send(&handle, &changed, tap("delete/only"));
+    assert!(only.effects.is_empty());
+    let restored = last(send(&handle, &last(only), tap("status/undo")));
+    assert_eq!(tiles(&restored), ids);
+}
+
+#[test]
+fn mixed_selection_waits_for_every_phone_copy_and_undo_restores_only_centraid() {
+    use wire::shell_effect_result::Outcome::PhotoDeleted;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "mixed-roll-photos");
+    let ids = two_roll_and_two_vault_photos(&handle);
+    let mut asked = trash_all(&handle);
+    let text = rendered(&asked);
+    assert!(
+        text.contains("Delete 4 photos?") && text.contains("deleting 2 copies from Photos"),
+        "{text}"
+    );
+    for complete in [false, true] {
+        let request = send(&handle, &asked, tap("delete/both"));
+        let effect = request.effects.first().expect("phone confirmation");
+        let Some(wire::shell_effect::Kind::PhotoDelete(delete)) = &effect.kind else {
+            panic!("expected a photo deletion request");
+        };
+        let mut os_refs = delete
+            .items
+            .iter()
+            .map(|item| item.os_ref.clone())
+            .collect::<Vec<_>>();
+        os_refs.sort();
+        assert_eq!(os_refs, ["Beach 1", "Beach 2"]);
+        if !complete {
+            os_refs.pop();
+        }
+        let result = answered(effect, PhotoDeleted(wire::ShellPhotoDeleted { os_refs }));
+        let reply = last(send(&handle, &asked, result));
+        if complete {
+            assert!(tiles(&reply).is_empty());
+            let (message, undo) = said(&reply);
+            assert!(
+                undo && message.contains("Undo restores only the copies in Centraid"),
+                "{message}"
+            );
+            let restored = last(send(&handle, &reply, tap("status/undo")));
+            assert_eq!(tiles(&restored), ids);
+        } else {
+            assert_eq!(reply.instance, asked.instance);
+            assert_eq!(
+                said(&reply).0,
+                "Couldn’t finish deleting. Check Photos on this phone."
+            );
+            let cancelled = last(send(&handle, &reply, tap("delete/cancel")));
+            assert_eq!(tiles(&cancelled), ids);
+            asked = trash_all(&handle);
+        }
+    }
+}
+
+#[test]
+fn two_vault_videos_go_straight_to_trash_with_a_count_and_one_undo() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "two-videos");
+    for title in ["First", "Second"] {
+        photo(
+            &handle,
+            title,
+            TAKEN[0],
+            json!({"form": "video", "media_type": "video/mp4"}),
+        );
+    }
+    let page = photo_grid(&handle, "photos");
+    let trashed = trash_all(&handle);
+    assert_eq!(said(&trashed), ("2 videos moved to trash".to_owned(), true));
+    let restored = last(send(&handle, &trashed, tap("status/undo")));
+    assert_eq!(tiles(&restored), tiles(&page));
 }
 
 #[test]
@@ -559,6 +739,22 @@ fn trash_keeps_video_identity_in_the_grid_preview_and_delete_question() {
         assert_eq!(header(&opened), title);
         let purge = last(send(&handle, &opened, tap("trash/purge")));
         assert_eq!(header(&purge), question);
+    }
+}
+
+#[test]
+fn empty_collections_name_the_shelf_instead_of_suggesting_active_filters() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "empty-shelves");
+    for (route, label) in [
+        ("photos/shelf/videos", "No videos yet."),
+        ("photos/shelf/starred", "No starred items yet."),
+        ("photos/shelf/archived", "No archived items yet."),
+        ("photos/places/unplaced", "No items without a place."),
+    ] {
+        let page = rendered(&push(&handle, route));
+        assert!(page.contains(label), "{page}");
+        assert!(!page.contains("match these filters"), "{page}");
     }
 }
 

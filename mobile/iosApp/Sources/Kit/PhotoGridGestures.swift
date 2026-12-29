@@ -47,6 +47,17 @@ enum PhotoIndicatorMath {
 }
 
 enum PhotoRunMath {
+    static func held(
+        ids: [String], tile: String, start: String?, end: String?, translation: CGSize
+    ) -> [String] {
+        guard !tile.isEmpty, let first = ids.firstIndex(of: tile) else { return [] }
+        let width = abs(translation.width)
+        let height = abs(translation.height)
+        if max(width, height) < 10 { return [tile] }
+        guard width >= height, start == tile, let end, !end.isEmpty, let last = ids.firstIndex(of: end) else { return [] }
+        return run(ids: ids, from: first, to: last)
+    }
+
     /// The tiles a drag has crossed from where it began to where it is, either way round.
     static func run(ids: [String], from start: Int, to current: Int) -> [String] {
         guard ids.indices.contains(start), ids.indices.contains(current) else { return [] }
@@ -62,7 +73,8 @@ final class PhotoTilePlaces {
     fileprivate let tiles = NSHashTable<PhotoPlaceView>.weakObjects()
 
     func photo(at point: CGPoint) -> String? {
-        guard let ground else { return nil }
+        guard let ground, let window = ground.window, ground.bounds.contains(point),
+              window.bounds.contains(ground.convert(point, to: window)) else { return nil }
         return tiles.allObjects.first {
             $0.window != nil && $0.bounds.contains(ground.convert(point, to: $0))
         }?.ref

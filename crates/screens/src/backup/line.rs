@@ -12,6 +12,7 @@ use wire::backup_line::Tone;
 
 use super::claim::bytes;
 use super::reading::{Footing, Reading};
+pub use crate::kit::quantity::grouped;
 use crate::strings::{Locale, backup as words, backup_home as words_home, fill};
 
 const MINUTE_MS: i64 = 60_000;
@@ -681,20 +682,6 @@ pub fn of_bytes(locale: Locale, part: u64, whole: u64) -> String {
             &[("part", &part), ("whole", &whole)],
         ),
     }
-}
-
-/// A number with thousands separated by commas.
-#[must_use]
-pub fn grouped(value: u64) -> String {
-    let digits = value.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (at, digit) in digits.chars().enumerate() {
-        if at > 0 && (digits.len() - at).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    out
 }
 
 /// One row per reason that holds items, in the order of [`REASONS`].

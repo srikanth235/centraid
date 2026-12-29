@@ -65,7 +65,7 @@ class PhotoWindowGridTest {
         fun jump(fraction: Float, position: Int, responseStart: Int) {
             bar.performTouchInput { click(Offset(center.x, height * fraction)) }
             rule.runOnIdle {
-                assertEquals(RoomPhotoScrubbed(position = position, windowed = true), requests.single())
+                assertEquals(RoomPhotoScrubbed(position = position), requests.single())
                 requests.clear()
                 newer = responseStart
             }
@@ -90,7 +90,7 @@ class PhotoWindowGridTest {
             up()
         }
         rule.runOnIdle {
-            assertEquals(RoomPhotoScrubbed(position = 4_151, windowed = true), requests.last())
+            assertEquals(RoomPhotoScrubbed(position = 4_151), requests.last())
             newer = 3_952
         }
         rule.onNodeWithTag("tile/4150").assertIsDisplayed()
@@ -130,7 +130,6 @@ class PhotoWindowGridTest {
         val before = tile.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         rule.runOnIdle {
             val request = requests.single()
-            assertTrue(request.windowed)
             assertTrue(request.position - 1 in photo until photo + 40)
             requests.clear()
             newer = responseStart

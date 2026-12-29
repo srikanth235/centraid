@@ -2227,6 +2227,15 @@ fn scrub_secret_block(block: &mut wire::RoomBlock) {
     }
 }
 
+fn selection_limit() -> Status {
+    Status {
+        sentence: super::super::strings::shared::selection_limit(super::super::strings::Locale::En),
+        undo: false,
+        refused: true,
+        seq: 0,
+    }
+}
+
 fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -> Then {
     let Some(handler) = entry.handlers.get(selector).cloned() else {
         if matches!(input, Input::Moment(_)) && entry.screen.stale_moment(selector) {
@@ -2351,55 +2360,40 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
         Handler::Ask(question) => Then::Go(Nav::Ask(question)),
         Handler::Back => Then::Go(Nav::Pop),
         Handler::Pick(id) => {
-            entry.status = entry.ui.pick(&id).then(|| Status {
-                sentence: super::super::strings::shared::selection_limit(
-                    super::super::strings::Locale::En,
-                ),
-                undo: false,
-                refused: true,
-                seq: 0,
-            });
+            entry.status = entry.ui.pick(&id).then(selection_limit);
             Then::Rebuild
         }
         Handler::SelectMode(on) => {
             entry.ui.select_mode(on);
             Then::Rebuild
         }
-        Handler::SelectPhoto => {
+        Handler::SelectPhotos { start } => {
             let Input::Canvas(wire::room_canvas_event::Kind::PhotoRun(run)) = input else {
                 return Then::Nothing;
             };
-            let [id] = run.photo_ids.as_slice() else {
-                return Then::Nothing;
-            };
-            if !run.picked || entry.ui.selecting() || !entry.ui.listed_here(id) {
-                return Then::Nothing;
+            if start {
+                if !run.picked
+                    || entry.ui.selecting()
+                    || !run.photo_ids.iter().any(|id| entry.ui.listed_here(id))
+                {
+                    return Then::Nothing;
+                }
+                entry.ui.select_mode(true);
             }
-            entry.ui.select_mode(true);
-            entry.ui.set_picked(id, true);
+            let full = run
+                .photo_ids
+                .iter()
+                .any(|id| entry.ui.set_picked(id, run.picked));
+            entry.status = full.then(selection_limit);
             Then::Rebuild
         }
         Handler::SelectWith(id) => {
             entry.ui.select_mode(true);
-            entry.status = entry.ui.pick(&id).then(|| Status {
-                sentence: super::super::strings::shared::selection_limit(
-                    super::super::strings::Locale::En,
-                ),
-                undo: false,
-                refused: true,
-                seq: 0,
-            });
+            entry.status = entry.ui.pick(&id).then(selection_limit);
             Then::Rebuild
         }
         Handler::SelectAll => {
-            entry.status = entry.ui.pick_all().then(|| Status {
-                sentence: super::super::strings::shared::selection_limit(
-                    super::super::strings::Locale::En,
-                ),
-                undo: false,
-                refused: true,
-                seq: 0,
-            });
+            entry.status = entry.ui.pick_all().then(selection_limit);
             Then::Rebuild
         }
         Handler::SearchOpen => {

@@ -223,6 +223,10 @@ enum PhotoGridMath {
         }
     }
 
+    static func packingSize(previous: CGSize, measured: CGSize, selecting: Bool) -> CGSize {
+        selecting && previous.width == measured.width && previous.height > 0 ? previous : measured
+    }
+
     static func buildSections(
         _ sections: [Centraid_Core_V1_RoomPhotoSection],
         containerWidth: CGFloat,
@@ -364,7 +368,7 @@ struct PhotoGridCanvasView: View {
         contentLoadID = PhotoGridReferences(grid: grid, scope: callbacks.photoScope)
     }
 
-    @State private var containerWidth: CGFloat = 0
+    @State private var packingSize: CGSize = .zero
     @State private var window = PhotoGridWindow()
     @State private var loadedPaths: [String: PhotoContentLocation] = [:]
     @State private var resolvedFor: PhotoGridReferences?
@@ -374,6 +378,7 @@ struct PhotoGridCanvasView: View {
     @State private var indicator = PhotoIndicatorModel()
     @State private var needsScrubber = false
     @State private var places = PhotoTilePlaces()
+    @GestureState private var holding = false
     @State private var run: PhotoRunDrag?
     @State private var runDeclined = false
 
@@ -390,12 +395,19 @@ struct PhotoGridCanvasView: View {
                     contentPaths: contentPaths,
                     slideshowSleep: slideshowSleep
                 )
-            } else if grid.inPage {
-                inlineGrid
             } else {
-                gridContent
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("photo-grid")
+                Group {
+                    if grid.inPage {
+                        inlineGrid
+                    } else {
+                        gridContent
+                    }
+                }
+                .simultaneousGesture(runGesture, including: grid.selecting ? .all : .subviews)
+                .coordinateSpace(name: "photo-grid")
+                .background { if grid.selecting || holding { PhotoPlaceView.Ground(places: places) } }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("photo-grid")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: grid.inPage ? nil : .infinity)
@@ -422,26 +434,13 @@ struct PhotoGridCanvasView: View {
                     PhotoGridMath.buildSections(grid.sections, containerWidth: geo.size.width, zoom: activeZoom)
                         .flatMap(\.rows)
                 ) { row in
-                    HStack(spacing: PhotoGridMath.tileGap) {
-                        ForEach(row.items) { item in
-                            PhotoTileView(
-                                item: item,
-                                imageLocation: imageLocation(for: item.tile.thumb.ref),
-                                places: nil,
-                                selecting: grid.selecting,
-                                onTap: callbacks.tap,
-                                onSelect: selectAction(for: item.tile)
-                            )
-                        }
-                    }
+                    photoTiles(row.items)
                 }
             }
         }
         .aspectRatio(CGFloat(columns) / CGFloat(lines), contentMode: .fit)
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.bottom, 8)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("photo-grid")
     }
 
     private var firstReference: Int {
@@ -491,6 +490,22 @@ struct PhotoGridCanvasView: View {
     @Environment(\.photoHeaderInset) private var measuredHeaderInset
     private var headerInset: CGFloat { grid.library ? measuredHeaderInset : 0 }
 
+    private func photoTiles(_ items: [PhotoSquareItem]) -> some View {
+        return HStack(spacing: PhotoGridMath.tileGap) {
+            ForEach(items) { item in
+                PhotoTileView(
+                    item: item,
+                    imageLocation: imageLocation(for: item.tile.thumb.ref),
+                    places: grid.selecting || holding ? places : nil,
+                    selecting: grid.selecting,
+                    holding: $holding,
+                    onTap: callbacks.tap,
+                    onSelect: selectAction(for: item.tile)
+                )
+            }
+        }
+    }
+
     private func photoRow(_ row: PhotoGridWindow.Row) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if !row.heading.isEmpty {
@@ -508,19 +523,8 @@ struct PhotoGridCanvasView: View {
                     .padding(.top, row.note ? 0 : 24)
                     .accessibilityAddTraits(.isHeader)
             }
-            HStack(spacing: PhotoGridMath.tileGap) {
-                ForEach(row.items) { item in
-                    PhotoTileView(
-                        item: item,
-                        imageLocation: imageLocation(for: item.tile.thumb.ref),
-                        places: grid.selecting ? places : nil,
-                        selecting: grid.selecting,
-                        onTap: callbacks.tap,
-                        onSelect: selectAction(for: item.tile)
-                    )
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            photoTiles(row.items)
+                .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 if grid.library && !window.uniform {
                     GeometryReader { marker in
@@ -619,9 +623,7 @@ struct PhotoGridCanvasView: View {
                     .simultaneousGesture(
                         MagnifyGesture().onEnded { stepZoom(by: $0.magnification) }
                     )
-                    .scrollDisabled(run != nil)
-                    .simultaneousGesture(runGesture, including: grid.selecting ? .all : .subviews)
-                    .background { if grid.selecting { PhotoPlaceView.Ground(places: places) } }
+                    .scrollDisabled(run != nil || holding)
                     .modifier(PhotoFootEdge(library: grid.library))
 
                     if grid.library, grid.hasScrubber, !grid.selecting, needsScrubber {
@@ -676,7 +678,7 @@ struct PhotoGridCanvasView: View {
         if let row = window.row(containing: index), scrollState?.date != row.date { scrollState?.date = row.date }
         // The grouped stack measures its headings after the first layout of the target row.
         if !tracking, window.windowed, !window.uniform { return }
-        guard pendingIndex == nil, run == nil, scrollState?.dragging != true, grid.nextPageFailed.isEmpty else { return }
+        guard pendingIndex == nil, run == nil, !holding, scrollState?.dragging != true, grid.nextPageFailed.isEmpty else { return }
         indicator.request.observe(visible)
         if let target = window.request(for: visible) {
             requestWindow(at: target)
@@ -718,15 +720,17 @@ struct PhotoGridCanvasView: View {
     }
 
     private func updateLayout(_ size: CGSize) {
-        let width = size.width > 0 ? size.width : containerWidth
+        let width = size.width > 0 ? size.width : packingSize.width
         guard width > 0 else { return }
-        containerWidth = width
+        let measured = CGSize(width: width, height: size.height - headerInset)
+        let packing = PhotoGridMath.packingSize(previous: packingSize, measured: measured, selecting: grid.selecting)
+        packingSize = packing
         let sections = PhotoGridMath.buildSections(
             grid.sections,
             containerWidth: width,
             zoom: activeZoom,
             library: grid.library,
-            viewport: grid.nextPageSelectorID.isEmpty ? size.height - headerInset : 0
+            viewport: grid.nextPageSelectorID.isEmpty ? packing.height : 0
         )
         let next = PhotoGridWindow(
             sections: sections,
@@ -768,35 +772,32 @@ struct PhotoGridCanvasView: View {
         callbacks.canvas(event)
     }
 
-    private var flatTiles: [PhotoSquareItem] {
-        window.rows.flatMap(\.items)
-    }
-
     private var runGesture: some Gesture {
-        DragGesture(minimumDistance: 10)
+        let selected: Set<String> = grid.selecting
+            ? Set(grid.sections.lazy.flatMap(\.tiles).filter(\.selected).map(\.thumb.ref))
+            : []
+        return DragGesture(minimumDistance: 10)
             .onChanged { value in
                 if run == nil {
                     guard !runDeclined else { return }
-                    let flat = flatTiles
                     guard abs(value.translation.width) >= abs(value.translation.height),
                           let startID = places.photo(at: value.startLocation),
-                          let start = flat.firstIndex(where: { $0.tile.thumb.ref == startID })
+                          let start = contentLoadID.ids.firstIndex(of: startID)
                     else {
                         runDeclined = true
                         return
                     }
                     run = PhotoRunDrag(
-                        ids: flat.map { $0.tile.thumb.ref },
+                        ids: contentLoadID.ids,
                         start: start,
-                        target: !flat[start].tile.selected
+                        target: !selected.contains(startID)
                     )
                 }
                 guard var current = run,
                       let id = places.photo(at: value.location),
                       let index = current.ids.firstIndex(of: id)
                 else { return }
-                let selected = Dictionary(uniqueKeysWithValues: flatTiles.map { ($0.tile.thumb.ref, $0.tile.selected) })
-                let sends = current.advance(to: index) { selected[$0] ?? false }
+                let sends = current.advance(to: index) { selected.contains($0) }
                 run = current
                 for send in sends { emitRun(send.ids, picked: send.picked) }
             }
@@ -806,11 +807,20 @@ struct PhotoGridCanvasView: View {
             }
     }
 
-    private func selectAction(for tile: Centraid_Core_V1_RoomPhotoTile) -> (() -> Void)? {
+    private func selectAction(for tile: Centraid_Core_V1_RoomPhotoTile) -> ((DragGesture.Value?) -> Void)? {
         guard !grid.selecting, !grid.selectSelectorID.isEmpty,
               !tile.existing, !tile.selectorID.isEmpty, !tile.thumb.ref.isEmpty
         else { return nil }
-        return { emitRun([tile.thumb.ref], picked: true, selector: grid.selectSelectorID) }
+        return { drag in
+            let ids = PhotoRunMath.held(
+                ids: contentLoadID.ids,
+                tile: tile.thumb.ref,
+                start: drag.flatMap { places.photo(at: $0.startLocation) },
+                end: drag.flatMap { places.photo(at: $0.location) },
+                translation: drag?.translation ?? .zero
+            )
+            if !ids.isEmpty { emitRun(ids, picked: true, selector: grid.selectSelectorID) }
+        }
     }
 
     private func emitRun(_ ids: [String], picked: Bool, selector: String = "photo-grid-run") {
@@ -838,8 +848,9 @@ private struct PhotoTileView: View {
     let imageLocation: PhotoContentLocation?
     let places: PhotoTilePlaces?
     let selecting: Bool
+    let holding: GestureState<Bool>
     let onTap: (String) -> Void
-    let onSelect: (() -> Void)?
+    let onSelect: ((DragGesture.Value?) -> Void)?
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appAccent) private var accent
@@ -857,7 +868,9 @@ private struct PhotoTileView: View {
     }
 
     var body: some View {
-        let press = onSelect == nil ? nil : LongPressGesture().sequenced(before: DragGesture(minimumDistance: 0))
+        let drag = DragGesture(minimumDistance: 0, coordinateSpace: .named("photo-grid"))
+        let hold = onSelect == nil ? nil : LongPressGesture()
+            .sequenced(before: drag.updating(holding) { _, active, _ in active = true })
         ZStack {
             Surface.fill
             if let imageLocation {
@@ -940,9 +953,10 @@ private struct PhotoTileView: View {
         .contentShape(Rectangle())
         // Not a button: one also fires when a drag that began on it ends near it, which took the first
         // photo of a run out again.
-        .gesture(press.exclusively(before: TapGesture()).onEnded { gesture in
+        .gesture(hold.exclusively(before: TapGesture()).onEnded { gesture in
             switch gesture {
-            case .first: onSelect?()
+            case .first(.second(true, let drag)): onSelect?(drag)
+            case .first: onSelect?(nil)
             case .second: activate()
             }
         })
@@ -954,7 +968,7 @@ private struct PhotoTileView: View {
         .accessibilityAddTraits(tile.selected ? [.isButton, .isSelected] : [.isButton])
         .accessibilityAction(.default, activate)
         .accessibilityActions {
-            if let onSelect { Button(KitWords.SELECT, action: onSelect) }
+            if let onSelect { Button(KitWords.SELECT) { onSelect(nil) } }
         }
         .modifier(OptionalIdentifier(identifier: tile.selectorID))
     }

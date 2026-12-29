@@ -2272,10 +2272,11 @@ message RoomPhotoPaged {
 }
 
 // The member dragged the scroll indicator: how many photos lie between the newest and the place it
-// stands for. Windowed clients can move in both directions around that position.
+// stands for. The grid can move in both directions around that position.
 message RoomPhotoScrubbed {
   uint32 position = 1;
-  bool windowed = 2;
+  reserved 2;
+  reserved "windowed";
 }
 
 // The member dragged across tiles in Select mode: these photos now are, or no longer are, picked.

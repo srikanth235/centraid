@@ -36,7 +36,6 @@ final class PhotoWindowTests: XCTestCase {
     func testAnOldestJumpDoesNotSettleOnTheFirstLoadedPhoto() {
         let newest = window(3_951..<4_151)
         let request = newest.scrub(to: 0)
-        XCTAssertTrue(request.windowed)
         XCTAssertEqual(request.position, 4_151)
         XCTAssertNil(newest.row(containing: 0))
         let oldest = window(0..<199)
