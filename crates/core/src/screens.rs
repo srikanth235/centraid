@@ -1812,6 +1812,55 @@ impl crate::rooms::RoomCtx for HandleState {
         })
     }
 
+    fn locker_file_sealed(
+        &self,
+        item_id: &str,
+        path: &std::path::Path,
+        name: &str,
+        media_type: &str,
+    ) -> Result<serde_json::Value> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::locker_file_sealed(
+                &*front, item_id, path, name, media_type,
+            );
+        }
+        crate::locker_files::sealed(self, item_id, path, name, media_type)
+    }
+
+    fn locker_file_note(
+        &self,
+        item_id: &str,
+        field_id: &str,
+    ) -> Result<crate::locker_files::FileNote> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::locker_file_note(&*front, item_id, field_id);
+        }
+        crate::locker_files::note(self, item_id, field_id)
+    }
+
+    fn locker_file_renamed(
+        &self,
+        item_id: &str,
+        field_id: &str,
+        name: &str,
+    ) -> Result<serde_json::Value> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::locker_file_renamed(&*front, item_id, field_id, name);
+        }
+        crate::locker_files::renamed(self, item_id, field_id, name)
+    }
+
+    fn locker_file_opened(
+        &self,
+        item_id: &str,
+        field_id: &str,
+    ) -> Result<crate::locker_files::OpenedFile> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::locker_file_opened(&*front, item_id, field_id);
+        }
+        crate::locker_files::opened(self, item_id, field_id)
+    }
+
     fn locker_fill(&self) -> Option<crate::locker_fill::Desk> {
         let front = match self.foreground_if_shelved() {
             Some(front) => front,
@@ -1928,7 +1977,7 @@ impl HandleState {
         true
     }
 
-    fn locker_open_live_field(
+    pub(crate) fn locker_open_live_field(
         &self,
         item_id: &str,
         field_id: &str,

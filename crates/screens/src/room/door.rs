@@ -228,6 +228,42 @@ pub trait Door {
     fn locker_import_add(&self) -> Result<Done, Refused> {
         Err(Refused::no_locker())
     }
+    /// Seal the copy at `path`, deleted at once, for the item: the input of `locker.set_field`.
+    fn locker_file_sealed(
+        &self,
+        item_id: &str,
+        path: &std::path::Path,
+        name: &str,
+        media_type: &str,
+    ) -> Result<serde_json::Value, Refused> {
+        let _ = (item_id, path, name, media_type);
+        Err(Refused::no_locker())
+    }
+    fn locker_file_note(
+        &self,
+        item_id: &str,
+        field_id: &str,
+    ) -> Result<centraid_core::locker_files::FileNote, Refused> {
+        let _ = (item_id, field_id);
+        Err(Refused::no_locker())
+    }
+    fn locker_file_renamed(
+        &self,
+        item_id: &str,
+        field_id: &str,
+        name: &str,
+    ) -> Result<serde_json::Value, Refused> {
+        let _ = (item_id, field_id, name);
+        Err(Refused::no_locker())
+    }
+    fn locker_file_opened(
+        &self,
+        item_id: &str,
+        field_id: &str,
+    ) -> Result<centraid_core::locker_files::OpenedFile, Refused> {
+        let _ = (item_id, field_id);
+        Err(Refused::no_locker())
+    }
     fn locker_reveal_field(
         &self,
         item_id: &str,

@@ -129,7 +129,9 @@ fn staged(state: &HandleState) -> Option<Arc<StagedImport>> {
         .clone()
 }
 
-fn open_session(state: &HandleState) -> Result<(centraid_identity::LockerKey, String, u64)> {
+pub(crate) fn open_session(
+    state: &HandleState,
+) -> Result<(centraid_identity::LockerKey, String, u64)> {
     if !state.locker_session_live(true) {
         return Err(locked());
     }
@@ -141,7 +143,7 @@ fn open_session(state: &HandleState) -> Result<(centraid_identity::LockerKey, St
     Ok((open.key.clone(), open.key_id.clone(), open.epoch))
 }
 
-fn locked() -> CoreError {
+pub(crate) fn locked() -> CoreError {
     CoreError::Refused {
         sentence: crate::words::locker_locked().to_owned(),
     }
@@ -154,20 +156,36 @@ fn refused(refusal: ImportRefusal) -> CoreError {
 }
 
 fn bytes_of(file: std::io::Result<File>) -> Result<Zeroizing<Vec<u8>>> {
-    let unread = |error: std::io::Error| refused(ImportRefusal::Io(error.to_string()));
-    let file = file.map_err(unread)?;
+    held_whole(file, MAX_IMPORT_BYTES).map_err(|unread| {
+        refused(match unread {
+            Unread::TooLarge => ImportRefusal::TooLarge,
+            Unread::Io(error) => ImportRefusal::Io(error),
+        })
+    })
+}
+
+pub(crate) enum Unread {
+    TooLarge,
+    Io(String),
+}
+
+/// A file's bytes in one buffer that is taken once and wiped after use.
+pub(crate) fn held_whole(
+    file: std::io::Result<File>,
+    most: usize,
+) -> std::result::Result<Zeroizing<Vec<u8>>, Unread> {
+    let unread = |error: std::io::Error| Unread::Io(error.to_string());
+    let mut file = file.map_err(unread)?;
     let known = file.metadata().map_err(unread)?;
     if !known.is_file() {
-        return Err(refused(ImportRefusal::Io("not a file".to_owned())));
+        return Err(Unread::Io("not a file".to_owned()));
     }
     let size = usize::try_from(known.len()).unwrap_or(usize::MAX);
-    if size > MAX_IMPORT_BYTES {
-        return Err(refused(ImportRefusal::TooLarge));
+    if size > most {
+        return Err(Unread::TooLarge);
     }
-    // The room is taken once, so no smaller buffer is left behind with the text in it.
     let mut bytes = Zeroizing::new(vec![0; size]);
     let mut at = 0;
-    let mut file = file;
     while at < size {
         match file.read(&mut bytes[at..]).map_err(unread)? {
             0 => break,

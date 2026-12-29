@@ -148,6 +148,22 @@ pub fn passkeys_for_rp(connection: &Connection, rp_id: &str) -> Result<Vec<Passk
     Ok(found)
 }
 
+/// How many files an item holds.
+///
+/// # Errors
+/// SQLite's refusal.
+pub fn files_held(connection: &Connection, item_id: &str) -> Result<usize> {
+    let Some(item) = crate::id::try_parse_id_bytes(item_id) else {
+        return Ok(0);
+    };
+    let held: i64 = connection
+        .prepare_cached(
+            "SELECT count(*) FROM locker_item_field WHERE item_id = ?1 AND kind = 'file'",
+        )?
+        .query_row([item], |row| row.get(0))?;
+    Ok(usize::try_from(held).unwrap_or(usize::MAX))
+}
+
 /// One field of an item, as a screen draws it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FieldView {

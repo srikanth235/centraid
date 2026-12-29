@@ -22,6 +22,15 @@ catalog! {
     plain follow_phone_store_read_failed = ("Couldn’t read from your phone. Try again.", "Couldn’t read from your phone. Try again.");
     plain locker_locked = ("Locker is locked. Unlock it and try again.", "Locker is locked. Unlock it and try again.");
     plain locker_not_saved = ("Couldn’t update Locker. Try again.", "Couldn’t update Locker. Try again.");
+    plain file_label = ("File", "File");
+    plain file_too_large = ("A file in Locker can be up to 20 MB.", "A file in Locker can be up to 20 MB.");
+    plain file_too_many = ("One item can hold up to 50 files.", "One item can hold up to 50 files.");
+    plain file_empty = ("There is nothing in that file.", "There is nothing in that file.");
+    plain file_kind = ("Locker keeps photos, PDFs and text files.", "Locker keeps photos, PDFs and text files.");
+    plain file_unread = ("Couldn’t read that file. Choose it again.", "Couldn’t read that file. Choose it again.");
+    plain file_not_here = ("This file has not come back to this phone yet.", "This file has not come back to this phone yet.");
+    plain file_not_opened = ("Couldn’t open this file. It may be damaged.", "Couldn’t open this file. It may be damaged.");
+    plain file_unnamed = ("Enter a name.", "Enter a name.");
     plain import_gone = ("That file is closed. Choose it again.", "That file is closed. Choose it again.");
     plain notify_invalid_button = ("That button does nothing.", "That button does nothing.");
 

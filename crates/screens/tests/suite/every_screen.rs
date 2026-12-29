@@ -139,6 +139,10 @@ impl RoomCtx for Ctx<'_> {
         free fn locker_import_preview(&self) -> Option<Arc<centraid_core::locker_import::ImportPreview>>;
         save fn locker_import_sealed(&self) -> Result<Value>;
         free fn locker_import_forget(&self);
+        save fn locker_file_sealed(&self, item: &str, path: &std::path::Path, name: &str, media_type: &str) -> Result<Value>;
+        read fn locker_file_note(&self, item: &str, field: &str) -> Result<centraid_core::locker_files::FileNote>;
+        save fn locker_file_renamed(&self, item: &str, field: &str, name: &str) -> Result<Value>;
+        read fn locker_file_opened(&self, item: &str, field: &str) -> Result<centraid_core::locker_files::OpenedFile>;
         read fn locker_reveal_field(&self, item: &str, field: &str) -> Result<zeroize::Zeroizing<String>>;
         read fn locker_otp_code(&self, item: &str, field: &str) -> Result<LockerCode>;
         read fn locker_reveal_earlier_field(&self, item: &str, seq: i64, field: &str) -> Result<zeroize::Zeroizing<String>>;
