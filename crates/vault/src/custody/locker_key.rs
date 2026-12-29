@@ -17,9 +17,9 @@
 //! adopt, and rotation across seats — is deleted (#1047 slice D1): there is one
 //! seat, it derives `K`, and nothing held a key file any more.
 //!
-//! Only secret **values** are encrypted. Title, url and username stay
-//! plaintext, so a locked Locker can list and search — which is the whole
-//! reason Locker is usable on a phone in airplane mode.
+//! Only secret **values** are encrypted under `K`. Title, address and username
+//! are plain inside the encrypted vault file, so an open Locker can search and
+//! filling can match them; nothing shows them while Locker is locked.
 //!
 //! Wire form `lk1:<base64(nonce ‖ ct ‖ tag)>`, XChaCha20-Poly1305, a fresh random
 //! 192-bit nonce per value, **AAD = `lk1\x1f<rowId>‖<keyId>`**. The `keyId` half is as
@@ -61,8 +61,7 @@ const TAG_BYTES: usize = 16;
 ///
 /// Stated ONCE, here, and read by the command plane's guards, the core's
 /// sealing and the tests. The list is tight on purpose: only where the value **is** the
-/// secret. Everything else on these tables is the browsable half a locked Locker
-/// still needs.
+/// secret. Everything else on these tables is plain inside the encrypted vault file.
 pub const LOCKER_ENCRYPTED_COLUMNS: &[(&str, &str, &[&str])] = &[
     ("locker_item_field", "id", &["value_sealed"]),
     ("locker_item_passkey", "id", &["private_key"]),
@@ -528,7 +527,7 @@ fn unlocks_sidecar_path(vault_path: &std::path::Path) -> std::path::PathBuf {
     vault_path.with_file_name(name)
 }
 
-pub(crate) fn read_failed_unlocks(
+pub fn read_failed_unlocks(
     vault_path: &std::path::Path,
 ) -> crate::error::Result<(u32, Option<String>)> {
     let path = unlocks_sidecar_path(vault_path);

@@ -101,6 +101,17 @@ const SHA256_ALLOWED: &[(&str, &str)] = &[
          published files' SHA-256; same reason as `asset.rs`",
     ),
     (
+        "core/src/locker_fill/passkey.rs",
+        "WebAuthn fixes SHA-256 for the client data hash, the relying party id hash \
+         and the ES256 signature, and the website checks all three. It names nothing \
+         inside a vault",
+    ),
+    (
+        "core/tests/suite/locker_fill.rs",
+        "plays the website that checks a passkey's answer, with another library; same \
+         reason as `core/src/locker_fill/passkey.rs`",
+    ),
+    (
         "assist/tests/suite/model_record.rs",
         "tests the model record, whose digest is the published file's SHA-256; same \
          reason as `assist/src/record.rs`",

@@ -648,6 +648,7 @@ dependencies = [
 name = "centraid-core"
 version = "1.0.0-alpha.0"
 dependencies = [
+ "aws-lc-rs",
  "axum",
  "base64 0.22.1",
  "blake3",
@@ -670,6 +671,7 @@ dependencies = [
  "jsonschema",
  "prost",
  "rand 0.9.5",
+ "ring",
  "rusqlite",
  "rustix",
  "serde",

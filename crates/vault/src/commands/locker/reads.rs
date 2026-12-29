@@ -22,21 +22,79 @@ pub const ADDRESSES_SQL: &str = "SELECT f.item_id, f.value_text, f.match_mode
 /// # Errors
 /// SQLite's refusal.
 pub fn items_for_identifier(connection: &Connection, identifier: &str) -> Result<Vec<String>> {
-    let Some(asked) = Address::parse(identifier) else {
-        return Ok(Vec::new());
-    };
+    Address::parse(identifier).map_or_else(|| Ok(Vec::new()), |asked| items_at(connection, &asked))
+}
+
+/// [`items_for_identifier`] for an address already read.
+///
+/// # Errors
+/// SQLite's refusal.
+pub fn items_at(connection: &Connection, asked: &Address) -> Result<Vec<String>> {
     let mut statement = connection.prepare_cached(ADDRESSES_SQL)?;
     let mut rows = statement.query([])?;
     let mut found = Vec::new();
     while let Some(row) = rows.next()? {
         let saved: Option<String> = row.get(1)?;
         let mode: Option<String> = row.get(2)?;
-        if saved.is_some_and(|saved| addresses::matches(&saved, mode.as_deref(), &asked)) {
+        if saved.is_some_and(|saved| addresses::matches(&saved, mode.as_deref(), asked)) {
             found.push(crate::id::get_id(row, 0)?);
         }
     }
     found.sort();
     found.dedup();
+    Ok(found)
+}
+
+/// One item that can fill a sign-in, by name. Never a secret: whether it holds one is a bit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginRef {
+    pub item_id: String,
+    pub title: String,
+    pub username: Option<String>,
+    /// The first address it is kept for.
+    pub address: Option<String>,
+    pub has_password: bool,
+    pub has_code: bool,
+}
+
+/// Every live item with a name, a password or a one-time code to fill, one indexed walk of its own
+/// fields to an item.
+pub const LOGINS_SQL: &str = "SELECT i.id, e.title,
+            (SELECT f.value_text FROM locker_item_field f
+              WHERE f.item_id = i.id AND f.field_key = 'username' AND f.single = 1),
+            (SELECT f.value_text FROM locker_item_field f
+              WHERE f.item_id = i.id AND f.kind = 'url' ORDER BY f.position, f.id LIMIT 1),
+            EXISTS (SELECT 1 FROM locker_item_field f
+              WHERE f.item_id = i.id AND f.field_key = 'password' AND f.single = 1
+                AND f.value_sealed IS NOT NULL),
+            EXISTS (SELECT 1 FROM locker_item_field f
+              WHERE f.item_id = i.id AND f.kind = 'otp' AND f.value_sealed IS NOT NULL)
+       FROM locker_item i JOIN entity e ON e.id = i.id
+      WHERE e.deleted_at IS NULL";
+
+/// # Errors
+/// SQLite's refusal.
+pub fn logins(connection: &Connection) -> Result<Vec<LoginRef>> {
+    let mut statement = connection.prepare_cached(LOGINS_SQL)?;
+    let rows = statement.query_map([], |row| {
+        Ok(LoginRef {
+            item_id: crate::id::get_id(row, 0)?,
+            title: row.get(1)?,
+            username: row.get(2)?,
+            address: row.get(3)?,
+            has_password: row.get(4)?,
+            has_code: row.get(5)?,
+        })
+    })?;
+    let mut found = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    found.retain(|login| {
+        login.has_password
+            || login.has_code
+            || login
+                .username
+                .as_deref()
+                .is_some_and(|name| !name.is_empty())
+    });
     Ok(found)
 }
 
@@ -51,6 +109,8 @@ pub struct PasskeyRef {
     pub user_name: Option<String>,
     pub display_name: Option<String>,
     pub last_used_at: Option<String>,
+    /// When it was made or its key replaced, in milliseconds.
+    pub changed_ms: i64,
 }
 
 /// The passkeys held for a site (`rp_id`), across every live item, by `locker_item_passkey_by_rp`.
@@ -63,7 +123,7 @@ pub fn passkeys_for_rp(connection: &Connection, rp_id: &str) -> Result<Vec<Passk
     };
     let mut statement = connection.prepare_cached(
         "SELECT p.id, p.item_id, p.rp_name, p.credential_id, p.user_handle, p.user_name,
-                p.display_name, p.last_used_at
+                p.display_name, p.last_used_at, p.updated_at
            FROM locker_item_passkey p JOIN entity e ON e.id = p.item_id
           WHERE p.rp_id = ?1 AND e.deleted_at IS NULL",
     )?;
@@ -80,6 +140,7 @@ pub fn passkeys_for_rp(connection: &Connection, rp_id: &str) -> Result<Vec<Passk
                 last_used_at: row
                     .get::<_, Option<i64>>(7)?
                     .map(crate::clock::format_iso_ms),
+                changed_ms: row.get(8)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;

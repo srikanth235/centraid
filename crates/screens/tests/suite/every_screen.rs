@@ -83,6 +83,13 @@ impl RoomHost for Flaky {
     fn changed(&self, ctx: &dyn RoomCtx, tables: &[String]) {
         self.inner.changed(&Ctx(ctx, &self.faults), tables);
     }
+    fn fill(
+        &self,
+        ctx: &dyn RoomCtx,
+        request: &wire::LockerFillRequest,
+    ) -> Result<wire::LockerFillResponse> {
+        self.inner.fill(&Ctx(ctx, &self.faults), request)
+    }
 }
 
 macro_rules! through {
@@ -118,6 +125,7 @@ impl RoomCtx for Ctx<'_> {
         free fn opening(&self) -> bool;
         read fn reader(&self) -> Result<centraid_domain::read::Reader>;
         free fn locker_unlocked(&self) -> bool;
+        free fn locker_fill(&self) -> Option<centraid_core::locker_fill::Desk>;
         read fn locker_shared_password_items(&self) -> Result<Vec<String>>;
         free fn locker_epoch(&self) -> u64;
         free fn locker_activity(&self);

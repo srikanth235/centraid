@@ -85,6 +85,21 @@ pub fn open(handle: &Handle, key: &str, root: bool) -> wire::RoomShown {
     .remove(0)
 }
 
+/// Opens `key` on a phone that says it can do each of `can`.
+pub fn open_with(handle: &Handle, key: &str, can: &[wire::RoomShellCan]) -> wire::RoomShown {
+    first(room_call(
+        handle,
+        wire::room_request::Kind::Open(wire::RoomOpen {
+            key: key.to_owned(),
+            tab: "home".to_owned(),
+            root: true,
+            platform: "android".to_owned(),
+            can: can.iter().map(|what| *what as i32).collect(),
+            ..Default::default()
+        }),
+    ))
+}
+
 pub fn shown_at(response: &wire::RoomResponse, key: &str) -> wire::RoomShown {
     response
         .shown
@@ -261,12 +276,26 @@ pub fn owner_answer(
     effect_id: u64,
     owner: wire::ShellOwner,
 ) -> wire::RoomResponse {
+    effect_answer(
+        handle,
+        instance,
+        effect_id,
+        wire::shell_effect_result::Outcome::Owner(owner),
+    )
+}
+
+pub fn effect_answer(
+    handle: &Handle,
+    instance: u64,
+    effect_id: u64,
+    outcome: wire::shell_effect_result::Outcome,
+) -> wire::RoomResponse {
     send(
         handle,
         instance,
         wire::room_event::Kind::EffectResult(wire::ShellEffectResult {
             effect_id,
-            outcome: Some(wire::shell_effect_result::Outcome::Owner(owner)),
+            outcome: Some(outcome),
         }),
     )
 }

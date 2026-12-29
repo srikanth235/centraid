@@ -249,6 +249,9 @@ pub trait RoomCtx {
 
     fn locker_seal_field(&self, field_id: &str, plaintext: &str) -> Result<(String, String)>;
 
+    /// The fill desk of the vault in front; `None` with no vault to fill from.
+    fn locker_fill(&self) -> Option<crate::locker_fill::Desk>;
+
     fn search(
         &self,
         request: &centraid_search::EachRequest,
@@ -312,6 +315,16 @@ pub trait RoomHost: Send + Sync {
     /// # Errors
     /// A refusal the shell should see as a typed error.
     fn call(&self, ctx: &dyn RoomCtx, request: &wire::RoomRequest) -> Result<wire::RoomResponse>;
+
+    /// What the phone's fill service asks: the room to open, or what the keyboard may offer.
+    ///
+    /// # Errors
+    /// An ask that is not complete, or is for a site its address does not match.
+    fn fill(
+        &self,
+        ctx: &dyn RoomCtx,
+        request: &wire::LockerFillRequest,
+    ) -> Result<wire::LockerFillResponse>;
 
     /// A commit wrote these tables: rooms that read them are built again and shown.
     fn changed(&self, ctx: &dyn RoomCtx, tables: &[String]);

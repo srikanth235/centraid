@@ -381,6 +381,10 @@ pub struct HandleState {
     /// library writes no key down).
     pub(crate) keys: Option<crate::phone::Keyring>,
     pub(crate) locker_session: Arc<Mutex<Option<LockerSession>>>,
+    pub(crate) fill: crate::locker_fill::Slot,
+    /// This process only fills in other apps: it holds no writer, reads through
+    /// [`Vault::read_only`] and answers nothing else ([`answers_a_filler`]).
+    fill_only: Option<FillOnly>,
     pub(crate) locker_epoch: AtomicU64,
     /// THE LAST REUSE COMPARISON, held in memory only: the sealed password cells it was made from
     /// (ciphertext, so a changed, added, trashed or purged password changes them) and the item ids
@@ -437,6 +441,11 @@ impl Drop for HandleState {
     }
 }
 
+/// The phone's storage stays open to a core that only fills for as long as the core does.
+struct FillOnly {
+    _storage: Option<centraid_vault::file::protection::Protection>,
+}
+
 pub(crate) struct LockerSession {
     pub(crate) key: centraid_identity::LockerKey,
     pub(crate) key_id: String,
@@ -486,6 +495,7 @@ impl Core {
             without_vault,
             pkarr_relays,
             fast_test,
+            fill_only,
         } = config;
         // BEFORE THE FILE IS TOUCHED. A stale core that opened the vault and
         // then refused would have already run whatever migration its own
@@ -529,7 +539,12 @@ impl Core {
         if !without_vault && let Some(shelf) = shelf_config.as_ref() {
             recover_shelf(&shelf.dir);
         }
-        Self::recover_replacement(&path)?;
+        let fill_only = fill_only
+            .map(|storage| Self::open_to_fill(&path, storage))
+            .transpose()?;
+        if fill_only.is_none() {
+            Self::recover_replacement(&path)?;
+        }
         if !without_vault
             && let Some(shelf) = shelf_config.as_ref()
             && !cfg!(any(target_os = "ios", target_os = "android"))
@@ -543,7 +558,7 @@ impl Core {
         // of a restore that has not landed — and it draws that rather than
         // being handed a failure. Founding an empty one instead would be a
         // silently empty product over the member's own data.
-        let vault = if without_vault || (!founded && !create) {
+        let vault = if fill_only.is_some() || without_vault || (!founded && !create) {
             None
         } else {
             Some(Self::open_vault_with_mode(
@@ -566,13 +581,17 @@ impl Core {
         let plane = crate::phone::Plane::of(&path)
             .with_export_ceiling(export_ceiling)
             .with_pkarr_relays(pkarr_relays);
-        plane.sweep_scratch();
+        if fill_only.is_none() {
+            plane.sweep_scratch();
+        }
         let handle = Handle::new(|me| HandleState {
             me,
             plane,
             path,
             keys,
             locker_session: Arc::new(Mutex::new(None)),
+            fill: crate::locker_fill::Slot::default(),
+            fill_only,
             locker_epoch: AtomicU64::new(next_locker_epoch()),
             locker_shared_cache: Mutex::new(None),
             locker_password_opens: AtomicU64::new(0),
@@ -625,11 +644,35 @@ impl Core {
             #[cfg(test)]
             progress: tests::Progress::default(),
         });
+        if handle.fills_only() {
+            return Ok(handle);
+        }
+        handle.write_what_filling_left();
         handle.tidy_in_background("centraid-money-repeats", Tidy::Repeats);
         handle.start_trash_tidy();
         handle.start_index_drain();
         handle.start_revision_tidy();
         Ok(handle)
+    }
+
+    /// Check that there is a vault of this build at `path` that this process can read. It writes
+    /// nothing: the app put the storage key's marker there.
+    fn open_to_fill(
+        path: &std::path::Path,
+        storage: crate::config::StorageKey,
+    ) -> Result<FillOnly> {
+        use centraid_vault::file::protection::Protection;
+        let root = path.parent().and_then(std::path::Path::parent);
+        let storage = match (root, storage.0) {
+            (Some(root), Some(key)) if !Protection::can_initialize(root) => {
+                Some(Protection::mount(root, *key)?)
+            }
+            _ => None,
+        };
+        if Vault::probe_shelf_entry(path)?.is_none() {
+            return Err(CoreError::Unpaired);
+        }
+        Ok(FillOnly { _storage: storage })
     }
 
     /// Put right a replacement of the vault at `vault_file` that a crash cut short: the old copy
@@ -1276,6 +1319,11 @@ impl HandleState {
         request_id: u64,
         kind: RequestKind,
     ) -> Result<wire::Response> {
+        if self.fills_only() && !answers_a_filler(request) {
+            return Err(CoreError::Unavailable {
+                reason: "this process only fills in other apps".to_owned(),
+            });
+        }
         match self.dispatch(request, request_id, kind) {
             Err(error @ CoreError::VaultMoved { .. }) => {
                 self.follow_vault_moved();
@@ -1298,6 +1346,21 @@ impl HandleState {
         // [`crate::phone::backup_reads::TABLE`].
         if crate::phone::backup_reads::moves_the_ledger(request) {
             self.backup_moved();
+        }
+    }
+
+    pub(crate) const fn fills_only(&self) -> bool {
+        self.fill_only.is_some()
+    }
+
+    /// Write the logins and passkeys the phone's fill extension left. What cannot be written waits.
+    pub(crate) fn write_what_filling_left(&self) {
+        if self
+            .with_vault_if_any(|vault| Ok(vault.is_some()))
+            .unwrap_or(false)
+            && let Err(error) = crate::locker_fill::change::drain(self)
+        {
+            tracing::warn!(%error, "what filling left for Locker waits");
         }
     }
 
@@ -1667,6 +1730,7 @@ impl HandleState {
             .locker_session
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        self.fill.clear();
         self.events.close();
         // THE VAULTS THE SHELF HOLDS GO WITH THE DOOR TO THEM.
         if let Some(vaults) = self.vaults.get() {
@@ -1988,6 +2052,7 @@ impl HandleState {
             .locker_session
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        target.fill.clear();
         target
             .locker_epoch
             .store(next_locker_epoch(), Ordering::SeqCst);
@@ -2522,16 +2587,23 @@ impl HandleState {
                 if let Some(wire::room_request::Kind::Lifecycle(lifecycle)) = &request.kind {
                     if lifecycle.phase() == wire::room_lifecycle::Phase::Foreground {
                         let front = self.foreground_if_shelved();
-                        if front.is_some() || self.vaults().is_none() {
-                            front
-                                .as_deref()
-                                .unwrap_or(self)
-                                .tidy_in_background("centraid-money-repeats", Tidy::Repeats);
+                        if (front.is_some() || self.vaults().is_none()) && !self.fills_only() {
+                            let front = front.as_deref().unwrap_or(self);
+                            front.write_what_filling_left();
+                            front.tidy_in_background("centraid-money-repeats", Tidy::Repeats);
                         }
                     }
                     self.follow_lifecycle(lifecycle);
                 }
                 Ok(response(wire::response::Kind::Room(answer)))
+            }
+            K::LockerFill(request) => {
+                let host = self.rooms.get().ok_or_else(|| CoreError::Unsupported {
+                    type_url: "centraid.core.v1.LockerFillRequest".to_owned(),
+                })?;
+                Ok(response(wire::response::Kind::LockerFill(
+                    host.fill(self, request)?,
+                )))
             }
             K::Device(request) => Ok(response(wire::response::Kind::Device(
                 self.device_call(request)?,
@@ -4282,6 +4354,22 @@ fn response(kind: wire::response::Kind) -> wire::Response {
     wire::Response { kind: Some(kind) }
 }
 
+/// What a core that only fills answers: the handshake, the fill desk, and the rooms the desk names.
+fn answers_a_filler(request: &wire::Request) -> bool {
+    use wire::request::Kind as K;
+    match &request.kind {
+        Some(K::Hello(_) | K::LockerFill(_)) => true,
+        Some(K::Room(room)) => match &room.kind {
+            Some(wire::room_request::Kind::Open(open)) => {
+                open.deep_link.is_empty() && open.key.starts_with(crate::locker_fill::ROOM)
+            }
+            Some(_) => true,
+            None => false,
+        },
+        _ => false,
+    }
+}
+
 /// Whether a request is cancellable.
 ///
 /// A paged read, a command and a handshake are **bounded**: they finish on
@@ -4344,6 +4432,9 @@ fn request_kind(request: &wire::Request) -> RequestKind {
             // A ROOM EVENT IS A HANDFUL OF READS AND ONE ACTION; THE NOTIFICATION SERVICE'S
             // DOORS READ THE ALERT INDEX AND RUN IDEMPOTENT COMMANDS, EACH BOUNDED.
             | K::Room(_)
+            // A FILL ASK KEEPS WHAT THE PHONE SENT AND NAMES A ROOM; what was left for the app before
+            // it is at most `handoff::MOST_WAITING` commands.
+            | K::LockerFill(_)
             | K::Device(_)
             | K::Follow(_)
             | K::Notify(_)

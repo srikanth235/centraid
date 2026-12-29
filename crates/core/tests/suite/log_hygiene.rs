@@ -108,6 +108,7 @@ fn a_driven_run_writes_no_vault_content_to_the_log() {
         let _ = phone.command(name, &input, &format!("refused:{name}"));
     }
 
+    fill_with_secrets(&phone, dir.path());
     forget(&phone, &id);
     drop(phone);
 
@@ -118,5 +119,61 @@ fn a_driven_run_writes_no_vault_content_to_the_log() {
     );
     for secret in [TITLE, BODY, PASSWORD, LABEL, WORDS, "abandon abandon"] {
         assert!(!log.contains(secret), "the log holds `{secret}`:\n{log}");
+    }
+}
+
+fn fill_with_secrets(phone: &centraid_core::Handle, dir: &std::path::Path) {
+    use centraid_api_proto::core_v1 as wire;
+    use centraid_core::locker_fill::Keep;
+    use centraid_core::rooms::RoomCtx as _;
+    use wire::locker_fill_request::Kind as Ask;
+
+    phone.locker_unlock().expect("Locker opens");
+    let place = Some(wire::LockerFillPlace {
+        address: format!("https://{}.example/{BODY}", LABEL.to_lowercase()),
+        app_name: TITLE.to_owned(),
+        ..Default::default()
+    });
+    let save = Ask::Save(wire::LockerSaveAsk {
+        place: place.clone(),
+        username: LABEL.to_owned(),
+        password: PASSWORD.to_owned(),
+    });
+    let fill = Ask::Fill(wire::LockerFillAsk {
+        place,
+        boxes: vec![
+            wire::LockerFillBox::Username as i32,
+            wire::LockerFillBox::Password as i32,
+        ],
+        all: false,
+    });
+    let mut config = centraid_core::CoreConfig::new(dir.join("vault.db"))
+        .opening_existing()
+        .with_seed(seed(), 0);
+    config.fill_only = Some(centraid_core::config::StorageKey::default());
+    let filler = centraid_core::Core::open(config).expect("opens to fill");
+    for handle in [&filler, phone] {
+        let desk = handle.locker_fill().expect("a vault");
+        let id = desk.start(&save).expect("starts").expect("is allowed");
+        assert!(desk.save(&id, &Keep::Decide).is_err());
+        desk.open(&id).expect("opens");
+        desk.save(&id, &Keep::AsNew).expect("kept");
+        let id = desk.start(&fill).expect("starts").expect("is allowed");
+        desk.open(&id).expect("opens");
+        let login = desk.logins(&id).expect("listed").here[0].item_id.clone();
+        desk.fill(&id, &login, false).expect("filled");
+        assert!(
+            desk.start(&Ask::Save(wire::LockerSaveAsk {
+                password: PASSWORD.to_owned(),
+                username: LABEL.to_owned(),
+                ..Default::default()
+            }))
+            .is_err()
+        );
+        let _ = handle.call(&wire::Request {
+            kind: Some(wire::request::Kind::LockerFill(wire::LockerFillRequest {
+                kind: Some(save.clone()),
+            })),
+        });
     }
 }

@@ -894,3 +894,44 @@ pub fn remove_backup_blob_tracking(
     )?;
     Ok(())
 }
+
+/// How many items Locker holds, those in the trash with them.
+#[must_use]
+pub fn locker_items(connection: &Connection) -> i64 {
+    rows_of(connection, "SELECT count(*) FROM locker_item")
+}
+
+/// How many of them were ever used.
+#[must_use]
+pub fn locker_items_used(connection: &Connection) -> i64 {
+    rows_of(
+        connection,
+        "SELECT count(*) FROM locker_item WHERE last_used_at IS NOT NULL",
+    )
+}
+
+#[must_use]
+pub fn locker_passkeys(connection: &Connection) -> i64 {
+    rows_of(connection, "SELECT count(*) FROM locker_item_passkey")
+}
+
+fn rows_of(connection: &Connection, sql: &str) -> i64 {
+    connection
+        .query_row(sql, [], |row| row.get(0))
+        .expect("a count")
+}
+
+/// Give each of two logins the other's sealed password, and cut every passkey's key short.
+///
+/// # Errors
+/// SQLite's refusal to open or write the file.
+pub fn damage_locker(path: &std::path::Path) -> rusqlite::Result<()> {
+    Connection::open(path)?.execute_batch(
+        "CREATE TEMP TABLE cell AS SELECT item_id, value_sealed FROM locker_item_field
+           WHERE field_key = 'password';
+         UPDATE locker_item_field SET value_sealed = (
+           SELECT cell.value_sealed FROM cell WHERE cell.item_id <> locker_item_field.item_id)
+          WHERE field_key = 'password';
+         UPDATE locker_item_passkey SET private_key = substr(private_key, 1, 40);",
+    )
+}

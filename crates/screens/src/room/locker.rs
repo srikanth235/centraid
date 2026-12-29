@@ -397,13 +397,39 @@ fn ask_to_unlock() -> Outcome {
 }
 
 pub(super) fn ask_to_unlock_as(tag: &str) -> Outcome {
+    owner_check(tag, words::wall_reason(EN))
+}
+
+pub(super) fn owner_check(tag: &str, reason: String) -> Outcome {
     Outcome::effect(
         tag,
         wire::shell_effect::Kind::OwnerCheck(wire::ShellOwnerCheck {
-            reason: words::wall_reason(EN),
-            ..wire::ShellOwnerCheck::default()
+            reason,
+            cancel: false,
         }),
     )
+}
+
+/// To the phone's own page for a screen lock, and what is said when it does not open.
+pub(super) fn screen_lock_settings(tag: &str, input: &Input) -> Outcome {
+    match input {
+        Input::Tap => Outcome::effect(
+            tag,
+            wire::shell_effect::Kind::OpenSettings(wire::ShellOpenSettings {
+                system: "screen_lock".to_owned(),
+                choose: false,
+            }),
+        ),
+        Input::Effect(result)
+            if matches!(
+                result.outcome,
+                Some(wire::shell_effect_result::Outcome::Failed(_))
+            ) =>
+        {
+            Outcome::refuse(&words::wall_settings_unavailable(EN))
+        }
+        _ => Outcome::default(),
+    }
 }
 
 fn handle_band_nav(tag: &str) -> Option<Outcome> {
@@ -822,6 +848,44 @@ impl LockerItemsRoom {
     }
 }
 
+/// How often the phone did not know the member, and when last.
+pub(super) fn refused_line(
+    door: &dyn super::door::Door,
+    (count, at): (u32, Option<String>),
+) -> Option<String> {
+    let at = at
+        .map(|at| super::said::moment(EN, door, &at))
+        .unwrap_or_default();
+    (count > 0).then(|| {
+        fill(
+            &words::wall_failed(EN),
+            &[("count", &count.to_string()), ("at", &at)],
+        )
+    })
+}
+
+/// What a wall and its key say for the check this phone does, and the key's icon.
+pub(super) fn check_words(biometry: &str) -> (String, String, &'static str) {
+    match biometry {
+        "fingerprint" | "touch" => (
+            words::wall_body_fingerprint(EN),
+            words::wall_unlock_fingerprint(EN),
+            "Fingerprint",
+        ),
+        "optic" => (
+            words::wall_body_optic(EN),
+            words::wall_unlock_optic(EN),
+            "ScanFace",
+        ),
+        "passcode" => (
+            words::wall_body_passcode(EN),
+            words::wall_unlock_passcode(EN),
+            "Lock",
+        ),
+        _ => (words::wall_body(EN), words::wall_unlock(EN), "ScanFace"),
+    }
+}
+
 fn locked_page(b: &mut Build<'_>, wall: wire::RoomBlock) -> wire::Room {
     room(wire::RoomKind::AppPlace, LOCKER)
         .title(&words::title(EN))
@@ -846,16 +910,7 @@ impl RoomScreen for LockerItemsRoom {
                 .door
                 .locker_failed_unlocks()
                 .ok()
-                .filter(|(count, _)| *count > 0)
-                .map(|(count, at)| {
-                    let at = at
-                        .map(|at| super::said::moment(EN, b.door, &at))
-                        .unwrap_or_default();
-                    fill(
-                        &words::wall_failed(EN),
-                        &[("count", &count.to_string()), ("at", &at)],
-                    )
-                });
+                .and_then(|refused| refused_line(b.door, refused));
             let failure = match (persisted_failure, self.unlock_failure.as_str()) {
                 (Some(persisted), "") => persisted,
                 (Some(persisted), latest) => format!("{persisted}\n{latest}"),
@@ -879,24 +934,7 @@ impl RoomScreen for LockerItemsRoom {
                 );
                 return locked_page(b, wall);
             }
-            let (wall_body, wall_unlock, wall_icon) = match biometry.as_str() {
-                "fingerprint" | "touch" => (
-                    words::wall_body_fingerprint(EN),
-                    words::wall_unlock_fingerprint(EN),
-                    "Fingerprint",
-                ),
-                "optic" => (
-                    words::wall_body_optic(EN),
-                    words::wall_unlock_optic(EN),
-                    "ScanFace",
-                ),
-                "passcode" => (
-                    words::wall_body_passcode(EN),
-                    words::wall_unlock_passcode(EN),
-                    "Lock",
-                ),
-                _ => (words::wall_body(EN), words::wall_unlock(EN), "ScanFace"),
-            };
+            let (wall_body, wall_unlock, wall_icon) = check_words(&biometry);
             let unlock = blocks::action(
                 &mut b.sel,
                 "wall/unlock",
@@ -1055,24 +1093,7 @@ impl RoomScreen for LockerItemsRoom {
             return lock_outcome(e);
         }
         if tag == "locker:screen-lock" {
-            return match input {
-                Input::Tap => Outcome::effect(
-                    tag,
-                    wire::shell_effect::Kind::OpenSettings(wire::ShellOpenSettings {
-                        system: "screen_lock".to_owned(),
-                        choose: false,
-                    }),
-                ),
-                Input::Effect(result)
-                    if matches!(
-                        result.outcome,
-                        Some(wire::shell_effect_result::Outcome::Failed(_))
-                    ) =>
-                {
-                    Outcome::refuse(&words::wall_settings_unavailable(EN))
-                }
-                _ => Outcome::default(),
-            };
+            return screen_lock_settings(tag, input);
         }
         if tag == "locker:unlock" {
             if let Input::Effect(result) = input {
