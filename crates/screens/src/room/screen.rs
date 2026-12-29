@@ -195,6 +195,7 @@ pub struct Build<'a> {
     pub depth: usize,
     /// The title of the page this one was opened from, when there is one: what its back key names.
     pub parent: Option<String>,
+    pub parent_key: Option<String>,
     pub sel: Sel,
     pub ui: &'a mut Ui,
     pub door: &'a dyn Door,
@@ -285,6 +286,7 @@ impl<'a> Build<'a> {
         Self {
             depth,
             parent: None,
+            parent_key: None,
             sel,
             ui,
             door,

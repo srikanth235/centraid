@@ -843,6 +843,29 @@ fn the_photo_on_home_opens_the_day_it_names_or_the_library_and_back_returns_home
         .expect("a way back");
     let home = last(send(&handle, &day, tap(&back.selector_id)));
     assert_eq!(key_of(&home), "home");
+
+    let day = opened(&handle);
+    let all = all_photos(&day).expect("a way to every photo");
+    assert_eq!(all.label, "All photos");
+    let library = last(send(&handle, &day, tap(&all.selector_id)));
+    assert_eq!(key_of(&library), "photos");
+}
+
+fn all_photos(shown: &wire::RoomShown) -> Option<wire::RoomKey> {
+    shown.room.as_ref()?.header.as_ref()?.lead.clone()
+}
+
+#[test]
+fn a_day_opened_inside_photos_leaves_the_way_to_every_photo_to_back() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "photo-day");
+    let today = centraid_vault::clock::Clock::now_text(&*clock());
+    let past = format!("2024{}", &today[4..10]);
+    photo(&handle, "Then", &format!("{past}T10:00:00.000Z"), json!({}));
+    let collections = open(&handle, "photos/collections");
+    let day = last(send(&handle, &collections, tap("otd/2024")));
+    assert_eq!(key_of(&day), format!("photos/on-this-day/{past}"));
+    assert_eq!(all_photos(&day), None);
 }
 
 #[test]

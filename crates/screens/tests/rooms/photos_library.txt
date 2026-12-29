@@ -9,10 +9,10 @@ room app_place key="photos"
     filter clear=#filter/clear
       menu #photos-filter-menu
         section
-          item "Select" #filter/select
+          item "Select" sym="CheckCircle" #filter/select
         section "Show"
-          item "All photos" checked #filter/all
-          item "Starred" #filter/starred
+          item "All photos" sym="Image" checked #filter/all
+          item "Starred" sym="Star" #filter/starred
   band home=#band/home search=#band/search
     tab "Library" sym="Image" selected #tab/library
     tab "Collections" sym="Layers" #tab/collections

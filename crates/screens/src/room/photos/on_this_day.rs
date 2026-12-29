@@ -166,12 +166,27 @@ impl RoomScreen for DayPage {
                 String::new(),
             )]
         };
-        room(wire::RoomKind::PushedPage, &self.key())
+        let mut page = room(wire::RoomKind::PushedPage, &self.key())
             .title(&title)
             .subtitle(&line)
-            .back_from(b, &words::collections_title(EN))
-            .ready(content)
-            .build()
+            .back_from(b, &words::collections_title(EN));
+        let from_photos = b
+            .parent_key
+            .as_deref()
+            .is_some_and(|key| key.split('/').next() == Some(super::PHOTOS));
+        if !from_photos {
+            page = page.lead(wire::RoomKey {
+                selector_id: b
+                    .sel
+                    .on("header/library", Handler::Open(super::PHOTOS.to_owned())),
+                role: wire::RoomKeyRole::Verb as i32,
+                label: words::filter_all_photos(EN),
+                icon: "ChevronRight".to_owned(),
+                enabled: true,
+                ..Default::default()
+            });
+        }
+        page.ready(content).build()
     }
 
     fn on(&mut self, _e: &mut Event<'_>, _tag: &str, _input: &Input) -> Outcome {

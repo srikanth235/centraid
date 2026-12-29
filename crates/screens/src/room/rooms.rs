@@ -244,6 +244,7 @@ struct Entry {
     depth: usize,
     hue_key: String,
     parent: Option<String>,
+    parent_key: Option<String>,
     /// The room under this one is its own app's first page, whose name the room knows itself.
     over_own_root: bool,
     /// Opened from Home's plus: its save closes it onto Home.
@@ -475,6 +476,7 @@ impl Rooms {
                     .filter(|room| room.key == super::first::WELCOME)
                     .map(|_| crate::strings::room::home_title(crate::strings::Locale::En))
             });
+        let parent_key = beneath.map(|room| room.key.clone());
         let id = self.next;
         let mut ui = Ui::default();
         if key == super::chat::CHAT
@@ -499,6 +501,7 @@ impl Rooms {
             depth: if replace { 1 } else { held + 1 },
             hue_key,
             parent,
+            parent_key,
             over_own_root,
             from_add: false,
             screen,
@@ -1150,7 +1153,13 @@ impl Rooms {
             .stacks
             .get(tab)
             .and_then(|stack| stack.get(from))
-            .map(|entry| (entry.parent.clone(), entry.over_own_root));
+            .map(|entry| {
+                (
+                    entry.parent.clone(),
+                    entry.parent_key.clone(),
+                    entry.over_own_root,
+                )
+            });
         if words.is_some()
             && let Some((kind, _)) = RESUMABLE_DRAFTS.iter().find(|(_, base)| *base == key)
         {
@@ -1166,8 +1175,9 @@ impl Rooms {
         };
         stack.remove(from);
         if let Some(entry) = stack.last_mut() {
-            if let Some((parent, over_own_root)) = parent {
+            if let Some((parent, parent_key, over_own_root)) = parent {
                 entry.parent = parent;
+                entry.parent_key = parent_key;
                 entry.over_own_root = over_own_root;
             }
             entry.from_add = from_add;
@@ -2643,6 +2653,7 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
     }
     let mut build = Build::new(&mut entry.ui, door, entry.depth);
     build.parent.clone_from(&entry.parent);
+    build.parent_key.clone_from(&entry.parent_key);
     let mut room = entry.screen.build(&mut build);
     if room.hue_key.is_empty() {
         room.hue_key.clone_from(&entry.hue_key);
