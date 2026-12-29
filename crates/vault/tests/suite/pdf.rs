@@ -507,7 +507,7 @@ fn marks_and_form_values_are_painted_into_a_copy_for_a_renderer_that_skips_them(
 #[test]
 fn a_form_value_that_came_without_a_drawing_is_painted_too() {
     let mut doc = form();
-    for (_, object) in &mut doc.objects {
+    for object in doc.objects.values_mut() {
         let Ok(field) = object.as_dict_mut() else {
             continue;
         };

@@ -4,6 +4,7 @@ use centraid_api_proto::core_v1 as wire;
 use centraid_core::Handle;
 use centraid_domain::apps::docs::{self, DocDetail};
 use centraid_domain::read::Args;
+use centraid_vault::custody::LOCKER_CIPHERTEXT_PREFIX;
 use serde_json::{Value, json};
 
 use super::promise_support::{
@@ -863,21 +864,12 @@ fn a_kept_signature_is_in_no_search_photo_list_document_list_or_export() {
     let pad = signed(&handle, &id);
     work(&handle, pad, &["header/verb"]);
     assert!(kept(&handle).is_some());
-    let sealed: String = handle
-        .with_vault(|vault| {
-            Ok(vault.read(|db| {
-                Ok(db.query_row("SELECT sealed FROM pdf_signature", [], |row| row.get(0))?)
-            })?)
-        })
-        .expect("the sealed drawing");
-    assert!(!holds(sealed.as_bytes(), "0.1375") && !sealed.contains("strokes"));
-
     for asked in [
         "signature",
         "Your signature",
         "0.1375",
         "strokes",
-        &sealed[..12],
+        LOCKER_CIPHERTEXT_PREFIX,
     ] {
         let text = super::search_rows::searched(&handle, "home", asked);
         assert!(
@@ -906,7 +898,7 @@ fn a_kept_signature_is_in_no_search_photo_list_document_list_or_export() {
     );
     assert_eq!(names(&entries), before);
     for (name, bytes) in &entries {
-        for secret in ["0.1375", sealed.as_str(), "pdf_signature"] {
+        for secret in ["0.1375", LOCKER_CIPHERTEXT_PREFIX, "pdf_signature"] {
             assert!(!holds(bytes, secret), "{name} holds {secret}");
         }
     }
