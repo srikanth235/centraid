@@ -287,7 +287,7 @@ final class MiniAppRegressionTests: XCTestCase {
             XCTAssertTrue(app.staticTexts["Audit Reminder \(runID)"].firstMatch.waitForExistence(timeout: 10))
         }
         launch(); open("notes"); add()
-        let title = app.textFields.matching(identifier: "editor-title").firstMatch
+        let title = app.textViews.matching(identifier: "editor-title").firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 10))
         if title.exists { title.tap(); title.typeText("Audit Note \(runID)") }
         let body = app.textViews.matching(identifier: "editor-body").firstMatch
@@ -309,7 +309,7 @@ final class MiniAppRegressionTests: XCTestCase {
         launch()
         open("notes")
         add()
-        let title = app.textFields["editor-title"]
+        let title = app.textViews["editor-title"]
         let body = app.textViews["editor-body"]
         let destination = "Trip \(runID) and tickets"
         XCTAssertTrue(title.waitForExistence(timeout: 10))
@@ -346,7 +346,7 @@ final class MiniAppRegressionTests: XCTestCase {
     @MainActor func testSavedNoteIncludesTheLastLineAfterRelaunch() {
         launch(); open("notes"); add()
         let title = "Last line \(runID)"
-        let field = app.textFields["editor-title"]
+        let field = app.textViews["editor-title"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap()
         field.typeText(title)

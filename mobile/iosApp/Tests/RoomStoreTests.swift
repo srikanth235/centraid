@@ -33,6 +33,7 @@ final class RoomStoreTests: XCTestCase {
             store.canvas(instance: 7, selectorID: "editor", kind: .noteEdit(.with {
                 $0.seq = seq
                 $0.body = text
+                $0.caret = UInt32(text.utf16.count)
             }))
         }
         type(1, "a")
@@ -63,21 +64,23 @@ final class RoomStoreTests: XCTestCase {
     func testLettersWaitingInTheMiddleOfANoteGoAsOneAndAKeyStandsBetweenThem() async {
         let core = RoomEffectTestCore()
         let store = RoomStore(core: core)
-        func type(_ seq: UInt64, _ text: String) {
+        func type(_ seq: UInt64, _ marked: String) {
+            let parts = marked.components(separatedBy: "^")
             store.canvas(instance: 7, selectorID: "editor", kind: .noteEdit(.with {
                 $0.seq = seq
-                $0.body = text
+                $0.body = parts.joined()
+                $0.caret = UInt32(parts[0].utf16.count)
             }))
         }
-        type(1, "| a |\nend")
-        type(2, "| ab |\nend")
-        type(3, "| abb |\nend")
+        type(1, "| a^ |\nend")
+        type(2, "| ab^ |\nend")
+        type(3, "| abb^ |\nend")
         store.canvas(instance: 7, selectorID: "editor", kind: .noteFormat(.with { $0.seq = 4 }))
-        type(5, "| abbc |\nend")
-        type(6, "| abbc |\n\nend")
-        type(7, "| abbc |\n\nxend")
-        type(8, "| abbc |\n\nxyend")
-        type(9, "| ab |\n\nxyend")
+        type(5, "| abbc^ |\nend")
+        type(6, "| abbc |\n\n^end")
+        type(7, "| abbc |\n\nx^end")
+        type(8, "| abbc |\n\nxy^end")
+        type(9, "| ab^ |\n\nxyend")
         _ = await store.reportDeviceFacts(.init())
         var calls: [String] = []
         for await request in core.requests {
@@ -92,6 +95,45 @@ final class RoomStoreTests: XCTestCase {
         }
         XCTAssertEqual(calls, [
             "| abb |\nend", "key 4", "| abbc |\nend", "| abbc |\n\nend", "| abbc |\n\nxyend", "| ab |\n\nxyend",
+        ])
+    }
+
+    func testWaitingLettersAreJoinedOnlyToTheEndOfAWordAndWhereTheCaretWas() async {
+        let core = RoomEffectTestCore()
+        let store = RoomStore(core: core)
+        func send(_ seq: UInt64, _ title: String, _ marked: String) {
+            let parts = marked.components(separatedBy: "^")
+            store.canvas(instance: 7, selectorID: "editor", kind: .noteEdit(.with {
+                $0.seq = seq
+                $0.title = title
+                $0.body = parts.joined()
+                $0.caret = UInt32(parts[0].utf16.count)
+            }))
+        }
+        send(1, "T", "^")
+        send(2, "Tr", "^")
+        send(3, "Tr ", "^")
+        send(4, "Tr x", "^")
+        store.tap(instance: 7, selectorID: "menu")
+        send(5, "Tr x", "a^")
+        send(6, "Tr x", "aa^")
+        send(7, "Tr x", "aa.^")
+        send(8, "Tr x", "aa. ^")
+        send(9, "Tr x", "aa. b^")
+        send(10, "Tr x", "aa. b\u{1F600}^")
+        send(11, "Tr x", "c^aa. b\u{1F600}")
+        send(12, "Tr x", "cc^aa. b\u{1F600}")
+        _ = await store.reportDeviceFacts(.init())
+        var calls: [String] = []
+        for await request in core.requests {
+            guard case .room(let room)? = request.kind else { continue }
+            if case .facts? = room.kind { break }
+            guard case .send(let send)? = room.kind, case .canvas(let event)? = send.event.kind,
+                  case .noteEdit(let edit)? = event.kind else { continue }
+            calls.append("\(edit.title)|\(edit.body)")
+        }
+        XCTAssertEqual(calls, [
+            "Tr |", "Tr x|", "Tr x|aa. ", "Tr x|aa. b\u{1F600}", "Tr x|ccaa. b\u{1F600}",
         ])
     }
 

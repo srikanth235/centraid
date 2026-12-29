@@ -29,10 +29,6 @@ enum NoteCaret {
 
 /// A title is one paragraph: Return goes on to the text, and a pasted line break is a space.
 enum NoteTitle {
-    static func asksForTheText(_ typed: String, after title: String) -> Bool {
-        typed.filter(\.isNewline).count == 1 && typed.filter { !$0.isNewline } == title
-    }
-
     static func oneParagraph(_ typed: String) -> String {
         guard typed.contains(where: \.isNewline) else { return typed }
         return typed.split(whereSeparator: \.isNewline).joined(separator: " ")
@@ -124,11 +120,6 @@ struct NoteEditorCanvasView: View {
     let onCanvas: (Centraid_Core_V1_RoomCanvasEvent) -> Void
     let callbacks: RoomCallbacks?
 
-    private enum Field: Hashable {
-        case title
-        case body
-    }
-
     @State private var localTitle: String
     @State private var page: NotePage
     @State private var spot: NoteSpot
@@ -136,8 +127,11 @@ struct NoteEditorCanvasView: View {
     @State private var sync: NoteEditorSync
     @State private var lastTrigger: NoteTriggerDetector.Match?
     @State private var caretRect: CGRect?
-    @FocusState private var focusedField: Field?
+    @State private var titleSelection = NSRange(location: 0, length: 0)
+    @State private var titleEditing = false
     @State private var bodyEditing = false
+    @State private var steps = false
+    @State private var history = NoteHistory()
     @State private var writesOnAfterSheet = false
     @State private var keyboardUp = false
     @State private var places = ProsePlaces()
@@ -261,7 +255,11 @@ struct NoteEditorCanvasView: View {
         .onChange(of: selection) { _, _ in
             emitTriggerIfNeeded(afterEdit: false)
         }
-        .onChange(of: editor) { _, _ in takeFromCore() }
+        .onChange(of: editor, initial: true) { _, _ in
+            history.show(undo: editor.undo, redo: editor.redo, press: step)
+            takeFromCore()
+        }
+        .preference(key: NoteHistoryShown.self, value: historyShown)
         .onChange(of: writing) { _, _ in takeFromCore() }
         .onChange(of: asks) { _, asks in
             guard !asks else { return }
@@ -333,21 +331,17 @@ struct NoteEditorCanvasView: View {
     private var editableContent: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !editor.bodyOnly {
-                TextField(
-                    "", text: titleText,
-                    prompt: Text(KitWords.NOTE_EDITOR_TITLE).foregroundStyle(Surface.meta), axis: .vertical
-                )
-                    .focused($focusedField, equals: .title)
-                    .kitType(.hero)
-                    .foregroundStyle(Surface.ink)
-                    .submitLabel(.next)
-                    .onSubmit { write(at: 0) }
-                    .onChange(of: localTitle) { title, typed in
-                        guard typed.contains(where: \.isNewline) else { return }
-                        localTitle = NoteTitle.asksForTheText(typed, after: title) ? title : NoteTitle.oneParagraph(typed)
+                titleWords
+                    .overlay(alignment: .topLeading) {
+                        if localTitle.isEmpty {
+                            Text(KitWords.NOTE_EDITOR_TITLE)
+                                .kitType(.hero)
+                                .foregroundStyle(Surface.meta)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
                     }
                     .accessibilityLabel(KitWords.NOTE_EDITOR_TITLE)
-                    .accessibilityIdentifier("\(editor.selectorID)-title")
             }
 
             tagChipsView(titleGap: 10)
@@ -366,12 +360,35 @@ struct NoteEditorCanvasView: View {
         .padding(.horizontal, CentraidGeometry.pageMargin)
     }
 
-    private var titleText: Binding<String> {
-        Binding(get: { localTitle }, set: { typed in
-            let next = NoteTitle.asksForTheText(typed, after: localTitle)
-            localTitle = typed
-            if next { write(at: 0) } else { sendEdit() }
-        })
+    private var titleWords: NoteBodyTextEditor {
+        NoteBodyTextEditor(
+            text: localTitle,
+            selection: titleEditing ? titleSelection : nil,
+            onEdit: { typed, place in
+                localTitle = typed
+                titleSelection = place
+                turn = typing.next()
+                sendEdit()
+            },
+            onSelect: { place in
+                guard place != titleSelection else { return }
+                titleSelection = place
+                turn = typing.next()
+            },
+            onNext: { write(at: 0) },
+            isFocused: Binding(get: { titleEditing }, set: { on in
+                titleEditing = on
+                if on { bodyEditing = false }
+            }),
+            elsewhere: bodyEditing,
+            accessibilityID: "\(editor.selectorID)-title",
+            caret: .constant(nil),
+            words: .title,
+            typing: typing,
+            turn: turn,
+            answered: editor.acceptedSeq,
+            history: history
+        )
     }
 
     private func write(at place: Int) {
@@ -467,11 +484,12 @@ struct NoteEditorCanvasView: View {
                 if on {
                     spot = here
                     bodyEditing = true
+                    titleEditing = false
                 } else if spot == here, page.kind(here) == part {
                     bodyEditing = false
                 }
             }),
-            elsewhere: bodyEditing && spot != here,
+            elsewhere: titleEditing || (bodyEditing && spot != here),
             accessibilityID: here.part == 0 && kind == .text ? "\(editor.selectorID)-body" : "\(editor.selectorID)-body-\(here.part)",
             caret: $caretRect,
             words: kind,
@@ -481,7 +499,8 @@ struct NoteEditorCanvasView: View {
             minHeight: page.parts.count == 1 && kind == .text ? Self.leastHeight : 0,
             typing: typing,
             turn: turn,
-            answered: editor.acceptedSeq
+            answered: editor.acceptedSeq,
+            history: history
         )
     }
 
@@ -502,7 +521,7 @@ struct NoteEditorCanvasView: View {
                         dense: true,
                         identifier: autosave.reloadSelectorID,
                         action: {
-                            focusedField = nil
+                            titleEditing = false
                             bodyEditing = false
                             onTap(autosave.reloadSelectorID)
                         }
@@ -564,10 +583,11 @@ struct NoteEditorCanvasView: View {
     private func format(_ format: Centraid_Core_V1_RoomNoteFormat, at place: (spot: NoteSpot, selection: NSRange)) {
         guard !editor.readOnly, !editor.selectorID.isEmpty else { return }
         let (spot, selection) = place
+        typing.finishComposing()
         let asked = sync.format(format, selection: selection)
         send(.noteFormat(asked))
         guard format != .link, format != .insertPhoto else {
-            writesOnAfterSheet = bodyEditing
+            writesOnAfterSheet = true
             return
         }
         typing.wait(for: asked.seq)
@@ -586,11 +606,43 @@ struct NoteEditorCanvasView: View {
         return true
     }
 
-    private var writing: Bool { bodyEditing || focusedField == .title }
+    private var writing: Bool { bodyEditing || titleEditing }
+
+    private var historyShown: NoteHistoryKeys.Shown? {
+        guard writing, !editor.readOnly, editor.hasUndo, editor.hasRedo else { return nil }
+        return NoteHistoryKeys.Shown(undo: editor.undo, redo: editor.redo, history: history)
+    }
+
+    private func step(_ key: NoteHistory.Key) {
+        guard !editor.readOnly, !editor.selectorID.isEmpty else { return }
+        typing.finishComposing()
+        let asked = sync.format(key.format, selection: selection)
+        send(.noteFormat(asked))
+        steps = true
+        typing.wait(for: asked.seq)
+        // Shake asks first, and the question takes the keyboard.
+        if !writing { bodyEditing = true }
+    }
+
+    /// The caret goes to the words a step brought back.
+    private func follow(from title: String, _ body: String) {
+        guard steps else { return }
+        steps = false
+        let bodyChanged = body != page.body
+        let titleChanged = title != localTitle
+        if titleChanged {
+            let end = NoteCaret.after(replacing: title, with: localTitle)
+            titleSelection = NSRange(location: end, length: 0)
+        }
+        guard bodyChanged || titleChanged else { return }
+        bodyEditing = bodyChanged
+        titleEditing = !bodyChanged
+    }
 
     private func takeFromCore() {
         if sync.takes(editor, writing: writing) {
             let old = page.body
+            let title = localTitle
             page = NotePage(editor)
             localTitle = editor.title
             if let taken = editor.selection {
@@ -599,6 +651,7 @@ struct NoteEditorCanvasView: View {
                 selection = NSRange(location: NoteCaret.after(replacing: old, with: editor.body), length: 0)
             }
             spot = page.spot(at: selection.location)
+            follow(from: title, old)
             if writesOnAfterSheet, editor.hasCaret, old != editor.body {
                 writesOnAfterSheet = false
                 bodyEditing = true

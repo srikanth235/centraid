@@ -816,11 +816,11 @@ final class FieldTypingTests: XCTestCase {
         page.editor.focused = false
         page.draw(["Rake the bed"])
         let window = try host(NoteHost(page: page))
-        let title = try drawn { find(UITextView.self, in: window) }
+        let title = try drawn { find(UITextView.self, "editor-title", in: window) }
         title.becomeFirstResponder()
         title.insertText(" plan")
         XCTAssertEqual(page.heard.last?.title, "Garden plan")
-        title.insertText("\n")
+        XCTAssertEqual(title.delegate?.textView?(title, shouldChangeTextIn: title.selectedRange, replacementText: "\n"), false)
 
         let input = try drawn { find(UITextView.self, "editor-body", in: window).flatMap { $0.isFirstResponder ? $0 : nil } }
         XCTAssertEqual(input.selectedRange, NSRange(location: 0, length: 0))
@@ -830,8 +830,6 @@ final class FieldTypingTests: XCTestCase {
 
     func testAPastedLineBreakInATitleIsASpace() {
         XCTAssertEqual(NoteTitle.oneParagraph("Garden\r\n\nplan"), "Garden plan")
-        XCTAssertFalse(NoteTitle.asksForTheText("Garden\nplan", after: "Garden"))
-        XCTAssertTrue(NoteTitle.asksForTheText("Garden\n", after: "Garden"))
     }
 
     func testATapFindsTheDrawnLineAndNothingBelowTheLastOne() throws {

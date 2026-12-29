@@ -597,23 +597,27 @@ final class RoomStore: ObservableObject {
                   heldCanvas.selectorID == nextCanvas.selectorID,
                   case .noteEdit(let a)? = heldCanvas.kind, case .noteEdit(let b)? = nextCanvas.kind,
                   b.seq > a.seq else { return false }
-            // Return is an edit in its own right. The core uses the preceding body to continue a list.
-            let typingTitle = a.body == b.body && b.title.hasPrefix(a.title)
-            return typingTitle || a.title == b.title && Self.types(b.body, into: a.body)
+            guard a.body == b.body else { return a.title == b.title && typesOn(from: a, to: b) }
+            let last = max(a.title.utf16.count - 1, 0)
+            return b.title.hasPrefix(a.title) && isOneWord(b.title.utf16.dropFirst(last))
         }
 
-        /// Letters put in at one place, none of them a line break and none right after one.
-        private static func types(_ next: String, into held: String) -> Bool {
-            let (a, b) = (Array(held.utf8), Array(next.utf8))
-            let grown = b.count - a.count
-            guard grown > 0 else { return false }
-            var before = 0
-            while before < a.count, a[before] == b[before] { before += 1 }
-            var after = 0
-            while after < a.count, a[a.count - 1 - after] == b[b.count - 1 - after] { after += 1 }
-            guard before + after >= a.count else { return false }
-            let first = a.count - after
-            return !b[first ..< before + grown].contains(10) && (first == 0 || a[first - 1] != 10)
+        private static func typesOn(from held: Centraid_Core_V1_RoomNoteEdited, to next: Centraid_Core_V1_RoomNoteEdited) -> Bool {
+            let (a, b) = (Array(held.body.utf16), Array(next.body.utf16))
+            let (from, to) = (Int(held.caret), Int(next.caret))
+            guard from <= a.count, from < to, to - from == b.count - a.count else { return false }
+            guard a[..<from] == b[..<from], a[from...] == b[to...] else { return false }
+            return isOneWord(b[max(from - 1, 0) ..< to])
+        }
+
+        /// The core continues a list from the words before a Return, and takes words with a space between them for a paste.
+        private static func isOneWord(_ letters: some Sequence<UInt16>) -> Bool {
+            var ended = false
+            for letter in letters {
+                if letter == 10 || (ended && letter != 32) { return false }
+                ended = letter == 32
+            }
+            return true
         }
     }
     private var editTail: QueuedEdit?

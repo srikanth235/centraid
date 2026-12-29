@@ -224,12 +224,16 @@ struct NoteChipStyle: Equatable {
 }
 
 enum NoteWords: Equatable {
+    case title
     case text
     case cell(heading: Bool, align: Centraid_Core_V1_RoomRichAlign)
     case code
 
+    var isPlain: Bool { self == .title || self == .code }
+
     func type(_ size: DynamicTypeSize, _ scheme: ColorScheme) -> CentraidResolvedType {
         switch self {
+        case .title: Theme.resolve("kitHero", scheme, size)
         case .text: Theme.resolve("kitRow", scheme, size)
         case .cell(let heading, _): NoteTableType.resolve(heading: heading, size)
         case .code: NoteCodeType.resolve(size)
@@ -248,6 +252,7 @@ final class NoteTyping {
     private var seq: UInt64?
     private var until = Date.distantPast
     private(set) var letters = ""
+    weak var writer: UITextView?
 
     static let backspace: Character = "\u{8}"
 
@@ -268,21 +273,27 @@ final class NoteTyping {
         if let asked = self.seq, seq >= asked { self.seq = nil }
     }
 
+    func finishComposing() {
+        if writer?.markedTextRange != nil { writer?.unmarkText() }
+    }
+
     func take(_ typed: String) { letters += typed }
 
     func takeBack() {
         if letters.isEmpty || letters.last == Self.backspace { letters.append(Self.backspace) } else { letters.removeLast() }
     }
 
-    /// Each Return and Backspace alone, the letters between them together.
+    /// Each Return and Backspace alone, the letters between them a word at a time.
     func release() -> [String] {
         defer { letters = "" }
         return letters.reduce(into: []) { runs, letter in
             let alone = letter.isNewline || letter == Self.backspace
-            if !alone, let last = runs.last?.last, !last.isNewline, last != Self.backspace {
-                runs[runs.count - 1].append(letter)
-            } else {
+            let last = runs.last?.last ?? "\n"
+            let ended = last.isNewline || last == Self.backspace || (last == " " && letter != " ")
+            if alone || ended {
                 runs.append(String(letter))
+            } else {
+                runs[runs.count - 1].append(letter)
             }
         }
     }
@@ -299,6 +310,10 @@ final class NoteCodeContainer: NSTextContainer {
 final class NoteTextView: UITextView {
     var back: (NSRange) -> Bool = { _ in false }
     var rewrapped: () -> Void = {}
+    var history: NoteHistory? {
+        didSet { if history != nil { super.undoManager?.disableUndoRegistration() } }
+    }
+    override var undoManager: UndoManager? { history ?? super.undoManager }
     private var wrapped: CGFloat = 0
 
     override func layoutSubviews() {
@@ -337,6 +352,7 @@ struct NoteBodyTextEditor: UIViewRepresentable {
     /// The turn of `typing` this page was drawn for.
     var turn = 0
     var answered: UInt64 = 0
+    var history: NoteHistory?
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -367,6 +383,8 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         }
         view.text = text
         if let selection { view.selectedRange = selection }
+        if words == .title { view.returnKeyType = .next }
+        view.history = history
         view.delegate = context.coordinator
         return view
     }
@@ -605,7 +623,7 @@ struct NoteBodyTextEditor: UIViewRepresentable {
             switch parent.words {
             case .code: return true
             case .text: return !continuesList(textView, range, text)
-            case .cell:
+            case .title, .cell:
                 if text.allSatisfy(\.isNewline) {
                     parent.onNext()
                 } else {
@@ -632,12 +650,10 @@ struct NoteBodyTextEditor: UIViewRepresentable {
 
         private func continuesList(_ view: UITextView, _ range: NSRange, _ text: String) -> Bool {
             guard parent.continuesLists, view.markedTextRange == nil,
-                  view.undoManager?.isUndoing != true, view.undoManager?.isRedoing != true,
                   let change = NoteMarkdownFormat.listReturn(in: view.text, range: range, replacement: text),
                   let start = view.position(from: view.beginningOfDocument, offset: change.range.location),
                   let end = view.position(from: start, offset: change.range.length),
                   let target = view.textRange(from: start, to: end) else { return false }
-            // A single UIKit edit keeps the Return and its marker together in keyboard Undo.
             updating = true
             view.replace(target, withText: change.text)
             view.selectedRange = NSRange(location: change.range.location + change.text.utf16.count, length: 0)
@@ -664,6 +680,7 @@ struct NoteBodyTextEditor: UIViewRepresentable {
             parent.isFocused = true
             parent.onSelect(textView.selectedRange)
             writing = textView
+            parent.typing.writer = textView
             observeScroll(of: textView)
             Self.revealCaret(in: textView)
             publishCaret(textView)
@@ -723,7 +740,7 @@ private struct NoteTextStyler {
         ]
         storage.beginEditing()
         storage.setAttributes(plain, range: NSRange(location: 0, length: storage.length))
-        let checks = words == .code ? [] : mark(storage, caret, type)
+        let checks = words.isPlain ? [] : mark(storage, caret, type)
         storage.endEditing()
         view.typingAttributes = plain
 
@@ -753,11 +770,13 @@ private struct NoteTextStyler {
         guard words != .text else { return NoteBodyTextEditor.ordinaryParagraphStyle(lineHeight: type.lineHeight) }
         let style = NSMutableParagraphStyle()
         style.minimumLineHeight = type.lineHeight
-        if case .cell(_, let align) = words {
-            style.alignment = align == .center ? .center : align == .end ? .right : .natural
-        } else {
+        switch words {
+        case .cell(_, .center): style.alignment = .center
+        case .cell(_, .end): style.alignment = .right
+        case .code:
             style.alignment = .left
             style.baseWritingDirection = .leftToRight
+        default: break
         }
         return style
     }

@@ -47,7 +47,7 @@ extension ProseSpot: ExpressibleByIntegerLiteral {
 
 @MainActor
 final class ProsePlaces {
-    static let space = "kit-prose"
+    nonisolated static let space = "kit-prose"
 
     var frames: [ProseSpot: CGRect] = [:]
     var frame = CGRect.zero
@@ -169,7 +169,8 @@ struct KitRichText: View {
                 if line.kind == .numbered {
                     Text(line.marker).kitType(.row).foregroundStyle(Surface.meta)
                 } else {
-                    NoteListMark(depth: Int(line.depth)).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + markRise }
+                    let rise = markRise
+                    NoteListMark(depth: Int(line.depth)).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + rise }
                 }
                 words(line, index).kitType(.row).foregroundStyle(Surface.ink)
             }
@@ -257,7 +258,7 @@ struct KitRichText: View {
         }
     }
 
-    static func isChip(_ kind: Centraid_Core_V1_RoomRichSpanKind) -> Bool {
+    nonisolated static func isChip(_ kind: Centraid_Core_V1_RoomRichSpanKind) -> Bool {
         kind == .link || kind == .mention || kind == .missing || kind == .trashed
     }
 

@@ -312,6 +312,7 @@ final class NotePartsTests: XCTestCase {
 private final class NoteCore: ObservableObject {
     @Published var editor = Trip.editor
     @Published var asks = false
+    var history: NoteHistoryKeys.Shown?
     var formats: [Centraid_Core_V1_RoomNoteFormatted] = []
     var edits: [Centraid_Core_V1_RoomNoteEdited] = []
 }
@@ -328,6 +329,7 @@ private struct NoteScreen: View {
             }
         })
         .environment(\.pageAsks, core.asks)
+        .onPreferenceChange(NoteHistoryShown.self) { core.history = $0 }
     }
 }
 
@@ -375,7 +377,7 @@ final class NoteWritingTests: XCTestCase {
         defer { window.isHidden = true }
         let first = try editor("editor-body", in: window)
         XCTAssertTrue(first.isFirstResponder)
-        XCTAssertEqual(editors(in: window).count, 5, "one editor for each run of words, the code and the table")
+        XCTAssertEqual(editors(in: window).count, 6, "one editor for the title, each run of words, the code and the table")
         turn()
         let others = editors(in: window).filter { $0 !== first }
         let before = others.map(drawings)
@@ -462,6 +464,7 @@ final class NoteWritingTests: XCTestCase {
         core.editor.acceptedSeq = try XCTUnwrap(core.formats.last).seq
         core.asks = true
         window.endEditing(true)
+        turn()
         _ = try drawn { editors(in: window).contains { $0.isFirstResponder } ? nil : true }
     }
 
@@ -533,6 +536,85 @@ final class NoteWritingTests: XCTestCase {
         core.editor.autosave.label = "Saving"
         _ = try drawn { first.text == "Before we\n" ? true : nil }
         XCTAssertEqual(core.edits.last?.body, Trip.body.replacingOccurrences(of: "Before", with: "Before we"))
+    }
+
+    private func writeWithHistory(at caret: Int) throws -> (NoteCore, UIWindow, NoteTextView) {
+        let (core, window) = try open(at: NSRange(location: caret, length: 0))
+        core.editor.title = "Trip"
+        core.editor.undo = Trip.key("Undo", .undo)
+        core.editor.redo = Trip.key("Redo", .redo)
+        core.editor.redo.action.enabled = false
+        turn()
+        return (core, window, try drawn { editors(in: window).first { $0.isFirstResponder } })
+    }
+
+    func testThePhonesOwnUndoAsksTheCoreFromEveryPartOfTheNote() throws {
+        let (core, window, words) = try writeWithHistory(at: 6)
+        defer { window.isHidden = true }
+        words.insertText(" we")
+        turn()
+        for part in editors(in: window) {
+            let history = try XCTUnwrap(part.undoManager as? NoteHistory, part.accessibilityIdentifier ?? "")
+            XCTAssertTrue(history.canUndo)
+            XCTAssertFalse(history.canRedo)
+        }
+        words.undoManager?.redo()
+        XCTAssertTrue(core.formats.isEmpty)
+
+        words.undoManager?.undo()
+        let asked = try XCTUnwrap(core.formats.last)
+        XCTAssertEqual(asked.format, .undo)
+        XCTAssertGreaterThan(asked.seq, try XCTUnwrap(core.edits.last).seq)
+        XCTAssertEqual(words.delegate?.textView?(words, shouldChangeTextIn: words.selectedRange, replacementText: "!"), false)
+        XCTAssertEqual(words.text, "Before we\n")
+
+        core.editor.acceptedSeq = asked.seq
+        core.editor.caret = 6
+        core.editor.undo.action.enabled = false
+        core.editor.redo.action.enabled = true
+        _ = try drawn { words.text == "Before!\n" ? true : nil }
+        XCTAssertEqual(words.undoManager?.canUndo, false)
+        XCTAssertEqual(words.undoManager?.canRedo, true)
+    }
+
+    func testAStepBackInTheTitleTakesTheCaretThere() throws {
+        let (core, window, _) = try writeWithHistory(at: 6)
+        defer { window.isHidden = true }
+        let title = try editor("editor-title", in: window)
+        title.undoManager?.undo()
+        core.editor.acceptedSeq = try XCTUnwrap(core.formats.last).seq
+        core.editor.title = "Trip to Lisbon"
+        _ = try drawn { title.isFirstResponder && title.text == "Trip to Lisbon" ? true : nil }
+        XCTAssertEqual(title.selectedRange, NSRange(location: 14, length: 0))
+
+        title.undoManager?.undo()
+        core.editor.acceptedSeq = try XCTUnwrap(core.formats.last).seq
+        core.editor.body = Trip.body.replacingOccurrences(of: "Before", with: "Then")
+        core.editor.parts = []
+        core.editor.caret = 4
+        let words = try drawn { editors(in: window).first { $0.isFirstResponder && $0 !== title } }
+        XCTAssertEqual(words.selectedRange, NSRange(location: 4, length: 0))
+    }
+
+    func testAStepAskedForWithTheKeyboardAwayGoesOnWriting() throws {
+        let (core, window, words) = try writeWithHistory(at: 6)
+        defer { window.isHidden = true }
+        let history = try XCTUnwrap(words.undoManager)
+        window.endEditing(true)
+        _ = try drawn { core.history == nil ? true : nil }
+        history.undo()
+        XCTAssertEqual(core.formats.last?.format, .undo)
+        _ = try drawn { editors(in: window).first { $0.isFirstResponder } }
+        XCTAssertNotNil(core.history)
+    }
+
+    func testTheHistoryIsInTheBarOnlyWhileTheNoteIsWrittenIn() throws {
+        let (core, window, _) = try writeWithHistory(at: 6)
+        defer { window.isHidden = true }
+        XCTAssertEqual(core.history?.undo.format, .undo)
+        XCTAssertEqual(core.history?.redo.action.enabled, false)
+        window.endEditing(true)
+        _ = try drawn { core.history == nil ? true : nil }
     }
 
     func testCodeIsAsTallAsItsLinesWhileItIsWritten() throws {

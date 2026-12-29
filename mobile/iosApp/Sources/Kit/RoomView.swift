@@ -208,6 +208,7 @@ struct RoomView: View {
 
     @State private var keyboardUp = false
     @State private var toolbarHeight: CGFloat = 0
+    @State private var history: NoteHistoryKeys.Shown?
     @State private var noticeHeight: CGFloat = 0
     @State private var barWidth: CGFloat = .infinity
 
@@ -666,6 +667,7 @@ struct RoomView: View {
         }
         .toolbar(save == nil ? .automatic : .hidden, for: .navigationBar)
         .onPreferenceChange(PageToolbarHeight.self) { toolbarHeight = $0 }
+        .onPreferenceChange(NoteHistoryShown.self) { history = $0 }
     }
 
     private var sheetRoom: some View {
@@ -781,7 +783,8 @@ struct RoomView: View {
         RoomTrailingKeys(
             keys: trailingKeys,
             onTap: callbacks.tap,
-            roomScheme: scheme
+            roomScheme: scheme,
+            history: history
         )
     }
 
@@ -1315,12 +1318,14 @@ struct RoomTrailingKeys: ToolbarContent {
     let keys: [RoomTrailingKey]
     let onTap: (String) -> Void
     var roomScheme: ColorScheme = .light
+    var history: NoteHistoryKeys.Shown?
 
     var body: some ToolbarContent {
-        if !keys.isEmpty {
+        if !keys.isEmpty || history != nil {
             // One item: beside a large title the bar folds separate ones into its own "…", and it spaces them itself.
             ToolbarItem(placement: .primaryAction) {
                 HStack(spacing: 8) {
+                    if let history { NoteHistoryKeys(shown: history).environment(\.colorScheme, roomScheme) }
                     ForEach(keys, id: \.id) { face($0) }
                 }
                 .fixedSize()
