@@ -115,7 +115,6 @@ import org.centraid.android.kit.StageKey
 import org.centraid.android.kit.Surface
 import org.centraid.android.kit.LibraryThumbnails
 import org.centraid.android.kit.LibraryTile
-import org.centraid.android.kit.VaultTile
 import org.centraid.android.kit.TILE_IMAGE_MAX_DIMENSION
 import org.centraid.android.kit.appAccent
 import org.centraid.android.kit.StateColor
@@ -849,7 +848,7 @@ private fun PhotoTileCell(
         } else if (thumbnails != null && fromLibrary) {
             LibraryTile(thumbnails, ref, imagePath, LIBRARY_EDGE, Modifier.testTag(tag), motion::beforeRead)
         } else if (vaultTiles != null && resolvedPath?.startsWith("/") == true && shouldResolvePhotoReference(ref)) {
-            VaultTile(vaultTiles, ref, resolvedPath, Modifier.testTag(tag), motion::beforeRead)
+            LibraryTile(vaultTiles, ref, resolvedPath, TILE_IMAGE_MAX_DIMENSION, Modifier.testTag(tag), motion::beforeRead)
         } else if (!imagePath.isNullOrEmpty()) {
             ContentImage(imagePath, Modifier.testTag(tag), maxDimension = TILE_IMAGE_MAX_DIMENSION)
         } else {

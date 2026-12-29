@@ -175,24 +175,6 @@ internal fun squareTile(bitmap: Bitmap, limit: Int): ImageBitmap {
 }
 
 @Composable
-internal fun VaultTile(cache: LibraryThumbnails, ref: String, path: String, modifier: Modifier, beforeRead: suspend () -> Unit = {}) {
-    val edge = TILE_IMAGE_MAX_DIMENSION
-    val image = key(cache, ref, path) {
-        produceState(initialValue = cache.peek(ref, edge, path)) {
-            if (value == null) {
-                value = cache.load(ref, path, edge) {
-                    beforeRead()
-                    decodeVaultTile(File(path), edge)
-                }
-            }
-        }
-    }
-    image.value?.let {
-        Image(bitmap = it, contentDescription = null, modifier = modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-    }
-}
-
-@Composable
 internal fun LibraryTile(
     cache: LibraryThumbnails,
     ref: String,
@@ -202,13 +184,16 @@ internal fun LibraryTile(
     beforeRead: suspend () -> Unit = {},
 ) {
     val resolver = LocalContext.current.contentResolver
-    val image = key(ref, edge) {
-        produceState(initialValue = cache.peek(ref, edge, path), cache, path) {
+    val image = key(cache, ref, path, edge) {
+        produceState(initialValue = cache.peek(ref, edge, path)) {
             if (path != null) {
                 cache.load(ref, path, edge) {
                     beforeRead()
-                    val bitmap = cancellableThumbnail { mediaThumbnail(resolver, path, edge, it) } ?: return@load null
-                    squareTile(bitmap, edge)
+                    if (path.startsWith("/")) {
+                        decodeVaultTile(File(path), edge)
+                    } else {
+                        cancellableThumbnail { mediaThumbnail(resolver, path, edge, it) }?.let { squareTile(it, edge) }
+                    }
                 }?.let { value = it }
             }
         }

@@ -64,6 +64,23 @@ class ContentImageTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
+    fun aReplacedLibraryPathDoesNotDisplayTheOldImageWhileTheNewOneIsUnavailable() {
+        val cache = LibraryThumbnails()
+        var path by mutableStateOf("content://media/external/images/media/1")
+        val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).asImageBitmap()
+        runBlocking { cache.load("same", path, 288) { bitmap } }
+        compose.setContent {
+            LibraryTile(cache, "same", path, 288, Modifier.size(40.dp).testTag("tile")) {
+                kotlinx.coroutines.awaitCancellation()
+            }
+        }
+        compose.onNodeWithTag("tile").assertExists()
+        compose.runOnIdle { path = "content://media/external/images/media/2" }
+        compose.onNodeWithTag("tile").assertDoesNotExist()
+        cache.close()
+    }
+
+    @Test
     @Config(sdk = [29, 34])
     fun storedMovieUsesAScaledFrameAndCachesItsDurationWithThePicture() {
         val path = temporary.newFile("shared movie").path
