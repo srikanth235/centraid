@@ -248,7 +248,7 @@ impl RelationSheet {
 
     fn save(&self, e: &Event<'_>) -> Outcome {
         let Some(other) = &self.other else {
-            return Outcome::default();
+            return Outcome::refuse(&words::relation_nobody(EN));
         };
         let word = |word: &str| (!word.is_empty()).then(|| word.to_owned());
         let mut acts = Vec::new();
@@ -473,12 +473,10 @@ impl RoomScreen for RelationSheet {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if let Some(word) = tag.strip_prefix("kind:") {
-            e.ui.fields.reset(OWN, "");
             self.say(word);
             return Outcome::default();
         }
         if let Some(word) = tag.strip_prefix("back:") {
-            e.ui.fields.reset(BACK_OWN, "");
             self.choosing_back = Some(word.to_owned());
             return Outcome::default();
         }

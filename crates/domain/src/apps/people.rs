@@ -11,7 +11,7 @@ use crate::read::{
     read,
 };
 
-use super::{Held, Titled, Trashed, id, instant, opt_blob_hash, opt_instant, trash};
+use super::{Held, Titled, Trashed, id, instant, opt_blob_hash, opt_instant, photos, trash};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PersonSummary {
@@ -1057,6 +1057,77 @@ pub const LAST_STARRED: Read<Id> = read(
 );
 
 /// Others who can be reached where `:person` can: likely the same person twice.
+/// The pictures of up to [`photos::TILES_AT_ONCE`] people, by the person's id: the file's hash.
+pub const AVATARS: Read<(String, Option<String>)> = read(
+    ReadDecl {
+        name: "people.avatars",
+        sql: concat!(
+            "SELECT id, avatar FROM person WHERE id IN (",
+            photos::requested_ids!(),
+            ") AND avatar IS NOT NULL LIMIT 51"
+        ),
+        reads: &["person"],
+        ..photos::TILES.decl
+    },
+    |row| Ok((id(row, "id")?, opt_blob_hash(row, "avatar")?)),
+);
+
+/// The photos, not videos, of a person: the ones they are marked in, and the ones linked by hand.
+macro_rules! their_pictures {
+    ($past_seen:literal, $past_linked:literal) => {
+        concat!(
+            "SELECT x.from_id AS id FROM edge x INDEXED BY edge_reverse CROSS JOIN photo p ON p.id = x.from_id \
+              CROSS JOIN entity e ON e.id = p.id \
+              WHERE x.to_id = :person AND x.rel = 'depicts'",
+            $past_seen,
+            " AND p.form = 'photo' AND e.deleted_at IS NULL AND e.parent_id IS NULL \
+             UNION ALL \
+             SELECT l.to_id AS id FROM edge l CROSS JOIN photo p ON p.id = l.to_id \
+              CROSS JOIN entity e ON e.id = p.id \
+              WHERE l.from_id = :person AND l.rel = 'linked'",
+            $past_linked,
+            " AND p.form = 'photo' AND e.deleted_at IS NULL AND e.parent_id IS NULL \
+              AND NOT EXISTS (SELECT 1 FROM edge d \
+                              WHERE d.from_id = l.to_id AND d.rel = 'depicts' AND d.to_id = :person)"
+        )
+    };
+}
+
+pub const PICTURES: Read<Id> = read(
+    ReadDecl {
+        name: "people.pictures",
+        shape: Shape::PagedList,
+        sql: concat!(
+            their_pictures!(" AND x.from_id < :after", " AND l.to_id < :after"),
+            " ORDER BY id DESC LIMIT :n"
+        ),
+        params: PERSON,
+        reads: &["edge", "photo"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[desc_id("id", "after")],
+    },
+    Id::of,
+);
+
+pub const PICTURES_COUNT: Read<Count> = read(
+    ReadDecl {
+        name: "people.pictures_count",
+        shape: Shape::Aggregate,
+        sql: concat!(
+            "SELECT count(*) AS count FROM (",
+            their_pictures!("", ""),
+            ")"
+        ),
+        params: PERSON,
+        reads: &["edge", "photo"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    Count::of,
+);
+
 pub const SAME_REACH: Read<Id> = read(
     ReadDecl {
         name: "people.same_reach",
@@ -1252,6 +1323,9 @@ pub const READS: &[ReadDecl] = &[
     PICKS.decl,
     PICKS_OF.decl,
     LAST_STARRED.decl,
+    AVATARS.decl,
+    PICTURES.decl,
+    PICTURES_COUNT.decl,
     SAME_REACH.decl,
     DOUBLES.decl,
     LABELS.decl,

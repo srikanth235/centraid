@@ -201,7 +201,7 @@ internal val LocalSearchPhotoPaths = compositionLocalOf { emptyMap<String, Strin
 private fun rememberSearchPhotoPaths(room: Room): Map<String, String> {
     val blocks = room.ready?.blocks.orEmpty()
     // The resolver accepts only the latest lookup in a room, so all rows share one batch.
-    val refs = remember(blocks) {
+    val refs = remember(blocks, room.avatars) {
         blocks.asSequence()
             .flatMap { block -> sequenceOf(block) + block.section?.blocks.orEmpty().asSequence() }
             .flatMap { block ->
@@ -209,6 +209,7 @@ private fun rememberSearchPhotoPaths(room: Room): Map<String, String> {
             }
             .mapNotNull { it?.thumb?.ref }
             .filter(::shouldResolvePhotoReference)
+            .plus(room.avatars)
             .distinct()
             .toList()
     }
@@ -221,6 +222,12 @@ private fun rememberSearchPhotoPaths(room: Room): Map<String, String> {
             retained + resolver.resolve(missing)
         } else {
             retained
+        }
+        // A restored phone still has these to fetch.
+        if (resolver.scopeKey.isNotEmpty()) {
+            room.avatars.filterNot(paths::containsKey).forEach { hash ->
+                resolver.documentFile(hash)?.let { paths = paths + (hash to it) }
+            }
         }
     }
     return paths

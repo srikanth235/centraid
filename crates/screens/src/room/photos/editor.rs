@@ -178,6 +178,7 @@ impl PhotoEditor {
                 crop_y_milli,
                 crop_w_milli,
                 crop_h_milli,
+                ..Default::default()
             }),
         )
     }

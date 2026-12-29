@@ -22,6 +22,13 @@ private const val MAX_EDIT_PIXELS = 24_000_000L
 private const val MAX_EDIT_BYTES = 500_000_000L
 private const val JPEG_QUALITY = 92
 
+/** The pixels to read for a picture saved small: twice its size once cropped, so one step down is smooth. */
+internal fun sourcePixels(edit: ShellRenderEdit): Long {
+    if (edit.out_width <= 0 || edit.out_height <= 0) return MAX_EDIT_PIXELS
+    val shown = (edit.crop_w_milli / 1000.0).coerceIn(0.1, 1.0) * (edit.crop_h_milli / 1000.0).coerceIn(0.1, 1.0)
+    return (4.0 * edit.out_width * edit.out_height / shown).toLong().coerceIn(1L, MAX_EDIT_PIXELS)
+}
+
 internal data class CropPixels(val x: Int, val y: Int, val w: Int, val h: Int)
 
 /** Whole pixels, rounded half up and kept inside the frame, at least a tenth of each side. Matches iOS. */
@@ -51,6 +58,9 @@ private fun drawEdit(edit: ShellRenderEdit, source: Bitmap, target: File) {
         if (!matrix.isIdentity) replace(Bitmap.createBitmap(image, 0, 0, image.width, image.height, matrix, true))
         val crop = cropPixels(edit, image.width, image.height)
         replace(Bitmap.createBitmap(image, crop.x, crop.y, crop.w, crop.h))
+        if (edit.out_width > 0 && edit.out_height > 0) {
+            replace(Bitmap.createScaledBitmap(image, edit.out_width, edit.out_height, true))
+        }
         target.outputStream().use { check(image.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, it)) }
     } finally {
         image.recycle()
@@ -70,13 +80,13 @@ internal suspend fun renderPhotoEdit(context: Context, core: CentraidCore, edit:
             val original = if (edit.path.isNotEmpty()) {
                 val file = File(edit.path)
                 if (file.isFile && file.length() in 1..MAX_EDIT_BYTES) {
-                    renderOrientedPageBitmap(file, MAX_EDIT_PIXELS)
+                    renderOrientedPageBitmap(file, sourcePixels(edit))
                 } else {
                     null
                 }
             } else {
                 libraryUri(edit.os_ref)?.let { uri ->
-                    renderOrientedPageBitmap(context.contentResolver, uri, MAX_EDIT_PIXELS)
+                    renderOrientedPageBitmap(context.contentResolver, uri, sourcePixels(edit))
                 }
             } ?: return@withContext ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
             drawEdit(edit, original, drawn)

@@ -421,7 +421,10 @@ fn ordered(tiles: Vec<reads::PhotoTile>) -> reads::Ordered {
 }
 
 /// The tiles of the photos named, in the order they are named.
-pub(super) fn tiles(b: &mut Build<'_>, ids: &[String]) -> Result<Vec<reads::PhotoTile>, Refused> {
+pub(in crate::room) fn tiles(
+    b: &mut Build<'_>,
+    ids: &[String],
+) -> Result<Vec<reads::PhotoTile>, Refused> {
     let mut tiles = Vec::with_capacity(ids.len());
     for page in ids.chunks(reads::TILES_AT_ONCE) {
         let mut rows = b.run(&reads::TILES, &reads::tiles_of(page))?.rows;

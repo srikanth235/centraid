@@ -127,6 +127,7 @@ import org.centraid.android.kit.CentraidIcon
 import org.centraid.android.kit.CentraidRow
 import org.centraid.android.kit.ConfirmSheet
 import org.centraid.android.kit.ContentImage
+import org.centraid.android.kit.TILE_IMAGE_MAX_DIMENSION
 import org.centraid.android.kit.PosterImage
 import org.centraid.android.kit.rememberStoredPoster
 import org.centraid.android.kit.CourtyardLoader
@@ -248,6 +249,7 @@ internal fun RoomBlockView(
         block.notice != null -> RoomNoticeBlock(block.notice!!, modifier)
         block.banner != null -> RoomBannerBlock(block.banner!!, modifier, onTap)
         block.doc_cards != null -> RoomDocCardsBlock(block.doc_cards!!, onTap, modifier)
+        block.photo_circle != null -> PhotoCircleCanvas(block.photo_circle!!, onCanvas, modifier)
         block.photo_crop != null -> PhotoCropCanvas(block.photo_crop!!, onCanvas, modifier)
         block.pdf_pages != null -> RoomPdfPagesBlock(block.pdf_pages!!, onTap, onChange, modifier)
         block.pdf_page != null -> PdfPageCanvas(block.pdf_page!!, onTap, onChange, onCanvas, modifier)
@@ -358,6 +360,9 @@ internal fun RoomMarkView(
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                 )
+                LocalSearchPhotoPaths.current[initials.photo]?.let { path ->
+                    ContentImage(path, maxDimension = TILE_IMAGE_MAX_DIMENSION)
+                }
             }
         }
         mark.dot != null -> Box(modifier.size(side).testTag("room-dot"), contentAlignment = Alignment.Center) {
@@ -427,6 +432,27 @@ internal fun RoomCheckView(
     }
 }
 
+/** A person's round mark with a camera on its edge; a tap on either offers its menu. */
+@Composable
+private fun RoomPhotoFace(hero: RoomHero, onTap: (String) -> Unit) {
+    val menu = hero.mark_menu ?: return
+    var open by remember { mutableStateOf(false) }
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(percent = 40))
+            .clickable(role = Role.Button) { open = true }
+            .semantics { contentDescription = hero.mark_menu_label }
+            .testTag(menu.selector_id),
+    ) {
+        Box(Modifier.padding(4.dp)) { hero.mark?.let { RoomMarkView(it, onTap, size = 96.dp) } }
+        Box(
+            Modifier.align(Alignment.BottomEnd).size(32.dp).background(appAccent().fill, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) { CentraidIcon("Camera", tint = appAccent().onFill, size = 17.dp) }
+        RoomDropdownMenu(menu = menu, expanded = open, onDismiss = { open = false }, onTap = { id -> open = false; onTap(id) })
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RoomHeroBlock(
@@ -477,6 +503,8 @@ internal fun RoomHeroBlock(
                     }
                     RoomMarkView(joined, onTap, size = 64.dp)
                 }
+            } else if (hero.mark_menu != null) {
+                RoomPhotoFace(hero, onTap)
             } else if (!beside) {
                 hero.mark?.let { RoomMarkView(it, onTap, size = if (round) 96.dp else 72.dp) }
             }

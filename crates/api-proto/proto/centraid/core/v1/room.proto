@@ -72,6 +72,8 @@ message Room {
   RoomTimer timer = 67;
   // Stands over the page's foot, above the action bar or the keyboard.
   RoomFloatBar float_bar = 68;
+  // Every `RoomInitials.photo` of this room, each once: the shell asks where all of them are at once.
+  repeated string avatars = 69;
   reserved 64;
   reserved "plain_page";
 }
@@ -318,6 +320,7 @@ message RoomBlock {
     RoomPdfPage pdf_page = 88;
     RoomPdfPages pdf_pages = 89;
     RoomSignature signature = 90;
+    RoomPhotoCircle photo_circle = 97;
   }
 }
 
@@ -606,6 +609,26 @@ message RoomPhotoCrop {
   // This block draws only the straighten slider, no photo (it sits after the ratio and the summary);
   // the block above it draws the photo without a slider (its `straighten_label` is empty).
   bool slider_only = 13;
+}
+
+// A PERSON'S PICTURE BEING CUT (`PersonPhotoCrop`): the circle stays where it is, and the photo moves
+// and grows under it but always fills it. One `RoomPhotoCropped` when a gesture ends, and one when
+// the photo first shows and the crop is still 0, for the largest square in its middle.
+message RoomPhotoCircle {
+  string selector_id = 1;
+  // A photo of the library by `ref`, or a shot kept nowhere yet by `content_hash`.
+  RoomThumb photo = 2;
+  // The square under the circle, in thousandths of the photo's width and height.
+  uint32 crop_x_milli = 3;
+  uint32 crop_y_milli = 4;
+  uint32 crop_w_milli = 5;
+  uint32 crop_h_milli = 6;
+  // The smaller side of the least square, in thousandths of the photo's smaller side.
+  uint32 least_milli = 7;
+  // "Drag to move, pinch to resize".
+  string hint = 8;
+  // What a screen reader calls the size it can raise and lower.
+  string size_label = 9;
 }
 
 // AN ITEM'S TAGS AS CHIPS (Photos' details, an editor): each tag a chip, with a remove where it can
@@ -1118,6 +1141,9 @@ message RoomInitials {
   string text = 1;
   string hue_key = 2;
   bool round = 3;
+  // The person's picture: a file of the vault by its hash, drawn over the letters once it is found
+  // and named in `Room.avatars` too. Empty when they have none.
+  string photo = 4;
 }
 
 message RoomSwipe {
@@ -1290,6 +1316,9 @@ message RoomHero {
   // mark. The title is then a sentence about them in the row type.
   RoomMark joined_mark = 13;
   string joined_label = 14;
+  // A camera badge on the mark. A tap on either opens this menu, spoken as `mark_menu_label`.
+  RoomMenu mark_menu = 15;
+  string mark_menu_label = 16;
 }
 
 // Tap the value itself to type. Send the field's text and sequence as usual.
@@ -3209,6 +3238,9 @@ message ShellRenderEdit {
   uint32 crop_h_milli = 9;
   // Opaque operating-system photo-library reference; mutually exclusive with `path`.
   string os_ref = 10;
+  // The size to save. 0 keeps the crop's own.
+  uint32 out_width = 18;
+  uint32 out_height = 19;
 }
 
 // Copy to the clipboard. `sealed` marks it sensitive; it is cleared after `lease_s` seconds if still ours.

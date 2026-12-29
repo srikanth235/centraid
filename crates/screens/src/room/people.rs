@@ -16,6 +16,7 @@ use super::frame::{self, room};
 use super::item_menu::{self, ItemMenu};
 use super::people_birthdays::{BIRTHDAYS, BirthdaysRoom};
 use super::people_doubles;
+use super::people_photo;
 use super::people_relation::{self, RelationSheet};
 use super::people_relations::{RELATIONS, Relations};
 use super::people_ways as ways;
@@ -220,6 +221,9 @@ pub fn registry() -> Registry {
             if let Some(rest) = key.strip_prefix("person/") {
                 if let Some(page) = super::versions::resolve("person", rest, &words::title(EN)) {
                     return Some(page);
+                }
+                if let Some(sheet) = people_photo::resolve(rest) {
+                    return Some(Box::new(sheet));
                 }
                 if let Some(id) = rest.strip_suffix("/edit") {
                     return Some(Box::new(PersonForm::edit_person(id.to_owned())));
@@ -1893,15 +1897,15 @@ impl RoomScreen for PersonDetail {
         } else {
             String::new()
         };
-        let mark = person
-            .avatar
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .map_or_else(
-                || blocks::initials_mark(&initials(&person.title), "people", true),
-                |blob| blocks::thumb_mark(blob, &person.title, "people"),
-            );
-        let mut hero = blocks::hero(&person.title).mark(mark).noun(&noun);
+        let photo_menu = people_photo::menu(b, &person);
+        let mut hero = blocks::hero(&person.title)
+            .mark(blocks::person_mark(
+                &initials(&person.title),
+                "people",
+                &person.id,
+            ))
+            .mark_menu(&words::photo_change(EN), photo_menu)
+            .noun(&noun);
         let mut profile = Vec::new();
         if let Some(head) = &revision {
             let edit = super::inline::Edit::new("person.edit", &self.id, head.seq);
@@ -2563,6 +2567,9 @@ impl RoomScreen for PersonDetail {
             return outcome;
         }
         if let Some(outcome) = super::attachments::on(e, tag, input, &self.id) {
+            return outcome;
+        }
+        if let Some(outcome) = people_photo::on(e, tag, input, &self.id) {
             return outcome;
         }
         if let Some(url) = tag.strip_prefix("reach:") {
@@ -4604,7 +4611,7 @@ fn item_row(sel: &mut Sel, id: &str, title: &str, kind: &str, item_id: &str) -> 
 
 /// A person's avatar: their initials on the identity hue of their id, so a person keeps one colour.
 pub(super) fn avatar(name: &str, id: &str) -> wire::RoomMark {
-    blocks::initials_mark(&initials(name), centraid_design::identity_hue_key(id), true)
+    blocks::person_mark(&initials(name), centraid_design::identity_hue_key(id), id)
 }
 
 /// A person's avatar letters: the first letter of the first two words, `?` for none.

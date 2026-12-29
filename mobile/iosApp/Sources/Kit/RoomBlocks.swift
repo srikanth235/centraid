@@ -146,6 +146,8 @@ struct RoomBlockView: View {
             PdfPageCanvasView(page: page, callbacks: callbacks)
         case .signature(let signature)?:
             RoomSignatureBlock(signature: signature, callbacks: callbacks)
+        case .photoCircle(let circle)?:
+            PhotoCircleCanvasView(circle: circle, callbacks: callbacks)
         case .lockerCode(let code)?:
             RoomLockerCodeBlock(code: code, onTap: callbacks.tap)
         case .chatThread(let thread)?:
@@ -228,6 +230,7 @@ private struct RoomInitialsMark: View {
     @ScaledMetric private var side: CGFloat
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.roomAvatars) private var avatars
 
     init(initials: Centraid_Core_V1_RoomInitials, size: CGFloat, identifier: String = "") {
         self.initials = initials
@@ -259,6 +262,11 @@ private struct RoomInitialsMark: View {
                 .minimumScaleFactor(initials.text.count > 2 ? 0.5 : 0.6)
                 .padding(.horizontal, 3)
                 .modifier(OptionalIdentifier(identifier: identifier))
+        }
+        .overlay {
+            if let path = avatars[initials.photo] {
+                ContentImage(path: path).clipShape(Circle())
+            }
         }
         .accessibilityHidden(true)
     }
@@ -365,6 +373,10 @@ private struct RoomDocumentFileKey: EnvironmentKey {
     static let defaultValue: (@MainActor (String) async -> String?)? = nil
 }
 
+private struct RoomAvatarsKey: EnvironmentKey {
+    static let defaultValue: [String: String] = [:]
+}
+
 private struct RoomPhotoPathsKey: EnvironmentKey {
     static let defaultValue: (@MainActor ([String]) async -> [String: PhotoContentLocation])? = nil
 }
@@ -382,6 +394,12 @@ extension EnvironmentValues {
     }
 
     /// How a row's photo finds its content path (the room's own resolver).
+    /// Where the picture of each avatar in the room is, by its hash.
+    var roomAvatars: [String: String] {
+        get { self[RoomAvatarsKey.self] }
+        set { self[RoomAvatarsKey.self] = newValue }
+    }
+
     var roomPhotoPaths: (@MainActor ([String]) async -> [String: PhotoContentLocation])? {
         get { self[RoomPhotoPathsKey.self] }
         set { self[RoomPhotoPathsKey.self] = newValue }
@@ -514,6 +532,17 @@ struct RoomHeroBlock: View {
         return markBeside && !checkMarked ? .key : .hero
     }
 
+    private var photoFace: some View {
+        RoomMarkView(mark: hero.mark, onTap: onTap, size: 96)
+            .overlay(alignment: .bottomTrailing) {
+                CentraidIconView(iconKey: "Camera", tint: accent.onFill, size: 17)
+                    .frame(width: 32, height: 32)
+                    .background(accent.fill, in: Circle())
+                    .padding([.trailing, .bottom], -4)
+            }
+            .contentShape(Rectangle())
+    }
+
     private var joinedMarks: some View {
         HStack(spacing: 14) {
             RoomMarkView(mark: hero.mark, onTap: onTap, size: 64)
@@ -555,6 +584,10 @@ struct RoomHeroBlock: View {
             }
             if hero.hasJoinedMark {
                 joinedMarks
+            } else if hero.hasMarkMenu {
+                RoomMenuKey(menu: hero.markMenu, onTap: onTap) { photoFace }
+                    .accessibilityLabel(hero.markMenuLabel)
+                    .accessibilityIdentifier(hero.markMenu.selectorID)
             } else if hero.hasMark, !markBeside {
                 RoomMarkView(mark: hero.mark, onTap: onTap, size: heroRound ? 96 : 56)
             }

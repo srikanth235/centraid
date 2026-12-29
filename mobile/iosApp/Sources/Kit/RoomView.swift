@@ -157,6 +157,7 @@ struct RoomView: View {
 
     @Environment(\.colorScheme) private var scheme
     @State private var typing = RoomTyping()
+    @State private var avatars: [String: String] = [:]
     @State private var moreMenuPresented = false
     @State private var photoScroll = PhotoScrollState()
     @State private var photoHeaderInset = PhotoGridMath.headerInset
@@ -393,6 +394,20 @@ struct RoomView: View {
         )
     }
 
+    /// Every avatar at once, then the few a restored phone still has to fetch.
+    private func findAvatars() async {
+        let wanted = room.avatars
+        guard !wanted.isEmpty else { return }
+        let here = await store.photoContentPaths(wanted, instance: shown.instance).compactMapValues(\.path)
+        guard !Task.isCancelled else { return }
+        avatars = here
+        for hash in wanted where here[hash] == nil {
+            let path = await store.documentFile(hash)
+            guard !Task.isCancelled else { return }
+            avatars[hash] = path
+        }
+    }
+
     var body: some View {
         WordsShield(secure: room.secure) {
             roomScaffold
@@ -402,6 +417,8 @@ struct RoomView: View {
         .environment(\.roomTyping, typing)
         .environment(\.roomPhotoPaths, callbacks.photoPaths)
         .environment(\.roomDocumentFile, callbacks.documentFile)
+        .environment(\.roomAvatars, avatars)
+        .task(id: room.avatars) { await findAvatars() }
         .environment(\.photoScroll, photoScroll)
         .environment(\.photoLibraryFiltered, photoLibrary && room.header.filter.hasChip)
         .environment(\.photoHeaderInset, photoHeaderInset)

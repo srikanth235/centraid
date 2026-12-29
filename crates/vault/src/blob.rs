@@ -846,6 +846,7 @@ impl Vault {
                                      (SELECT media_type FROM document WHERE blob = b.hash LIMIT 1),
                                      (SELECT media_type FROM note_asset WHERE blob = b.hash
                                         ORDER BY id LIMIT 1),
+                                     (SELECT 'image/jpeg' FROM person WHERE avatar = b.hash LIMIT 1),
                                      '')
                          FROM blob b WHERE b.hash = ?2
                        LIMIT 1

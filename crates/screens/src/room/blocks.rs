@@ -149,6 +149,20 @@ pub fn initials_mark(text: &str, hue_key: &str, round: bool) -> wire::RoomMark {
             text: text.to_owned(),
             hue_key: hue_key.to_owned(),
             round,
+            photo: String::new(),
+        })),
+    }
+}
+
+/// A person's round mark: their letters, and their picture over them once the room is built.
+#[must_use]
+pub fn person_mark(letters: &str, hue_key: &str, person: &str) -> wire::RoomMark {
+    wire::RoomMark {
+        kind: Some(wire::room_mark::Kind::Initials(wire::RoomInitials {
+            text: letters.to_owned(),
+            hue_key: hue_key.to_owned(),
+            round: true,
+            photo: person.to_owned(),
         })),
     }
 }
@@ -337,6 +351,14 @@ impl Hero {
     #[must_use]
     pub fn mark(mut self, mark: wire::RoomMark) -> Self {
         self.0.mark = Some(mark);
+        self
+    }
+
+    /// What a tap on the mark offers.
+    #[must_use]
+    pub fn mark_menu(mut self, label: &str, menu: wire::RoomMenu) -> Self {
+        self.0.mark_menu = Some(Box::new(menu));
+        self.0.mark_menu_label = label.to_owned();
         self
     }
 
@@ -1541,6 +1563,11 @@ pub fn photo_grid(grid: wire::RoomPhotoGrid) -> wire::RoomBlock {
 #[must_use]
 pub fn photo_crop(crop: wire::RoomPhotoCrop) -> wire::RoomBlock {
     block(B::PhotoCrop(crop))
+}
+
+#[must_use]
+pub fn photo_circle(circle: wire::RoomPhotoCircle) -> wire::RoomBlock {
+    block(B::PhotoCircle(circle))
 }
 
 #[must_use]

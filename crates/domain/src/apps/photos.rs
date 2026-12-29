@@ -703,15 +703,25 @@ pub const TAG_ORDER: Read<Ordered> = ordered!(
     &["edge", "entity", "photo"]
 );
 
+/// The ids [`tiles_of`] names, for an `IN (…)`.
+macro_rules! requested_ids {
+    () => {
+        ":i0, :i1, :i2, :i3, :i4, :i5, :i6, :i7, :i8, :i9, \
+         :i10, :i11, :i12, :i13, :i14, :i15, :i16, :i17, :i18, :i19, \
+         :i20, :i21, :i22, :i23, :i24, :i25, :i26, :i27, :i28, :i29, \
+         :i30, :i31, :i32, :i33, :i34, :i35, :i36, :i37, :i38, :i39, \
+         :i40, :i41, :i42, :i43, :i44, :i45, :i46, :i47, :i48, :i49"
+    };
+}
+pub(super) use requested_ids;
+
 macro_rules! requested_photos {
     () => {
-        " FROM photo p CROSS JOIN entity e ON e.id = p.id \
-              WHERE p.id IN (:i0, :i1, :i2, :i3, :i4, :i5, :i6, :i7, :i8, :i9, \
-                             :i10, :i11, :i12, :i13, :i14, :i15, :i16, :i17, :i18, :i19, \
-                             :i20, :i21, :i22, :i23, :i24, :i25, :i26, :i27, :i28, :i29, \
-                             :i30, :i31, :i32, :i33, :i34, :i35, :i36, :i37, :i38, :i39, \
-                             :i40, :i41, :i42, :i43, :i44, :i45, :i46, :i47, :i48, :i49) \
-                AND e.parent_id IS NULL AND e.deleted_at IS NULL"
+        concat!(
+            " FROM photo p CROSS JOIN entity e ON e.id = p.id WHERE p.id IN (",
+            requested_ids!(),
+            ") AND e.parent_id IS NULL AND e.deleted_at IS NULL"
+        )
     };
 }
 

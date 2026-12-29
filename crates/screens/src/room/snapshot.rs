@@ -529,14 +529,19 @@ fn mark_of(mark: Option<&wire::RoomMark>) -> String {
         Some(wire::room_mark::Kind::Thumb(thumb)) => format!("thumb:{}", thumb.r#ref),
         Some(wire::room_mark::Kind::Dot(dot)) => format!("dot:{}", dot.hue_key),
         Some(wire::room_mark::Kind::Initials(initials)) => format!(
-            "initials:{}{}{}",
+            "initials:{}{}{}{}",
             initials.text,
             if initials.hue_key.is_empty() {
                 String::new()
             } else {
                 format!("/{}", initials.hue_key)
             },
-            if initials.round { "/round" } else { "" }
+            if initials.round { "/round" } else { "" },
+            if initials.photo.is_empty() {
+                ""
+            } else {
+                "/photo"
+            }
         ),
         Some(wire::room_mark::Kind::Check(check)) => {
             let state = wire::RoomCheckState::try_from(check.state)
@@ -761,6 +766,9 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             );
             for line in &hero.lines {
                 out.line(depth + 1, "line", &[("", q(line))]);
+            }
+            if let Some(menu) = &hero.mark_menu {
+                menu_of(out, depth + 1, menu);
             }
             if let Some(primary) = &hero.primary {
                 action_of(out, depth + 1, "primary", primary);
@@ -1883,6 +1891,31 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ("straighten", num(crop.straighten)),
                     ("hint", q(&crop.hint)),
                     ("slider", q(&crop.straighten_label)),
+                ],
+            );
+        }
+        B::PhotoCircle(circle) => {
+            let photo = circle.photo.clone().unwrap_or_default();
+            out.line(
+                depth,
+                "photo_circle",
+                &[
+                    ("", sel(&circle.selector_id)),
+                    ("photo", q(&photo.r#ref)),
+                    ("shot", q(&photo.content_hash)),
+                    ("alt", q(&photo.alt)),
+                    (
+                        "crop",
+                        format!(
+                            "{},{},{},{}",
+                            circle.crop_x_milli,
+                            circle.crop_y_milli,
+                            circle.crop_w_milli,
+                            circle.crop_h_milli
+                        ),
+                    ),
+                    ("hint", q(&circle.hint)),
+                    ("size", q(&circle.size_label)),
                 ],
             );
         }

@@ -874,10 +874,29 @@ pub(super) fn plain_grid(
 ) -> wire::RoomBlock {
     blocks::photo_grid(wire::RoomPhotoGrid {
         sections: vec![wire::RoomPhotoSection {
-            tiles: plain_tiles(b, photos, &Scope::Library),
+            tiles: plain_tiles(b, photos, |id| Handler::Open(Scope::Library.photo(id))),
             ..Default::default()
         }],
         next_page_selector_id,
+        ..Default::default()
+    })
+}
+
+/// Photos to choose one of. The whole library opens at its foot, where the newest are.
+pub(super) fn choices(
+    b: &mut Build<'_>,
+    photos: &[(String, String)],
+    next_page_selector_id: String,
+    library: bool,
+    tap: impl Fn(&str) -> Handler,
+) -> wire::RoomBlock {
+    blocks::photo_grid(wire::RoomPhotoGrid {
+        sections: vec![wire::RoomPhotoSection {
+            tiles: plain_tiles(b, photos, tap),
+            ..Default::default()
+        }],
+        next_page_selector_id,
+        library,
         ..Default::default()
     })
 }
@@ -891,7 +910,7 @@ pub(super) fn strip(
     blocks::photo_grid(wire::RoomPhotoGrid {
         zoom: wire::RoomPhotoZoom::Months as i32,
         sections: vec![wire::RoomPhotoSection {
-            tiles: plain_tiles(b, photos, scope),
+            tiles: plain_tiles(b, photos, |id| Handler::Open(scope.photo(id))),
             ..Default::default()
         }],
         in_page: true,
@@ -902,14 +921,12 @@ pub(super) fn strip(
 fn plain_tiles(
     b: &mut Build<'_>,
     photos: &[(String, String)],
-    scope: &Scope,
+    tap: impl Fn(&str) -> Handler,
 ) -> Vec<wire::RoomPhotoTile> {
     photos
         .iter()
         .map(|(id, title)| wire::RoomPhotoTile {
-            selector_id: b
-                .sel
-                .on(format!("tile/{id}"), Handler::Open(scope.photo(id))),
+            selector_id: b.sel.on(format!("tile/{id}"), tap(id)),
             kind: wire::RoomPhotoTileKind::Photo as i32,
             thumb: Some(wire::RoomThumb {
                 r#ref: id.clone(),

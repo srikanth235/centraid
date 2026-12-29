@@ -386,7 +386,7 @@ pub fn fetch_original(e: &mut Event<'_>, blob: &str) -> Result<Outcome, String> 
     }
 }
 
-fn decode_hash(hex: &str) -> Option<Vec<u8>> {
+pub(super) fn decode_hash(hex: &str) -> Option<Vec<u8>> {
     if hex.len() != 64 {
         return None;
     }

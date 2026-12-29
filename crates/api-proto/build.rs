@@ -101,6 +101,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .boxed(".centraid.core.v1.RoomBlock.kind.note_editor")
         .boxed(".centraid.core.v1.RoomHero.title_edit")
         .boxed(".centraid.core.v1.RoomHero.body_edit")
+        .boxed(".centraid.core.v1.RoomHero.mark_menu")
         .boxed(".centraid.core.v1.RoomTags.input")
         .boxed(".centraid.core.v1.RoomNoteEditor.tags")
         .boxed(".centraid.core.v1.RoomBlock.kind.row")

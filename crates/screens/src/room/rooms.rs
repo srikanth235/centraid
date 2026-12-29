@@ -2682,6 +2682,9 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
         super::search_view::decorate(&mut sel, search, &entry.ui, door, &room.key);
         super::search_view::say_state(room.header.get_or_insert_default(), &entry.ui);
     }
+    if super::avatars::fill(&mut room, door) {
+        watched.insert("person");
+    }
     if entry.ui.search_open()
         && !entry.ui.search_term().trim().is_empty()
         && (entry.ui.search_pending
