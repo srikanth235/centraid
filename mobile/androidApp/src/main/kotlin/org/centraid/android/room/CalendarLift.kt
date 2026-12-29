@@ -105,8 +105,8 @@ internal data class CalendarColumnsPlan(
 
 internal data class CalendarHeld(val item: RoomCalendarItem, val column: Int, val top: Float)
 
-/** How far a page moves in one frame while a finger is [distance] from its edge. */
-internal fun calendarScrollStep(distance: Float, zone: Float, fastest: Float): Float =
+/** How far a page moves in one second while a finger is [distance] from its edge. */
+internal fun calendarScrollSpeed(distance: Float, zone: Float, fastest: Float): Float =
     if (distance >= zone) 0f else fastest * min((zone - distance) / zone, 1f)
 
 /** An event as it reads at another start. */
@@ -202,8 +202,8 @@ internal fun CalendarLiftGrid(
         val plan = CalendarColumnsPlan(leading.toPx(), across, columns.size, hour.toPx(), least.toPx())
         fun placed(change: PointerInputChange): Offset =
             if (rightToLeft) Offset(size.width - change.position.x, change.position.y) else change.position
-        val zone = 56.dp.toPx()
-        val fastest = 7.dp.toPx()
+        val zone = 44.dp.toPx()
+        val fastest = 320.dp.toPx()
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             val held = plan.under(placed(down), shown) ?: return@awaitEachGesture
@@ -219,16 +219,21 @@ internal fun CalendarLiftGrid(
             var at = placed(down)
             val grab = at.y - held.top
             var scrolling: Job? = null
+            var away = false
             if (held.item.movable) {
                 lift.hold(held.item, held.column)
                 view.performHapticFeedback(hapticOf(HapticKind.HAPTIC_KIND_UNSPECIFIED))
                 scrolling = scope.launch {
+                    var last = withFrameNanos { it }
                     while (isActive) {
-                        withFrameNanos { }
+                        val now = withFrameNanos { it }
+                        val seconds = (now - last) / 1e9f
+                        last = now
+                        if (!away) continue
                         val y = at.y + above.toPx() - scroll.value
-                        val up = calendarScrollStep(y, zone, fastest)
-                        val on = calendarScrollStep(scroll.viewportSize - foot.toPx() - y, zone, fastest)
-                        val went = if (on == up) 0f else scroll.scrollBy(on - up)
+                        val up = calendarScrollSpeed(y, zone, fastest)
+                        val on = calendarScrollSpeed(scroll.viewportSize - foot.toPx() - y, zone, fastest)
+                        val went = if (on == up) 0f else scroll.scrollBy((on - up) * seconds)
                         if (went != 0f) {
                             at = at.copy(y = at.y + went)
                             if (lift.move(plan.spot(at, grab))) view.performHapticFeedback(hapticOf(HapticKind.HAPTIC_KIND_SELECTION))
@@ -248,7 +253,8 @@ internal fun CalendarLiftGrid(
                         break
                     }
                     at = placed(change)
-                    if (lift.move(plan.spot(at, grab))) view.performHapticFeedback(hapticOf(HapticKind.HAPTIC_KIND_SELECTION))
+                    away = away || (change.position - down.position).getDistance() > viewConfiguration.touchSlop
+                    if (away && lift.move(plan.spot(at, grab))) view.performHapticFeedback(hapticOf(HapticKind.HAPTIC_KIND_SELECTION))
                 }
             } finally {
                 scrolling?.cancel()

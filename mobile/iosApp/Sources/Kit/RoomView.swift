@@ -875,7 +875,7 @@ struct RoomView: View {
                 callbacks: callbacks,
                 pullsMark: lockedUp
             )
-            .environment(\.pagePlace, PagePlace(places: store.places, page: shown.instance))
+            .environment(\.pagePlace, isOverlay ? nil : PagePlace(places: store.places, page: shown.instance))
             .environment(\.pageAsks, !isFront || store.picking == shown.instance)
         } else if let search {
             ScrollView {
@@ -1958,7 +1958,7 @@ extension Centraid_Core_V1_Room {
         guard kind == .sheet || kind == .editor, case .ready(let ready)? = state else { return false }
         return ready.blocks.contains { block in
             switch block.kind {
-            case .photoGrid?: true
+            case .photoGrid?, .photoCircle?: true
             case .form(let form)?: form.fields.count + form.repeats.count > 2
             default: false
             }

@@ -22,8 +22,8 @@ struct CalendarColumnsPlan: Equatable {
         )
     }
 
-    /// How far a page moves in one frame while a finger is `distance` points from its edge.
-    static func scrollStep(distance: CGFloat, zone: CGFloat = 56, fastest: CGFloat = 7) -> CGFloat {
+    /// How far a page moves in one second while a finger is `distance` points from its edge.
+    static func scrollSpeed(distance: CGFloat, zone: CGFloat = 44, fastest: CGFloat = 320) -> CGFloat {
         guard distance < zone else { return 0 }
         return fastest * min((zone - distance) / zone, 1)
     }
@@ -116,9 +116,10 @@ struct CalendarLiftLayer<Block: View>: View {
                     line(minute: lift.spot.minute).offset(y: top)
                 }
                 .allowsHitTesting(false)
+                .contentTransition(.identity)
                 .animation(still ? nil : .snappy(duration: 0.12), value: lift.spot)
             }
-            if let item = lift.menuItem { menuAnchor(item, across: across) }
+            if let item = lift.menuItem { menuAnchor(item, across: across, in: space) }
         }
         .accessibilityHidden(lift.menuItem == nil)
         .sensoryFeedback(.selection, trigger: lift.spot) { _, _ in lift.spot != lift.start }
@@ -149,17 +150,19 @@ struct CalendarLiftLayer<Block: View>: View {
         .allowsHitTesting(false)
     }
 
-    private func menuAnchor(_ item: Centraid_Core_V1_RoomCalendarItem, across: CGFloat) -> some View {
+    private func menuAnchor(
+        _ item: Centraid_Core_V1_RoomCalendarItem, across: CGFloat, in space: GeometryProxy
+    ) -> some View {
         let column = days.firstIndex { day in day.items.contains { $0.selectorID == item.selectorID } } ?? 0
         let height: CGFloat = CalendarGridMath.minuteOffset(item.endMinute) - CalendarGridMath.minuteOffset(item.startMinute)
+        let top: CGFloat = CalendarGridMath.minuteOffset(item.startMinute) + CalendarGridMath.gridEdge
+        let roomAbove: CGFloat = space.frame(in: .global).minY + top
+        let roomBelow: CGFloat = (space.bounds(of: .scrollView)?.maxY ?? .infinity) - top - max(height, leastHeight)
         let shown = Binding(get: { lift.menuItem != nil }, set: { if !$0 { lift.menuItem = nil } })
         return Color.clear
             .frame(width: across, height: max(height, leastHeight))
-            .kitMenu(item.menu, isPresented: shown) { onTap($0.selectorID) }
-            .offset(
-                x: leading + across * CGFloat(column),
-                y: CalendarGridMath.minuteOffset(item.startMinute) + CalendarGridMath.gridEdge
-            )
+            .kitMenu(item.menu, isPresented: shown, above: roomAbove > roomBelow) { onTap($0.selectorID) }
+            .offset(x: leading + across * CGFloat(column), y: top)
             .allowsHitTesting(false)
     }
 }
@@ -220,6 +223,8 @@ struct CalendarHold: UIViewRepresentable {
         var rightToLeft = false
         private var frames: CADisplayLink?
         private var lifted = false
+        /// Where the finger came down, until it has moved enough to mean it.
+        private var still: CGPoint?
         private lazy var press: UILongPressGestureRecognizer = {
             let press = UILongPressGestureRecognizer(target: self, action: #selector(held))
             press.minimumPressDuration = 0.45
@@ -254,13 +259,23 @@ struct CalendarHold: UIViewRepresentable {
             return bounds.contains(at) && hold?.answers(leading) == true
         }
 
+        func gestureRecognizer(
+            _: UIGestureRecognizer,
+            shouldBeRequiredToFailBy other: UIGestureRecognizer
+        ) -> Bool {
+            !(other is UIPanGestureRecognizer)
+        }
+
         @objc private func held() {
             switch press.state {
             case .began:
                 lifted = hold?.onHold(point) == true
+                still = press.location(in: nil)
                 if lifted { startScrolling() }
             case .changed:
-                if lifted { hold?.onMove(point) }
+                let at = press.location(in: nil)
+                if let from = still, hypot(at.x - from.x, at.y - from.y) > 8 { still = nil }
+                if lifted, still == nil { hold?.onMove(point) }
             case .ended, .cancelled, .failed:
                 stopScrolling()
                 if lifted { hold?.onEnd(press.state == .ended) }
@@ -281,15 +296,16 @@ struct CalendarHold: UIViewRepresentable {
             frames = nil
         }
 
-        @objc private func scrolled() {
-            guard let scroll = enclosingScrollView else { return }
+        @objc private func scrolled(_ link: CADisplayLink) {
+            guard still == nil, let scroll = enclosingScrollView else { return }
             let y = press.location(in: scroll).y - scroll.contentOffset.y
             let inset = scroll.adjustedContentInset
-            let up = CalendarColumnsPlan.scrollStep(distance: y - inset.top)
-            let down = CalendarColumnsPlan.scrollStep(distance: scroll.bounds.height - inset.bottom - y)
+            let up = CalendarColumnsPlan.scrollSpeed(distance: y - inset.top)
+            let down = CalendarColumnsPlan.scrollSpeed(distance: scroll.bounds.height - inset.bottom - y)
+            let step = (down - up) * (link.targetTimestamp - link.timestamp)
             let least = -inset.top
             let most = max(scroll.contentSize.height + inset.bottom - scroll.bounds.height, least)
-            let next = min(max(scroll.contentOffset.y + down - up, least), most)
+            let next = min(max(scroll.contentOffset.y + step, least), most)
             guard next != scroll.contentOffset.y else { return }
             scroll.contentOffset.y = next
             hold?.onMove(point)

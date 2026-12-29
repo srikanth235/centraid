@@ -110,9 +110,10 @@ extension View {
     func kitMenu(
         _ menu: Centraid_Core_V1_RoomMenu,
         isPresented: Binding<Bool>,
+        above: Bool = false,
         onPick: @escaping (Centraid_Core_V1_RoomMenuItem) -> Void
     ) -> some View {
-        popover(isPresented: isPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+        popover(isPresented: isPresented, attachmentAnchor: .rect(.bounds), arrowEdge: above ? .bottom : .top) {
             KitMenuList(menu: menu) { item in
                 isPresented.wrappedValue = false
                 onPick(item)
