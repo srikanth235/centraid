@@ -2115,7 +2115,7 @@ impl DocDetail {
                 tap.within
             }
         });
-        let mut writing = Writing::new(body, !markdown);
+        let mut writing = Writing::new(String::new(), body, !markdown);
         if let Some(caret) = caret {
             writing.place_at(caret);
         }
@@ -2171,11 +2171,11 @@ impl DocDetail {
             return Some(match input {
                 Input::Canvas(wire::room_canvas_event::Kind::NoteEdit(edited)) => {
                     edit.writing.accepted_seq = edited.seq;
-                    if edited.body == edit.writing.body() {
-                        return Some(Outcome::default());
+                    if edit.writing.typed("", &edited.body, edited.caret) {
+                        self.autosave(e.door)
+                    } else {
+                        Outcome::default()
                     }
-                    edit.writing.typed(&edited.body, edited.caret);
-                    self.autosave(e.door)
                 }
                 Input::Canvas(wire::room_canvas_event::Kind::NoteFormat(asked)) => {
                     edit.writing.accepted_seq = asked.seq;
@@ -2221,8 +2221,11 @@ impl DocDetail {
         let editor_sel = blocks::canvas(&mut b.sel, "editor", "editor");
         let (_, parts) = edit.writing.drawn(&mut b.sel, &mut rich_text::Still);
         let (caret, caret_end) = edit.writing.selection();
+        let [undo, redo] = edit.writing.turns(&mut b.sel);
         let editor = blocks::note_editor(wire::RoomNoteEditor {
             keys: writing::keys(&mut b.sel, false),
+            undo,
+            redo,
             parts,
             selector_id: editor_sel,
             body: edit.writing.body().to_owned(),

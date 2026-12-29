@@ -1953,7 +1953,6 @@ struct NoteEditor {
     id: Option<String>,
     notebook_id: Option<String>,
     journal_on: Option<String>,
-    title: String,
     writing: Writing,
     rev: u64,
     expected_rev: Option<i64>,
@@ -1964,8 +1963,6 @@ struct NoteEditor {
     autosave_label: String,
     /// The vault moved past `expected_rev`: nothing saves until the member reloads.
     conflict: bool,
-    /// The words before something was taken out of them, for the status line's Undo to come back to.
-    before: Option<rich_text::Edit>,
     /// The page was opened to write a new note, so it keeps asking for the keyboard after its
     /// first save gives it the note's own key.
     born_new: bool,
@@ -1978,8 +1975,7 @@ impl NoteEditor {
             id: None,
             notebook_id,
             journal_on: None,
-            title: String::new(),
-            writing: Writing::new(String::new(), false),
+            writing: Writing::new(String::new(), String::new(), false),
             rev: 0,
             expected_rev: None,
             typed_over_rev: None,
@@ -1987,7 +1983,6 @@ impl NoteEditor {
             autosave_phase: wire::RoomAutosavePhase::Clean,
             autosave_label: String::new(),
             conflict: false,
-            before: None,
             born_new: true,
             confirm_discard: false,
         }
@@ -1998,8 +1993,7 @@ impl NoteEditor {
             id: Some(id),
             notebook_id: None,
             journal_on: None,
-            title: String::new(),
-            writing: Writing::new(String::new(), false),
+            writing: Writing::new(String::new(), String::new(), false),
             rev: 0,
             expected_rev: None,
             typed_over_rev: None,
@@ -2007,7 +2001,6 @@ impl NoteEditor {
             autosave_phase: wire::RoomAutosavePhase::Clean,
             autosave_label: String::new(),
             conflict: false,
-            before: None,
             born_new: false,
             confirm_discard: false,
         }
@@ -2062,9 +2055,9 @@ impl RoomScreen for NoteEditor {
                     .build();
             };
             if !self.loaded {
-                self.title = note.title.clone();
                 let seq = self.writing.accepted_seq;
-                self.writing = Writing::new(note.body.clone(), note.format != "markdown");
+                let plain = note.format != "markdown";
+                self.writing = Writing::new(note.title.clone(), note.body.clone(), plain);
                 self.writing.accepted_seq = seq;
                 self.journal_on = note.journal_on.clone();
                 self.notebook_id = note.parent_id.clone();
@@ -2114,15 +2107,9 @@ impl RoomScreen for NoteEditor {
                     && self.expected_rev != Some(row.seq)
                     && self.autosave_phase != wire::RoomAutosavePhase::Refused
                 {
-                    let undone = self
-                        .before
-                        .take_if(|before| before.body == note.body && self.title == note.title);
-                    if let Some(before) = undone {
+                    if self.writing.changed_outside(&note.title, &note.body) {
                         self.expected_rev = Some(row.seq);
-                        self.writing.take(before);
                     } else {
-                        self.title = note.title.clone();
-                        self.writing.set(note.body.clone(), None);
                         self.typed_over_rev = self.expected_rev.replace(row.seq);
                         self.rev += 1;
                     }
@@ -2184,13 +2171,16 @@ impl RoomScreen for NoteEditor {
             };
         let editor_sel = blocks::canvas(&mut b.sel, "editor", "editor");
         let (caret, caret_end) = self.writing.selection();
+        let [undo, redo] = self.writing.turns(&mut b.sel);
         let editor_block = blocks::note_editor(wire::RoomNoteEditor {
             keys: writing::keys(&mut b.sel, true),
+            undo,
+            redo,
             parts,
             caret,
             caret_end,
             selector_id: editor_sel,
-            title: self.title.clone(),
+            title: self.writing.title().to_owned(),
             body: self.writing.body().to_owned(),
             rev: self.rev,
             accepted_seq: self.writing.accepted_seq,
@@ -2267,21 +2257,17 @@ impl RoomScreen for NoteEditor {
             match input {
                 Input::Canvas(wire::room_canvas_event::Kind::NoteEdit(edit)) => {
                     self.writing.accepted_seq = edit.seq;
-                    if edit.title == self.title && edit.body == self.writing.body() {
+                    if !self.writing.typed(&edit.title, &edit.body, edit.caret) {
                         return Outcome::default();
                     }
                     self.typed_over(edit.rev);
-                    self.title = edit.title.clone();
-                    self.writing.typed(&edit.body, edit.caret);
-                    self.writing.trigger = None;
                     return self.autosave(e.door);
                 }
                 Input::Canvas(wire::room_canvas_event::Kind::NoteFormat(asked)) => {
                     self.writing.accepted_seq = asked.seq;
                     self.typed_over(asked.rev);
-                    let before = self.writing.kept();
                     let did = self.writing.format(asked, ASKS);
-                    return self.after(e.door, did, before);
+                    return self.after(e.door, did);
                 }
                 Input::Canvas(wire::room_canvas_event::Kind::NoteTrigger(typed)) => {
                     self.writing.trigger(typed);
@@ -2300,9 +2286,8 @@ impl RoomScreen for NoteEditor {
         if let Some(asset) = tag.strip_prefix(writing::SHARE_ASSET) {
             return self.share_asset(e, asset);
         }
-        let before = self.writing.kept();
         if let Some(did) = self.writing.on_menu(tag, ASKS) {
-            return self.after(e.door, did, before);
+            return self.after(e.door, did);
         }
         if tag == "reload" {
             self.conflict = false;
@@ -2323,14 +2308,9 @@ impl RoomScreen for NoteEditor {
             return out;
         }
         if let Some(line) = tag.strip_prefix("check:") {
-            let flipped = line
-                .parse()
-                .ok()
-                .and_then(|line| rich_text::toggle(self.writing.body(), line));
-            let Some(body) = flipped else {
+            if !self.writing.check(line) {
                 return Outcome::refuse(&shared::read_failed(EN));
-            };
-            self.writing.set(body, None);
+            }
             return self.autosave(e.door);
         }
         let picked = if let Some(label) = tag.strip_prefix("suggest-tag:") {
@@ -2362,7 +2342,12 @@ impl RoomScreen for NoteEditor {
         }
         if tag == "share" && self.id.is_some() {
             let body = rich_text::without_pictures(self.writing.body());
-            return super::export::share(&self.title, "note", Some(&body), &words::shared(EN));
+            return super::export::share(
+                self.writing.title(),
+                "note",
+                Some(&body),
+                &words::shared(EN),
+            );
         }
         Outcome::default()
     }
@@ -2382,7 +2367,7 @@ impl NoteEditor {
         }
     }
 
-    fn after(&mut self, door: &dyn Door, did: Did, before: rich_text::Edit) -> Outcome {
+    fn after(&mut self, door: &dyn Door, did: Did) -> Outcome {
         match did {
             Did::Nothing => Outcome::default(),
             Did::Ask(route) => Outcome::push(&route),
@@ -2391,10 +2376,7 @@ impl NoteEditor {
                 wire::shell_effect::Kind::PickPhoto(wire::ShellPickPhoto::default()),
             ),
             Did::Changed => self.autosave(door),
-            Did::Removed(sentence) => {
-                self.before = Some(before);
-                self.save(door, Some(&sentence))
-            }
+            Did::Removed(sentence) => self.save(door, Some(&sentence)),
         }
     }
 
@@ -2468,13 +2450,13 @@ impl NoteEditor {
     fn holds_unsaved_text(&self) -> bool {
         self.autosave_phase == wire::RoomAutosavePhase::Refused
             && (self.id.is_some()
-                || !self.title.trim().is_empty()
+                || !self.writing.title().trim().is_empty()
                 || !self.writing.body().trim().is_empty())
     }
 
     fn autosave(&mut self, door: &dyn Door) -> Outcome {
         if self.id.is_none()
-            && self.title.trim().is_empty()
+            && self.writing.title().trim().is_empty()
             && rich_text::blank_checklist(self.writing.body())
         {
             self.autosave_phase = wire::RoomAutosavePhase::Clean;
@@ -2490,7 +2472,7 @@ impl NoteEditor {
         }
         // Empty titles are intentional: the visible title is derived from the current body at
         // render time, so editing its first line never freezes stale derived text in storage.
-        let title = self.title.trim();
+        let title = self.writing.title().trim();
         if let Some(id) = &self.id {
             let Some(expected_rev) = self.expected_rev else {
                 self.autosave_phase = wire::RoomAutosavePhase::Refused;

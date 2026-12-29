@@ -429,6 +429,7 @@ catalog! {
     plain share_in_failed_many = ("Couldn’t add {n} shared items.", "Couldn’t add {n} shared items.");
     plain copy_failed = ("Couldn’t copy.", "Couldn’t copy.");
     plain undo_label = ("Undo", "Undo");
+    plain redo_label = ("Redo", "Redo");
     plain typed_date_read = ("{when}, from “{typed}”", "{when}, from “{typed}”");
     plain versions_title = ("History", "History");
     plain empty_versions_body = ("Changes appear here.", "Changes appear here.");

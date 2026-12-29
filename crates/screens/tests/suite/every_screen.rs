@@ -387,8 +387,10 @@ fn note_editor(room: &wire::Room) -> Option<&wire::RoomNoteEditor> {
 
 fn note_key(room: &wire::Room, id: &str) -> Option<Control> {
     let editor = note_editor(room)?;
+    let turns = editor.undo.iter().chain(&editor.redo);
     let keys = editor.keys.iter().flat_map(|place| &place.keys);
     let key = keys
+        .chain(turns)
         .flat_map(|key| std::iter::once(key).chain(&key.menu))
         .find(|key| {
             key.menu.is_empty() && key.action.as_ref().is_some_and(|a| a.selector_id == id)

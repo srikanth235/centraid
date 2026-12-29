@@ -1,12 +1,15 @@
 //! What the note and document editors share while words are written: the words with their marks read,
 //! the keys above the keyboard, and the sheets that ask for a link or a caption.
 
+mod history;
+
 use std::ops::Range;
 
 use centraid_api_proto::core_v1 as wire;
 use serde_json::json;
 use wire::RoomNoteFormat as Key;
 
+use self::history::{History, Selected, Words};
 use super::blocks;
 use super::form::{self, Explicit, Save};
 use super::frame::room;
@@ -22,6 +25,7 @@ const MAX_ADDRESS: usize = 2000;
 /// A text being written, read once for each change to it.
 #[derive(Default)]
 pub(super) struct Writing {
+    title: String,
     body: String,
     lines: Vec<Line>,
     /// A block of `body` is still words because one of its marks is being written.
@@ -31,7 +35,10 @@ pub(super) struct Writing {
     /// Where the caret stood after the last change, in bytes.
     caret: Option<usize>,
     /// The selection the core made, for the shell to take with the words.
-    placed: Option<Range<usize>>,
+    placed: Selected,
+    history: History,
+    /// The last change took something out, and the status line can undo it.
+    removed: bool,
     pub accepted_seq: u64,
     pub trigger: Option<(String, String)>,
     pub pins: Vec<(String, String)>,
@@ -55,13 +62,18 @@ pub(super) enum Did {
 }
 
 impl Writing {
-    pub fn new(body: String, plain: bool) -> Self {
+    pub fn new(title: String, body: String, plain: bool) -> Self {
         let mut writing = Self {
+            title,
             plain,
             ..Self::default()
         };
-        writing.set(body, None);
+        writing.read(body, None);
         writing
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
     }
 
     pub fn body(&self) -> &str {
@@ -76,16 +88,17 @@ impl Writing {
         self.caret.unwrap_or_default()
     }
 
-    /// Words that came from elsewhere, read with no caret in them.
-    pub fn set(&mut self, body: String, caret: Option<usize>) {
+    /// Reads `body` around the caret, or as words with no caret in them, and gives back the words before it.
+    fn read(&mut self, body: String, caret: Option<usize>) -> String {
         (self.lines, self.held) = match caret {
             _ if self.plain => (rich_text::parse_plain(&body), false),
             Some(caret) => rich_text::parse_writing(&body, caret),
             None => (rich_text::parse(&body), false),
         };
-        self.body = body;
         self.caret = caret;
         self.placed = None;
+        self.removed = false;
+        std::mem::replace(&mut self.body, body)
     }
 
     pub fn place_at(&mut self, units: u32) {
@@ -93,35 +106,84 @@ impl Writing {
         self.placed = Some(at..at);
     }
 
-    pub fn take(&mut self, edit: Edit) {
-        let Edit { body, selection } = edit;
-        self.set(body, Some(selection.end));
-        self.placed = Some(selection);
+    /// A key, a menu or a pick: one step of the history.
+    fn step(&mut self, body: String, before: Selected, after: Selected) {
+        let was = self.read(body, after.as_ref().map(|at| at.end));
+        self.placed.clone_from(&after);
+        let title = self.title.as_str();
+        let [was, now] = [was.as_str(), self.body.as_str()].map(|body| Words { title, body });
+        self.history.step(was, now, before, after);
     }
 
-    /// The words and selection as they are, to come back to with [`Self::take`].
-    pub fn kept(&self) -> Edit {
-        let caret = self.caret();
-        Edit {
-            body: self.body.clone(),
-            selection: self.placed.clone().unwrap_or(caret..caret),
+    /// The saved words were changed by something other than this editor, which ends the history. When it was
+    /// only the status line taking back the last removal, that step is undone here and the rest stays.
+    /// Whether it was.
+    pub fn changed_outside(&mut self, title: &str, body: &str) -> bool {
+        let taken_back = self.removed
+            && matches!(self.turn(true), Did::Changed)
+            && (self.title(), self.body()) == (title, body);
+        if !taken_back {
+            title.clone_into(&mut self.title);
+            self.read(body.to_owned(), None);
+            self.history = History::default();
         }
+        taken_back
     }
 
-    /// The words the shell sent after an edit, mended where a list, table or code block goes on.
-    pub fn typed(&mut self, body: &str, caret: u32) {
-        if body == self.body {
-            return;
+    /// The words the shell sent after an edit, mended where a list, table or code block goes on. Whether
+    /// they are other words than before.
+    pub fn typed(&mut self, title: &str, body: &str, caret: u32) -> bool {
+        if (title, body) == (self.title(), self.body()) {
+            return false;
         }
         self.trigger = None;
+        let stood = self.caret;
+        let was_title = std::mem::replace(&mut self.title, title.to_owned());
+        let was = |body| Words {
+            title: &was_title,
+            body,
+        };
+        if body == self.body {
+            let now = Words { title, body };
+            let caret = stood.unwrap_or_default();
+            self.history
+                .typed(was(body), (body, caret), now, stood, caret);
+            return true;
+        }
         let caret = rich_text::byte_at(body, caret as usize);
         let mended = (!self.plain)
             .then(|| rich_text::mend(&self.body, &self.lines, body, caret))
             .flatten();
-        match mended {
-            Some(edit) => self.take(edit),
-            None => self.set(body.to_owned(), Some(caret)),
-        }
+        let placed = mended.as_ref().map(|edit| edit.selection.clone());
+        let at = placed.as_ref().map_or(caret, |at| at.end);
+        let next = mended.map_or_else(|| body.to_owned(), |edit| edit.body);
+        let was_body = self.read(next, Some(at));
+        self.placed = placed;
+        let now = Words {
+            title,
+            body: &self.body,
+        };
+        self.history
+            .typed(was(&was_body), (body, caret), now, stood, at);
+        true
+    }
+
+    /// Undo, or Redo.
+    fn turn(&mut self, back: bool) -> Did {
+        let mut body = std::mem::take(&mut self.body);
+        let turned = if back {
+            self.history.undo(&mut self.title, &mut body)
+        } else {
+            self.history.redo(&mut self.title, &mut body)
+        };
+        let Some(selected) = turned else {
+            self.body = body;
+            return Did::Nothing;
+        };
+        self.trigger = None;
+        self.read(body, selected.as_ref().map(|at| at.end));
+        self.placed = selected;
+        Did::Changed
     }
 
     /// `asks` is the route the link sheet opens under.
@@ -130,6 +192,8 @@ impl Writing {
         let at = at..rich_text::byte_at(&self.body, asked.end as usize).max(at);
         let format = match asked.format() {
             Key::Unspecified => return Did::Nothing,
+            Key::Undo => return self.turn(true),
+            Key::Redo => return self.turn(false),
             Key::Link => {
                 let link = link::link_under(&self.body, &self.lines, at);
                 return Did::Ask(self.ask_link(link, asks));
@@ -166,12 +230,12 @@ impl Writing {
             Key::Back => Format::Back,
             Key::WriteBelow => Format::WriteBelow,
         };
-        let Some(edit) = rich_text::apply(&self.body, &self.lines, at, format) else {
+        let Some(edit) = rich_text::apply(&self.body, &self.lines, at.clone(), format) else {
             return Did::Nothing;
         };
         let changed = edit.body != self.body;
         let tables = self.tables();
-        self.take(edit);
+        self.step(edit.body, Some(at), Some(edit.selection));
         self.trigger = match asked.format() {
             Key::Mention => Some(("@".to_owned(), String::new())),
             Key::Tag => Some(("#".to_owned(), String::new())),
@@ -180,12 +244,17 @@ impl Writing {
         match asked.format() {
             _ if !changed => Did::Nothing,
             Key::ColumnDelete | Key::RowDelete | Key::TableDelete if self.tables() < tables => {
-                Did::Removed(words::table_deleted(EN))
+                self.took_out(words::table_deleted(EN))
             }
-            Key::ColumnDelete => Did::Removed(words::column_deleted(EN)),
-            Key::RowDelete => Did::Removed(words::row_deleted(EN)),
+            Key::ColumnDelete => self.took_out(words::column_deleted(EN)),
+            Key::RowDelete => self.took_out(words::row_deleted(EN)),
             _ => Did::Changed,
         }
+    }
+
+    fn took_out(&mut self, sentence: String) -> Did {
+        self.removed = true;
+        Did::Removed(sentence)
     }
 
     fn tables(&self) -> usize {
@@ -241,7 +310,7 @@ impl Writing {
                 }))
             }
             "remove" => match self.changed_by(edit::remove_picture(&self.body, &lines, line)) {
-                Did::Changed => Did::Removed(words::picture_removed(EN)),
+                Did::Changed => self.took_out(words::picture_removed(EN)),
                 nothing => nothing,
             },
             _ => return None,
@@ -253,18 +322,29 @@ impl Writing {
         let Some(edit) = edit else {
             return Did::Nothing;
         };
-        self.set(edit.body, None);
+        self.step(edit.body, None, None);
         Did::Changed
+    }
+
+    /// Ticks or clears the checklist line at `line` where it is drawn. Whether there is one.
+    pub fn check(&mut self, line: &str) -> bool {
+        let flipped = line
+            .parse()
+            .ok()
+            .and_then(|line| rich_text::toggle(&self.body, line));
+        flipped.map(|body| self.step(body, None, None)).is_some()
     }
 
     /// The answer of the sheet that was asked. Whether the words changed.
     pub fn answered(&mut self, answer: &str) -> bool {
-        let edit = match self.asked.take() {
+        match self.asked.take() {
             Some(Asked::Link(at)) if self.body.get(at.clone()).is_some() => {
                 let Some((address, words)) = answer.split_once('\n') else {
                     return false;
                 };
-                link::write_link(&self.body, &self.lines, at, words, address)
+                let edit = link::write_link(&self.body, &self.lines, at.clone(), words, address);
+                self.step(edit.body, Some(at), Some(edit.selection));
+                true
             }
             Some(Asked::Caption(line)) => {
                 let lines = rich_text::parse(&self.body);
@@ -275,18 +355,11 @@ impl Writing {
                     return false;
                 };
                 let body = edit::caption_picture(&self.body, line, &picture.asset, answer);
-                return matches!(
-                    self.changed_by(Some(Edit {
-                        body,
-                        selection: 0..0
-                    })),
-                    Did::Changed
-                );
+                self.step(body, None, None);
+                true
             }
-            _ => return false,
-        };
-        self.take(edit);
-        true
+            _ => false,
+        }
     }
 
     /// `written` in the place of the `@name` or `#word` being typed.
@@ -303,12 +376,10 @@ impl Writing {
             },
         };
         let mut body = self.body.clone();
-        body.replace_range(at..at + needle.len(), written);
+        let stood = at + needle.len();
+        body.replace_range(at..stood, written);
         let caret = at + written.len();
-        self.take(Edit {
-            body,
-            selection: caret..caret,
-        });
+        self.step(body, Some(stood..stood), Some(caret..caret));
         true
     }
 
@@ -330,13 +401,8 @@ impl Writing {
 
     pub fn insert_picture(&mut self, asset: &str, caption: &str) {
         let at = self.caret.unwrap_or(self.body.len());
-        self.take(edit::insert_picture(
-            &self.body,
-            &self.lines,
-            at,
-            asset,
-            caption,
-        ));
+        let edit = edit::insert_picture(&self.body, &self.lines, at, asset, caption);
+        self.step(edit.body, Some(at..at), Some(edit.selection));
     }
 
     /// The body drawn, and cut into the parts the shell edits.
@@ -366,6 +432,26 @@ impl Writing {
         let start = units.at(placed.start);
         let end = (!placed.is_empty()).then(|| units.at(placed.end));
         (Some(start), end)
+    }
+
+    /// Undo and Redo, in the top bar.
+    pub fn turns(&self, sel: &mut Sel) -> [Option<wire::RoomNoteKey>; 2] {
+        let mut make = Keys {
+            sel,
+            at: "editor/keys".to_owned(),
+        };
+        let (back, forward) = (self.history.can_undo(), self.history.can_redo());
+        [
+            (Key::Undo, shared::undo_label(EN), "Undo", back),
+            (Key::Redo, shared::redo_label(EN), "Redo", forward),
+        ]
+        .map(|(format, label, icon, enabled)| {
+            let mut key = make.key(format, label, icon);
+            if let Some(action) = &mut key.action {
+                action.enabled = enabled;
+            }
+            Some(key)
+        })
     }
 }
 

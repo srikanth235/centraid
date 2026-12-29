@@ -3,7 +3,7 @@
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::Handle;
-use centraid_domain::apps::notes;
+use centraid_domain::apps::{entity, notes};
 use centraid_domain::read::Args;
 use serde_json::json;
 use wire::RoomNoteFormat as Key;
@@ -53,13 +53,46 @@ impl Page<'_> {
         let caret = units(&text[..at]);
         self.event(canvas(wire::room_canvas_event::Kind::NoteEdit(
             wire::RoomNoteEdited {
+                title: self.editor().title.clone(),
                 body: text.replace(CARET, ""),
                 seq: self.seq,
                 caret,
                 rev: self.editor().rev,
-                ..Default::default()
             },
         )));
+    }
+
+    /// Type `words` a letter at a time where the caret is.
+    fn letters(&mut self, words: &str) {
+        for letter in words.chars() {
+            let text = self.text();
+            let text = if text.contains(CARET) {
+                text
+            } else {
+                text + "‸"
+            };
+            self.write(&text.replace(CARET, &format!("{letter}{CARET}")));
+        }
+    }
+
+    fn turn(&mut self, key: Key) -> String {
+        let text = self.text();
+        self.press(
+            if text.contains(CARET) {
+                text
+            } else {
+                text + "‸"
+            }
+            .as_str(),
+            key,
+        );
+        self.text()
+    }
+
+    fn turns(&self) -> [bool; 2] {
+        let editor = self.editor();
+        [&editor.undo, &editor.redo]
+            .map(|key| key.as_ref().unwrap().action.as_ref().unwrap().enabled)
     }
 
     /// Press `key` with `text`, already on the page, holding the caret or selection.
@@ -217,6 +250,11 @@ fn a_row_taken_out_of_a_table_comes_back_with_undo_and_the_words_before_it_stay(
     assert!(!page.kept().contains('|'));
 }
 
+fn fill(handle: &Handle, sheet: &wire::RoomShown, address: &str) -> wire::RoomShown {
+    send(handle, sheet, text_change("field/address", 1, address));
+    last(send(handle, sheet, tap("form/save")))
+}
+
 #[test]
 fn a_link_is_asked_for_in_a_sheet_and_changed_from_its_menu() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -224,10 +262,6 @@ fn a_link_is_asked_for_in_a_sheet_and_changed_from_its_menu() {
     let mut page = Page::new(&handle, "notes/new");
     page.write("The train times change‸");
     let sheet = last(page.press("The ‸train times‸ change", Key::Link));
-    let fill = |handle: &Handle, sheet: &wire::RoomShown, address: &str| {
-        send(handle, sheet, text_change("field/address", 1, address));
-        last(send(handle, sheet, tap("form/save")))
-    };
     assert!(
         rendered(&sheet).contains("\"train times\""),
         "{}",
@@ -410,5 +444,145 @@ fn a_document_is_written_with_the_same_keys_and_no_insert() {
         );
         page.press("| a | b |\n| - | - |\n‸and‸", Key::Strike);
         assert_eq!(page.text(), "| a | b |\n| - | - |\n~~‸and‸~~");
+        assert_eq!(page.turn(Key::Undo), "| a | b |\n| - | - |\n‸and‸");
+        assert_eq!(page.turns(), [false, true]);
     }
+}
+
+#[test]
+fn undo_takes_back_a_sentence_a_return_and_a_run_of_deleting_and_redo_brings_them_back() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "writing-undo");
+    let mut page = Page::new(&handle, "notes/new");
+    assert_eq!(page.turns(), [false, false]);
+    page.letters("Milk is low. no");
+    page.write("Milk is low. n‸");
+    page.write("Milk is low. ‸");
+    page.write("Milk is low.‸");
+    page.write("Milk is low.\n‸");
+    page.letters("- Oat");
+    page.write("Milk is low.\n- Oat\n‸");
+    assert_eq!(page.text(), "Milk is low.\n- Oat\n- ‸");
+    assert_eq!(page.turns(), [true, false]);
+
+    let back = [
+        "Milk is low.\n- Oat‸",
+        "Milk is low.\n‸",
+        "Milk is low.‸",
+        "Milk is low. no‸",
+        "Milk is low. ‸",
+        "‸",
+    ];
+    for words in back {
+        assert_eq!(page.turn(Key::Undo), words);
+    }
+    assert_eq!(page.turns(), [false, true]);
+    assert_eq!(page.turn(Key::Undo), "‸", "nothing is left to take back");
+    for words in back.iter().rev().skip(1) {
+        assert_eq!(page.turn(Key::Redo), *words);
+        assert_eq!(page.kept(), words.replace(CARET, ""));
+    }
+    page.letters(" milk");
+    assert_eq!(
+        page.turns(),
+        [true, false],
+        "typing ends what could come back"
+    );
+}
+
+#[test]
+fn undo_reaches_the_title_a_table_a_link_a_tick_and_a_picture() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "writing-undo-all");
+    let id = note(&handle, "- [ ] Pack\n");
+    let mut page = Page::new(&handle, &id);
+    let mut seen = Vec::new();
+    let words = |page: &Page<'_>| (page.editor().title.clone(), page.editor().body.clone());
+    seen.push(words(&page));
+
+    for title in ["T", "Tr", "Trip"] {
+        page.seq += 1;
+        page.event(canvas(wire::room_canvas_event::Kind::NoteEdit(
+            wire::RoomNoteEdited {
+                title: title.to_owned(),
+                body: "- [ ] Pack\n".to_owned(),
+                seq: page.seq,
+                ..Default::default()
+            },
+        )));
+    }
+    seen.push(words(&page));
+    page.event(tap("check/0"));
+    seen.push(words(&page));
+    page.press("- [x] Pack\n‸", Key::InsertTable);
+    seen.push(words(&page));
+    let grown = page.text();
+    page.press(&grown, Key::RowBelow);
+    seen.push(words(&page));
+    let end = format!("{}‸", page.editor().body);
+    let sheet = last(page.press(&end, Key::Link));
+    page.shown = fill(&handle, &sheet, "https://cp.pt/en");
+    seen.push(words(&page));
+    let end = page.text();
+    let asked = page.press(&end, Key::InsertPhoto);
+    pick(&mut page, &asked);
+    seen.push(words(&page));
+
+    assert!(seen.windows(2).all(|pair| pair[0] != pair[1]), "{seen:#?}");
+    for before in seen.iter().rev().skip(1) {
+        page.turn(Key::Undo);
+        assert_eq!(words(&page), *before);
+    }
+    assert_eq!(page.turns(), [false, true]);
+    for after in &seen[1..] {
+        page.turn(Key::Redo);
+        assert_eq!(words(&page), *after);
+    }
+    assert_eq!(page.kept(), seen.last().unwrap().1);
+}
+
+#[test]
+fn either_undo_takes_a_removal_back_once_and_words_from_elsewhere_end_the_history() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "writing-undo-removal");
+    let mut page = Page::new(&handle, "notes/new");
+    page.write("Plan‸");
+    page.press("Plan‸", Key::InsertTable);
+    let table = page.text();
+    page.press(&table, Key::TableDelete);
+    assert_eq!(page.says(), "Table deleted");
+    page.undo();
+    assert_eq!(page.text(), table);
+    assert_eq!(page.turn(Key::Undo), "Plan‸", "the step before the removal");
+    page.turn(Key::Redo);
+
+    page.press(&table, Key::TableDelete);
+    assert_eq!(page.says(), "Table deleted");
+    assert_eq!(page.turn(Key::Undo), table);
+    assert_eq!(page.says(), "", "the status line has nothing left to undo");
+    assert_eq!(page.kept(), table.replace(CARET, ""));
+
+    let id = page.id();
+    let rev = page.editor().rev;
+    let head = read(
+        &handle,
+        &entity::REVISION_HEAD,
+        &Args::new().text("id", &id),
+    )
+    .remove(0);
+    command(
+        &handle,
+        "note.edit",
+        json!({ "id": id, "title": "", "body": "Other words", "expected_rev": head.seq }),
+        "elsewhere",
+    );
+    page.event(canvas(wire::room_canvas_event::Kind::NoteTrigger(
+        wire::RoomNoteTriggered {
+            trigger: "@".to_owned(),
+            ..Default::default()
+        },
+    )));
+    assert_eq!(page.editor().body, "Other words");
+    assert_eq!(page.editor().rev, rev + 1);
+    assert_eq!(page.turns(), [false, false]);
 }

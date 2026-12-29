@@ -2280,6 +2280,10 @@ message RoomNoteEditor {
   // The keys above the keyboard for each place the caret can stand. The shell adds the key that hides
   // the keyboard.
   repeated RoomNoteKeys keys = 27;
+  // In the top bar before its menu, while the member is writing. Disabled when there is nothing to take back
+  // or bring back.
+  RoomNoteKey undo = 28;
+  RoomNoteKey redo = 29;
   // What else is known of the note (its properties, where it came from), under its tags and above its
   // words, scrolling with them.
   repeated RoomBlock details = 24;
@@ -2490,6 +2494,10 @@ enum RoomNoteFormat {
   ROOM_NOTE_FORMAT_BACK = 28;
   // A tap below a body that does not end in words.
   ROOM_NOTE_FORMAT_WRITE_BELOW = 29;
+  // The one history of the title and the body, wherever the caret is. The answer carries the words and the
+  // selection of that moment.
+  ROOM_NOTE_FORMAT_UNDO = 30;
+  ROOM_NOTE_FORMAT_REDO = 31;
 }
 
 // A key applied by the core to the words it holds. It counts as an edit: `seq` and `rev` are those of
