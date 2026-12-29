@@ -82,16 +82,18 @@ pub(super) enum Plans {
     Budgets,
     Recurring,
     Goals,
+    Loans,
 }
 
 impl Plans {
-    const ALL: [Self; 3] = [Self::Budgets, Self::Recurring, Self::Goals];
+    const ALL: [Self; 4] = [Self::Budgets, Self::Recurring, Self::Goals, Self::Loans];
 
     const fn route(self) -> &'static str {
         match self {
             Self::Budgets => money::BUDGETS,
             Self::Recurring => money::RECURRING,
             Self::Goals => money::GOALS_PAGE,
+            Self::Loans => money::LOANS_PAGE,
         }
     }
 
@@ -100,6 +102,7 @@ impl Plans {
             Self::Budgets => words::plans_budgets(EN),
             Self::Recurring => words::plans_recurring(EN),
             Self::Goals => words::plans_goals(EN),
+            Self::Loans => words::plans_loans(EN),
         }
     }
 }

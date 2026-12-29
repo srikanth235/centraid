@@ -440,3 +440,67 @@ fn the_portable_loan_links_existing_lines_and_never_recreates_them_when_imported
     w.ok("entity.purge", json!({"id":id}));
     assert_eq!(w.one::<i64>("SELECT count(*) FROM loan_payment", &[]), 0);
 }
+
+#[test]
+fn a_repeat_into_a_loan_splits_out_the_interest_once_a_month_and_undoes_it_together() {
+    let w = World::new("loan-repeat");
+    let (id, payer) = accounts(&w);
+    let rev = setup(&w, &id, &payer);
+    w.scratch.clock.advance_days(60);
+    w.ok("txn.pay_loan", pay(&id, rev));
+    let owed_after_one = 82_875_000;
+    let repeat = |mode: &str, day: &str| {
+        json!({"id":w.mint(),"account_id":payer,"to_account_id":id,"term":{
+            "starts_on":day,"rrule":"FREQ=MONTHLY","mode":mode,
+            "payment":{"title":"Car loan","amount_minor":-1_720_000}}})
+    };
+    let added = w.ok("txn.add_repeat", repeat("auto", "2026-01-05"));
+    let days = added["added"].as_array().unwrap();
+    assert_eq!(days.len(), 2);
+    assert_eq!(days[0]["decision"], "skip", "January is already paid");
+    assert_eq!(days[1]["decision"], "auto");
+    let interest = (owed_after_one * 850 + 60_000) / 120_000;
+    let owed = |day: &str| -> i64 {
+        -w.vault()
+            .read(|db| balance_on(db, &id, day))
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(owed("2026-02-28"), owed_after_one - (1_720_000 - interest));
+    assert_eq!(
+        w.one::<i64>("SELECT count(*) FROM loan_payment", &[]),
+        2,
+        "each month is linked once"
+    );
+    let undone = w.ok("txn.restore_repeat", added["undo"].clone());
+    assert_eq!(undone["trashed"].as_array().unwrap().len(), 3);
+    assert_eq!(owed("2026-02-28"), owed_after_one);
+
+    let asked = w.ok("txn.add_repeat", repeat("ask", "2026-01-05"));
+    let answer = |rev: &Value, day: &str| json!({"id":asked["id"],"expected_rev":rev,"day":day,"decision":"add"});
+    let reason = w.refused("txn.respond_repeat", answer(&json!(1), "2026-01-05"));
+    assert!(reason.contains("already recorded"), "{reason}");
+    let paid = w.ok("txn.respond_repeat", answer(&json!(1), "2026-02-05"));
+    assert_eq!(owed("2026-02-28"), owed_after_one - (1_720_000 - interest));
+    w.ok("txn.restore_repeat", paid["undo"].clone());
+    assert_eq!(owed("2026-02-28"), owed_after_one);
+}
+
+#[test]
+fn a_month_is_free_again_once_its_recorded_lines_are_in_the_trash() {
+    let w = World::new("loan-retry");
+    let (id, payer) = accounts(&w);
+    let rev = setup(&w, &id, &payer);
+    let first = w.ok("txn.pay_loan", pay(&id, rev));
+    w.ok(
+        "entity.trash",
+        json!({"ids":[first["outflow_id"], first["inflow_id"]]}),
+    );
+    let mut again = pay(&id, rev);
+    again["expected_owed_minor"] = json!(84_595_000);
+    w.refused("txn.pay_loan", again);
+    w.ok("entity.trash", json!({"id":first["interest_id"]}));
+    let second = w.ok("txn.pay_loan", pay(&id, rev));
+    assert_ne!(first["outflow_id"], second["outflow_id"]);
+    assert_eq!(w.one::<i64>("SELECT count(*) FROM loan_payment", &[]), 1);
+}

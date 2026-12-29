@@ -66,6 +66,7 @@ mod money_detail;
 mod money_everyday;
 mod money_goals;
 mod money_import_preview;
+mod money_loans;
 mod money_opening;
 mod money_repeats;
 mod money_report;

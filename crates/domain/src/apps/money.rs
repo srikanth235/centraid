@@ -1220,6 +1220,21 @@ pub const LOAN: Read<Loan> = read(
     Loan::of,
 );
 
+/// Every loan as it stands on a day, with its terms.
+pub const LOANS: Read<Loan> = read(
+    ReadDecl {
+        name: "money.loans",
+        shape: Shape::PagedList,
+        sql: centraid_vault::commands::loan::LIST,
+        params: &[param("day", ParamTy::Day)],
+        reads: &["account", "txn", "loan_payment"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("title", "after_title"), asc_id("id", "after_id")],
+    },
+    Loan::of,
+);
+
 pub const ACCOUNT_BALANCE: Read<AccountBalance> = read(
     ReadDecl {
         name: "money.account_balance",
@@ -2165,6 +2180,7 @@ pub const READS: &[ReadDecl] = &[
     ACCOUNT_BY_ID.decl,
     ACCOUNT_BALANCE.decl,
     LOAN.decl,
+    LOANS.decl,
     ACCOUNT_LAYOUT.decl,
     TXN_ACTIVITY.decl,
     TXN_ACTIVITY_FILTERED.decl,

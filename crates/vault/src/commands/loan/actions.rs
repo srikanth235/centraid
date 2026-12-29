@@ -8,6 +8,8 @@ use crate::commands::{CommandCtx, money};
 use crate::id::{get_id, parse_id_bytes, parse_opt_id_bytes};
 use crate::{Result, VaultError};
 
+const RECORDED: &str = "This month’s loan payment is already recorded.";
+
 fn refused(sentence: &str) -> VaultError {
     VaultError::Refused {
         sentence: sentence.to_owned(),
@@ -136,16 +138,18 @@ fn available(connection: &Connection, id: &str, month: &str) -> Result<()> {
         return Err(refused("Choose a real payment month."));
     }
     if connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM loan_payment WHERE loan_id=?1 AND month=?2)",
+        "SELECT EXISTS(SELECT 1 FROM loan_payment p
+            JOIN entity line ON line.id IN (p.outflow_id,p.inflow_id,p.interest_id)
+           WHERE p.loan_id=?1 AND p.month=?2 AND line.deleted_at IS NULL)",
         params![parse_id_bytes(id)?, month],
         |row| row.get::<_, bool>(0),
     )? {
-        return Err(refused("This month’s loan payment is already recorded."));
+        return Err(refused(RECORDED));
     }
     Ok(())
 }
 
-struct Posting {
+pub(in crate::commands) struct Posting {
     loan: Loan,
     payer: String,
     category: String,
@@ -239,6 +243,10 @@ struct Lines {
 impl Lines {
     fn record(&self, ctx: &CommandCtx<'_, '_>, loan: &Loan, created: bool) -> Result<Value> {
         ctx.connection().execute(
+            "DELETE FROM loan_payment WHERE loan_id=?1 AND month=?2",
+            params![parse_id_bytes(&loan.id)?, self.month],
+        )?;
+        ctx.connection().execute(
             "INSERT INTO loan_payment(loan_id,month,outflow_id,inflow_id,interest_id,created_here)
                 VALUES (?1,?2,?3,?4,?5,?6)",
             params![
@@ -257,38 +265,108 @@ impl Lines {
 }
 
 pub(super) fn pay(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
-    let Posting {
+    let posting = checked_payment(ctx)?;
+    let (_, mut result) = posting.write(ctx)?;
+    result["payment"] = json!(posting.instalment);
+    Ok(result)
+}
+
+/// What a repeating payment comes to when it goes into an account.
+pub(in crate::commands) enum Repeated {
+    /// A loan payment: the transfer, with the interest written beside it.
+    Loan(Box<Posting>),
+    /// The loan is paid off, or this month's payment is already recorded.
+    Nothing,
+    /// Not a loan this payment can be split for, so it stays an ordinary transfer.
+    Transfer,
+}
+
+pub(in crate::commands) fn repeated(
+    connection: &Connection,
+    loan_id: &str,
+    payer: &str,
+    day: &str,
+    amount_minor: i64,
+) -> Result<Repeated> {
+    let Some(loan) = load(connection, loan_id, day)? else {
+        return Ok(Repeated::Transfer);
+    };
+    let terms = loan
+        .terms
+        .clone()
+        .filter(|terms| terms.paying_account_id.as_deref() == Some(payer))
+        .filter(|_| loan.opening_on.as_deref().is_none_or(|open| open < day));
+    let (Some(terms), Some(owed)) = (terms, loan.still_to_pay_minor()) else {
+        return Ok(Repeated::Transfer);
+    };
+    let month = day.get(..7).unwrap_or_default().to_owned();
+    match available(connection, &loan.id, &month) {
+        Err(VaultError::Refused { .. }) => return Ok(Repeated::Nothing),
+        other => other?,
+    }
+    if owed == 0 {
+        return Ok(Repeated::Nothing);
+    }
+    let paid = Terms {
+        payment_minor: amount_minor,
+        ..terms
+    };
+    let (Ok(instalment), Ok(category)) = (paid.instalment(owed, 0), interest_category(connection))
+    else {
+        return Ok(Repeated::Transfer);
+    };
+    Ok(Repeated::Loan(Box::new(Posting {
         loan,
-        payer,
+        payer: payer.to_owned(),
         category,
-        day,
+        day: day.to_owned(),
         month,
         instalment,
-    } = checked_payment(ctx)?;
-    let lines = Lines {
-        month,
-        outflow_id: ctx.next_id(),
-        inflow_id: ctx.next_id(),
-        interest_id: ctx.next_id(),
-    };
-    (ctx.apply)(
-        "txn.transfer",
-        json!({
-            "id":lines.outflow_id,"other_id":lines.inflow_id,
-            "account_id":payer,"to_account_id":loan.id,"posted_on":day,
-            "title":loan.title,"amount_minor":instalment.amount_minor
-        }),
-    )?;
-    (ctx.apply)(
-        "txn.add",
-        json!({
-            "id":lines.interest_id,"account_id":loan.id,"posted_on":day,
-            "amount_minor":-instalment.interest_minor,"title":"Interest","category_id":category
-        }),
-    )?;
-    let mut result = lines.record(ctx, &loan, true)?;
-    result["payment"] = json!(instalment);
-    Ok(result)
+    })))
+}
+
+impl Posting {
+    pub(in crate::commands) fn transfer(
+        &self,
+        ctx: &CommandCtx<'_, '_>,
+    ) -> Result<(String, String)> {
+        let (lines, _) = self.write(ctx)?;
+        Ok((lines.outflow_id, lines.inflow_id))
+    }
+
+    fn write(&self, ctx: &CommandCtx<'_, '_>) -> Result<(Lines, Value)> {
+        let Self {
+            loan,
+            payer,
+            category,
+            day,
+            month,
+            instalment,
+        } = self;
+        let lines = Lines {
+            month: month.clone(),
+            outflow_id: ctx.next_id(),
+            inflow_id: ctx.next_id(),
+            interest_id: ctx.next_id(),
+        };
+        (ctx.apply)(
+            "txn.transfer",
+            json!({
+                "id":lines.outflow_id,"other_id":lines.inflow_id,
+                "account_id":payer,"to_account_id":loan.id,"posted_on":day,
+                "title":loan.title,"amount_minor":instalment.amount_minor
+            }),
+        )?;
+        (ctx.apply)(
+            "txn.add",
+            json!({
+                "id":lines.interest_id,"account_id":loan.id,"posted_on":day,
+                "amount_minor":-instalment.interest_minor,"title":"Interest","category_id":category
+            }),
+        )?;
+        let result = lines.record(ctx, loan, true)?;
+        Ok((lines, result))
+    }
 }
 
 fn checked_import(ctx: &CommandCtx<'_, '_>) -> Result<(Loan, Lines)> {

@@ -122,6 +122,7 @@ const PICK_CATEGORY: &str = "money/pick-category/";
 mod ahead;
 mod entry;
 mod goal;
+mod loan;
 mod repeat;
 mod report;
 mod transfer;
@@ -132,6 +133,7 @@ pub(super) use ahead::RECURRING;
 use centraid_domain::apps::money::repeats::REPEAT_OF_TXN;
 use entry::TypedMoney;
 pub(super) use goal::GOALS_PAGE;
+pub(super) use loan::LOANS_PAGE;
 pub(super) use repeat::{DUE, repeat_words, waiting_count, waiting_row};
 
 const EN: Locale = Locale::En;
@@ -268,9 +270,13 @@ pub fn registry() -> Registry {
                 if let Some(id) = rest.strip_suffix("/checkpoint") {
                     return Some(Box::new(CheckpointForm::new(id.to_owned())));
                 }
+                if let Some(page) = loan::resolve(rest) {
+                    return Some(page);
+                }
                 return Some(Box::new(AccountDetailRoom {
                     id: rest.to_owned(),
                     loaded: 50,
+                    extra: TypedMoney::default(),
                 }));
             }
             if let Some(rest) = key.strip_prefix("money/category/") {
@@ -298,6 +304,7 @@ pub fn registry() -> Registry {
             }
             None
         }))
+        .exact(LOANS_PAGE, || Box::new(loan::LoansRoom))
         .with(Box::new(goal::resolve))
         .with(Box::new(report::resolve))
         .merge(super::money_metrics::registry())
@@ -6333,6 +6340,7 @@ impl RoomScreen for AccountsRoom {
 }
 
 struct AccountForm {
+    route: &'static str,
     editing: Option<String>,
     fields: Fields,
     account_type: String,
@@ -6351,6 +6359,7 @@ type Opening = Option<(i64, String)>;
 impl Default for AccountForm {
     fn default() -> Self {
         Self {
+            route: NEW_ACCOUNT,
             editing: None,
             fields: Fields::default(),
             account_type: AccountType::Checking.as_str().to_owned(),
@@ -6369,8 +6378,10 @@ impl AccountForm {
     fn title(&self) -> String {
         if self.editing.is_some() {
             words::edit_account_title(EN)
-        } else {
+        } else if self.route == NEW_ACCOUNT {
             words::new_account_title(EN)
+        } else {
+            words::loan_new(EN)
         }
     }
 
@@ -6567,7 +6578,7 @@ impl AccountForm {
 impl RoomScreen for AccountForm {
     fn key(&self) -> String {
         self.editing.as_ref().map_or_else(
-            || NEW_ACCOUNT.to_owned(),
+            || self.route.to_owned(),
             |id| format!("money/account/{id}/edit"),
         )
     }
@@ -6867,6 +6878,7 @@ impl RoomScreen for AccountForm {
 struct AccountDetailRoom {
     id: String,
     loaded: usize,
+    extra: TypedMoney,
 }
 
 impl RoomScreen for AccountDetailRoom {
@@ -6971,7 +6983,16 @@ impl RoomScreen for AccountDetailRoom {
         } else {
             (words::menu_archive(EN), "Archive")
         };
-        let menu = ItemMenu::new(&mut b.sel, "menu", &self.id)
+        let mut menu = ItemMenu::new(&mut b.sel, "menu", &self.id);
+        if loan::is_loan(&acc.account_type) {
+            menu = menu.own(
+                "loan",
+                &words::loan_terms(EN),
+                "Card",
+                Handler::Open(format!("{page}/loan")),
+            );
+        }
+        let menu = menu
             .own(
                 "edit",
                 &words::edit_account_title(EN),
@@ -7005,12 +7026,25 @@ impl RoomScreen for AccountDetailRoom {
         }
 
         let today = b.door.today();
-        let mut blocks_out = vec![blocks::figure(
-            &words::account_balance_label(EN),
-            &fmt_minor(balance, &acc.currency),
-            &words::txn_count(EN, u64::try_from(line_count).unwrap_or(0)),
-            wire::RoomTone::Neutral,
-        )];
+        let mut blocks_out = if loan::is_loan(&acc.account_type) {
+            match loan::top(b, &self.id, &self.extra) {
+                Ok(top) => top,
+                Err(refused) => {
+                    return room(wire::RoomKind::PushedPage, &self.key())
+                        .title(&words::accounts_title(EN))
+                        .back(&mut b.sel, &words::title(EN))
+                        .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                        .build();
+                }
+            }
+        } else {
+            vec![blocks::figure(
+                &words::account_balance_label(EN),
+                &fmt_minor(balance, &acc.currency),
+                &words::txn_count(EN, u64::try_from(line_count).unwrap_or(0)),
+                wire::RoomTone::Neutral,
+            )]
+        };
 
         if let Statement::Off(gap) = &statement {
             let row = blocks::row(
@@ -7099,6 +7133,15 @@ impl RoomScreen for AccountDetailRoom {
             .menu_key(&mut b.sel, "key/menu", &shared::menu_more(EN), menu)
             .ready(blocks_out)
             .build()
+    }
+
+    fn on(&mut self, _: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if tag == "extra"
+            && let Input::Text(typed) = input
+        {
+            self.extra = TypedMoney::typed(typed);
+        }
+        Outcome::default()
     }
 }
 

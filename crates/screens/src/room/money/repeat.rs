@@ -259,6 +259,7 @@ impl TxnForm {
 /// Repeating a payment that is already there: the shared sheet on its own.
 pub(super) struct RepeatFrom {
     pub id: String,
+    pub loan: bool,
     pub weekly: bool,
     pub sheet: Option<RepeatSheet>,
     pub held: Option<Kept>,
@@ -275,10 +276,56 @@ impl RepeatFrom {
     pub(super) fn of(id: &str, weekly: bool) -> Self {
         Self {
             id: id.to_owned(),
+            loan: false,
             weekly,
             sheet: None,
             held: None,
         }
+    }
+
+    /// The payment a loan's terms ask for, every month from the next one on.
+    pub(super) fn loan(id: &str) -> Self {
+        Self {
+            loan: true,
+            ..Self::of(id, false)
+        }
+    }
+
+    fn load_loan(&mut self, b: &mut Build<'_>) -> Result<(), String> {
+        let today = b.door.today();
+        let loan = loan::standing(b, &self.id, &today)
+            .map_err(|refused| refused.0)?
+            .ok_or_else(|| words::account_not_found(EN))?;
+        let next = loan
+            .project(0)
+            .ok()
+            .flatten()
+            .and_then(|plan| plan.scheduled)
+            .map(|plan| plan.next_on);
+        let (Some(day), Some(terms)) = (next, &loan.terms) else {
+            return Err(words::loan_terms_meta(EN));
+        };
+        let rule = if terms.payment_day > 28 {
+            format!("{};BYMONTHDAY={}", EVERY[1], terms.payment_day)
+        } else {
+            EVERY[1].to_owned()
+        };
+        self.sheet = Some(
+            RepeatSheet::open(Some(&rule), &day, &mut b.ui.fields).paying(Payment {
+                name: loan.title.clone(),
+                amount: fmt_minor(terms.payment_minor, &loan.currency),
+                mode: Mode::Auto,
+                starts_on: day.clone(),
+                from: day.clone(),
+            }),
+        );
+        self.held = Some(Kept {
+            account_id: terms.paying_account_id.clone().unwrap_or_default(),
+            to_account_id: Some(self.id.clone()),
+            payment: json!({"title": loan.title, "amount_minor": -terms.payment_minor}),
+            day,
+        });
+        Ok(())
     }
 
     fn load(&mut self, b: &mut Build<'_>) -> Result<(), String> {
@@ -361,18 +408,24 @@ impl RepeatFrom {
         let mut input = json!({
             "id": mint_uuid_v7(e.door.now_ms()),
             "account_id": held.account_id,
-            "source_id": self.id,
             "term": term(plan, &held.day, &held.payment),
         });
         if let Some(to) = &held.to_account_id {
             input["to_account_id"] = json!(to);
+        }
+        if !self.loan {
+            input["source_id"] = json!(self.id);
         }
         match e.door.act(&Act::new("txn.add_repeat", input)) {
             Ok(done) => {
                 if plan.mode == Mode::Ask {
                     e.door.want_alerts();
                 }
-                let from = after(e.door, &held.day);
+                let from = if self.loan {
+                    held.day.clone()
+                } else {
+                    after(e.door, &held.day)
+                };
                 Outcome {
                     nav: Nav::Pop,
                     ..Outcome::done(&saved_words(e.door, plan, &held.day, &from), done.undo)
@@ -385,6 +438,9 @@ impl RepeatFrom {
 
 impl RoomScreen for RepeatFrom {
     fn key(&self) -> String {
+        if self.loan {
+            return format!("money/account/{}/loan/repeat", self.id);
+        }
         format!(
             "money/txn/{}/repeat{}",
             self.id,
@@ -394,7 +450,11 @@ impl RoomScreen for RepeatFrom {
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         if self.held.is_none()
-            && let Err(why) = self.load(b)
+            && let Err(why) = if self.loan {
+                self.load_loan(b)
+            } else {
+                self.load(b)
+            }
         {
             return room(wire::RoomKind::Sheet, &self.key())
                 .title(&words::field_repeat(EN))

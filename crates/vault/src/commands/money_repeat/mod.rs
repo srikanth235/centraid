@@ -2,6 +2,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::loan::{self, Repeated};
 use super::{CommandCtx, money};
 use crate::id::{get_id, get_opt_id, parse_id_bytes, parse_opt_id_bytes};
 use crate::time::{
@@ -31,6 +32,8 @@ fn refused(sentence: &str) -> VaultError {
 
 const STALE: &str = "Open this repeat again to see what changed.";
 const GONE: &str = "This repeat is no longer available.";
+const LOAN_PAID: &str =
+    "This month’s loan payment is already recorded, or the loan has nothing left to pay.";
 const INVALID_DAY: &str = "Choose a day this payment repeats on.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -315,7 +318,18 @@ impl Payment {
         ctx: &CommandCtx<'_, '_>,
         accounts: &Accounts,
         day: &str,
-    ) -> Result<(String, Option<String>)> {
+    ) -> Result<Option<(String, Option<String>)>> {
+        if let Some(to) = &accounts.to_account_id {
+            let (from, paid) = (&accounts.account_id, -self.amount_minor);
+            match loan::repeated(ctx.connection(), to, from, day, paid)? {
+                Repeated::Loan(posting) => {
+                    let (outflow, inflow) = posting.transfer(ctx)?;
+                    return Ok(Some((outflow, Some(inflow))));
+                }
+                Repeated::Nothing => return Ok(None),
+                Repeated::Transfer => {}
+            }
+        }
         let id = ctx.next_id();
         let mut input = json!({"id": id, "account_id": accounts.account_id, "posted_on": day,
             "title": self.title, "amount_minor": self.amount_minor});
@@ -331,13 +345,13 @@ impl Payment {
                 input["to_amount_minor"] = json!(amount);
             }
             (ctx.apply)("txn.transfer", input)?;
-            Ok((id, Some(other)))
+            Ok(Some((id, Some(other))))
         } else {
             if let Some(category) = &self.category_id {
                 input["category_id"] = json!(category);
             }
             (ctx.apply)("txn.add", input)?;
-            Ok((id, None))
+            Ok(Some((id, None)))
         }
     }
 }
@@ -502,13 +516,12 @@ impl Decision {
         decision: &str,
         payment: Option<&Payment>,
     ) -> Result<Self> {
-        let (txn_id, other_id) = match payment {
-            Some(payment) => {
-                let (txn_id, other_id) = payment.write(ctx, accounts, day)?;
-                (Some(txn_id), other_id)
-            }
-            None => (None, None),
+        let written = match payment {
+            Some(payment) => payment.write(ctx, accounts, day)?,
+            None => None,
         };
+        let decision = if written.is_some() { decision } else { "skip" };
+        let (txn_id, other_id) = written.map_or((None, None), |(id, other)| (Some(id), other));
         let result = Self {
             day: day.to_owned(),
             decision: decision.to_owned(),
@@ -572,6 +585,15 @@ fn response(ctx: &CommandCtx<'_, '_>) -> Result<(Held, Response)> {
     if decision == "add" {
         payment = Some(term.payment);
     }
+    if let (Some(value), Some(to)) = (&payment, &held.accounts.to_account_id) {
+        let (from, paid) = (&held.accounts.account_id, -value.amount_minor);
+        if matches!(
+            loan::repeated(connection, to, from, &day, paid)?,
+            Repeated::Nothing
+        ) {
+            return Err(refused(LOAN_PAID));
+        }
+    }
     Ok((
         held,
         Response {
@@ -611,8 +633,10 @@ fn undo(ctx: &CommandCtx<'_, '_>) -> Result<(Held, Vec<String>, usize, bool)> {
     let rev = held.rev;
     let mut stmt = connection.prepare_cached(
         "SELECT d.txn_id, d.other_id, coalesce(d.decision, 'skip'), e.edit_version, t.entered,
-                dest.edit_version, other.entered, e.deleted_at, dest.deleted_at
+                dest.edit_version, other.entered, e.deleted_at, dest.deleted_at,
+                fee.id, fee.edit_version, fee.deleted_at
            FROM money_repeat_day d
+           LEFT JOIN loan_payment p ON p.outflow_id=d.txn_id LEFT JOIN entity fee ON fee.id=p.interest_id
            LEFT JOIN entity e ON e.id=d.txn_id LEFT JOIN txn t ON t.id=d.txn_id
            LEFT JOIN entity dest ON dest.id=d.other_id LEFT JOIN txn other ON other.id=d.other_id
           WHERE d.repeat_id=?1 AND d.revision=?2",
@@ -634,13 +658,18 @@ fn undo(ctx: &CommandCtx<'_, '_>) -> Result<(Held, Vec<String>, usize, bool)> {
         let other = row.get::<_, Option<String>>(6)?.as_deref() == Some("hand")
             && row.get::<_, Option<i64>>(5)? == Some(0)
             && row.get::<_, Option<i64>>(8)?.is_none();
-        if !hand || (held.accounts.to_account_id.is_some() && !other) {
+        let interest = get_opt_id(row, 9)?;
+        let kept = interest.is_none()
+            || (row.get::<_, Option<i64>>(10)? == Some(0)
+                && row.get::<_, Option<i64>>(11)?.is_none());
+        if !hand || !kept || (held.accounts.to_account_id.is_some() && !other) {
             return Err(refused("A payment has changed since it was added."));
         }
         trash.push(get_id(row, 0)?);
         if other {
             trash.push(get_id(row, 1)?);
         }
+        trash.extend(interest);
     }
     if rev != 1
         && count == 0
@@ -662,6 +691,11 @@ fn restore(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     let id = parse_id_bytes(&held.accounts.id)?;
     let rev = held.rev;
     if !trash.is_empty() {
+        connection.execute(
+            "DELETE FROM loan_payment WHERE outflow_id IN
+               (SELECT txn_id FROM money_repeat_day WHERE repeat_id=?1 AND revision=?2)",
+            params![id, rev],
+        )?;
         (ctx.apply)("entity.trash", json!({"ids":trash}))?;
     }
     ctx.mark_for_index(&held.accounts.account_id);
