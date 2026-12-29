@@ -542,6 +542,16 @@ pub(crate) fn read_failed_unlocks(
     }
 }
 
+/// Count one unlock the phone refused, in the sidecar beside the vault.
+///
+/// # Errors
+/// A failed read or write of that file.
+pub fn count_failed_unlock(vault_path: &std::path::Path, at: &str) -> crate::error::Result<u32> {
+    let failed = read_failed_unlocks(vault_path)?.0.saturating_add(1);
+    write_failed_unlocks(vault_path, failed, Some(at))?;
+    Ok(failed)
+}
+
 pub(crate) fn write_failed_unlocks(
     vault_path: &std::path::Path,
     failed_unlocks: u32,
@@ -575,25 +585,7 @@ impl crate::file::Vault {
         item_id: &str,
         field_key: &str,
     ) -> crate::error::Result<Option<SealedItemCell>> {
-        if !crate::commands::locker::secret_keys().contains(&field_key) {
-            return Ok(None);
-        }
-        self.read(|connection| {
-            let mut statement = connection.prepare(
-                "SELECT f.value_sealed, f.key_id
-                   FROM locker_item i
-                   JOIN entity e ON e.id = i.id
-                   LEFT JOIN locker_item_field f
-                     ON f.item_id = i.id AND f.field_key = ?2 AND f.single = 1
-                  WHERE i.id = ?1 AND e.deleted_at IS NULL",
-            )?;
-            let item_bytes = crate::id::parse_id_bytes(item_id)?;
-            let mut rows = statement.query(rusqlite::params![item_bytes, field_key])?;
-            Ok(match rows.next()? {
-                Some(row) => Some(cell_of(row.get(0)?, row.get(1)?)),
-                None => None,
-            })
-        })
+        self.read(|connection| sealed_item_cell(connection, item_id, field_key))
     }
 
     /// The item id, field id and ciphertext of every live item's sealed password, for the core's reuse
@@ -753,24 +745,7 @@ impl crate::file::Vault {
         item_id: &str,
         passkey_id: &str,
     ) -> crate::error::Result<Option<SealedItemCell>> {
-        let (Some(item_bytes), Some(passkey_bytes)) = (
-            crate::id::try_parse_id_bytes(item_id),
-            crate::id::try_parse_id_bytes(passkey_id),
-        ) else {
-            return Ok(None);
-        };
-        self.read(|connection| {
-            let mut statement = connection.prepare(
-                "SELECT p.private_key, p.key_id
-                   FROM locker_item_passkey p JOIN entity i ON i.id = p.item_id
-                  WHERE p.id = ?1 AND p.item_id = ?2 AND i.deleted_at IS NULL",
-            )?;
-            let mut rows = statement.query([passkey_bytes, item_bytes])?;
-            Ok(match rows.next()? {
-                Some(row) => Some(cell_of(row.get(0)?, row.get(1)?)),
-                None => None,
-            })
-        })
+        self.read(|connection| sealed_passkey_cell(connection, item_id, passkey_id))
     }
 
     /// A sealed file of a LIVE item, for the core to open: the stored (sealed) bytes' hash, and
@@ -889,6 +864,89 @@ impl crate::file::Vault {
             })
         })
     }
+}
+
+/// [`crate::file::Vault::locker_sealed_item_cell`] over any connection: the phone's fill page reads
+/// a vault it holds no writer on.
+///
+/// # Errors
+/// A failed read.
+pub fn sealed_item_cell(
+    connection: &rusqlite::Connection,
+    item_id: &str,
+    field_key: &str,
+) -> crate::error::Result<Option<SealedItemCell>> {
+    if !crate::commands::locker::secret_keys().contains(&field_key) {
+        return Ok(None);
+    }
+    let mut statement = connection.prepare(
+        "SELECT f.value_sealed, f.key_id
+           FROM locker_item i
+           JOIN entity e ON e.id = i.id
+           LEFT JOIN locker_item_field f
+             ON f.item_id = i.id AND f.field_key = ?2 AND f.single = 1
+          WHERE i.id = ?1 AND e.deleted_at IS NULL",
+    )?;
+    let item_bytes = crate::id::parse_id_bytes(item_id)?;
+    let mut rows = statement.query(rusqlite::params![item_bytes, field_key])?;
+    Ok(match rows.next()? {
+        Some(row) => Some(cell_of(row.get(0)?, row.get(1)?)),
+        None => None,
+    })
+}
+
+/// The first one-time-code field of a LIVE item and its sealed seed.
+///
+/// # Errors
+/// A failed read.
+pub fn sealed_code_cell(
+    connection: &rusqlite::Connection,
+    item_id: &str,
+) -> crate::error::Result<Option<(String, SealedItemCell)>> {
+    let Some(item_bytes) = crate::id::try_parse_id_bytes(item_id) else {
+        return Ok(None);
+    };
+    let mut statement = connection.prepare(
+        "SELECT f.id, f.value_sealed, f.key_id
+           FROM locker_item_field f JOIN entity i ON i.id = f.item_id
+          WHERE f.item_id = ?1 AND f.kind = 'otp' AND i.deleted_at IS NULL
+          ORDER BY f.position, f.id LIMIT 1",
+    )?;
+    let mut rows = statement.query([item_bytes])?;
+    Ok(match rows.next()? {
+        Some(row) => Some((
+            crate::id::get_id(row, 0)?,
+            cell_of(row.get(1)?, row.get(2)?),
+        )),
+        None => None,
+    })
+}
+
+/// [`crate::file::Vault::locker_sealed_passkey_cell`] over any connection.
+///
+/// # Errors
+/// A failed read.
+pub fn sealed_passkey_cell(
+    connection: &rusqlite::Connection,
+    item_id: &str,
+    passkey_id: &str,
+) -> crate::error::Result<Option<SealedItemCell>> {
+    let (Some(item_bytes), Some(passkey_bytes)) = (
+        crate::id::try_parse_id_bytes(item_id),
+        crate::id::try_parse_id_bytes(passkey_id),
+    ) else {
+        return Ok(None);
+    };
+    let mut statement = connection.prepare(
+        "SELECT p.private_key, p.key_id
+           FROM locker_item_passkey p JOIN entity i ON i.id = p.item_id
+          WHERE p.id = ?1 AND p.item_id = ?2 AND i.deleted_at IS NULL",
+    )?;
+    let mut rows = statement.query([passkey_bytes, item_bytes])?;
+    Ok(match rows.next()? {
+        Some(row) => Some(cell_of(row.get(0)?, row.get(1)?)),
+        None => None,
+    })
 }
 
 fn text_of(row: &serde_json::Value, name: &str) -> Option<String> {

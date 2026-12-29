@@ -500,7 +500,7 @@ pub(super) fn plan(
     if is_locker_ciphertext(&value) {
         refuse!("a plain field never holds a sealed value: put a secret in a sealed field");
     }
-    if match_mode.as_deref() == Some("regex") && !super::reads::is_valid_url_regex(&value) {
+    if match_mode.as_deref() == Some("regex") && !super::addresses::is_valid_url_regex(&value) {
         refuse!("that address regular expression is not valid");
     }
     if kind == "date" {

@@ -764,8 +764,8 @@ pub(super) fn counts() -> CommandDefinition {
 /// passcode (`device_passcode`, which the shell states from the platform: a phone with nothing
 /// protecting it would hand the export to whoever holds it). The command answers the plain values
 /// and each secret as the ciphertext it is, with its key generation and the field id it is bound
-/// to; the core, which holds `K`, opens them into the file. The file's own bytes (a sealed file)
-/// are named by hash and read from the store sealed, then opened by the core the same way.
+/// to; the core, which holds `K`, opens them into the file. A sealed file's bytes are named by hash.
+/// A passkey is listed without its private key, which no export carries (#1214).
 /// An export stamps no item: a file is not a use of any one of them.
 pub(super) fn export() -> CommandDefinition {
     static PRE: &[CommandCondition] = &[CommandCondition {
@@ -823,7 +823,7 @@ pub(super) fn export() -> CommandDefinition {
             )?;
             let mut passkeys = ctx.connection().prepare(
                 "SELECT id, rp_id, rp_name, user_handle, user_name, display_name, credential_id,
-                        algorithm, sign_count, private_key, key_id
+                        algorithm
                    FROM locker_item_passkey WHERE item_id = ?1 ORDER BY id",
             )?;
             struct ExportItemRow {
@@ -902,9 +902,6 @@ pub(super) fn export() -> CommandDefinition {
                             "display_name": row.get::<_, Option<String>>(5)?,
                             "credential_id": row.get::<_, Option<String>>(6)?,
                             "algorithm": row.get::<_, Option<String>>(7)?,
-                            "sign_count": row.get::<_, i64>(8)?,
-                            "private_key": row.get::<_, Option<String>>(9)?,
-                            "key_id": row.get::<_, Option<String>>(10)?,
                         }))
                     })?
                     .collect::<rusqlite::Result<_>>()?;

@@ -131,8 +131,6 @@ pub(super) const ITEM_LIVE_CHECK: CommandCondition = CommandCondition {
     },
 };
 
-pub(super) static ITEM_LIVE: &[CommandCondition] = &[ITEM_LIVE_CHECK];
-
 pub(super) static NONE: &[CommandCondition] = &[];
 
 // ---------------------------------------------------------------------------
@@ -145,11 +143,12 @@ pub(super) static NONE: &[CommandCondition] = &[];
 /// `ctx.touch`, so the entity's `updated_at` stays and the item does not float to the top of the
 /// newest-updated shelf; not a revision (`history::NEVER_TOUCHES` holds the column out); and
 /// nothing re-indexes, because no searchable text changed.
-pub(super) fn stamp_use(ctx: &CommandCtx<'_, '_>, item_id: &str) -> Result<()> {
+pub(super) fn stamp_use(ctx: &CommandCtx<'_, '_>, item_id: &str, at: i64) -> Result<()> {
     let item_id_bytes = crate::id::parse_id_bytes(item_id)?;
     let stamped = ctx.connection().execute(
-        "UPDATE locker_item SET last_used_at = ?1 WHERE id = ?2",
-        rusqlite::params![ctx.now_ms, item_id_bytes.as_slice()],
+        "UPDATE locker_item SET last_used_at = MAX(MIN(COALESCE(last_used_at, 0), ?3), ?1)
+          WHERE id = ?2",
+        rusqlite::params![at, item_id_bytes.as_slice(), ctx.now_ms],
     )?;
     if stamped == 1 {
         Ok(())
@@ -210,16 +209,50 @@ pub(super) fn totp_code() -> CommandDefinition {
             // The command plane cannot unseal, so what it does is the half that is still its own:
             // it STAMPS the item as used. The digits are the core's, computed after this stamp
             // lands, over a seed only a core holding `K` can open.
-            stamp_use(ctx, &input.item_id)?;
+            stamp_use(ctx, &input.item_id, ctx.now_ms)?;
             Ok(serde_json::json!({ "item_id": input.item_id, "period": 30 }))
         },
     )
 }
 
+#[derive(serde::Deserialize)]
+struct MarkUsedInput {
+    item_id: String,
+    passkey_id: Option<String>,
+    used_at: Option<String>,
+}
+
 /// The stamp a reveal in the core owes: run BEFORE the core opens the cell, so a stamp that did
 /// not land is an error and no plaintext exists. The input names the item and nothing of what was
-/// opened: a stamp holds a time, not a field and not a value.
+/// opened: a stamp holds a time, not a field and not a value. `used_at` is for a use the phone's
+/// fill page reports later, and never moves the stamp back or past now.
 pub(super) fn mark_used() -> CommandDefinition {
+    static PRE: &[CommandCondition] = &[
+        ITEM_LIVE_CHECK,
+        CommandCondition {
+            predicate: "passkey_is_the_items_own",
+            check: |ctx| {
+                let Some(passkey_id) = ctx.optional_str("passkey_id") else {
+                    return Ok(None);
+                };
+                let found = count(
+                    ctx,
+                    "SELECT COUNT(*) FROM locker_item_passkey WHERE id = ?1 AND item_id = ?2",
+                    &[passkey_id, ctx.required_str("item_id")?],
+                )?;
+                Ok((found != 1).then(|| "that is not one of this item's passkeys".to_owned()))
+            },
+        },
+        CommandCondition {
+            predicate: "used_at_is_an_instant",
+            check: |ctx| {
+                Ok(ctx
+                    .optional_str("used_at")
+                    .filter(|at| crate::clock::parse_iso_ms(at).is_none())
+                    .map(|_| "`used_at` must be an ISO-8601 UTC instant".to_owned()))
+            },
+        },
+    ];
     definition(
         "locker.mark_used",
         r#"{
@@ -227,16 +260,34 @@ pub(super) fn mark_used() -> CommandDefinition {
           "required": ["item_id"],
           "additionalProperties": false,
           "properties": {
-            "item_id": { "type": "string", "minLength": 1 }
+            "item_id": { "type": "string", "minLength": 1 },
+            "passkey_id": { "type": "string", "minLength": 1 },
+            "used_at": { "type": "string", "minLength": 1 }
           }
         }"#,
         Idempotency::Once,
-        ITEM_LIVE,
+        PRE,
         NONE,
         |ctx| {
-            let input: ItemIdInput = ctx.parse_input()?;
-            stamp_use(ctx, &input.item_id)?;
-            Ok(serde_json::json!({ "item_id": input.item_id, "last_used_at": ctx.now }))
+            let input: MarkUsedInput = ctx.parse_input()?;
+            let at = input
+                .used_at
+                .as_deref()
+                .and_then(crate::clock::parse_iso_ms)
+                .map_or(ctx.now_ms, |at| at.min(ctx.now_ms));
+            stamp_use(ctx, &input.item_id, at)?;
+            if let Some(passkey_id) = &input.passkey_id {
+                ctx.connection().execute(
+                    "UPDATE locker_item_passkey
+                        SET last_used_at = MAX(MIN(COALESCE(last_used_at, 0), ?3), ?1) WHERE id = ?2",
+                    rusqlite::params![
+                        at,
+                        crate::id::parse_id_bytes(passkey_id)?.as_slice(),
+                        ctx.now_ms
+                    ],
+                )?;
+            }
+            Ok(serde_json::json!({ "item_id": input.item_id }))
         },
     )
 }
@@ -289,13 +340,8 @@ pub(super) fn mark_unlock_failed() -> CommandDefinition {
         KEY_ROW,
         NONE,
         |ctx| {
-            let (prev, _) = crate::custody::locker_key::read_failed_unlocks(ctx.vault_path())?;
-            let failed = prev.saturating_add(1);
-            crate::custody::locker_key::write_failed_unlocks(
-                ctx.vault_path(),
-                failed,
-                Some(&ctx.now),
-            )?;
+            let failed =
+                crate::custody::locker_key::count_failed_unlock(ctx.vault_path(), &ctx.now)?;
             Ok(serde_json::json!({ "failed_unlocks": failed, "failed_unlock_at": ctx.now }))
         },
     )

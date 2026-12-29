@@ -1709,13 +1709,7 @@ fn every_index_has_a_reader() {
     }
     let unread = world.vault.unread_indexes(&plans).expect("unread indexes");
     // Exact ratchet: unique constraint plus remaining unread indexes.
-    let awaiting: Vec<String> = [
-        "locker_item_field.locker_item_field_by_url",
-        "message.message_by_notice",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect();
+    let awaiting = ["message.message_by_notice".to_owned()];
     assert_eq!(
         unread, awaiting,
         "unread indexes changed; add a reader or shrink awaiting"

@@ -400,6 +400,11 @@ pub const OMITTED: &[(&str, &str, &str)] = &[
     // a use of the item is not an edit.
     ("locker_item", "last_used_at", "a use is not an edit"),
     (
+        "locker_item_passkey",
+        "last_used_at",
+        "a use is not an edit",
+    ),
+    (
         "locker_item_field",
         "item_type",
         "identity: mirrors locker_item.type for built-in field FK enforcement",
@@ -496,6 +501,11 @@ pub fn blob_slot(table: &str, column: &str) -> Option<&'static BlobSlot> {
 /// derived photo's `edited_from`, `txn.account_id` feeding the account's text).
 pub const NEVER_TOUCHES: &[(&str, &str, &str)] = &[
     ("locker_item", "last_used_at", "a use is not an edit"),
+    (
+        "locker_item_passkey",
+        "last_used_at",
+        "a use is not an edit",
+    ),
     (
         "event_guest",
         "starts",

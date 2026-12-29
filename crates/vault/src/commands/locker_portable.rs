@@ -164,15 +164,7 @@ pub enum ImportRefusal {
     Io(String),
 }
 
-/// Validates a regex pattern using the same `jsonschema` engine as `locker::reads`.
-#[must_use]
-pub fn is_valid_url_regex(pattern: &str) -> bool {
-    if pattern.is_empty() {
-        return false;
-    }
-    let schema = serde_json::json!({ "type": "string", "pattern": pattern });
-    jsonschema::validator_for(&schema).is_ok()
-}
+pub use super::locker::addresses::is_valid_url_regex;
 
 /// Parses a password-manager export from bytes, auto-detecting Bitwarden JSON/CSV or Chrome/Firefox/Safari CSV.
 ///
