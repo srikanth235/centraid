@@ -446,7 +446,7 @@ fn every_command_with_an_action_verb_is_an_action_and_no_system_command_is() {
         .filter(|command| verbs.contains(verb_of(command)) && !SYSTEM_COMMANDS.contains(command))
         .collect();
     let wrapped: BTreeSet<&str> = ACTIONS.iter().map(|action| action.command).collect();
-    assert_eq!(wanted.len(), 157);
+    assert_eq!(wanted.len(), 160);
     assert_eq!(wrapped, wanted);
     for action in ACTIONS {
         assert_eq!(
@@ -791,6 +791,7 @@ fn the_confirm_classes_and_the_chat_surfaces_are_the_catalogues_rules() {
             "txn.import",
             "event.propose/ics",
             "event.import_ics",
+            "health.import",
             "health.import_apple_xml",
         ])
     );

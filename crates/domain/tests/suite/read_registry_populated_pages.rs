@@ -158,6 +158,8 @@ fn seed_scoped_page_boundaries(
     tx.commit().expect("commit scoped document fixture rows");
 
     let mut scoped_notes = Vec::new();
+    world.ok("workout.add",json!({"id":world.vault.ids().next(),"starts":"2026-06-10T11:00:00Z","ends":"2026-06-10T12:00:00Z","exercises":[{"name":"Audit press","muscle":"Chest","rest_s":90,"sets":[{"reps":8,"done":true}]}]}));
+    world.ok("workout.add",json!({"id":world.vault.ids().next(),"starts":"2026-06-15T11:00:00Z","exercises":[{"name":"Audit press","muscle":"Chest","rest_s":90,"sets":[{"done":false}]}]}));
     let mut bills = Vec::new();
     for index in 0..55 {
         let note = world.made(
@@ -450,6 +452,7 @@ fn parameter_value(
                 "kind" if decl.name == "people.labels" => "touch_kind".to_owned(),
                 "kind" if decl.name.starts_with("locker.") => "login".to_owned(),
                 "kind" => "person".to_owned(),
+                "query" if decl.name.starts_with("health.") => "audit".to_owned(),
                 "query" if decl.name.starts_with("notes.") => "year-three".to_owned(),
                 "query" if decl.name.contains("container_matches") => "audit".to_owned(),
                 "query" => "Person".to_owned(),

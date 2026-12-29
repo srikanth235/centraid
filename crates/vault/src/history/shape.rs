@@ -87,6 +87,13 @@ const NON_LOOKUPS: &[(&str, Role)] = &[
     // The rows a kind row owns. Order matters to a restore: a row is written after the rows it
     // points at (a reminder after the date or field it names).
     (
+        "workout_exercise",
+        Role::Child {
+            hosts: &["activity"],
+            via: "workout_id",
+        },
+    ),
+    (
         "contact_point",
         Role::Child {
             hosts: &["person"],

@@ -1060,6 +1060,47 @@ CREATE UNIQUE INDEX activity_by_start ON activity(kind, starts, id);
 CREATE INDEX activity_by_type ON activity(type_id, kind);
 CREATE INDEX activity_by_place ON activity(place_id, kind, starts DESC, id DESC) WHERE place_id IS NOT NULL;
 
+CREATE TABLE workout_exercise (
+  workout_id BLOB NOT NULL CHECK (length(workout_id) = 16),
+  kind       TEXT GENERATED ALWAYS AS ('workout') VIRTUAL,
+  position   INTEGER NOT NULL CHECK (position BETWEEN 0 AND 31),
+  name       TEXT NOT NULL COLLATE NOCASE CHECK (length(trim(name)) BETWEEN 1 AND 100 AND name = trim(name)),
+  muscle     TEXT NOT NULL,
+  muscle_key TEXT GENERATED ALWAYS AS (lower(replace(muscle, ' ', '_'))) VIRTUAL,
+  muscle_domain TEXT GENERATED ALWAYS AS ('exercise_muscle') VIRTUAL,
+  rest_s     INTEGER NOT NULL CHECK (rest_s BETWEEN 0 AND 3600),
+  sets       TEXT NOT NULL CHECK (json_valid(sets) AND json_type(sets) = 'array' AND json_array_length(sets) BETWEEN 1 AND 50),
+  PRIMARY KEY (workout_id, position),
+  UNIQUE (workout_id, name, muscle),
+  FOREIGN KEY (muscle_key, muscle_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
+  FOREIGN KEY (workout_id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX exercise_by_muscle ON workout_exercise(muscle_key, muscle_domain);
+CREATE INDEX exercise_by_name ON workout_exercise(name, muscle, workout_id);
+CREATE INDEX workout_running ON activity(kind, starts DESC, id DESC) WHERE ends IS NULL;
+CREATE TRIGGER exercise_sets_insert BEFORE INSERT ON workout_exercise
+WHEN EXISTS (
+  SELECT 1 FROM json_each(new.sets) s WHERE s.type <> 'object'
+    OR json_type(s.value,'$.done') IS NULL OR json_type(s.value,'$.done') NOT IN ('true','false')
+    OR coalesce(json_type(s.value,'$.kg'),'null') NOT IN ('null','integer','real')
+    OR json_extract(s.value,'$.kg') NOT BETWEEN 0 AND 100000
+    OR coalesce(json_type(s.value,'$.reps'),'null') NOT IN ('null','integer')
+    OR json_extract(s.value,'$.reps') NOT BETWEEN 1 AND 100000
+    OR (json_extract(s.value,'$.done') AND json_extract(s.value,'$.reps') IS NULL)
+)
+BEGIN SELECT RAISE(ABORT, 'Check the weight and repetitions in each set.'); END;
+CREATE TRIGGER exercise_sets_update BEFORE UPDATE OF sets ON workout_exercise
+WHEN EXISTS (
+  SELECT 1 FROM json_each(new.sets) s WHERE s.type <> 'object'
+    OR json_type(s.value,'$.done') IS NULL OR json_type(s.value,'$.done') NOT IN ('true','false')
+    OR coalesce(json_type(s.value,'$.kg'),'null') NOT IN ('null','integer','real')
+    OR json_extract(s.value,'$.kg') NOT BETWEEN 0 AND 100000
+    OR coalesce(json_type(s.value,'$.reps'),'null') NOT IN ('null','integer')
+    OR json_extract(s.value,'$.reps') NOT BETWEEN 1 AND 100000
+    OR (json_extract(s.value,'$.done') AND json_extract(s.value,'$.reps') IS NULL)
+)
+BEGIN SELECT RAISE(ABORT, 'Check the weight and repetitions in each set.'); END;
+
 -- One figure per person, day and metric. `stated_value` is what the health store last reported;
 -- `manual_value` is an explicit member override ("Set daily total") that stays until cleared
 -- ("Use phone's value"). `value` is `COALESCE(manual_value, stated_value)`.
@@ -1798,6 +1839,8 @@ INSERT INTO concept_kind (code) VALUES
 INSERT INTO vocab (domain, code) VALUES
   ('repeat_mode','auto'), ('repeat_mode','ask'),
   ('repeat_decision','auto'), ('repeat_decision','add'), ('repeat_decision','change'),
+  ('exercise_muscle','arms'), ('exercise_muscle','back'), ('exercise_muscle','chest'),
+  ('exercise_muscle','core'), ('exercise_muscle','legs'), ('exercise_muscle','shoulders'), ('exercise_muscle','full_body'),
   ('container_kind','notebook'), ('container_kind','folder'), ('container_kind','album'),
   ('container_kind','list'), ('container_kind','task_list'), ('container_kind','calendar'),
   ('palette','blue'), ('palette','mustard'), ('palette','violet'), ('palette','petrol'),

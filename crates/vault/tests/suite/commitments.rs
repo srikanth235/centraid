@@ -1198,6 +1198,16 @@ const TEXT: &[(&str, &str, Text)] = &[
     ("money_repeat_term", "rrule", Text::Not("a calendar recurrence rule")),
     ("money_repeat_term", "title", Text::Found),
     ("money_repeat_term", "memo", Text::Found),
+    (
+        "workout_exercise",
+        "name",
+        Text::Not("exercise picker searches names in Health"),
+    ),
+    (
+        "workout_exercise",
+        "muscle",
+        Text::Not("a filter label in the exercise picker"),
+    ),
     ("txn", "memo", Text::Found),
     ("txn", "check_number", Text::Found),
     ("txn_split", "memo", Text::Found),

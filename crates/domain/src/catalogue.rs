@@ -2248,6 +2248,43 @@ pub const ACTIONS: &[ActionDecl] = &[
     .hand(Handoff::Open),
     act(
         "workout",
+        "add",
+        "workout.add",
+        &[
+            mint_req("id"),
+            req("starts", Ty::Text),
+            opt("ends", Ty::Text),
+            opt("title", Ty::Text),
+            opt("offset_min", Ty::Int),
+            req("exercises", Ty::List),
+        ],
+    )
+    .pair("entity.trash")
+    .with(&["workout.log"])
+    .hand(Handoff::Open),
+    act(
+        "workout",
+        "save",
+        "workout.save",
+        &[
+            req("id", Ty::Text),
+            req("expected_rev", Ty::Int),
+            opt("ends", Ty::Text),
+            req("exercises", Ty::List),
+        ],
+    )
+    .with(&["workout.edit"])
+    .hand(Handoff::Open),
+    act(
+        "health",
+        "import",
+        "health.import",
+        &[req("kind", Ty::OneOf(&["gym"])), req("input", Ty::Object)],
+    )
+    .pair("entity.trash")
+    .hand(Handoff::PickFile),
+    act(
+        "workout",
         "log",
         "workout.log",
         &[

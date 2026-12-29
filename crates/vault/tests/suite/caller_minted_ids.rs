@@ -38,6 +38,7 @@ fn every_caller_minted_create_id_refuses_as_a_sentence() {
         ("person.save", "id", json!({"create": true, "id": "x"})),
         ("photo.add", "id", json!({"id": "x"})),
         ("place.add", "id", json!({"id": "x"})),
+        ("workout.add", "id", json!({"id": "x"})),
         ("reading.add", "id", json!({"id": "x"})),
         ("txn.add_repeat", "id", json!({"id": "x"})),
         ("rule.add", "id", json!({"id": "x"})),

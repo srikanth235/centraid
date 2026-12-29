@@ -158,6 +158,12 @@ CREATE UNIQUE INDEX event_guest_one_per_person  ON event_guest(event_id, person_
 -- index event_long on event
 CREATE INDEX event_long            ON event(starts, id) WHERE long = 1;
 
+-- index exercise_by_muscle on workout_exercise
+CREATE INDEX exercise_by_muscle ON workout_exercise(muscle_key, muscle_domain);
+
+-- index exercise_by_name on workout_exercise
+CREATE INDEX exercise_by_name ON workout_exercise(name, muscle, workout_id);
+
 -- index field_code_items on locker_item_field
 CREATE INDEX field_code_items ON locker_item_field(kind, item_id) WHERE kind = 'otp';
 
@@ -474,6 +480,9 @@ CREATE INDEX txn_match_dismissal_by_statement ON txn_match_dismissal(statement_i
 
 -- index txn_split_by_category on txn_split
 CREATE INDEX txn_split_by_category ON txn_split(category_id, txn_id);
+
+-- index workout_running on activity
+CREATE INDEX workout_running ON activity(kind, starts DESC, id DESC) WHERE ends IS NULL;
 
 -- table account on account
 CREATE TABLE account (
@@ -1585,6 +1594,23 @@ CREATE TABLE vocab (
   PRIMARY KEY (domain, code)
 ) STRICT, WITHOUT ROWID;
 
+-- table workout_exercise on workout_exercise
+CREATE TABLE workout_exercise (
+  workout_id BLOB NOT NULL CHECK (length(workout_id) = 16),
+  kind       TEXT GENERATED ALWAYS AS ('workout') VIRTUAL,
+  position   INTEGER NOT NULL CHECK (position BETWEEN 0 AND 31),
+  name       TEXT NOT NULL COLLATE NOCASE CHECK (length(trim(name)) BETWEEN 1 AND 100 AND name = trim(name)),
+  muscle     TEXT NOT NULL,
+  muscle_key TEXT GENERATED ALWAYS AS (lower(replace(muscle, ' ', '_'))) VIRTUAL,
+  muscle_domain TEXT GENERATED ALWAYS AS ('exercise_muscle') VIRTUAL,
+  rest_s     INTEGER NOT NULL CHECK (rest_s BETWEEN 0 AND 3600),
+  sets       TEXT NOT NULL CHECK (json_valid(sets) AND json_type(sets) = 'array' AND json_array_length(sets) BETWEEN 1 AND 50),
+  PRIMARY KEY (workout_id, position),
+  UNIQUE (workout_id, name, muscle),
+  FOREIGN KEY (muscle_key, muscle_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
+  FOREIGN KEY (workout_id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
+) STRICT;
+
 -- trigger container_cover_is_album_member_on_insert on grouping
 CREATE TRIGGER container_cover_is_album_member_on_insert BEFORE INSERT ON grouping
   WHEN new.cover_photo_id IS NOT NULL
@@ -1727,6 +1753,32 @@ CREATE TRIGGER event_with_occurrences_keeps_rule_and_timing BEFORE UPDATE OF rul
   WHEN (new.rule IS NULL OR new.timing IS NOT old.timing)
    AND EXISTS (SELECT 1 FROM occurrence WHERE series_id = old.id)
   BEGIN SELECT RAISE(ABORT, 'an event with occurrence exceptions cannot drop its repeat rule or change timing'); END;
+
+-- trigger exercise_sets_insert on workout_exercise
+CREATE TRIGGER exercise_sets_insert BEFORE INSERT ON workout_exercise
+WHEN EXISTS (
+  SELECT 1 FROM json_each(new.sets) s WHERE s.type <> 'object'
+    OR json_type(s.value,'$.done') IS NULL OR json_type(s.value,'$.done') NOT IN ('true','false')
+    OR coalesce(json_type(s.value,'$.kg'),'null') NOT IN ('null','integer','real')
+    OR json_extract(s.value,'$.kg') NOT BETWEEN 0 AND 100000
+    OR coalesce(json_type(s.value,'$.reps'),'null') NOT IN ('null','integer')
+    OR json_extract(s.value,'$.reps') NOT BETWEEN 1 AND 100000
+    OR (json_extract(s.value,'$.done') AND json_extract(s.value,'$.reps') IS NULL)
+)
+BEGIN SELECT RAISE(ABORT, 'Check the weight and repetitions in each set.'); END;
+
+-- trigger exercise_sets_update on workout_exercise
+CREATE TRIGGER exercise_sets_update BEFORE UPDATE OF sets ON workout_exercise
+WHEN EXISTS (
+  SELECT 1 FROM json_each(new.sets) s WHERE s.type <> 'object'
+    OR json_type(s.value,'$.done') IS NULL OR json_type(s.value,'$.done') NOT IN ('true','false')
+    OR coalesce(json_type(s.value,'$.kg'),'null') NOT IN ('null','integer','real')
+    OR json_extract(s.value,'$.kg') NOT BETWEEN 0 AND 100000
+    OR coalesce(json_type(s.value,'$.reps'),'null') NOT IN ('null','integer')
+    OR json_extract(s.value,'$.reps') NOT BETWEEN 1 AND 100000
+    OR (json_extract(s.value,'$.done') AND json_extract(s.value,'$.reps') IS NULL)
+)
+BEGIN SELECT RAISE(ABORT, 'Check the weight and repetitions in each set.'); END;
 
 -- trigger fingerprint_follows_source on source
 CREATE TRIGGER fingerprint_follows_source AFTER UPDATE OF entity_id, origin_id, device_id ON source

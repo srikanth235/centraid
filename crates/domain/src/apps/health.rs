@@ -1,5 +1,7 @@
 //! Health: workouts and readings.
 
+pub mod gym;
+
 use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, exported, plain};
@@ -754,6 +756,9 @@ pub const READS: &[ReadDecl] = &[
     DAY_TOTALS.decl,
     METRIC_TREND.decl,
     METRIC_SPAN.decl,
+    gym::SESSION.decl,
+    gym::RUNNING.decl,
+    gym::USED.decl,
     WORKOUTS.decl,
     WORKOUTS_FILTERED.decl,
     WORKOUTS_IN_RANGE.decl,

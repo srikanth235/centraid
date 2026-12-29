@@ -188,6 +188,10 @@ impl VaultExportSnapshot {
             &mut ledger_json,
         )?;
         entries.push(("Money/ledger.json".to_owned(), ledger_json));
+        let journal = super::health_log::export(connection)?;
+        if !journal.is_empty() {
+            entries.push(("Health/Entries.jsonl".to_owned(), journal));
+        }
         let (daily, _) = measurements(connection, None)?;
         entries.push(("Health/Daily totals.csv".to_owned(), daily.into_bytes()));
         let (moves, _, _) = workouts(connection, None)?;
@@ -842,7 +846,7 @@ People: everyone's card, including yours, in people.vcf.
 Calendar: your events as one calendar file (calendar.ics).
 Reminders: your reminders as one calendar file (reminders.ics).
 Money: your transactions as a spreadsheet (transactions.csv) and your full ledger (accounts, categories, budgets, rules, checkpoints, splits and transfers) as ledger.json.
-Health: your daily totals, your workouts and your readings as three spreadsheets.
+Health includes daily totals, workouts and readings in spreadsheets and any detailed entries in Entries.jsonl.
 Docs: your original files in the folders you made. Files added inside other items are grouped by item under Attachments.
 Photos: your photos, videos, Live Photo motion clips and RAW companions, as the original files, by the year and time they were taken.
 

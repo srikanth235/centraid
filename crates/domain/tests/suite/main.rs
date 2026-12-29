@@ -7,6 +7,7 @@ mod attachment_reads;
 mod census;
 mod chat_catalogue;
 mod chat_query_plans;
+mod health_log;
 mod home_live_counts;
 mod kind_action_registry;
 mod kind_behaviour;

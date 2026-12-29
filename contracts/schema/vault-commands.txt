@@ -60,6 +60,7 @@ goal.add
 goal.edit
 goal.record
 health.export_csv
+health.import
 health.import_apple_xml
 history.keep_version
 history.restore_many
@@ -176,6 +177,8 @@ txn.undo_loan_payment
 txn.unlink_transfer
 vault.export_all
 vault.rename
+workout.add
 workout.edit
 workout.log
+workout.save
 workout_kind.add
