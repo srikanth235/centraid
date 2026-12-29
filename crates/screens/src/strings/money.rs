@@ -100,8 +100,6 @@ catalog! {
     counted report_to_file = ("1 transaction to file", "{n} transactions to file");
     plain report_by = ("By category", "By category");
     plain report_so_far = ("{month} so far", "{month} so far");
-    plain report_full_months = ("Full months", "Full months");
-    plain report_this_month = ("This month so far", "This month so far");
     counted report_chart = ("Spending in 1 month", "Spending in each of {n} months");
     plain report_empty = ("No spending in this time.", "No spending in this time.");
     plain report_full_month = ("{amount} in a full month", "{amount} in a full month");

@@ -181,42 +181,43 @@ impl View {
                     .unwrap_or_default(),
             )
         };
-        let series = |unfinished: bool, label: String, hue: &str| wire::RoomChartSeries {
-            id: if unfinished { "now" } else { "full" }.to_owned(),
-            label,
-            hue_key: hue.to_owned(),
-            mark: wire::RoomChartMark::Bar as i32,
-            stack: "spent".to_owned(),
-            points: summary
-                .months
-                .iter()
-                .zip(0_i32..)
-                .filter(|(month, _)| month.unfinished == unfinished)
-                .filter_map(|(month, at)| {
-                    let minor = month.total_minor?;
-                    let shown = fmt_minor(minor, &summary.currency);
-                    let named = civil::month_year(EN, &month.month);
-                    Some(wire::RoomChartPoint {
-                        id: month.month.clone(),
-                        x: f64::from(at),
-                        y: minor as f64,
-                        y_low: 0.0,
-                        y_high: 0.0,
-                        x_label: short(month),
-                        a11y_label: format!("{named}: {shown}"),
-                        y_label: shown,
-                    })
+        let points = summary
+            .months
+            .iter()
+            .zip(0_i32..)
+            .filter_map(|(month, at)| {
+                let minor = month.total_minor?;
+                let shown = fmt_minor(minor, &summary.currency);
+                let named = civil::month_year(EN, &month.month);
+                let said = if month.unfinished {
+                    fill(&words::report_so_far(EN), &[("month", &named)])
+                } else {
+                    named
+                };
+                Some(wire::RoomChartPoint {
+                    id: month.month.clone(),
+                    x: f64::from(at),
+                    y: minor as f64,
+                    x_label: short(month),
+                    a11y_label: format!("{said}: {shown}"),
+                    y_label: shown,
+                    running: month.unfinished,
+                    ..wire::RoomChartPoint::default()
                 })
-                .collect(),
-        };
+            })
+            .collect();
         let selector_id = blocks::canvas(&mut b.sel, "chart/report", "chart");
         blocks::chart(wire::RoomChart {
             selector_id,
             summary: words::report_chart(EN, self.months as u64),
-            series: vec![
-                series(false, words::report_full_months(EN), "money"),
-                series(true, words::report_this_month(EN), "graphite"),
-            ],
+            series: vec![wire::RoomChartSeries {
+                id: "spent".to_owned(),
+                label: words::report_title(EN),
+                hue_key: "money".to_owned(),
+                mark: wire::RoomChartMark::Bar as i32,
+                points,
+                ..wire::RoomChartSeries::default()
+            }],
             x_ticks: summary
                 .months
                 .iter()
