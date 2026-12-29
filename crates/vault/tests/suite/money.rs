@@ -37,6 +37,60 @@ fn account_in(w: &World, title: &str, kind: &str, currency: &str) -> String {
         .to_owned()
 }
 
+#[test]
+fn opening_debt_carries_its_day_and_a_guarded_correction_can_be_undone() {
+    let w = world("opening_debt");
+    for kind in ["credit_card", "loan"] {
+        let id = w.ok(
+            "account.add",
+            json!({"title":kind,"type":kind,"currency":"USD",
+            "opening_owed":true,"opening_minor":12000,"opening_on":"2026-01-31"}),
+        )["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let balance = || read(&w, |db| money::balance_on(db, &id, "2026-02-10"));
+        assert_eq!(balance(), Some(-12000));
+        hand(&w, &id, "2026-01-31", -999, "Already counted");
+        hand(&w, &id, "2026-02-01", 250, "Paid");
+        assert_eq!(balance(), Some(-11750));
+        let input = json!({"id":id,"opening_minor":20000,"opening_owed":true,"opening_on":"2026-01-31","expected_rev":0});
+        let updated = w.ok("account.set_opening", input.clone());
+        assert_eq!(updated["rev"], 1);
+        assert_eq!(balance(), Some(-19750));
+        assert!(!w.refused("account.set_opening", input).is_empty());
+        let seq = w.one::<i64>("SELECT MAX(seq) FROM revision WHERE entity_id=?1", &[&id]);
+        w.ok("history.restore_version", json!({"id":id,"seq":seq}));
+        assert_eq!(balance(), Some(-11750));
+    }
+}
+
+#[test]
+fn zero_on_a_day_and_no_starting_balance_are_distinct() {
+    let w = world("zero_opening");
+    let id = account(&w, "Savings");
+    hand(&w, &id, "2026-02-01", 100, "Before");
+    let end = || read(&w, |db| money::balance_on(db, &id, "2026-02-28"));
+    assert_eq!(end(), Some(100));
+    let dated = json!({"id":id,"opening_minor":0,"opening_on":"2026-02-10"});
+    w.ok("account.set_opening", dated.clone());
+    assert_eq!(end(), Some(0));
+    assert_eq!(w.ok("account.set_opening", dated)["changed"], false);
+    assert!(
+        !w.refused(
+            "account.set_opening",
+            json!({"id":id,"opening_minor":85,"opening_owed":true,"opening_on":"2026-02-10"})
+        )
+        .is_empty()
+    );
+    assert!(!w.refused("account.add",json!({"title":"Bad loan","type":"loan","opening_minor":-1,"opening_owed":true,"opening_on":"2026-02-10"})).is_empty());
+    w.ok(
+        "account.set_opening",
+        json!({"id":id,"opening_minor":0,"opening_on":null}),
+    );
+    assert_eq!(end(), Some(100));
+}
+
 fn category(w: &World, title: &str, parent_id: Option<&str>) -> String {
     let mut input = json!({ "title": title });
     if let Some(parent_id) = parent_id {

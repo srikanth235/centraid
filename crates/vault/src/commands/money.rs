@@ -231,19 +231,48 @@ fn is_currency(text: &str) -> bool {
     currency_name(&text.trim().to_uppercase()).is_some()
 }
 
-/// An opening balance is as of a real day; one that is not nothing needs its day, or no
-/// one can say which lines it already holds.
 fn opening_sentence(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let day = ctx.optional_str("opening_on");
-    if let Some(day) = day
-        && !is_day(ctx.connection(), day)?
-    {
-        return Ok(Some("Enter a real date.".to_owned()));
+    let amount = integer(ctx, "opening_minor");
+    if let Some(day) = day {
+        if !is_day(ctx.connection(), day)? {
+            return Ok(Some("Enter a real date.".to_owned()));
+        }
+        if amount.is_none() {
+            return Ok(Some("Enter the starting balance for that date.".into()));
+        }
+    }
+    if ctx.input["opening_owed"] == true {
+        let kind = match ctx.optional_str("type") {
+            Some(value) => value.to_owned(),
+            None => ctx.connection().query_row(
+                "SELECT type FROM account WHERE id=?1",
+                [crate::id::parse_id_bytes(ctx.required_str("id")?)?],
+                |row| row.get::<_, String>(0),
+            )?,
+        };
+        if !matches!(kind.as_str(), "credit_card" | "loan") {
+            return Ok(Some(
+                "Only a credit card or loan has an amount owed.".into(),
+            ));
+        }
+        if amount.is_none_or(|n| n < 0) {
+            return Ok(Some("Enter how much you owe without a minus sign.".into()));
+        }
     }
     Ok(
-        (integer(ctx, "opening_minor").unwrap_or(0) != 0 && day.is_none())
+        (day.is_none() && (amount.unwrap_or_default() != 0 || ctx.input["opening_owed"] == true))
             .then(|| "An opening balance needs the day it was true.".to_owned()),
     )
+}
+
+fn opening_amount(ctx: &CommandCtx<'_, '_>) -> i64 {
+    let amount = integer(ctx, "opening_minor").unwrap_or_default();
+    if ctx.input["opening_owed"] == true {
+        -amount
+    } else {
+        amount
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -253,7 +282,6 @@ struct AddAccountInput {
     #[serde(rename = "type")]
     account_type: String,
     currency: Option<String>,
-    opening_minor: Option<i64>,
     opening_on: Option<String>,
     on_budget: Option<bool>,
     external_ref: Option<String>,
@@ -281,7 +309,7 @@ fn add_account(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             crate::id::parse_id_bytes(&id)?,
             input.account_type,
             currency,
-            input.opening_minor.unwrap_or(0),
+            opening_amount(ctx),
             input.opening_on,
             i64::from(input.on_budget.unwrap_or(true)),
         ],
@@ -564,7 +592,6 @@ fn pre_set_opening(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 #[derive(serde::Deserialize)]
 struct SetOpeningInput {
     id: String,
-    opening_minor: Option<i64>,
     opening_on: Option<String>,
 }
 
@@ -575,11 +602,20 @@ fn set_opening(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
           WHERE id = ?1 AND (opening_minor, opening_on) IS NOT (?2, ?3)",
         rusqlite::params![
             crate::id::parse_id_bytes(&input.id)?,
-            input.opening_minor.unwrap_or(0),
+            opening_amount(ctx),
             input.opening_on
         ],
     )? > 0;
-    Ok(json!({ "id": input.id, "changed": changed }))
+    if changed {
+        ctx.touch(&input.id)?;
+        with_rev(ctx, &input.id, json!({"id":input.id,"changed":true}))
+    } else {
+        let mut answer = json!({"id":input.id,"changed":false});
+        if let Some(rev) = ctx.input.get("expected_rev") {
+            answer["rev"] = rev.clone();
+        }
+        Ok(answer)
+    }
 }
 
 fn pre_layout(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -1356,10 +1392,14 @@ pub fn definitions() -> Vec<CommandDefinition> {
         predicate: "account_is_new_and_named",
         check: pre_new_account,
     }];
-    const SET_OPENING: &[CommandCondition] = &[CommandCondition {
-        predicate: "account_exists_and_opening_has_its_day",
-        check: pre_set_opening,
-    }];
+    const SET_OPENING: &[CommandCondition] = &[
+        STALE_GUARD[0],
+        STALE_GUARD[1],
+        CommandCondition {
+            predicate: "account_exists_and_opening_has_its_day",
+            check: pre_set_opening,
+        },
+    ];
     const EDIT_ACCOUNT: &[CommandCondition] = &[
         STALE_GUARD[0],
         STALE_GUARD[1],
@@ -1409,6 +1449,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "on_budget": { "type": "boolean" },
                 "external_ref": { "type": "string", "minLength": 1, "maxLength": 64 },
                 "opening_minor": { "type": "integer" },
+                "opening_owed": { "type": "boolean" },
                 "opening_on": { "type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
               }
             }"#,
@@ -1445,8 +1486,10 @@ pub fn definitions() -> Vec<CommandDefinition> {
               "required": ["id", "opening_minor"],
               "additionalProperties": false,
               "properties": {
+                "expected_rev": { "type": "integer", "minimum": 0 },
                 "id": { "type": "string", "minLength": 1 },
                 "opening_minor": { "type": "integer" },
+                "opening_owed": { "type": "boolean" },
                 "opening_on": { "type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
               }
             }"#,

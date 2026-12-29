@@ -17,6 +17,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             mint("id"),
             opt("on_budget", Ty::Bool),
             opt("opening_minor", Ty::Int),
+            opt("opening_owed", Ty::Bool),
             opt("opening_on", Ty::NullableText),
             req("title", Ty::Text),
             req("type", Ty::Text),
@@ -65,8 +66,10 @@ pub const ACTIONS: &[ActionDecl] = &[
         "set_opening",
         "account.set_opening",
         &[
+            opt("expected_rev", Ty::Int),
             req("id", Ty::Text),
             req("opening_minor", Ty::Int),
+            opt("opening_owed", Ty::Bool),
             opt("opening_on", Ty::NullableText),
         ],
     )

@@ -290,6 +290,11 @@ fn day_distance(first: &str, last: &str) -> Option<i64> {
 }
 
 impl AccountSummary {
+    #[must_use]
+    pub fn opening_balance(&self) -> Option<i64> {
+        self.opening_on.as_ref().map(|_| self.opening_minor)
+    }
+
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: id(row, "id")?,
