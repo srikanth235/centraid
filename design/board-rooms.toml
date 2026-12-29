@@ -2045,25 +2045,44 @@ reach = "manual: not built yet (target)"
 reach = "manual: not built yet (target)"
 
 [DocFind]
-reach = "manual: not built yet (target)"
+room = "docs/doc/{document:Lease agreement}/find"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [DocHighlight]
-reach = "manual: not built yet (target)"
+room = "docs/doc/{document:Lease agreement}/mark"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [DocFill]
-reach = "manual: not built yet (target)"
+room = "docs/doc/{document:School trip form}/fill"
+events = ["fields/next"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [DocSign]
-reach = "manual: not built yet (target)"
+room = "docs/doc/{document:Lease agreement}/signature"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [DocSignPlace]
-reach = "manual: not built yet (target)"
+reach = "manual: needs a signature drawn by hand"
 
 [DocPages]
-reach = "manual: not built yet (target)"
+room = "docs/doc/{document:Lease agreement}/pages"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [DocMerge]
-reach = "manual: not built yet (target)"
+room = "docs/combine/{document:Rent receipts},{document:Form 16 FY2025},{document:Whiteboard}"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [LockerFill]
 reach = "manual: not built yet (target)"

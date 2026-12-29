@@ -281,7 +281,7 @@
           ]
         },
         {
-          "title": "Docs, inside a PDF (target)",
+          "title": "Docs, inside a PDF",
           "boards": [
             {"name": "DocFind", "title": "2 · Find words inside a PDF"},
             {"name": "DocHighlight", "title": "2 · Highlight and draw on a PDF"},
