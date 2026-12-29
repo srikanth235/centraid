@@ -12,11 +12,9 @@
 //! | `.ics` | events (`event.import_ics`) | `ics` |
 //! | `.csv` of anything else | kept in the inbox: Money's column mapping needs its account and column layout | |
 //!
-//! Idempotence has two layers. A photo or document is filed under the item's own uuid as its
-//! entity id when the extension minted a UUIDv7 (the vault refuses a second row under one id, and
-//! the drain asks first), a note by the vault's own same-title-same-words skip, a vCard or CSV by
-//! the import's own merge. A drained uuid is also written to `drained.json` before its folder is
-//! deleted, so a crash between the two costs a folder deleted on the next open, never a copy.
+//! A pending delivery reserves its destination before filing. The vault records its action key
+//! in the same commit as the imported data. If the app stops before updating `drained.json`,
+//! the same vault can finish cleanup without repeating the import.
 
 use std::path::{Path, PathBuf};
 
@@ -107,6 +105,10 @@ impl Report {
 
 /// What filing needs of the core.
 pub trait Filer {
+    fn recipient(&self) -> Option<(String, i64)> {
+        None
+    }
+
     /// Run one vault command, once under `invoke_key`.
     ///
     /// # Errors
@@ -337,6 +339,61 @@ fn remember(inbox: &Path, uuid: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn incomplete(result: &Value) -> Option<&'static str> {
+    if result["unreadable"].as_u64().is_some_and(|n| n > 0) {
+        return Some(crate::words::share_in_people_unreadable());
+    }
+    let refused = result["ignored"].as_u64().is_some_and(|n| n > 0)
+        || result["cards"].as_u64() == Some(0)
+        || result["truncated"].as_u64().is_some_and(|n| n > 0)
+        || result["skip_reasons"].as_array().is_some_and(|skips| {
+            skips
+                .iter()
+                .any(|skip| skip["reason"] != "already_imported")
+        });
+    refused.then(crate::words::share_in_kept)
+}
+
+pub(crate) fn accepted(result: &Value) -> bool {
+    incomplete(result).is_none()
+}
+
+fn reserve(item: &Item, owner: &str, now: i64) -> std::io::Result<bool> {
+    use std::io::{Read, Write};
+    let path = item.dir.join("recipient");
+    match std::fs::File::create_new(&path) {
+        Ok(mut file) => {
+            writeln!(file, "{owner} {now}")?;
+            file.sync_all()?;
+            #[cfg(unix)]
+            std::fs::File::open(&item.dir)?.sync_all()?;
+            Ok(true)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            let mut saved = String::new();
+            std::fs::File::open(path)?
+                .take(128)
+                .read_to_string(&mut saved)?;
+            let valid = saved
+                .trim_end()
+                .split_once(' ')
+                .is_some_and(|(vault, start)| {
+                    vault == owner
+                        && start.parse::<i64>().is_ok_and(|start| {
+                            (0..centraid_vault::action_key::KEEP_DAYS * 86_400_000)
+                                .contains(&now.saturating_sub(start))
+                        })
+                });
+            if valid {
+                Ok(false)
+            } else {
+                Err(std::io::ErrorKind::PermissionDenied.into())
+            }
+        }
+        Err(error) => Err(error),
+    }
+}
+
 fn file_item(item: &Item, route: Route, filer: &dyn Filer) -> Result<(), String> {
     let payload = item.dir.join(PAYLOAD);
     let manifest = &item.manifest;
@@ -357,8 +414,8 @@ fn file_item(item: &Item, route: Route, filer: &dyn Filer) -> Result<(), String>
                 }),
                 &key,
             )?;
-            if result["ignored"].as_u64().is_some_and(|n| n > 0) {
-                return Err(crate::words::share_in_kept().to_owned());
+            if let Some(reason) = incomplete(&result) {
+                return Err(reason.to_owned());
             }
         }
         Route::Photo | Route::Document => {
@@ -407,13 +464,8 @@ fn file_item(item: &Item, route: Route, filer: &dyn Filer) -> Result<(), String>
                 )
             };
             let result = filer.command(command, &input, &key)?;
-            if result["unreadable"].as_u64().is_some_and(|n| n > 0) {
-                return Err(crate::words::share_in_people_unreadable().to_owned());
-            }
-            if result["cards"].as_u64() == Some(0)
-                || result["truncated"].as_u64().is_some_and(|n| n > 0)
-            {
-                return Err(crate::words::share_in_kept().to_owned());
+            if let Some(reason) = incomplete(&result) {
+                return Err(reason.to_owned());
             }
         }
         Route::Ics => {
@@ -446,14 +498,8 @@ fn file_item(item: &Item, route: Route, filer: &dyn Filer) -> Result<(), String>
                 }),
                 &key,
             )?;
-            // Replaying a previously filed UID is safe. An unsupported event
-            // must leave the original file available even in a mixed batch.
-            if result["skip_reasons"].as_array().is_some_and(|skips| {
-                skips
-                    .iter()
-                    .any(|skip| skip["reason"] != "already_imported")
-            }) {
-                return Err(crate::words::share_in_kept().to_owned());
+            if let Some(reason) = incomplete(&result) {
+                return Err(reason.to_owned());
             }
         }
         Route::Later(_) => {}
@@ -798,6 +844,31 @@ pub fn drain(
     for item in items {
         check()?;
         let uuid = item.uuid.clone();
+        let manifest = match std::fs::File::open(item.dir.join(MANIFEST)) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                report.items.push((uuid, Fate::Kept(error.to_string())));
+                continue;
+            }
+        };
+        #[cfg(unix)]
+        let locked = rustix::fs::flock(
+            &manifest,
+            rustix::fs::FlockOperation::NonBlockingLockExclusive,
+        )
+        .map_err(std::io::Error::from);
+        #[cfg(not(unix))]
+        let locked = manifest.try_lock().map_err(std::io::Error::from);
+        if let Err(error) = locked {
+            if error.kind() != std::io::ErrorKind::WouldBlock {
+                report.items.push((uuid, Fate::Kept(error.to_string())));
+            }
+            continue;
+        }
+        if !item.dir.exists() {
+            continue;
+        }
         if seen.contains(&uuid) {
             let _ = std::fs::remove_dir_all(&item.dir);
             report.items.push((uuid, Fate::Already));
@@ -815,6 +886,18 @@ pub fn drain(
             report.items.push((uuid, Fate::Kept(why.to_owned())));
             continue;
         }
+        let reserved = match filer.recipient() {
+            None => false,
+            Some((owner, now)) => match reserve(&item, &owner, now) {
+                Ok(fresh) => fresh,
+                Err(_) => {
+                    report
+                        .items
+                        .push((uuid, Fate::Kept(crate::words::share_in_kept().to_owned())));
+                    continue;
+                }
+            },
+        };
         match file_item(&item, route, filer) {
             Ok(()) => {
                 let tidy = remember(inbox, &uuid)
@@ -825,6 +908,9 @@ pub fn drain(
                 }
             }
             Err(why) => {
+                if reserved {
+                    let _ = std::fs::remove_file(item.dir.join("recipient"));
+                }
                 check()?;
                 report.items.push((uuid, Fate::Kept(why)));
             }
@@ -848,15 +934,28 @@ const CHUNK: usize = 64 * 1024;
 /// The core as the drain's filer: commands through its one write path, bytes through the stage
 /// door in 64 KiB frames, existence from one read of `entity`.
 pub struct CoreFiler<'a> {
+    pub(crate) owner: &'a str,
     pub handle: &'a crate::Handle,
     pub(crate) cancellation: crate::handle::Cancellation,
 }
 
 impl Filer for CoreFiler<'_> {
+    fn recipient(&self) -> Option<(String, i64)> {
+        Some((self.owner.to_owned(), self.handle.room_now_ms()))
+    }
+
     fn command(&self, name: &str, input: &Value, invoke_key: &str) -> Result<Value, String> {
+        let digest = blake3::hash(invoke_key.as_bytes()).to_hex();
+        let key = format!("share-in:{digest}");
+        let mark = centraid_vault::action_key::KeyMark {
+            key: &key,
+            asked: &digest,
+        };
         let outcome = self
             .handle
-            .command(name, input, invoke_key)
+            .command_keyed_then(name, input, invoke_key, false, Some(&mark), |_, outcome| {
+                Ok(outcome)
+            })
             .map_err(|error| error.to_string())?;
         if outcome.status != centraid_vault::CommandStatus::Executed {
             return Err(crate::words::share_in_kept().to_owned());

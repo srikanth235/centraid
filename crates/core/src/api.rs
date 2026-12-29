@@ -438,6 +438,18 @@ pub(crate) fn invoke_raw(
     changes: &crate::events::ChangeFeed,
     keyed: Option<&centraid_vault::action_key::KeyMark<'_>>,
 ) -> Result<centraid_vault::commands::CommandOutcome> {
+    invoke_if(vault, registry, principal, call, changes, keyed, |_| true)
+}
+
+pub(crate) fn invoke_if(
+    vault: &Vault,
+    registry: &Registry,
+    principal: &centraid_vault::Principal,
+    call: &Invocation,
+    changes: &crate::events::ChangeFeed,
+    keyed: Option<&centraid_vault::action_key::KeyMark<'_>>,
+    remember: fn(&serde_json::Value) -> bool,
+) -> Result<centraid_vault::commands::CommandOutcome> {
     if call.invoke_key.is_empty() {
         // REQUIRED, unlike v0, where the fallback was the call's ORDINAL and
         // only stable for a handler making the same call sequence every time.
@@ -466,7 +478,7 @@ pub(crate) fn invoke_raw(
         Some(actor) => command.by(actor),
         None => command,
     };
-    let outcome = vault.execute_keyed(registry, principal, &command, keyed)?;
+    let outcome = vault.execute_keyed_if(registry, principal, &command, keyed, remember)?;
     // AFTER THE COMMIT, because that is when the guard reads its census, and a
     // screen redrawn from a transaction that could still roll back is the
     // failure this ordering exists to prevent.

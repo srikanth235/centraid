@@ -540,6 +540,47 @@ fn a_refused_filing_keeps_the_item_for_the_next_open() {
 }
 
 #[test]
+fn overlapping_drains_skip_only_the_item_being_filed() {
+    struct First<'a>(&'a Path);
+
+    impl Filer for First<'_> {
+        fn command(&self, name: &str, _: &Value, key: &str) -> Result<Value, String> {
+            assert_eq!(name, "note.import");
+            assert_eq!(key, format!("share-in:{U1}"));
+            let next = Recorder::default();
+            let overlap = drain(&self.0.join("."), &next);
+            assert_eq!(
+                overlap.items,
+                [(U2.to_owned(), Fate::Filed(Route::Document))]
+            );
+            assert_eq!(next.commands.lock().unwrap().len(), 1);
+            assert!(self.0.join(U1).join("payload").exists());
+            assert!(!self.0.join(U2).exists());
+            Ok(json!({}))
+        }
+
+        fn stage(&self, _: &Path, _: &str) -> Result<(String, u64), String> {
+            panic!("the second drain already filed the document")
+        }
+
+        fn exists(&self, _: &str) -> Result<bool, String> {
+            panic!("the second drain already filed the document")
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let inbox = dir.path();
+    share(inbox, U1, "text", "text/plain", "", 1, b"first");
+    share(inbox, U2, "file", "application/pdf", "two.pdf", 2, b"%PDF");
+    let report = drain(inbox, &First(inbox));
+    assert_eq!(report.items, [(U1.to_owned(), Fate::Filed(Route::Note))]);
+    let ledger: Value =
+        serde_json::from_slice(&std::fs::read(inbox.join("drained.json")).unwrap()).unwrap();
+    assert_eq!(ledger["uuids"], json!([U2, U1]));
+    assert!(inbox::list(inbox).unwrap().is_empty());
+}
+
+#[test]
 fn cancelling_share_in_stops_between_items_and_keeps_unprocessed_payloads() {
     let dir = tempfile::tempdir().unwrap();
     let inbox = dir.path();
@@ -875,4 +916,81 @@ fn partial_contact_files_and_interrupted_events_survive_retry_after_reopen() {
     let other = crate::common::phone(&temp.path().join("other"));
     assert!(check(&other, false).is_empty());
     assert_eq!(check(&crate::common::reopen(&database), false), ids);
+}
+
+#[test]
+fn retrying_a_name_only_contact_after_commit_does_not_duplicate_or_change_owner() {
+    use centraid_api_proto::core_v1 as wire;
+    use centraid_domain::apps::entity;
+    use centraid_domain::read::{Args, Reader};
+    let temp = tempfile::tempdir().expect("temporary phone");
+    let database = temp.path().join("phone/vault.db");
+    let phone = crate::common::phone(&temp.path().join("phone"));
+    let inbox = temp.path().join("inbox");
+    let publish = || {
+        share(
+            &inbox,
+            U1,
+            "file",
+            "text/vcard",
+            "one.vcf",
+            1,
+            b"BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Mango Heights\r\nEND:VCARD\r\n",
+        )
+    };
+    let file = |phone: &centraid_core::Handle| {
+        let response = crate::common::ask(
+            phone,
+            wire::request::Kind::ShareIn(wire::ShareInRequest {
+                inbox_dir: inbox.display().to_string(),
+            }),
+        );
+        let wire::response::Kind::ShareIn(report) = response else {
+            panic!("share report")
+        };
+        assert_eq!(report.items.len(), 1);
+        report.items[0].fate()
+    };
+    let ids = || {
+        Reader::open(&database)
+            .expect("vault")
+            .run(&entity::BY_KIND_RECENT, &Args::new().text("kind", "person"))
+            .unwrap()
+            .rows
+            .into_iter()
+            .filter(|r| r.title == "Mango Heights")
+            .map(|r| r.id)
+            .collect::<Vec<_>>()
+    };
+    publish();
+    assert_eq!(file(&phone), wire::ShareInFate::Filed);
+    let expected = ids();
+    assert_eq!(expected.len(), 1);
+    let owner = phone.vault_hex().unwrap();
+    drop(phone);
+    std::fs::remove_file(inbox.join("drained.json")).unwrap();
+    publish();
+    let recipient = inbox.join(U1).join("recipient");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis();
+    let phone = crate::common::reopen(&database);
+    for marker in [
+        format!("different {now}"),
+        format!("{owner} 0"),
+        "damaged".to_owned(),
+    ] {
+        std::fs::write(&recipient, &marker).unwrap();
+        assert_eq!(file(&phone), wire::ShareInFate::Kept);
+        assert_eq!(std::fs::read_to_string(&recipient).unwrap(), marker);
+        assert_eq!(ids(), expected);
+    }
+    std::fs::write(&recipient, format!("{owner} {now}")).unwrap();
+    assert_eq!(file(&phone), wire::ShareInFate::Filed);
+    assert_eq!(ids(), expected);
+    assert!(!inbox.join(U1).exists());
+    publish();
+    assert_eq!(file(&phone), wire::ShareInFate::Already);
+    assert_eq!(ids(), expected);
 }

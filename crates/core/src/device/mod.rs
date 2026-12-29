@@ -160,9 +160,18 @@ impl crate::handle::HandleState {
                 detail: "the share-in drain names the inbox".to_owned(),
             });
         }
-        let handle = crate::handle::Handle::of(self).ok_or(crate::error::CoreError::Closed)?;
+        let handle = if self.vaults().is_some() {
+            self.foreground_if_shelved()
+                .ok_or(crate::error::CoreError::Unpaired)?
+        } else {
+            crate::handle::Handle::of(self).ok_or(crate::error::CoreError::Closed)?
+        };
+        let owner = handle
+            .vault_hex()
+            .ok_or(crate::error::CoreError::Unpaired)?;
         let filer = inbox::CoreFiler {
             handle: &handle,
+            owner: &owner,
             cancellation: cancellation.clone(),
         };
         let report = inbox::drain(std::path::Path::new(&request.inbox_dir), &filer, || {

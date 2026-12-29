@@ -2116,8 +2116,23 @@ impl HandleState {
         quiet: bool,
         finish: impl FnOnce(&Vault, centraid_vault::commands::CommandOutcome) -> Result<T>,
     ) -> Result<T> {
+        self.command_keyed_then(name, input, invoke_key, quiet, None, finish)
+    }
+
+    pub(crate) fn command_keyed_then<T>(
+        &self,
+        name: &str,
+        input: &serde_json::Value,
+        invoke_key: &str,
+        quiet: bool,
+        key: Option<&centraid_vault::action_key::KeyMark<'_>>,
+        finish: impl FnOnce(&Vault, centraid_vault::commands::CommandOutcome) -> Result<T>,
+    ) -> Result<T> {
         self.check_open()?;
         if let Some(front) = self.foreground_if_shelved() {
+            if key.is_some() {
+                return Err(CoreError::Unpaired);
+            }
             return front.command_then(name, input, invoke_key, quiet, finish);
         }
         self.refuse_if_read_only()?;
@@ -2133,8 +2148,19 @@ impl HandleState {
         let changes = crate::events::ChangeFeed::new(self.events());
         let owner = self.owner();
         self.with_vault(|vault| {
-            let outcome =
-                crate::api::command(vault, &self.registry, &owner, &call, &changes, None)?;
+            let outcome = if key.is_some() {
+                crate::api::invoke_if(
+                    vault,
+                    &self.registry,
+                    &owner,
+                    &call,
+                    &changes,
+                    key,
+                    crate::device::inbox::accepted,
+                )?
+            } else {
+                crate::api::command(vault, &self.registry, &owner, &call, &changes, None)?
+            };
             self.fold_wal_if_oversized(vault);
             finish(vault, outcome)
         })

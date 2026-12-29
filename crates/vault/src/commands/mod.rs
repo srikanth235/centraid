@@ -817,6 +817,17 @@ impl Vault {
         command: &Command,
         keyed: Option<&action_key::KeyMark<'_>>,
     ) -> Result<CommandOutcome> {
+        self.execute_keyed_if(registry, principal, command, keyed, |_| true)
+    }
+
+    pub fn execute_keyed_if(
+        &self,
+        registry: &Registry,
+        principal: &Principal,
+        command: &Command,
+        keyed: Option<&action_key::KeyMark<'_>>,
+        remember: fn(&serde_json::Value) -> bool,
+    ) -> Result<CommandOutcome> {
         // Gate 3, first in the code because it is what the rest is about: the
         // LIVE definition.
         let entry = registry
@@ -939,7 +950,9 @@ impl Vault {
             }
 
             // Gate 7.
-            if let Some(mark) = keyed {
+            if let Some(mark) = keyed
+                && remember(&output)
+            {
                 action_key::remember(connection, mark, self.clock())?;
             }
             Ok(Ran {
