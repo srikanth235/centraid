@@ -11,5 +11,6 @@ mod home_live_counts;
 mod kind_action_registry;
 mod kind_behaviour;
 mod money_by_id;
+mod money_report;
 mod read_registry;
 mod read_registry_populated_pages;
