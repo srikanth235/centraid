@@ -917,6 +917,10 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         "account.add",
         json!({ "title": "Audit current", "type": "checking", "currency": "USD" }),
     );
+    world.made(
+        "account.add",
+        json!({ "title": "Audit loan", "type": "loan", "currency": "USD" }),
+    );
     world.ok(
         "follow.statement",
         json!({ "origin": { "ref": current, "label": "Audit current", "fills": current },

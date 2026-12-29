@@ -114,6 +114,7 @@ catalog! {
     plain report_share = ("Share as a table", "Share as a table");
     plain report_total = ("Total", "Total");
     plain report_spent = ("Spent", "Spent");
+    plain report_payments = ("Payments", "Payments");
     plain report_share_column = ("Share", "Share");
     plain report_change_column = ("Change", "Change");
     plain about = ("About {amount}", "About {amount}");

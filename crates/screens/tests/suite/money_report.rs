@@ -144,6 +144,18 @@ fn a_report_compares_a_period_by_category_and_each_opens_its_own_page() {
     );
 }
 
+fn shared(handle: &Handle, page: &wire::RoomShown) -> String {
+    let answer = tap(handle, page.instance, "key/share");
+    let Some(wire::shell_effect::Kind::Share(share)) =
+        answer.effects.into_iter().find_map(|effect| effect.kind)
+    else {
+        panic!("the share sheet was not asked for");
+    };
+    let item = &share.items[0];
+    assert_eq!(item.media_type, "text/csv");
+    std::fs::read_to_string(&item.path).expect("the table")
+}
+
 #[test]
 fn a_shared_table_holds_the_figures_on_the_page() {
     let dir = tempfile::tempdir().expect("temporary directory");
@@ -162,15 +174,7 @@ fn a_shared_table_holds_the_figures_on_the_page() {
     spend.add(&rupees, "Cafe", "2026-11-10", -50_050, &out);
     let page = open(&handle, "money/report", true);
     change_option(&handle, page.instance, "report/period", "3");
-    let answer = tap(&handle, page.instance, "key/share");
-    let Some(wire::shell_effect::Kind::Share(share)) =
-        answer.effects.into_iter().find_map(|effect| effect.kind)
-    else {
-        panic!("the share sheet was not asked for");
-    };
-    let item = &share.items[0];
-    assert_eq!(item.media_type, "text/csv");
-    let table = std::fs::read_to_string(&item.path).expect("the table");
+    let table = shared(&handle, &page);
     for line in [
         "Total,2000.50,100% more than the 3 months before",
         "September 2026,0.00",
@@ -178,6 +182,16 @@ fn a_shared_table_holds_the_figures_on_the_page() {
         "November 2026 so far,500.50",
         "Weekly food,1500.00,75%,500.00",
         "Eating outside,500.50,25%,",
+    ] {
+        assert!(table.contains(&format!("{line}\r\n")), "no {line}: {table}");
+    }
+    let one = open(&handle, &format!("money/report/{food}/INR/3"), true);
+    let table = shared(&handle, &one);
+    for line in [
+        "Weekly food,1 Sep – 26 Nov,INR",
+        "October 2026,1500.00",
+        "FreshMart,1500.00,1",
+        "FreshMart,1500.00,2026-10-10",
     ] {
         assert!(table.contains(&format!("{line}\r\n")), "no {line}: {table}");
     }

@@ -150,7 +150,7 @@ fn figures(loan: &Loan, terms: &Terms, plan: &Payoff, today: &str) -> wire::Room
             words::loan_interest_left(EN),
             &about_money(plan.interest_minor, &loan.currency),
         ),
-        fact(words::loan_ends(EN), &ends(plan)),
+        blocks::fact(&words::loan_ends(EN), &ends(plan), wire::RoomFactKind::Text),
     ])
 }
 

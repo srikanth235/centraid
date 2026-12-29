@@ -6,7 +6,7 @@ use centraid_vault::commands::csv;
 use super::super::blocks;
 use super::super::door::Refused;
 use super::super::export;
-use super::super::frame::room;
+use super::super::frame::{Frame, room};
 use super::super::screen::{Build, Event, Input, Outcome, RoomScreen};
 use super::super::selector::Handler;
 use super::entry::about_minor;
@@ -40,6 +40,8 @@ pub(super) fn resolve(key: &str) -> Option<Box<dyn RoomScreen>> {
                 currency: currency.to_owned(),
                 month: String::new(),
             },
+            shown: None,
+            title: String::new(),
         }),
         _ => return None,
     })
@@ -381,27 +383,13 @@ impl ReportRoom {
         let found = self.shown.as_ref()?;
         let summary = &found.summary;
         let currency = &summary.currency;
-        let total = plain(summary.total_minor?, currency);
-        let mut out = csv::text_row(&[&words::report_title(EN), span, currency]);
-        out += &csv::row(&[
-            csv::words(&words::report_total(EN)),
-            csv::number(&total),
-            csv::words(&change_words(summary, self.view.months)),
-        ]);
-        if self.view.months > 1 {
-            out += "\r\n";
-            out += &csv::text_row(&[&words::report_month(EN), &words::report_spent(EN)]);
-            for month in &summary.months {
-                let named = civil::month_year(EN, &month.month);
-                let named = if month.unfinished {
-                    fill(&words::report_so_far(EN), &[("month", &named)])
-                } else {
-                    named
-                };
-                let spent = plain(month.total_minor.unwrap_or_default(), currency);
-                out += &csv::row(&[csv::words(&named), csv::number(&spent)]);
-            }
-        }
+        let title = words::report_title(EN);
+        let mut out = table_top(
+            &title,
+            summary,
+            span,
+            &change_words(summary, self.view.months),
+        )?;
         out += "\r\n";
         out += &csv::text_row(&[
             &words::field_category(EN),
@@ -425,7 +413,7 @@ impl ReportRoom {
                 csv::number(&change),
             ]);
         }
-        Some((format!("{} {span}.csv", words::report_title(EN)), out))
+        Some((format!("{title} {span}.csv"), out))
     }
 
     fn share(&self, e: &mut Event<'_>) -> Outcome {
@@ -434,25 +422,67 @@ impl ReportRoom {
             .shown
             .as_ref()
             .and_then(|found| self.table(&span(&found.summary, &today)));
-        let Some((name, table)) = table else {
-            return Outcome::refuse(&words::report_empty(EN));
-        };
-        let Ok(path) = e.door.stage_export(table.as_bytes()) else {
-            return Outcome::refuse(&shared::export_prepare_failed(EN));
-        };
-        export::share_items(
-            vec![wire::ShellShareItem {
-                name,
-                media_type: "text/csv".to_owned(),
-                path: path.clone(),
-                ..wire::ShellShareItem::default()
-            }],
-            &words::report_title(EN),
-            "",
-            &[&path],
-            false,
-        )
+        send(e, table, &words::report_title(EN))
     }
+}
+
+/// The total and the months above a report's own rows.
+fn table_top(title: &str, summary: &Summary, span: &str, said: &str) -> Option<String> {
+    let currency = &summary.currency;
+    let total = plain(summary.total_minor?, currency);
+    let mut out = csv::text_row(&[title, span, currency]);
+    out += &csv::row(&[
+        csv::words(&words::report_total(EN)),
+        csv::number(&total),
+        csv::words(said),
+    ]);
+    if summary.months.len() > 1 {
+        out += "\r\n";
+        out += &csv::text_row(&[&words::report_month(EN), &words::report_spent(EN)]);
+        for month in &summary.months {
+            let named = civil::month_year(EN, &month.month);
+            let named = if month.unfinished {
+                fill(&words::report_so_far(EN), &[("month", &named)])
+            } else {
+                named
+            };
+            let spent = plain(month.total_minor.unwrap_or_default(), currency);
+            out += &csv::row(&[csv::words(&named), csv::number(&spent)]);
+        }
+    }
+    Some(out)
+}
+
+fn send(e: &mut Event<'_>, table: Option<(String, String)>, title: &str) -> Outcome {
+    let Some((name, table)) = table else {
+        return Outcome::refuse(&words::report_empty(EN));
+    };
+    let Ok(path) = e.door.stage_export(table.as_bytes()) else {
+        return Outcome::refuse(&shared::export_prepare_failed(EN));
+    };
+    export::share_items(
+        vec![wire::ShellShareItem {
+            name,
+            media_type: "text/csv".to_owned(),
+            path: path.clone(),
+            ..wire::ShellShareItem::default()
+        }],
+        title,
+        "",
+        &[&path],
+        false,
+    )
+}
+
+fn share_key(page: Frame, b: &mut Build<'_>) -> Frame {
+    page.key(
+        &mut b.sel,
+        "key/share",
+        wire::RoomKeyRole::Tool,
+        "Share",
+        &words::report_share(EN),
+        Handler::Tag("share".to_owned()),
+    )
 }
 
 impl RoomScreen for ReportRoom {
@@ -474,14 +504,7 @@ impl RoomScreen for ReportRoom {
                     .as_ref()
                     .is_some_and(|found| found.summary.total_minor.is_some())
                 {
-                    page = page.key(
-                        &mut b.sel,
-                        "key/share",
-                        wire::RoomKeyRole::Tool,
-                        "Share",
-                        &words::report_share(EN),
-                        Handler::Tag("share".to_owned()),
-                    );
+                    page = share_key(page, b);
                 }
                 page.ready(content)
             }
@@ -503,6 +526,8 @@ struct CategoryRoom {
     key: String,
     category: String,
     view: View,
+    shown: Option<CategoryReport>,
+    title: String,
 }
 
 fn title_of(b: &mut Build<'_>, category: &str) -> Result<String, Refused> {
@@ -518,14 +543,59 @@ fn title_of(b: &mut Build<'_>, category: &str) -> Result<String, Refused> {
 }
 
 impl CategoryRoom {
-    fn content(&self, b: &mut Build<'_>) -> Result<(String, Vec<wire::RoomBlock>), Refused> {
+    fn table(&self, span: &str) -> Option<(String, String)> {
+        let found = self.shown.as_ref()?;
+        let currency = &found.summary.currency;
+        let said = self.said(&found.summary);
+        let mut out = table_top(&self.title, &found.summary, span, &said)?;
+        out += "\r\n";
+        out += &csv::text_row(&[
+            &words::report_where(EN),
+            &words::report_spent(EN),
+            &words::report_payments(EN),
+        ]);
+        for payee in found.payees.iter().take(NAMED) {
+            out += &csv::row(&[
+                csv::words(&payee.title),
+                csv::number(&plain(payee.total_minor, currency)),
+                csv::number(&payee.payment_count.to_string()),
+            ]);
+        }
+        out += "\r\n";
+        out += &csv::text_row(&[
+            &words::report_largest(EN),
+            &words::report_spent(EN),
+            &words::field_date(EN),
+        ]);
+        for payment in &found.largest {
+            out += &csv::row(&[
+                csv::words(&payment.payee),
+                csv::number(&plain(payment.amount_minor, currency)),
+                csv::words(&payment.posted_on),
+            ]);
+        }
+        Some((format!("{} {span}.csv", self.title), out))
+    }
+
+    fn said(&self, summary: &Summary) -> String {
+        summary.full_month_average_minor.map_or_else(
+            || change_words(summary, self.view.months),
+            |minor| {
+                fill(
+                    &words::report_full_month(EN),
+                    &[("amount", &about_minor(minor, &self.view.currency))],
+                )
+            },
+        )
+    }
+
+    fn content(&mut self, b: &mut Build<'_>) -> Result<(String, Vec<wire::RoomBlock>), Refused> {
         let window = self.view.window(b)?;
         let category = Some(self.category.as_str()).filter(|id| *id != NONE);
         let rows = read_all_pages(b, &CATEGORY, window.category_args(category))?;
         let found = window.category(rows).map_err(unreadable)?;
         let today = b.door.today();
         let summary = &found.summary;
-        let currency = &self.view.currency;
         let mut content = vec![self.view.period(b)];
         if summary.total_minor.is_none() {
             content.push(blocks::empty(
@@ -535,19 +605,12 @@ impl CategoryRoom {
             ));
             return Ok((span(summary, &today), content));
         }
-        let said = summary.full_month_average_minor.map_or_else(
-            || change_words(summary, self.view.months),
-            |minor| {
-                fill(
-                    &words::report_full_month(EN),
-                    &[("amount", &about_minor(minor, currency))],
-                )
-            },
-        );
-        content.push(self.view.top(b, summary, &said));
+        content.push(self.view.top(b, summary, &self.said(summary)));
         content.extend(self.places(b, &found));
         content.extend(self.largest(b, &found, &today));
-        Ok((span(summary, &today), content))
+        let span = span(summary, &today);
+        self.shown = Some(found);
+        Ok((span, content))
     }
 
     fn places(&self, b: &mut Build<'_>, found: &CategoryReport) -> Option<wire::RoomBlock> {
@@ -635,12 +698,20 @@ impl RoomScreen for CategoryRoom {
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let key = self.key();
+        self.shown = None;
         let content = title_of(b, &self.category)
             .and_then(|title| self.content(b).map(|content| (title, content)));
         let page =
             room(wire::RoomKind::PushedPage, &key).back(&mut b.sel, &words::report_title(EN));
         match content {
-            Ok((title, (span, content))) => page.title(&title).subtitle(&span).ready(content),
+            Ok((title, (span, content))) => {
+                let mut page = page.title(&title).subtitle(&span);
+                if self.shown.is_some() {
+                    page = share_key(page, b);
+                }
+                self.title = title;
+                page.ready(content)
+            }
             Err(refused) => page.title(&words::report_title(EN)).failed(
                 &mut b.sel,
                 &refused.0,
@@ -650,7 +721,15 @@ impl RoomScreen for CategoryRoom {
         .build()
     }
 
-    fn on(&mut self, _: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if tag == "share" {
+            let today = e.door.today();
+            let table = self
+                .shown
+                .as_ref()
+                .and_then(|found| self.table(&span(&found.summary, &today)));
+            return send(e, table, &self.title);
+        }
         self.view.on(tag, input);
         Outcome::default()
     }
