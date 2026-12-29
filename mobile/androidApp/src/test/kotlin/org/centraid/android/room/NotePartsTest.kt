@@ -164,6 +164,7 @@ class NotePartsTest {
         writer.write(writer.page.parts[2].start)
         assertTrue(writer.backspaces(NoteSpot(2)))
         assertEquals(RoomNoteFormat.ROOM_NOTE_FORMAT_BACK, formats.single().format)
+        writer.answer(partsEditor().copy(accepted_seq = formats.single().seq, caret = writer.page.parts[2].start + 1))
         writer.take(NoteSpot(2), TextFieldValue("\nThen\n", TextRange(1)))
         assertFalse(writer.backspaces(NoteSpot(2)))
         writer.take(NoteSpot(2), TextFieldValue("Then\n", TextRange(0)))

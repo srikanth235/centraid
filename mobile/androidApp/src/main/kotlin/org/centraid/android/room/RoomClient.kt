@@ -97,6 +97,7 @@ internal class RoomClient internal constructor(
     private val selectedTab = MutableStateFlow(DEFAULT_TAB)
     private val appearanceState = MutableStateFlow(lastAppearance)
     private val noticeState = MutableStateFlow<RoomStatusLine?>(null)
+    private val pickingState = MutableStateFlow<Long?>(null)
     private val noticeSeq = AtomicLong(0)
     @Volatile private var backgrounded = false
     /** Secure snapshots older than this epoch must never re-enter the rendered cache. */
@@ -113,6 +114,8 @@ internal class RoomClient internal constructor(
     val underSheets: StateFlow<Map<String, RoomShown>> = underByTab.asStateFlow()
     val activeTab: StateFlow<String> = selectedTab.asStateFlow()
     val appearance: StateFlow<String> = appearanceState.asStateFlow()
+    /** The room whose photo picker is up, until the core has its answer. */
+    val picking: StateFlow<Long?> = pickingState.asStateFlow()
 
     /**
      * What the member's own act came to when no room could say it. Work the phone does by itself never lands
@@ -597,7 +600,13 @@ internal class RoomClient internal constructor(
                 if (effect.store_read != null) {
                     answerStoreRead(effect)
                 } else {
-                    answerRoomEffect(instance, effect, ownerRevisionAtResponse)
+                    val picks = effect.pick_photo != null
+                    if (picks) pickingState.value = instance
+                    try {
+                        answerRoomEffect(instance, effect, ownerRevisionAtResponse)
+                    } finally {
+                        if (picks) pickingState.value = null
+                    }
                 }
             }
         }

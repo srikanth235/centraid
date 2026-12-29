@@ -179,6 +179,16 @@ internal class NotePage private constructor(val body: String, val parts: List<Ro
         return place == 1 && parts[spot.part - 1].table != null && words.startsWith('\n') && words.length > 1 && words[1] != '\n'
     }
 
+    /** Whether the Return typed before [caret] opened a code block, or was on an empty line of one, which leaves it. */
+    fun opensOrLeavesCode(spot: NoteSpot, caret: Int): Boolean {
+        val line = words(spot).take(caret - 1).substringAfterLast('\n').trim()
+        return when (kind(spot)) {
+            RoomNotePartKind.ROOM_NOTE_PART_KIND_CODE -> line.isEmpty()
+            RoomNotePartKind.ROOM_NOTE_PART_KIND_TEXT -> line.startsWith("```") || line.startsWith("~~~")
+            else -> false
+        }
+    }
+
     val endsInWords: Boolean get() = parts.last().kind == RoomNotePartKind.ROOM_NOTE_PART_KIND_TEXT
 
     /** Where the last words end, or the body when it holds none. */

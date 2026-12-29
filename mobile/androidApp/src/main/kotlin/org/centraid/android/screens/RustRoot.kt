@@ -56,6 +56,7 @@ import org.centraid.android.kit.TransferScreen
 import org.centraid.android.room.KeepTime
 import org.centraid.android.room.EditorRelease
 import org.centraid.android.room.LocalEditorRelease
+import org.centraid.android.room.LocalPageCovered
 import org.centraid.android.room.LocalNotice
 import org.centraid.android.room.LocalRoomTyping
 import org.centraid.android.room.RoomClient
@@ -354,7 +355,11 @@ internal class RustRoot(private val lastAppearance: String) {
             LocalRoomPhotoGridStateHolder provides photoGridStateHolder,
         ) {
             val notice by roomClient.notice.collectAsStateWithLifecycle()
-            CompositionLocalProvider(LocalNotice provides notice.takeIf { under == null }) {
+            val picking by roomClient.picking.collectAsStateWithLifecycle()
+            CompositionLocalProvider(
+                LocalNotice provides notice.takeIf { under == null },
+                LocalPageCovered provides (under != null || picking == shown.instance),
+            ) {
                 if (under != null && top?.room?.kind == RoomKind.ROOM_KIND_DRAWER) {
                     Box(Modifier.clearAndSetSemantics {}) { RoomPresentation(roomClient, shown) }
                 } else {

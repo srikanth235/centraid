@@ -88,8 +88,11 @@ class NotePartsCanvasTest {
         )
     }
 
+    private var shown by mutableStateOf(editor)
+
     private fun show(editor: RoomNoteEditor = this.editor) {
-        rule.setContent { CentraidTheme(dark = false) { NoteEditorCanvas(editor, taps::add, {}, events::add) } }
+        shown = editor
+        rule.setContent { CentraidTheme(dark = false) { NoteEditorCanvas(shown, taps::add, {}, events::add) } }
     }
 
     @Test
@@ -110,6 +113,7 @@ class NotePartsCanvasTest {
         assertEquals(edit.caret, format.start)
         assertEquals("a key follows the words it acts on", edit.seq + 1, format.seq)
 
+        rule.runOnIdle { shown = shown.copy(accepted_seq = format.seq, caret = editor.parts[1].table!!.rows[1].cells[0].end) }
         rule.onNodeWithTag("editor-body-1").performImeAction()
         assertEquals(RoomNoteFormat.ROOM_NOTE_FORMAT_NEXT_CELL, events.mapNotNull { it.note_format }.last().format)
     }
@@ -129,8 +133,7 @@ class NotePartsCanvasTest {
         val insert = key("table", RoomNoteFormat.ROOM_NOTE_FORMAT_INSERT_TABLE)
         val keys = listOf(RoomNoteKeys(RoomNotePlace.ROOM_NOTE_PLACE_TEXT, listOf(insert)))
         val words = RoomNoteEditor(selector_id = "editor", body = first, focused = true, keys = keys)
-        var shown by mutableStateOf(words)
-        rule.setContent { CentraidTheme(dark = false) { NoteEditorCanvas(shown, taps::add, {}, events::add) } }
+        show(words)
         rule.onNodeWithTag("editor-body").assertIsFocused()
         rule.onNodeWithTag("key/table").performClick()
         val asked = events.mapNotNull { it.note_format }.single()
