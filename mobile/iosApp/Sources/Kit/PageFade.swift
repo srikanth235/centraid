@@ -16,6 +16,8 @@ private struct PageBarKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    @Entry var pageNoticeHeight: CGFloat = 0
+
     var pageTop: PageTop? {
         get { self[PageTopKey.self] }
         set { self[PageTopKey.self] = newValue }
@@ -44,11 +46,12 @@ extension View {
 private struct PageFades: ViewModifier {
     @State private var top = PageTop()
     @Environment(\.pageHasBar) private var hasBar
+    @Environment(\.pageNoticeHeight) private var noticeHeight
 
     func body(content: Content) -> some View {
         content
             .environment(\.pageTop, top)
-            .contentMargins(.bottom, hasBar ? PageFadeMetrics.rest : 12, for: .scrollContent)
+            .contentMargins(.bottom, (hasBar ? PageFadeMetrics.rest : 12) + noticeHeight, for: .scrollContent)
             .hidesScrollEdges()
             .overlay(alignment: .top) {
                 VStack(spacing: 0) {

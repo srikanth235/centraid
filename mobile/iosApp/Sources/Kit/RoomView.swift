@@ -195,6 +195,7 @@ struct RoomView: View {
 
     @State private var keyboardUp = false
     @State private var toolbarHeight: CGFloat = 0
+    @State private var noticeHeight: CGFloat = 0
     @State private var barWidth: CGFloat = .infinity
 
     private var message: Centraid_Core_V1_RoomStatusLine? {
@@ -438,8 +439,6 @@ struct RoomView: View {
     }
 
     private func standardRoom(largeLeadingTitle: Bool, readable: Bool) -> some View {
-        // A persistent notice gets its own row so every Home tile can still scroll into reach.
-        let homeNotice = room.kind == .home && isFront && store.notice != nil
         let edgeSwipe = EdgeSwipeHome.navigationSelector(
             in: room, active: isFront && !isOverlay && !covered && !ownsChrome && !moreMenuPresented
         )
@@ -454,7 +453,6 @@ struct RoomView: View {
                     .readableColumn(readable, alignment: .leading)
             }
             roomBodyContent(readable: readable, search: searchResults)
-            if homeNotice { messageLine.readableColumn() }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
@@ -476,9 +474,14 @@ struct RoomView: View {
         }
         .onPreferenceChange(PageToolbarHeight.self) { toolbarHeight = $0 }
         .overlay(alignment: .bottom) {
-            if chatStatus == nil, !homeNotice { messageLine.readableColumn().padding(.bottom, toolbarHeight) }
+            if chatStatus == nil {
+                messageLine.readableColumn()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { noticeHeight = $0 }
+                    .padding(.bottom, toolbarHeight)
+            }
         }
         .environment(\.pageHasBar, pageHasBar)
+        .environment(\.pageNoticeHeight, room.kind == .home && isFront && store.notice != nil ? noticeHeight : 0)
         .environment(\.proseCard, room.kind == .home)
         .modifier(CourtyardLanding(selector: room.hasHeader && room.header.hasLockup ? room.header.lockup.landedSelectorID : "", onTap: callbacks.tap))
         .background(Surface.page.ignoresSafeArea())
