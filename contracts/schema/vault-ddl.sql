@@ -749,7 +749,7 @@ CREATE TABLE goal_entry (
   day           TEXT NOT NULL CHECK (date(day) IS day),
   amount_minor  INTEGER NOT NULL CHECK (amount_minor <> 0),
   PRIMARY KEY (goal_id, entry_id)
-) STRICT, WITHOUT ROWID;
+) STRICT;
 
 -- table grouping on grouping
 CREATE TABLE grouping (
