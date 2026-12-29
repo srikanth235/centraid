@@ -691,7 +691,7 @@ final class AccessibilityAuditTests: XCTestCase {
         XCTAssertTrue(app.el("editor-body").waitForExistence(timeout: 10))
         expectOrder(
             try readingOrder(app),
-            ["^Back to Notes$", "^Title$", "^Note$", "^Checklist$", "^Text style$", "^Mention$", "^Hide keyboard$"],
+            ["^Back to Notes$", "^Title$", "^Note$", "^Checklist$", "^Text style$", "^Insert$", "^Mention an item$", "^Hide keyboard$"],
             flow: "open a note"
         )
     }

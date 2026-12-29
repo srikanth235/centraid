@@ -505,34 +505,16 @@ final class CanvasTests: XCTestCase {
         ))
     }
 
-    func testNoteMarkdownFormatActions() throws {
-        let cases = try NoteFormattingFixture.load().edits
-        XCTAssertEqual(Set(cases.map(\.action)), Set(NoteMarkdownFormat.Action.allCases.map(\.rawValue)))
-        for row in cases {
-            let action = try XCTUnwrap(NoteMarkdownFormat.Action(rawValue: row.action))
-            let range = NSRange(location: row.start, length: row.end - row.start)
-            let output = NoteMarkdownFormat.apply(action, to: row.before, selection: range)
-            if row.start == row.end, row.end == row.before.utf16.count {
-                XCTAssertEqual(NoteMarkdownFormat.apply(action, to: row.before), row.after, row.name)
-            }
-            XCTAssertEqual(output.text, row.after, row.name)
-            XCTAssertEqual(output.selection, NSRange(location: row.newStart, length: row.newEnd - row.newStart), row.name)
-            let trigger = row.trigger.map { NoteTriggerDetector.Match(trigger: $0, query: "") }
-            XCTAssertEqual(NoteTriggerDetector.detect(in: output.text, cursor: output.selection.location), trigger, row.name)
-
-            guard row.before != output.text else { continue }
-            var sync = NoteEditorSync(noteEditor("", row.before, accepted: 7))
-            let edit = try XCTUnwrap(sync.edit(title: "", body: output.text, selection: output.selection))
-            XCTAssertEqual(edit.body, row.after, row.name)
-            XCTAssertEqual(Int(edit.caret), row.newStart, row.name)
-            XCTAssertEqual(edit.seq, 8, row.name)
-        }
-    }
-
     func testTheStyleMenuTicksWhatTheSelectionStandsIn() throws {
+        let formats: [String: Centraid_Core_V1_RoomNoteFormat] = [
+            "heading": .heading, "checklist": .checklist, "bullet": .bullets, "number": .numbers, "bold": .bold, "italic": .italic,
+        ]
         for row in try NoteFormattingFixture.load().styles {
-            let on = NoteMarkdownFormat.styles(in: row.body, selection: NSRange(location: row.start, length: row.end - row.start))
-            XCTAssertEqual(Set(on.map(\.rawValue)), Set(row.on), row.body)
+            let page = NotePage(body: row.body, parts: [])
+            let on = NoteMarkdownFormat.inForce(
+                page, NoteSpot(part: 0), NSRange(location: row.start, length: row.end - row.start)
+            )
+            XCTAssertEqual(on, Set(row.on.compactMap { formats[$0] }), row.body)
         }
     }
 
@@ -593,12 +575,6 @@ private struct NoteFormattingFixture: Decodable {
         let caret, newCaret: Int
     }
 
-    struct Edit: Decodable {
-        let name, action, before, after: String
-        let start, end, newStart, newEnd: Int
-        let trigger: String?
-    }
-
     struct Markup: Decodable {
         let body, shown: String
         let caret: Int
@@ -617,7 +593,6 @@ private struct NoteFormattingFixture: Decodable {
         let trigger, query: String?
     }
 
-    let edits: [Edit]
     let returns: [Return]
     let markup: [Markup]
     let suggestions: [Suggestion]

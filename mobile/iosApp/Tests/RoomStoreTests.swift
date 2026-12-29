@@ -60,6 +60,41 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(calls, ["abc", "abc\n", "abc\nd", "menu", "abc\nde"])
     }
 
+    func testLettersWaitingInTheMiddleOfANoteGoAsOneAndAKeyStandsBetweenThem() async {
+        let core = RoomEffectTestCore()
+        let store = RoomStore(core: core)
+        func type(_ seq: UInt64, _ text: String) {
+            store.canvas(instance: 7, selectorID: "editor", kind: .noteEdit(.with {
+                $0.seq = seq
+                $0.body = text
+            }))
+        }
+        type(1, "| a |\nend")
+        type(2, "| ab |\nend")
+        type(3, "| abb |\nend")
+        store.canvas(instance: 7, selectorID: "editor", kind: .noteFormat(.with { $0.seq = 4 }))
+        type(5, "| abbc |\nend")
+        type(6, "| abbc |\n\nend")
+        type(7, "| abbc |\n\nxend")
+        type(8, "| abbc |\n\nxyend")
+        type(9, "| ab |\n\nxyend")
+        _ = await store.reportDeviceFacts(.init())
+        var calls: [String] = []
+        for await request in core.requests {
+            guard case .room(let room)? = request.kind else { continue }
+            if case .facts? = room.kind { break }
+            guard case .send(let send)? = room.kind, case .canvas(let event)? = send.event.kind else { continue }
+            switch event.kind {
+            case .noteEdit(let edit)?: calls.append(edit.body)
+            case .noteFormat(let key)?: calls.append("key \(key.seq)")
+            default: break
+            }
+        }
+        XCTAssertEqual(calls, [
+            "| abb |\nend", "key 4", "| abbc |\nend", "| abbc |\n\nend", "| abbc |\n\nxyend", "| ab |\n\nxyend",
+        ])
+    }
+
     func testAFieldsLettersWaitingForTheCoreGoAsOneAndKeepTheirPlace() async {
         let core = RoomEffectTestCore()
         let store = RoomStore(core: core)

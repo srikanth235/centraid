@@ -438,12 +438,16 @@ struct RoomMenuContent: View {
         }
     }
 
+    @MainActor private static var icons: [String: UIImage] = [:]
+
     @MainActor
     static func menuIcon(_ key: String) -> UIImage? {
         guard !key.isEmpty else { return nil }
+        if let icon = icons[key] { return icon }
         let renderer = ImageRenderer(content: CentraidIconView(iconKey: key, tint: .black, size: 20).frame(width: 20, height: 20))
         renderer.scale = UIScreen.main.scale
-        return renderer.uiImage?.withRenderingMode(.alwaysTemplate)
+        icons[key] = renderer.uiImage?.withRenderingMode(.alwaysTemplate)
+        return icons[key]
     }
 }
 
@@ -671,7 +675,7 @@ struct RoomActionsBlock: View {
 
     /// THE SHARED KEYBOARD TOOLBAR holding the add row's keys, a set one (`primary`) in the accent.
     private var toolbar: some View {
-        KitKeyboardToolbar(actions: pills.actions) { action in
+        KitKeyboardToolbar(items: pills.actions) { action in
             KitKeyboardKey(
                 iconKey: action.icon,
                 tint: action.primary ? tonalAccent.fill : Surface.ink,
@@ -2823,14 +2827,54 @@ extension Centraid_Core_V1_RoomMediaKind {
     }
 }
 
-struct RoomMediaBlock: View {
+struct RoomMediaPicture: View {
     let media: Centraid_Core_V1_RoomMedia
-    let onTap: (String) -> Void
+    var lifted = false
+    var onPages: (Int) -> Void = { _ in }
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.roomPhotoPaths) private var photoPaths
     @Environment(\.roomDocumentFile) private var documentFile
     @State private var location: PhotoContentLocation?
+
+    var body: some View {
+        let ratio = media.aspectMilli > 0 ? CGFloat(media.aspectMilli) / 1000.0 : 16.0 / 9.0
+        Group {
+            if let location {
+                ContentImage(
+                    path: location.path, assetIdentifier: location.assetIdentifier, videoMediaType: location.videoMediaType, fit: true,
+                    placeholderIcon: media.kind.placeholderIcon
+                )
+                    .frame(maxWidth: .infinity)
+                    .shadow(color: Color.black.opacity(lifted ? 0.12 : 0), radius: 12, y: 4)
+            } else {
+                Surface.cardShape
+                    .fill(media.kind == .file ? Surface.fill : KitHue.color(media.thumb.hueKey, scheme: scheme) ?? Surface.fill)
+                    .aspectRatio(ratio, contentMode: .fit)
+                    .overlay {
+                        CentraidIconView(iconKey: media.kind.placeholderIcon, tint: Surface.meta, size: 28)
+                        if media.openLabel.isEmpty, !media.thumb.contentHash.isEmpty {
+                            DocPreviewView(thumb: media.thumb, fitPicture: true)
+                        }
+                    }
+            }
+        }
+        .task(id: [media.thumb.ref, media.thumb.contentHash, media.openLabel]) {
+            let loaded = await RoomMediaBlock.previewLocation(for: media, resolve: photoPaths, documentFile: documentFile)
+            guard !Task.isCancelled else { return }
+            location = loaded
+            guard !media.openLabel.isEmpty, let path = loaded?.path else { return }
+            let count = await DocPreviewView.pageCount(of: path)
+            guard !Task.isCancelled else { return }
+            onPages(count)
+        }
+    }
+}
+
+struct RoomMediaBlock: View {
+    let media: Centraid_Core_V1_RoomMedia
+    let onTap: (String) -> Void
+
     @State private var pages: (hash: String, count: Int)?
 
     private var pageLabel: String {
@@ -2854,7 +2898,6 @@ struct RoomMediaBlock: View {
     }
 
     var body: some View {
-        let ratio = media.aspectMilli > 0 ? CGFloat(media.aspectMilli) / 1000.0 : 16.0 / 9.0
         let tile = VStack(alignment: .leading, spacing: 6) {
             if !media.openLabel.isEmpty {
                 HStack(spacing: 12) {
@@ -2865,24 +2908,7 @@ struct RoomMediaBlock: View {
                 .frame(minHeight: CentraidGeometry.targetMinCoarse)
             }
             ZStack(alignment: .bottomTrailing) {
-                if let location {
-                    ContentImage(
-                        path: location.path, assetIdentifier: location.assetIdentifier, videoMediaType: location.videoMediaType, fit: true,
-                        placeholderIcon: media.kind.placeholderIcon
-                    )
-                        .frame(maxWidth: .infinity)
-                        .shadow(color: Color.black.opacity(0.12), radius: 12, y: 4)
-                } else {
-                    Surface.cardShape
-                        .fill(media.kind == .file ? Surface.fill : KitHue.color(media.thumb.hueKey, scheme: scheme) ?? Surface.fill)
-                        .aspectRatio(ratio, contentMode: .fit)
-                        .overlay {
-                            CentraidIconView(iconKey: media.kind.placeholderIcon, tint: Surface.meta, size: 28)
-                            if media.openLabel.isEmpty, !media.thumb.contentHash.isEmpty {
-                                DocPreviewView(thumb: media.thumb, fitPicture: true)
-                            }
-                        }
-                }
+                RoomMediaPicture(media: media, lifted: true) { pages = (media.thumb.contentHash, $0) }
                 if !media.durationLabel.isEmpty {
                     Text(media.durationLabel)
                         .kitType(.badge)
@@ -2903,24 +2929,13 @@ struct RoomMediaBlock: View {
         .padding(.vertical, 6)
         .contentShape(Rectangle())
 
-        Group {
-            if !media.selectorID.isEmpty {
-                Button { onTap(media.selectorID) } label: { tile }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel([media.openLabel, media.thumb.alt, pageLabel].filter { !$0.isEmpty }.joined(separator: ", "))
-                    .accessibilityIdentifier(media.selectorID)
-            } else {
-                tile
-            }
-        }
-        .task(id: [media.thumb.ref, media.thumb.contentHash, media.openLabel]) {
-            let loaded = await Self.previewLocation(for: media, resolve: photoPaths, documentFile: documentFile)
-            guard !Task.isCancelled else { return }
-            location = loaded
-            guard !media.openLabel.isEmpty, let path = loaded?.path else { return }
-            let count = await DocPreviewView.pageCount(of: path)
-            guard !Task.isCancelled else { return }
-            pages = (media.thumb.contentHash, count)
+        if !media.selectorID.isEmpty {
+            Button { onTap(media.selectorID) } label: { tile }
+                .buttonStyle(.plain)
+                .accessibilityLabel([media.openLabel, media.thumb.alt, pageLabel].filter { !$0.isEmpty }.joined(separator: ", "))
+                .accessibilityIdentifier(media.selectorID)
+        } else {
+            tile
         }
     }
 }

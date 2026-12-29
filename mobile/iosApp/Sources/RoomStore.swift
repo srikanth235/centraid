@@ -582,9 +582,21 @@ final class RoomStore: ObservableObject {
                   b.seq > a.seq else { return false }
             // Return is an edit in its own right. The core uses the preceding body to continue a list.
             let typingTitle = a.body == b.body && b.title.hasPrefix(a.title)
-            let typingBody = a.title == b.title && !a.body.hasSuffix("\n") && b.body.hasPrefix(a.body)
-                && !b.body.utf8.dropFirst(a.body.utf8.count).contains(10)
-            return typingTitle || typingBody
+            return typingTitle || a.title == b.title && Self.types(b.body, into: a.body)
+        }
+
+        /// Letters put in at one place, none of them a line break and none right after one.
+        private static func types(_ next: String, into held: String) -> Bool {
+            let (a, b) = (Array(held.utf8), Array(next.utf8))
+            let grown = b.count - a.count
+            guard grown > 0 else { return false }
+            var before = 0
+            while before < a.count, a[before] == b[before] { before += 1 }
+            var after = 0
+            while after < a.count, a[a.count - 1 - after] == b[b.count - 1 - after] { after += 1 }
+            guard before + after >= a.count else { return false }
+            let first = a.count - after
+            return !b[first ..< before + grown].contains(10) && (first == 0 || a[first - 1] != 10)
         }
     }
     private var editTail: QueuedEdit?
@@ -647,7 +659,10 @@ final class RoomStore: ObservableObject {
     func send(instance: UInt64, event: Centraid_Core_V1_RoomEvent.OneOf_Kind) {
         switch event {
         case .canvas(let canvas):
-            if case .noteEdit? = canvas.kind { return enqueueEdit(instance, event) }
+            switch canvas.kind {
+            case .noteEdit, .noteFormat: return enqueueEdit(instance, event)
+            default: break
+            }
         case .change(let change):
             if case .text? = change.value { return enqueueEdit(instance, event) }
         default: break

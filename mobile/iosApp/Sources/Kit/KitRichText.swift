@@ -4,9 +4,12 @@ import SwiftUI
 /// member edits are two views of the same text; this carries the place from one to the other.
 struct ProseTap: Equatable {
     let line: Int
+    var row = 0
+    var column = 0
     let words: String
     let point: CGPoint
-    let top: CGFloat
+    /// Where the drawn words stood on the screen, kept by scrolling. Nil: the page stays where it is.
+    let top: CGFloat?
     var size = CGSize.zero
 
     /// The tapped place in `text`, drawn in `font` over `size`, in UTF-16 units.
@@ -32,23 +35,43 @@ struct ProseTap: Equatable {
     }
 }
 
+struct ProseSpot: Hashable {
+    let line: Int
+    var row = 0
+    var column = 0
+}
+
+extension ProseSpot: ExpressibleByIntegerLiteral {
+    init(integerLiteral line: Int) { self.init(line: line) }
+}
+
 @MainActor
 final class ProsePlaces {
     static let space = "kit-prose"
 
-    var frames: [Int: CGRect] = [:]
+    var frames: [ProseSpot: CGRect] = [:]
     var frame = CGRect.zero
     var tap: ProseTap?
 
     func hit(_ point: CGPoint, _ lines: [Centraid_Core_V1_RoomRichLine]) -> ProseTap? {
-        let drawn = frames.filter { lines.indices.contains($0.key) }
-        func distance(_ frame: CGRect) -> CGFloat { max(frame.minY - point.y, point.y - frame.maxY, 0) }
+        let drawn = frames.filter { spot, _ in
+            guard lines.indices.contains(spot.line) else { return false }
+            let rows = lines[spot.line].table.rows
+            return rows.isEmpty ? spot.row == 0 && spot.column == 0
+                : rows.indices.contains(spot.row) && rows[spot.row].cells.indices.contains(spot.column)
+        }
+        func away(_ piece: (key: ProseSpot, value: CGRect)) -> (CGFloat, CGFloat, Int) {
+            let frame = piece.value
+            return (max(frame.minY - point.y, point.y - frame.maxY, 0), max(frame.minX - point.x, point.x - frame.maxX, 0), piece.key.line)
+        }
         guard let bottom = drawn.values.map(\.maxY).max(), point.y <= bottom,
-              let (line, frame) = drawn.min(by: { (distance($0.value), $0.key) < (distance($1.value), $1.key) })
+              let (spot, frame) = drawn.min(by: { away($0) < away($1) })
         else { return nil }
         return ProseTap(
-            line: line,
-            words: lines[line].spans.first?.text ?? "",
+            line: spot.line,
+            row: spot.row,
+            column: spot.column,
+            words: lines[spot.line].spans.first?.text ?? "",
             point: CGPoint(x: point.x - frame.minX, y: min(max(point.y, frame.minY), frame.maxY) - frame.minY),
             top: self.frame.minY + frame.minY,
             size: frame.size
@@ -74,7 +97,9 @@ struct KitEditProse: ViewModifier {
     let edit: (ProseTap?) -> Void
 
     private var holdsControls: Bool {
-        lines.contains { line in line.kind == .check || line.spans.contains { !$0.selectorID.isEmpty } }
+        lines.contains { line in
+            [.check, .table, .code, .picture].contains(line.kind) || line.spans.contains { !$0.selectorID.isEmpty }
+        }
     }
 
     func body(content: Content) -> some View {
@@ -108,15 +133,13 @@ struct KitRichText: View {
     var small = false
     let onTap: (String) -> Void
 
-    @Environment(\.appAccent) private var accent
-    @Environment(\.displayScale) private var displayScale
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        VStack(alignment: .leading, spacing: NoteChecklistMetrics.stackGap) {
+        VStack(alignment: .leading, spacing: Self.gap) {
             ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
-                lineView(line, index)
+                lineView(line, index).padding(.top, room(above: index))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -143,9 +166,11 @@ struct KitRichText: View {
                 .accessibilityAddTraits(.isHeader)
         case .bullet, .numbered:
             HStack(alignment: .firstTextBaseline, spacing: NoteListMetrics.gap) {
-                Text(line.kind == .numbered ? line.marker : "•")
-                    .kitType(.row)
-                    .foregroundStyle(Surface.meta)
+                if line.kind == .numbered {
+                    Text(line.marker).kitType(.row).foregroundStyle(Surface.meta)
+                } else {
+                    NoteListMark(depth: Int(line.depth)).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + markRise }
+                }
                 words(line, index).kitType(.row).foregroundStyle(Surface.ink)
             }
             .padding(.leading, CGFloat(line.depth) * NoteListMetrics.step)
@@ -158,7 +183,13 @@ struct KitRichText: View {
             }
             .fixedSize(horizontal: false, vertical: true)
         case .blank:
-            Color.clear.frame(height: 6)
+            Color.clear.frame(height: NoteChecklistMetrics.separator)
+        case .table:
+            KitRichTable(table: line.table, line: index, places: places, onTap: onTap)
+        case .code:
+            KitRichCode(code: line.code, onTap: onTap) { placed(KitCodeWords(text: line.code.text), index) }
+        case .picture:
+            KitRichPicture(picture: line.picture, onTap: onTap)
         default:
             words(line, index).kitType(small ? .meta : .row).foregroundStyle(small ? Surface.meta : Surface.ink)
         }
@@ -188,43 +219,46 @@ struct KitRichText: View {
                 .padding(.vertical, NoteChecklistMetrics.rowPad(lineHeight))
                 .accessibilityHidden(true)
         }
-        .padding(.leading, CGFloat(line.depth) * 20)
+        .padding(.leading, CGFloat(line.depth) * NoteListMetrics.step)
     }
 
-    @ViewBuilder
+    /// The editor leaves the same room, so the page stands still when writing starts.
+    static func blockGap(apart: Bool) -> CGFloat { apart ? gap : 3 * gap }
+
+    private static let gap = NoteChecklistMetrics.stackGap
+
+    private static func isBlock(_ line: Centraid_Core_V1_RoomRichLine) -> Bool {
+        [.table, .code, .picture].contains(line.kind)
+    }
+
+    private func room(above index: Int) -> CGFloat {
+        guard index > 0, Self.isBlock(lines[index]) || Self.isBlock(lines[index - 1]) else { return 0 }
+        return Self.blockGap(apart: lines[index].kind == .blank || lines[index - 1].kind == .blank) - Self.gap
+    }
+
+    private var markRise: CGFloat { Theme.uiFont("kitRow", scheme, typeSize).xHeight / 2 }
+
     private func words(_ line: Centraid_Core_V1_RoomRichLine, _ index: Int, strong: Bool = false) -> some View {
-        if let places {
-            drawnWords(line, strong: strong)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ProsePlaces.space)) } action: {
-                    places.frames[index] = $0
-                }
-        } else {
-            drawnWords(line, strong: strong)
-        }
+        placed(
+            KitRichWords(
+                spans: line.spans, strong: strong, spokenLabel: line.kind == .check ? "" : line.a11YLabel, onTap: onTap
+            ), index
+        )
     }
 
     @ViewBuilder
-    private func drawnWords(_ line: Centraid_Core_V1_RoomRichLine, strong: Bool) -> some View {
-        if line.spans.contains(where: { Self.isChip($0.kind) }) {
-            RichChipFlow(spans: line.spans, strong: strong, spokenLabel: line.kind == .check ? "" : line.a11YLabel, onTap: onTap)
-                .frame(maxWidth: .infinity, alignment: .leading)
+    private func placed(_ words: some View, _ index: Int) -> some View {
+        if let places {
+            words.onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ProsePlaces.space)) } action: {
+                places.frames[ProseSpot(line: index)] = $0
+            }
         } else {
-            plainWords(line, strong: strong)
+            words
         }
     }
 
     static func isChip(_ kind: Centraid_Core_V1_RoomRichSpanKind) -> Bool {
         kind == .link || kind == .mention || kind == .missing || kind == .trashed
-    }
-
-    private func plainWords(_ line: Centraid_Core_V1_RoomRichLine, strong: Bool) -> some View {
-        let tint = line.spans
-            .first { !$0.selectorID.isEmpty }
-            .map { AppAccent($0.hueKey).text } ?? Surface.ink
-        return Self.text(line.spans, strong: strong, displayScale: displayScale)
-            .tint(tint)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     static let scheme = "centraid-rich"
@@ -235,13 +269,14 @@ struct KitRichText: View {
     static func text(
         _ spans: [Centraid_Core_V1_RoomRichSpan],
         strong: Bool,
+        face: KitRichFace = .row,
         displayScale: CGFloat
     ) -> Text {
         var out = Text("")
         var run: [Centraid_Core_V1_RoomRichSpan] = []
         func flush() {
             if !run.isEmpty {
-                out = out + Text(attributed(run, strong: strong))
+                out = out + Text(attributed(run, strong: strong, face: face))
                 run.removeAll()
             }
         }
@@ -268,13 +303,10 @@ struct KitRichText: View {
 
     static func attributed(
         _ spans: [Centraid_Core_V1_RoomRichSpan],
-        strong: Bool = false
+        strong: Bool = false,
+        face: KitRichFace = .row
     ) -> AttributedString {
-        let semibold = Font.custom(
-            centraidTypeFaces["sans"]?[600] ?? "InstrumentSans-SemiBold",
-            size: CentraidScale.rowSize,
-            relativeTo: .body
-        )
+        let semibold = face.semibold
         var out = AttributedString()
         for span in spans {
             var intent: InlinePresentationIntent = []
@@ -326,8 +358,13 @@ struct KitRichText: View {
                 out += run
             default:
                 var run = AttributedString(span.text)
-                if span.bold || strong { run.font = semibold }
+                if span.bold || strong || span.kind == .web { run.font = semibold }
                 run.inlinePresentationIntent = intent
+                if span.strike {
+                    run.strikethroughStyle = .single
+                    run.foregroundColor = Surface.meta
+                }
+                if span.highlight { run.backgroundColor = Theme.adaptive("noteHighlight") }
                 out += run
             }
         }
@@ -335,14 +372,74 @@ struct KitRichText: View {
     }
 }
 
+enum KitRichFace: Equatable {
+    case row
+    case cell(heading: Bool)
+
+    var semibold: Font {
+        let name = centraidTypeFaces["sans"]?[600] ?? "InstrumentSans-SemiBold"
+        return switch self {
+        case .row: .custom(name, size: CentraidScale.rowSize, relativeTo: .body)
+        case .cell: .custom(name, size: NoteTableType.size, relativeTo: .subheadline)
+        }
+    }
+
+    func type(_ scheme: ColorScheme, _ typeSize: DynamicTypeSize) -> CentraidResolvedType {
+        switch self {
+        case .row: Theme.resolve("kitRow", scheme, typeSize)
+        case .cell(let heading): NoteTableType.resolve(heading: heading, typeSize)
+        }
+    }
+}
+
+/// The words of one line or one cell. Words that hold a mention or a web address are laid out as views,
+/// because a pill and a menu under one word are things a run of text cannot have.
+struct KitRichWords: View {
+    let spans: [Centraid_Core_V1_RoomRichSpan]
+    var strong = false
+    var face = KitRichFace.row
+    var align = Centraid_Core_V1_RoomRichAlign.start
+    var spokenLabel = ""
+    let onTap: (String) -> Void
+
+    @Environment(\.displayScale) private var displayScale
+
+    private var alignment: (frame: Alignment, text: TextAlignment, share: CGFloat) {
+        switch align {
+        case .center: (.center, .center, 0.5)
+        case .end: (.trailing, .trailing, 1)
+        default: (.leading, .leading, 0)
+        }
+    }
+
+    var body: some View {
+        if spans.contains(where: { $0.kind == .web || KitRichText.isChip($0.kind) }) {
+            RichChipFlow(spans: spans, strong: strong, face: face, share: alignment.share, spokenLabel: spokenLabel, onTap: onTap)
+                .frame(maxWidth: .infinity, alignment: alignment.frame)
+        } else {
+            KitRichText.text(spans, strong: strong, face: face, displayScale: displayScale)
+                .multilineTextAlignment(alignment.text)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: alignment.frame)
+                .modifier(RoomOptionalA11y(label: spokenLabel))
+        }
+    }
+}
+
 private struct FlowLead: LayoutValueKey {
     static let defaultValue = false
+}
+
+/// The space a piece ends in, which may hang past the edge as a line's last space does.
+private struct FlowHang: LayoutValueKey {
+    static let defaultValue: CGFloat = 0
 }
 
 /// Words and pills wrapped together: a pill is a rounded view, which a run of text cannot be.
 private struct RichFlowLayout: Layout {
     var gap: CGFloat
     var lineHeight: CGFloat
+    var share: CGFloat = 0
 
     private func arrange(_ subviews: Subviews, width: CGFloat) -> (points: [CGPoint], size: CGSize) {
         var points = [CGPoint](repeating: .zero, count: subviews.count)
@@ -354,7 +451,8 @@ private struct RichFlowLayout: Layout {
             guard !row.isEmpty else { return }
             let ascent = row.map(\.baseline).max() ?? 0
             let descent = row.map { $0.size.height - $0.baseline }.max() ?? 0
-            for item in row { points[item.index] = CGPoint(x: item.x, y: y + ascent - item.baseline) }
+            let lead = width.isFinite ? max(width - x, 0) * share : 0
+            for item in row { points[item.index] = CGPoint(x: lead + item.x, y: y + ascent - item.baseline) }
             y += max(ascent + descent, lineHeight)
             row.removeAll()
         }
@@ -363,7 +461,7 @@ private struct RichFlowLayout: Layout {
             let size = subview.sizeThatFits(bound)
             let baseline = subview.dimensions(in: bound)[VerticalAlignment.firstTextBaseline]
             var before = row.isEmpty || !subview[FlowLead.self] ? 0 : gap
-            if !row.isEmpty, x + before + size.width > width {
+            if !row.isEmpty, x + before + size.width - subview[FlowHang.self] > width {
                 flush()
                 x = 0
                 before = 0
@@ -398,21 +496,14 @@ private struct RichFlowLayout: Layout {
 private struct RichChipFlow: View {
     let spans: [Centraid_Core_V1_RoomRichSpan]
     let strong: Bool
+    let face: KitRichFace
+    let share: CGFloat
     let spokenLabel: String
     let onTap: (String) -> Void
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.editProse) private var editProse
-
-    private var lineHeight: CGFloat { Theme.resolve("kitRow", scheme, typeSize).lineHeight }
-
-    private var gap: CGFloat {
-        let base = UIFont(name: centraidTypeFaces["sans"]?[400] ?? "InstrumentSans-Book", size: CentraidScale.rowSize)
-            ?? UIFont.preferredFont(forTextStyle: .body)
-        let font = UIFontMetrics(forTextStyle: .body).scaledFont(for: base)
-        return (" " as NSString).size(withAttributes: [.font: font]).width
-    }
 
     private var spoken: String { spokenLabel.isEmpty ? spans.map(\.text).joined() : spokenLabel }
 
@@ -421,6 +512,9 @@ private struct RichChipFlow: View {
         var chip: Bool
         var lead: Bool
         var tail = NoteChipGlyph.pad
+        /// The word runs on into the next one under one line, ground or strike.
+        var joined = false
+        var ends = false
     }
 
     private var items: [Item] {
@@ -435,13 +529,15 @@ private struct RichChipFlow: View {
             let text = span.text
             if text.first?.isWhitespace == true { space = true }
             let words = text.split(whereSeparator: \.isWhitespace)
+            let runs = span.kind == .web || span.highlight || span.strike || span.kind == .code
             for (index, word) in words.enumerated() {
+                let last = index == words.count - 1
                 var piece = span
-                piece.text = String(word)
+                piece.text = String(word) + (runs && !last ? "\u{00A0}" : "")
                 let tight = out.last?.chip == true && word.first.map(NoteChipGlyph.closers.contains) == true
                 if tight { out[out.count - 1].tail = NoteChipGlyph.tightPad }
-                out.append(Item(span: piece, chip: false, lead: space && !tight))
-                space = index < words.count - 1
+                out.append(Item(span: piece, chip: false, lead: space && !tight, joined: runs && !last, ends: last))
+                space = !last && !runs
             }
             if text.last?.isWhitespace == true { space = true }
         }
@@ -449,13 +545,17 @@ private struct RichChipFlow: View {
     }
 
     var body: some View {
-        let flow = RichFlowLayout(gap: gap, lineHeight: lineHeight) {
+        let type = face.type(scheme, typeSize)
+        let gap = (" " as NSString).size(withAttributes: [.font: type.font]).width
+        let flow = RichFlowLayout(gap: gap, lineHeight: type.lineHeight, share: share) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 Group {
                     if item.chip {
                         chip(item.span, tail: item.tail)
+                    } else if item.span.kind == .web {
+                        web(item)
                     } else {
-                        let word = Text(KitRichText.attributed([item.span], strong: strong))
+                        let word = Text(KitRichText.attributed([item.span], strong: strong, face: face))
                         if let editProse {
                             word.onTapGesture(coordinateSpace: .named(ProsePlaces.space), perform: editProse)
                         } else {
@@ -464,14 +564,40 @@ private struct RichChipFlow: View {
                     }
                 }
                 .layoutValue(key: FlowLead.self, value: item.lead)
+                .layoutValue(key: FlowHang.self, value: item.joined ? gap : 0)
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)
-        return spans.filter { KitRichText.isChip($0.kind) && !$0.selectorID.isEmpty }
-            .reduce(AnyView(flow)) { view, span in
-                AnyView(view.accessibilityAction(named: Text(span.text)) { onTap(span.selectorID) })
+        return spans.filter { !$0.selectorID.isEmpty }.reduce(AnyView(flow)) { view, span in
+            let opens = AnyView(view.accessibilityAction(named: Text(span.text)) { onTap(span.selectorID) })
+            return span.menu.sections.flatMap(\.items).filter { $0.selectorID != span.selectorID }.reduce(opens) { view, item in
+                AnyView(view.accessibilityAction(named: Text("\(item.label), \(span.text)")) { onTap(item.selectorID) })
             }
+        }
+    }
+
+    @ViewBuilder
+    private func web(_ item: Item) -> some View {
+        let word = HStack(alignment: .firstTextBaseline, spacing: NoteLinkGlyph.gap) {
+            Text(KitRichText.attributed([item.span], strong: strong, face: face))
+                .overlay(alignment: Alignment(horizontal: .leading, vertical: .firstTextBaseline)) {
+                    Rectangle().fill(Surface.stroke).frame(height: 1).alignmentGuide(.firstTextBaseline) { _ in -2 }
+                }
+            if item.ends {
+                CentraidIconView(iconKey: NoteLinkGlyph.icon, tint: Surface.meta, size: NoteLinkGlyph.size, grows: true)
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+            }
+        }
+        .contentShape(Rectangle())
+        if item.span.selectorID.isEmpty {
+            word
+        } else {
+            Button { onTap(item.span.selectorID) } label: { word }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(item.span.selectorID)
+                .modifier(KitHoldMenu(menu: item.span.hasMenu ? item.span.menu : nil, onTap: onTap))
+        }
     }
 
     @ViewBuilder
@@ -484,16 +610,11 @@ private struct RichChipFlow: View {
             : span.kind == .trashed ? Surface.fill
             : span.hueKey.isEmpty ? Surface.fill : (accent.tint ?? Surface.fill)
         let glyph = span.kind == .mention ? "User" : CentraidCatalog.byID[span.hueKey]?.iconKey
-        let face = Font.custom(
-            centraidTypeFaces["sans"]?[600] ?? "InstrumentSans-SemiBold",
-            size: CentraidScale.rowSize,
-            relativeTo: .body
-        )
         let pill = HStack(spacing: 4) {
             if let glyph, span.kind != .missing, span.kind != .trashed {
                 CentraidIconView(iconKey: glyph, tint: ink, size: 16)
             }
-            Text(span.text).font(face).foregroundStyle(ink).lineLimit(1).truncationMode(.tail)
+            Text(span.text).font(face.semibold).foregroundStyle(ink).lineLimit(1).truncationMode(.tail)
         }
         .padding(.leading, NoteChipGlyph.pad)
         .padding(.trailing, tail)

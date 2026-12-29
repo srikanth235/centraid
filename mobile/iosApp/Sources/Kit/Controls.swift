@@ -739,11 +739,11 @@ struct WrapLayout: Layout {
 /// one floating capsule of 44 pt icon keys just above the keyboard, or above the home indicator
 /// without one. The screen chooses the actions; the capsule ends with the key that hides the keyboard,
 /// while there is one to hide. Its margins leave eight 44 pt keys room on the narrowest phone, 375 pt.
-struct KitKeyboardToolbar<Key: View>: View {
-    let actions: [Centraid_Core_V1_RoomAction]
+struct KitKeyboardToolbar<Item, Key: View>: View {
+    let items: [Item]
     var hideIdentifier = "keyboard-hide"
     var hides = true
-    @ViewBuilder var key: (Centraid_Core_V1_RoomAction) -> Key
+    @ViewBuilder var key: (Item) -> Key
 
     private var hide: some View {
         KitKeyboardKey(iconKey: "KeyboardHide", tint: Surface.ink, label: KitWords.NOTE_HIDE_KEYBOARD, identifier: hideIdentifier) {
@@ -754,9 +754,9 @@ struct KitKeyboardToolbar<Key: View>: View {
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 0) {
-                ForEach(Array(actions.enumerated()), id: \.offset) { index, action in
+                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                     if index > 0 { Spacer(minLength: 0) }
-                    key(action)
+                    key(item)
                 }
                 if hides {
                     Spacer(minLength: 0)
@@ -766,8 +766,8 @@ struct KitKeyboardToolbar<Key: View>: View {
             HStack(spacing: 0) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 0) {
-                        ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
-                            key(action)
+                        ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                            key(item)
                         }
                     }
                 }
@@ -811,7 +811,7 @@ struct KitKeyboardKey: View {
 
     var body: some View {
         Button(action: press) {
-            KitKeyboardGlyph(iconKey: iconKey, tint: tint)
+            KitKeyboardGlyph(iconKey: iconKey, tint: enabled ? tint : Theme.adaptive("textDisabled"))
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
