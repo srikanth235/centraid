@@ -51,6 +51,7 @@ mod locker_item_page;
 mod locker_journey;
 mod locker_list;
 mod locker_lock_delay;
+mod locker_scan;
 mod locker_versions;
 mod messages;
 mod money_accounts;

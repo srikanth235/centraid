@@ -39,7 +39,7 @@ pub(super) fn labels(shown: &wire::RoomShown) -> Vec<&str> {
         .collect()
 }
 
-fn field<'a>(shown: &'a wire::RoomShown, selector: &str) -> &'a wire::RoomField {
+pub(super) fn field<'a>(shown: &'a wire::RoomShown, selector: &str) -> &'a wire::RoomField {
     let form = form_of(shown);
     let rows = form.repeats.iter().flat_map(|repeat| &repeat.rows);
     form.fields
@@ -49,7 +49,7 @@ fn field<'a>(shown: &'a wire::RoomShown, selector: &str) -> &'a wire::RoomField 
         .unwrap_or_else(|| panic!("no {selector} in {}", text(shown)))
 }
 
-fn secret<'a>(shown: &'a wire::RoomShown, selector: &str) -> &'a wire::RoomSecret {
+pub(super) fn secret<'a>(shown: &'a wire::RoomShown, selector: &str) -> &'a wire::RoomSecret {
     match &field(shown, selector).input {
         Some(Input::Secret(secret)) => secret,
         other => panic!("not a secret: {other:?}"),
@@ -98,7 +98,7 @@ fn stored(handle: &Handle, item: &str) -> Vec<(String, String, Option<String>)> 
         .collect()
 }
 
-fn only_item(handle: &Handle) -> String {
+pub(super) fn only_item(handle: &Handle) -> String {
     let args = Args::new().text("item_type", "").int("codes_only", 0);
     let rows = reader(handle)
         .run(&reads::ITEMS, &args)
@@ -108,7 +108,7 @@ fn only_item(handle: &Handle) -> String {
     rows[0].id.clone()
 }
 
-fn unlocked(dir: &std::path::Path, name: &str) -> Handle {
+pub(super) fn unlocked(dir: &std::path::Path, name: &str) -> Handle {
     let handle = phone(dir, name);
     handle.locker_unlock().expect("unlock");
     handle
