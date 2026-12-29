@@ -2733,6 +2733,7 @@ fn draft_field(
         row: false,
         compact: false,
         lines: 0,
+        read_words: Vec::new(),
     };
     (sel.on(selector, Handler::Field(name.to_owned())), text)
 }

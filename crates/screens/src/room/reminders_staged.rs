@@ -13,6 +13,7 @@ use super::blocks;
 use super::door::Door;
 use super::form;
 use super::reminders::{Landing, QUICK};
+use super::reminders_typed::{self as typed, Kind, TypedWhen};
 use super::screen::{Build, Event, Input, Outcome};
 use super::selector::Handler;
 use crate::kit::civil;
@@ -45,6 +46,8 @@ struct Staged {
     links: Vec<Link>,
     inline: std::collections::BTreeMap<String, String>,
     photo: Option<Photo>,
+    /// Phrases of the line that stay words, though they name a day, a time or a repeat.
+    kept: Vec<String>,
 }
 
 struct Link {
@@ -89,7 +92,20 @@ fn load(fields: &mut super::field::Fields) -> Staged {
             size: held["photo"]["size"].as_i64().unwrap_or(0),
             name: text(&held["photo"]["name"]),
         }),
+        kept: serde_json::from_value(held["kept"].clone()).unwrap_or_default(),
     }
+}
+
+/// The phrases of the line its member keeps as words.
+pub(super) fn kept(ui: &super::ui::Ui) -> Vec<String> {
+    kept_in(&ui.fields)
+}
+
+fn kept_in(fields: &super::field::Fields) -> Vec<String> {
+    serde_json::from_str::<Value>(fields.value(STATE).unwrap_or_default())
+        .ok()
+        .and_then(|mut held| serde_json::from_value(held["kept"].take()).ok())
+        .unwrap_or_default()
 }
 
 fn save(fields: &mut super::field::Fields, staged: &Staged) {
@@ -101,7 +117,7 @@ fn save(fields: &mut super::field::Fields, staged: &Staged) {
     let held = json!({ "panel": staged.panel, "due": staged.due, "remind": staged.remind,
                        "list": staged.list, "list_name": staged.list_name, "star": staged.star,
                        "linking": staged.linking, "links": links, "inline": staged.inline,
-                       "photo": staged.photo });
+                       "photo": staged.photo, "kept": staged.kept });
     fields.reset(STATE, held.to_string());
 }
 
@@ -114,6 +130,12 @@ pub(super) fn has_words(ui: &super::ui::Ui) -> bool {
     [QUICK, NOTES]
         .iter()
         .any(|name| ui.fields.value(name).is_some_and(|s| !s.trim().is_empty()))
+}
+
+fn has_line(ui: &super::ui::Ui) -> bool {
+    ui.fields
+        .value(QUICK)
+        .is_some_and(|line| !line.trim().is_empty())
 }
 
 pub(super) fn discard(door: &dyn Door) {
@@ -161,15 +183,13 @@ pub(super) fn restore(door: &dyn Door, ui: &mut super::ui::Ui) {
 /// Remember the parsed words on restore so renaming a draft, or editing a tag,
 /// does not undo a deliberate choice made after those words were typed.
 fn track_when(door: &dyn Door, fields: &mut super::field::Fields, edited: bool) {
-    let (title, _) = split_tags(fields.value(QUICK).unwrap_or_default());
-    let title = title.replace("[[", "").replace("]]", "");
-    let today = door.today();
-    let parsed = super::reminders::read_when(&title, &today, &door.shift_day(&today, 1));
-    let (day, time) = if parsed.words.is_empty() {
-        (None, None)
-    } else {
-        (parsed.date.map(|(word, _)| word), parsed.time)
-    };
+    let title = without_marks(fields.value(QUICK).unwrap_or_default());
+    let parsed = typed::read_when(&title, &door.now_local(), &kept_in(fields));
+    let day = parsed
+        .phrase(Kind::Repeat)
+        .or_else(|| parsed.phrase(Kind::Day))
+        .map(str::to_owned);
+    let time = parsed.time;
     let new_day = day.is_some() && day.as_deref() != fields.value(TYPED_DAY);
     let new_time = time.is_some() && time.as_deref() != fields.value(TYPED_TIME);
     if edited && (new_day || new_time) {
@@ -184,6 +204,11 @@ fn track_when(door: &dyn Door, fields: &mut super::field::Fields, edited: bool) 
     }
     fields.reset(TYPED_DAY, day.unwrap_or_default());
     fields.reset(TYPED_TIME, time.unwrap_or_default());
+}
+
+/// The line the reader reads: no `#tags`, and a link as its bare title.
+pub(super) fn without_marks(line: &str) -> String {
+    split_tags(line).0.replace("[[", "").replace("]]", "")
 }
 
 /// The title with its `#tags` taken out, and the tags: a `#` opening a word, then letters, digits,
@@ -264,28 +289,46 @@ impl Staged {
     }
 }
 
+/// What Return would add, and what the row says of it beside the chips of what was read.
+pub(super) struct Preview {
+    pub due: Option<String>,
+    pub line: Option<String>,
+}
+
 fn preview(
     door: &dyn Door,
     staged: &Staged,
     due: Option<&str>,
-    read: Option<(&str, &str)>,
+    read: &TypedWhen,
 ) -> Option<String> {
+    let today = door.today();
+    let mut said = Vec::new();
     let mut parts = Vec::new();
+    if !read.parts.is_empty() {
+        said.push(fill(
+            &words::capture_saved_as(EN),
+            &[("title", &read.words)],
+        ));
+    }
     if let Some(due) = due {
         let day = due.get(..10).unwrap_or(due);
-        let typed = read.filter(|(iso, _)| *iso == due || *iso == day);
-        parts.push(match typed {
-            Some((iso, phrase)) => super::said::read_from(EN, door, iso, phrase),
-            None => civil::short(EN, day, &door.today()),
-        });
-        parts.push(match due.get(11..16) {
-            Some(_) if typed.is_some_and(|(iso, _)| iso == due) => words::capture_due_alert(EN),
-            Some(time) => fill(
+        let time = due.get(11..16);
+        let timed_as_typed = time.is_some() && time == read.time.as_deref();
+        if read.rule.is_some() {
+            let first = civil::long(EN, day, &today);
+            said.push(fill(&words::capture_first_on(EN), &[("day", &first)]));
+        } else if read.date.as_deref() != Some(day) {
+            parts.push(civil::short(EN, day, &today));
+        }
+        match time {
+            Some(_) if timed_as_typed && read.rule.is_some() => {}
+            Some(_) if timed_as_typed => parts.push(words::capture_due_alert(EN)),
+            Some(time) => parts.push(fill(
                 &words::capture_remind_at(EN),
                 &[("time", &door.time_at(time))],
-            ),
-            None => words::capture_no_alert(EN),
-        });
+            )),
+            None => parts.push(words::capture_no_alert(EN)),
+        }
     }
     if !staged.list.is_empty() {
         parts.push(fill(
@@ -296,7 +339,10 @@ fn preview(
     if staged.star {
         parts.push(words::capture_starred(EN));
     }
-    (!parts.is_empty()).then(|| parts.join(" · "))
+    if !parts.is_empty() {
+        said.push(parts.join(" · "));
+    }
+    (!said.is_empty()).then(|| said.join(" "))
 }
 
 fn day_named(door: &dyn Door, name: &str) -> String {
@@ -310,9 +356,9 @@ fn day_named(door: &dyn Door, name: &str) -> String {
 
 pub(super) fn keys(
     b: &mut Build<'_>,
-    read: Option<(&str, &str)>,
+    read: &TypedWhen,
     landing: Landing<'_>,
-) -> (wire::RoomBlock, Option<String>) {
+) -> (wire::RoomBlock, Preview) {
     let home = match landing {
         Landing::Under(id) | Landing::Section(id, _) => Some(id),
         Landing::Subtask(_) => None,
@@ -341,7 +387,7 @@ pub(super) fn keys(
     let today = b.door.today();
     let due = staged.schedule(
         &today,
-        read.map(|(iso, _)| iso),
+        read.due(&today).as_deref(),
         matches!(landing, Landing::Today),
     );
     let day = due
@@ -547,7 +593,8 @@ pub(super) fn keys(
         .pinned()
         .blocks(out)
         .into_block();
-    (keys, preview(b.door, &staged, due.as_deref(), read))
+    let line = preview(b.door, &staged, due.as_deref(), read);
+    (keys, Preview { due, line })
 }
 
 /// What the Link and Photo keys have staged, one card each with its own remove cross.
@@ -611,8 +658,19 @@ fn cards(b: &mut Build<'_>, staged: &Staged) -> Vec<wire::RoomBlock> {
 /// Answers the bar's own tags; `None` for any other tag.
 pub(super) fn on(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
     if tag == QUICK {
+        if !has_line(e.ui) && !kept(e.ui).is_empty() {
+            let mut staged = load(&mut e.ui.fields);
+            staged.kept.clear();
+            save(&mut e.ui.fields, &staged);
+        }
         track_when(e.door, &mut e.ui.fields, true);
         return None;
+    }
+    if let Some(phrase) = typed::kept_phrase(tag) {
+        let mut staged = load(&mut e.ui.fields);
+        staged.kept.push(phrase.to_owned());
+        save(&mut e.ui.fields, &staged);
+        return Some(Outcome::default());
     }
     if [DAY, TIME].contains(&tag) {
         let mut staged = load(&mut e.ui.fields);

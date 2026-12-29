@@ -59,6 +59,10 @@ catalog! {
     plain capture_list = ("List", "List");
     plain capture_tomorrow_at = ("Tomorrow, {time}", "Tomorrow, {time}");
     plain capture_no_alert = ("No alert", "No alert");
+    plain capture_saved_as = ("Saved as “{title}”.", "Saved as “{title}”.");
+    plain capture_first_on = ("First on {day}.", "First on {day}.");
+    plain typed_keep = ("Keep “{words}” as words", "Keep “{words}” as words");
+    plain typed_also = ("Also understood: “every weekday”, “every 1st”, “every 3 months”, “every other Friday”. Tap × to keep the words as they are.", "Also understood: “every weekday”, “every 1st”, “every 3 months”, “every other Friday”. Tap × to keep the words as they are.");
     plain capture_due_alert = ("Alert at due time", "Alert at due time");
     plain past_alert_title = ("Save with a past alert?", "Save with a past alert?");
     plain past_alert_body = ("The alert time has passed. It was set for {when}.", "The alert time has passed. It was set for {when}.");

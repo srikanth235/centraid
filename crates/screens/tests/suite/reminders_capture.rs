@@ -92,7 +92,13 @@ fn a_date_typed_into_the_title_is_worded_like_a_due_row_and_lights_the_date_key(
     let shown = typed(&handle, &shown, 1, "Get passport photos tomorrow 10am");
     let page = rendered(&shown);
     assert!(
-        page.contains("note=\"Tomorrow 10:00, from “tomorrow 10am” · Alert at due time\""),
+        page.contains("note=\"Saved as “Get passport photos”. Alert at due time\""),
+        "{page}"
+    );
+    assert!(page.contains("read \"tomorrow | 10am\""), "{page}");
+    assert!(
+        page.contains("\"Tomorrow\" x#typed/day/keep says=\"Keep “tomorrow” as words\"")
+            && page.contains("\"10:00\" x#typed/time/keep says=\"Keep “10am” as words\""),
         "{page}"
     );
     assert!(
@@ -101,7 +107,7 @@ fn a_date_typed_into_the_title_is_worded_like_a_due_row_and_lights_the_date_key(
     );
     let shown = typed(&handle, &shown, 2, "Get passport photos 2026-12-01");
     assert!(
-        rendered(&shown).contains("Tue 1 Dec, from “"),
+        rendered(&shown).contains("\"Tue 1 Dec\" x#typed/day/keep"),
         "{}",
         rendered(&shown)
     );
@@ -1306,7 +1312,7 @@ fn an_explicit_today_replaces_a_restored_drafts_tomorrow_choice() {
     let row = typed(&h, &restored, 1, "Study today 9am");
     let page = rendered(&row);
     assert!(
-        page.contains("Today 09:00, from “today 9am” · Alert at due time"),
+        page.contains("Saved as “Study”. Alert at due time"),
         "{page}"
     );
     let question = tapped(&h, &row, "key/done");
@@ -1326,7 +1332,13 @@ fn a_later_picker_wins_until_the_member_types_a_new_day_or_time() {
     let row = typed(&h, &open(&h, ROOM), 1, "Study maths today 10am #school");
     assert!(rendered(&row).contains("Tomorrow · Remind at 09:00"));
     let row = typed(&h, &row, 2, "Study maths today 4pm #school");
-    assert!(rendered(&row).contains("Tomorrow · Remind at 16:00"));
+    let page = rendered(&row);
+    assert!(
+        page.contains("\"16:00\" x#typed/time/keep")
+            && page.contains("Tomorrow · Alert at due time"),
+        "{page}"
+    );
+    assert!(!page.contains("typed/day/keep"), "{page}");
     let row = typed(&h, &row, 3, "Study maths 2026-12-02 4pm #school");
     added(&h, &row);
     assert_eq!(
@@ -1396,12 +1408,12 @@ fn a_date_only_preview_is_silent_until_a_time_is_added_to_the_typed_day() {
     let dir = tempfile::tempdir().expect("dir");
     let h = phone(dir.path(), "combined-preview");
     let row = typed(&h, &open(&h, ROOM), 1, "Call Nan tomorrow");
-    assert!(rendered(&row).contains("Tomorrow, from “tomorrow” · No alert"));
+    assert!(rendered(&row).contains("Saved as “Call Nan”. No alert"));
     let times = tapped(&h, &row, "capture/key/remind");
     let row = tapped(&h, &times, "capture/key/remind:09:00");
     let text = rendered(&row);
     assert!(
-        text.contains("Tomorrow, from “tomorrow” · Remind at 09:00"),
+        text.contains("Saved as “Call Nan”. Remind at 09:00"),
         "{text}"
     );
     added(&h, &row);
@@ -1457,5 +1469,62 @@ fn the_first_list_can_be_created_from_the_root_or_while_typing() {
             &Args::new().text("task_id", &rows[0].id)
         )
         .is_empty()
+    );
+}
+
+#[test]
+fn a_typed_repeat_makes_a_repeating_reminder_with_one_undo() {
+    let dir = tempfile::tempdir().expect("dir");
+    let h = phone(dir.path(), "typed-repeat");
+    let row = typed(&h, &open(&h, ROOM), 1, "Gym #health every Monday 7am");
+    let page = rendered(&row);
+    assert!(page.contains("read \"every Monday | 7am\""), "{page}");
+    assert!(
+        page.contains("\"Every Monday\" x#typed/repeat/keep says=\"Keep “every Monday” as words\"")
+            && page.contains("\"07:00\" x#typed/time/keep says=\"Keep “7am” as words\""),
+        "{page}"
+    );
+    assert!(
+        page.contains("note=\"Saved as “Gym”. First on Monday 30 November.\""),
+        "{page}"
+    );
+    assert!(page.contains("Also understood: “every weekday”"), "{page}");
+    let done = added(&h, &row);
+    let gym = task(&h, "Gym");
+    assert_eq!(gym.due.as_deref(), Some("2026-11-30T07:00"));
+    assert_eq!(gym.rule.as_deref(), Some("FREQ=WEEKLY;BYDAY=MO"));
+    tapped(&h, &done, "status/undo");
+    assert!(read(&h, &reads::INBOX, &Args::new()).is_empty());
+}
+
+#[test]
+fn a_chips_cross_keeps_the_words_until_the_line_is_added_or_emptied() {
+    let dir = tempfile::tempdir().expect("dir");
+    let h = phone(dir.path(), "typed-kept");
+    let row = typed(&h, &open(&h, ROOM), 1, "Call the guests every Monday 7am");
+    let row = tapped(&h, &row, "typed/repeat/keep");
+    let page = rendered(&row);
+    assert!(
+        page.contains("Saved as “Call the guests every Monday”.") && page.contains("read \"7am\""),
+        "{page}"
+    );
+    let row = typed(&h, &row, 2, "Call all the guests every Monday 8am");
+    let page = rendered(&row);
+    assert!(
+        page.contains("Saved as “Call all the guests every Monday”. Today · "),
+        "the words stay words while the line is typed: {page}"
+    );
+    let restored = open(&h, ROOM);
+    assert!(
+        rendered(&restored).contains("Saved as “Call all the guests every Monday”."),
+        "{}",
+        rendered(&restored)
+    );
+    let row = typed(&h, &restored, 1, "");
+    let row = typed(&h, &row, 2, "Gym every Monday");
+    assert!(
+        rendered(&row).contains("Saved as “Gym”."),
+        "{}",
+        rendered(&row)
     );
 }

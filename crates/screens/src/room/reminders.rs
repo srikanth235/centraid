@@ -14,6 +14,7 @@ use super::form::{self, Explicit, Save};
 use super::frame::{self, room};
 use super::item_menu::{self, ItemMenu};
 use super::reminders_staged as staged;
+use super::reminders_typed as typed;
 use super::reminders_view as view;
 use super::repeat_sheet::{Heard, RepeatSheet};
 use super::screen::{Build, Event, Input, LastPage, Nav, Outcome, Registry, RoomScreen, Sure};
@@ -1279,9 +1280,9 @@ impl RoomScreen for SmartListPage {
         if self.capturing
             && let Some(landing) = self.landing()
         {
-            let [row, keys] = capture_row(b, landing, self.picked_list.take());
+            let (row, keys) = capture_row(b, landing, self.picked_list.take());
             place_capture(b, &mut content, row);
-            content.push(keys);
+            content.extend(keys);
         }
         if self.landing().is_some() {
             page = capture_key(page, &mut b.sel, self.capturing);
@@ -1422,9 +1423,9 @@ impl RoomScreen for InboxList {
             if self.opened_capturing && b.ui.fields.get(QUICK).is_none() {
                 staged::restore(b.door, b.ui);
             }
-            let [row, keys] = capture_row(b, Landing::Inbox, self.picked_list.take());
+            let (row, keys) = capture_row(b, Landing::Inbox, self.picked_list.take());
             place_capture(b, &mut content, row);
-            content.push(keys);
+            content.extend(keys);
         }
         let selection = task_selection_actions(&mut b.sel, &picked, unstar);
         let selected_count = shared::selected_count(EN, picked.len() as u64);
@@ -1506,20 +1507,19 @@ pub(super) enum Landing<'a> {
 }
 
 /// The row + opens at the end of a list (owner, 2026-12-04): Return adds it and opens the next,
-/// (i) opens it in full, and a trailing "tomorrow" or date is previewed before it is added.
+/// (i) opens it in full, and a trailing day, time or repeat is shown before it is added. Answers the
+/// row, then what stands under the page's cards.
 fn capture_row(
     b: &mut Build<'_>,
     landing: Landing<'_>,
     picked_list: Option<String>,
-) -> [wire::RoomBlock; 2] {
+) -> (wire::RoomBlock, Vec<wire::RoomBlock>) {
     if let Some(id) = picked_list {
         staged::select_list(b, &id);
     }
-    let today = b.door.today();
-    let tomorrow = b.door.shift_day(&today, 1);
     b.ui.fields.takes_mentions(QUICK);
-    let typed = b.ui.fields.value(QUICK).unwrap_or("").to_owned();
-    let hash = staged::hash_query(&typed)
+    let line_typed = b.ui.fields.value(QUICK).unwrap_or("").to_owned();
+    let hash = staged::hash_query(&line_typed)
         .map(|query| super::mention::tag_sheet(b, query, staged::HASH_PICK, &[], None));
     let sheet = super::mention::field_sheet(b, QUICK).or(hash);
     let mut field = form::text(
@@ -1546,21 +1546,24 @@ fn capture_row(
         &words::capture_details(EN),
         Handler::Tag(CAPTURE_INFO.to_owned()),
     );
-    let (title, _) = staged::split_tags(&typed);
-    let title = title.replace("[[", "").replace("]]", "");
-    let read = extract_typed_date(&title, &today, &tomorrow);
-    let understood = read.as_ref().map(|(clean, _, iso)| {
-        let typed = title.trim().strip_prefix(clean.as_str()).unwrap_or("");
-        (iso.as_str(), typed.trim())
-    });
-    let (keys, preview) = staged::keys(b, understood, landing);
-    if let Some(line) = preview {
+    let title = staged::without_marks(&line_typed);
+    let read = typed::read_when(&title, &b.door.now_local(), &staged::kept(b.ui));
+    let (keys, staged::Preview { due, line }) = staged::keys(b, &read, landing);
+    if let Some(line) = line {
         field = field.note(&line);
     }
+    let on_typed_day = due.as_deref().and_then(|due| due.get(..10)) == read.date.as_deref();
+    let at_typed_time = due.as_deref().and_then(|due| due.get(11..16)) == read.time.as_deref();
+    field = typed::mark(b, field, &line_typed, &read, |kind| match kind {
+        typed::Kind::Day => on_typed_day,
+        typed::Kind::Time => at_typed_time,
+        typed::Kind::Repeat => true,
+    });
     let mut fields = vec![field.build()];
     fields.extend(staged::fields(b));
     let row = form::form(fields, Vec::new(), Save::None);
-    [row, keys]
+    let hint = read.rule.is_some().then(typed::hint);
+    (row, hint.into_iter().chain([keys]).collect())
 }
 
 /// Selecting would take the words being typed off the page.
@@ -1721,11 +1724,13 @@ fn capture_add(
     if typed.is_empty() {
         return (None, Outcome::default());
     }
-    let today = e.door.today();
-    let tomorrow = e.door.shift_day(&today, 1);
-    let mut input = json!({ "title": typed });
-    if let Some((clean, _, iso)) = extract_typed_date(&typed, &today, &tomorrow) {
-        input = json!({ "title": clean, "due": iso });
+    let read = typed::read_when(&typed, &e.door.now_local(), &staged::kept(e.ui));
+    let mut input = json!({ "title": read.words });
+    if let Some(due) = read.due(&e.door.today()) {
+        input["due"] = json!(due);
+    }
+    if let Some(rule) = &read.rule {
+        input["rule"] = json!(rule);
     }
     if let Landing::Under(parent) | Landing::Subtask(parent) | Landing::Section(parent, _) = landing
     {
@@ -1957,7 +1962,7 @@ impl RoomScreen for TaskListDetail {
                 &words::empty_list(EN),
                 Some(add),
             ));
-        } else if let Some([row, _]) = capture.as_mut().filter(|_| into.is_none()) {
+        } else if let Some((row, _)) = capture.as_mut().filter(|_| into.is_none()) {
             loose.push(std::mem::take(row));
         } else if !self.capturing && !more_tasks {
             loose.push(new_row(&mut b.sel, "list/new", CAPTURE_OPEN));
@@ -1975,7 +1980,7 @@ impl RoomScreen for TaskListDetail {
                 .filter(|task| task.section_id.as_deref() == Some(heading.id.as_str()))
                 .flat_map(|task| draw(&mut b.sel, b.ui, task))
                 .collect();
-            if let Some([row, _]) = capture
+            if let Some((row, _)) = capture
                 .as_mut()
                 .filter(|_| into == Some(heading.id.as_str()))
             {
@@ -1999,9 +2004,9 @@ impl RoomScreen for TaskListDetail {
                 .into_block(),
             );
         }
-        if let Some([_, keys]) = capture {
+        if let Some((_, keys)) = capture {
             drop_select(&mut content);
-            content.push(keys);
+            content.extend(keys);
         }
         if done_count > 0 {
             let rows: Vec<wire::RoomBlock> = drawn_done
@@ -3681,168 +3686,6 @@ fn format_task_location(task: &centraid_domain::apps::reminders::TaskDetail) -> 
     Some(parts.join(" · "))
 }
 
-/// The trailing date and time the shared quick-add parser reads: `today`, `tomorrow`, a full date and
-/// a clock time. `words` is the input without them.
-pub(super) struct TypedWhen {
-    pub words: String,
-    /// The date as the member is told it, and its day.
-    pub date: Option<(String, String)>,
-    pub time: Option<String>,
-}
-
-pub(super) fn read_when(title: &str, today: &str, tomorrow: &str) -> TypedWhen {
-    let mut tokens: Vec<&str> = title.split_whitespace().collect();
-    let spaced = match tokens.as_slice() {
-        [.., clock, half] if half.eq_ignore_ascii_case("am") || half.eq_ignore_ascii_case("pm") => {
-            typed_time(&format!("{clock}{half}"))
-        }
-        _ => None,
-    };
-    let taken = if spaced.is_some() { 2 } else { 1 };
-    let time = spaced.or_else(|| tokens.last().and_then(|last| typed_time(last)));
-    if time.is_some() {
-        tokens.truncate(tokens.len() - taken);
-        if tokens.last().is_some_and(|w| w.eq_ignore_ascii_case("at")) {
-            tokens.pop();
-        }
-    }
-    let date = tokens.last().and_then(|last| {
-        let lower = last.to_ascii_lowercase();
-        if lower == "today" {
-            Some((shared::today(EN), today.to_owned()))
-        } else if lower == "tomorrow" {
-            Some((shared::tomorrow(EN), tomorrow.to_owned()))
-        } else if last.len() == 10
-            && last.as_bytes()[4] == b'-'
-            && last.as_bytes()[7] == b'-'
-            && last
-                .bytes()
-                .enumerate()
-                .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
-            && centraid_domain::civil::shift_day(last, 0).is_some()
-        {
-            Some(((*last).to_owned(), (*last).to_owned()))
-        } else {
-            coming_weekday(&tokens, today)
-        }
-    });
-    if date.is_some() {
-        tokens.pop();
-        if tokens.last().is_some_and(|w| w.eq_ignore_ascii_case("on")) {
-            tokens.pop();
-        }
-    }
-    TypedWhen {
-        words: tokens.join(" "),
-        date,
-        time,
-    }
-}
-
-/// The ISO number of a word naming a day. "Sat", "Sun" and "Wed" are English words too, so they name
-/// one only with their capital.
-fn weekday_of(word: &str) -> Option<u32> {
-    Some(match word.to_ascii_lowercase().as_str() {
-        "monday" | "mon" => 1,
-        "tuesday" | "tue" | "tues" => 2,
-        "wednesday" => 3,
-        "wed" if word.starts_with('W') => 3,
-        "thursday" | "thu" | "thur" | "thurs" => 4,
-        "friday" | "fri" => 5,
-        "saturday" => 6,
-        "sat" if word.starts_with('S') => 6,
-        "sunday" => 7,
-        "sun" if word.starts_with('S') => 7,
-        _ => return None,
-    })
-}
-
-/// A bare weekday at the end is the next such day, today excluded. It stays unread after a word that
-/// says which one ("next Friday") or offers another ("tomorrow or Friday").
-fn coming_weekday(tokens: &[&str], today: &str) -> Option<(String, String)> {
-    const QUALIFIERS: &[&str] = &[
-        "next", "last", "this", "every", "each", "or", "and", "to", "until", "till", "before",
-        "after", "since", "from", "by",
-    ];
-    let (last, before) = tokens.split_last()?;
-    let wanted = weekday_of(last)?;
-    let before = match before.split_last() {
-        Some((on, rest)) if on.eq_ignore_ascii_case("on") => rest,
-        _ => before,
-    };
-    let qualified = before
-        .last()
-        .is_some_and(|word| QUALIFIERS.iter().any(|q| word.eq_ignore_ascii_case(q)));
-    let another = before.iter().any(|word| {
-        weekday_of(word).is_some()
-            || word.eq_ignore_ascii_case("today")
-            || word.eq_ignore_ascii_case("tomorrow")
-    });
-    if qualified || another {
-        return None;
-    }
-    let now = crate::kit::civil::iso_weekday_of(today)?;
-    let ahead = (wanted + 6 - now) % 7 + 1;
-    let day = centraid_domain::civil::shift_day(today, i64::from(ahead))?;
-    Some((crate::kit::civil::weekday_full(EN, &day), day))
-}
-
-/// The live title editor lifts a date out as it is typed, so a last word that may still be growing
-/// ("Fri" on the way to "Fridge") waits for a space after it.
-fn still_typing_weekday(text: &str) -> bool {
-    !text.ends_with(char::is_whitespace)
-        && text
-            .split_whitespace()
-            .last()
-            .and_then(weekday_of)
-            .is_some()
-}
-
-fn extract_typed_date(
-    title: &str,
-    today: &str,
-    tomorrow: &str,
-) -> Option<(String, String, String)> {
-    let TypedWhen { words, date, time } = read_when(title, today, tomorrow);
-    if words.is_empty() {
-        return None;
-    }
-    match (date, time) {
-        (Some((label, day)), None) => Some((words, label, day)),
-        (date, Some(time)) => {
-            let (label, day) = date.unwrap_or_else(|| (shared::today(EN), today.to_owned()));
-            Some((words, format!("{label}, {time}"), format!("{day}T{time}")))
-        }
-        (None, None) => None,
-    }
-}
-
-/// "10am", "6:30pm" or "18:00" as `HH:MM`. A bare number is not a time.
-fn typed_time(token: &str) -> Option<String> {
-    let lower = token.to_ascii_lowercase();
-    let (digits, half) = if let Some(rest) = lower.strip_suffix("am") {
-        (rest, Some(0))
-    } else if let Some(rest) = lower.strip_suffix("pm") {
-        (rest, Some(12))
-    } else {
-        (lower.as_str(), None)
-    };
-    let (hour, minute) = match digits.split_once(':') {
-        Some((hour, minute)) if minute.len() == 2 => (hour, minute.parse::<u32>().ok()?),
-        Some(_) => return None,
-        None if half.is_some() => (digits, 0),
-        None => return None,
-    };
-    let mut hour = hour.parse::<u32>().ok()?;
-    if let Some(add) = half {
-        if !(1..=12).contains(&hour) {
-            return None;
-        }
-        hour = hour % 12 + add;
-    }
-    (hour < 24 && minute < 60).then(|| format!("{hour:02}:{minute:02}"))
-}
-
 pub(super) fn contains_date_word(text: &str) -> bool {
     const WEEKDAYS: &[&str] = &[
         "monday",
@@ -3858,15 +3701,7 @@ pub(super) fn contains_date_word(text: &str) -> bool {
         .filter(|token| !token.is_empty())
         .map(str::to_ascii_lowercase)
         .collect();
-    let explicit_iso = tokens.iter().any(|token| {
-        token.len() == 10
-            && token.as_bytes().get(4) == Some(&b'-')
-            && token.as_bytes().get(7) == Some(&b'-')
-            && token
-                .bytes()
-                .enumerate()
-                .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
-    });
+    let explicit_iso = tokens.iter().any(|token| typed::is_iso_day(token));
     let relative = tokens
         .iter()
         .any(|word| matches!(word.as_str(), "today" | "tomorrow" | "yesterday"));
@@ -3943,14 +3778,7 @@ fn is_month_day(word: &str) -> bool {
 fn contains_invalid_explicit_date(text: &str) -> bool {
     text.split_whitespace().any(|word| {
         let token = word.trim_matches(|ch: char| ch.is_ascii_punctuation() && ch != '-');
-        token.len() == 10
-            && token.as_bytes().get(4) == Some(&b'-')
-            && token.as_bytes().get(7) == Some(&b'-')
-            && token
-                .bytes()
-                .enumerate()
-                .all(|(index, byte)| index == 4 || index == 7 || byte.is_ascii_digit())
-            && crate::kit::civil::epoch_day_of(token).is_none()
+        typed::is_iso_day(token) && crate::kit::civil::epoch_day_of(token).is_none()
     })
 }
 
@@ -3960,66 +3788,10 @@ fn valid_quick_date(text: &str) -> bool {
 
 #[cfg(test)]
 mod quick_add_tests {
-    use super::{contains_date_word, contains_invalid_explicit_date, extract_typed_date};
+    use super::{contains_date_word, contains_invalid_explicit_date};
 
     #[test]
-    fn quick_add_reads_a_trailing_time_and_never_a_bare_number() {
-        let read = |text| extract_typed_date(text, "2026-11-27", "2026-11-28");
-        assert_eq!(
-            read("Get passport photos tomorrow 10am"),
-            Some((
-                "Get passport photos".to_owned(),
-                "Tomorrow, 10:00".to_owned(),
-                "2026-11-28T10:00".to_owned(),
-            ))
-        );
-        assert_eq!(
-            read("Call the bank at 18:30").map(|(_, _, due)| due),
-            Some("2026-11-27T18:30".to_owned())
-        );
-        assert_eq!(read("Buy eggs 12"), None);
-        assert_eq!(
-            read("Meet at 1 pm").map(|(_, _, due)| due),
-            Some("2026-11-27T13:00".to_owned())
-        );
-        assert_eq!(
-            read("Meet 1:30 pm").map(|(_, _, due)| due),
-            Some("2026-11-27T13:30".to_owned())
-        );
-        assert_eq!(
-            read("Page 3 1pm").map(|(title, _, _)| title),
-            Some("Page 3".to_owned())
-        );
-        assert_eq!(read("Meet at 13pm"), None);
-    }
-
-    #[test]
-    fn quick_add_parses_only_a_clear_trailing_date_and_validates_it() {
-        assert_eq!(
-            extract_typed_date("Pick up library books tomorrow", "2026-11-27", "2026-11-28"),
-            Some((
-                "Pick up library books".to_owned(),
-                "Tomorrow".to_owned(),
-                "2026-11-28".to_owned(),
-            ))
-        );
-        assert_eq!(
-            extract_typed_date("Renew permit on 2026-12-02", "2026-11-27", "2026-11-28"),
-            Some((
-                "Renew permit".to_owned(),
-                "2026-12-02".to_owned(),
-                "2026-12-02".to_owned(),
-            ))
-        );
-        assert_eq!(
-            extract_typed_date(
-                "Pick up books tomorrow or Friday",
-                "2026-11-27",
-                "2026-11-28"
-            ),
-            None,
-            "ambiguous input stays as entered for review and does not set a due date"
-        );
+    fn unclear_date_words_are_told_from_plain_ones() {
         assert!(contains_date_word("Pick up books tomorrow or Friday"));
         assert!(!contains_date_word("Pick up library books"));
         assert!(!contains_date_word("Call May"));
@@ -4029,46 +3801,7 @@ mod quick_add_tests {
         assert!(contains_date_word("Plan next May"));
         assert!(contains_date_word("Review next week"));
         assert!(contains_date_word("Pay rent May 5"));
-        assert_eq!(
-            extract_typed_date("Pick up books 2026-99-99", "2026-11-27", "2026-11-28"),
-            None,
-            "invalid dates never become due dates"
-        );
         assert!(contains_date_word("Pick up books 2026-99-99"));
-    }
-
-    #[test]
-    fn a_trailing_bare_weekday_is_the_next_such_day() {
-        let read = |text| extract_typed_date(text, "2026-11-27", "2026-11-28");
-        assert_eq!(
-            read("Lunch with Maya Friday 1pm"),
-            Some((
-                "Lunch with Maya".to_owned(),
-                "Friday, 13:00".to_owned(),
-                "2026-12-04T13:00".to_owned(),
-            )),
-            "today is a Friday, so Friday is a week on"
-        );
-        assert_eq!(
-            read("Call the bank on Mon").map(|(title, _, due)| (title, due)),
-            Some(("Call the bank".to_owned(), "2026-11-30".to_owned()))
-        );
-        assert_eq!(
-            read("Water plants Sat").map(|(_, _, due)| due),
-            Some("2026-11-28".to_owned())
-        );
-        for unread in [
-            "Lunch next Friday",
-            "Gym every Monday",
-            "Finish before Fri",
-            "Pick up books today or on Friday",
-            "Sit in the sun",
-            "Buy a fridge",
-        ] {
-            assert_eq!(read(unread), None, "{unread}");
-        }
-        assert!(super::still_typing_weekday("Buy a Fri"));
-        assert!(!super::still_typing_weekday("Call Friday "));
     }
 
     #[test]
@@ -4184,6 +3917,21 @@ const TASK_TEXTS: [&str; 8] = [
 ];
 const TASK_DRAFT: &str = "task";
 
+#[derive(Clone, PartialEq, Eq)]
+struct Schedule {
+    due: String,
+    all_day: bool,
+    rule: Option<String>,
+    anchor: RecurrenceAnchor,
+}
+
+/// What the title says of the schedule, what it made of the form's, and what that was before.
+struct FromTitle {
+    said: [Option<String>; 3],
+    made: Schedule,
+    before: Schedule,
+}
+
 struct TaskForm {
     /// Empty for a new reminder.
     editing_id: String,
@@ -4198,7 +3946,9 @@ struct TaskForm {
     starred: bool,
     loaded_starred_at: Option<String>,
     capturing: bool,
-    date_chip: Option<(String, String)>,
+    /// Phrases of the title that stay words, though they name a day, a time or a repeat.
+    kept: Vec<String>,
+    from_title: Option<FromTitle>,
     title_error: Option<String>,
     date_error: Option<String>,
     loaded_values: Vec<String>,
@@ -4240,7 +3990,8 @@ impl TaskForm {
             starred: false,
             loaded_starred_at: None,
             capturing: false,
-            date_chip: None,
+            kept: Vec::new(),
+            from_title: None,
             title_error: None,
             date_error: None,
             loaded_values: Vec::new(),
@@ -4307,6 +4058,7 @@ impl TaskForm {
         held.insert("all_day".to_owned(), json!(self.all_day));
         held.insert("rule".to_owned(), json!(self.rule));
         held.insert("anchor".to_owned(), json!(self.anchor.as_str()));
+        held.insert("kept".to_owned(), json!(self.kept));
         self.drafted = super::draft::write(e.door, TASK_DRAFT, &Value::Object(held));
     }
 
@@ -4333,7 +4085,99 @@ impl TaskForm {
         self.rule = text("rule").map(str::to_owned);
         self.anchor = RecurrenceAnchor::from_stored(text("anchor"));
         self.all_day = held.get("all_day").and_then(Value::as_bool).unwrap_or(true);
+        self.kept = held
+            .get("kept")
+            .and_then(|kept| serde_json::from_value(kept.clone()).ok())
+            .unwrap_or_default();
+        let read = self.read_title(b.door, &b.ui.fields);
+        self.from_title = (!read.parts.is_empty()).then(|| FromTitle {
+            said: [read.date, read.time, read.rule],
+            made: self.schedule(&b.ui.fields),
+            before: Schedule {
+                due: String::new(),
+                all_day: true,
+                rule: None,
+                anchor: RecurrenceAnchor::Scheduled,
+            },
+        });
         self.drafted = true;
+    }
+
+    fn read_title(&self, door: &dyn Door, fields: &super::field::Fields) -> typed::TypedWhen {
+        let title = fields.value("title").unwrap_or_default();
+        typed::read_when(title, &door.now_local(), &self.kept)
+    }
+
+    fn schedule(&self, fields: &super::field::Fields) -> Schedule {
+        Schedule {
+            due: fields.value("due").unwrap_or_default().to_owned(),
+            all_day: self.all_day,
+            rule: self.chosen_rule(),
+            anchor: self.anchor,
+        }
+    }
+
+    /// Follows the title as it is typed: what it says fills Due and Repeat, and goes again with the
+    /// words. A choice the member made since stands.
+    fn follow_title(&mut self, e: &mut Event<'_>) {
+        if e.ui
+            .fields
+            .value("title")
+            .is_none_or(|title| title.trim().is_empty())
+        {
+            self.kept.clear();
+        }
+        let read = self.read_title(e.door, &e.ui.fields);
+        let said = [read.date.clone(), read.time.clone(), read.rule.clone()];
+        if self
+            .from_title
+            .as_ref()
+            .is_some_and(|last| last.said == said)
+        {
+            return;
+        }
+        let held = self.schedule(&e.ui.fields);
+        let untouched = self
+            .from_title
+            .take()
+            .filter(|last| last.made == held)
+            .map(|last| last.before);
+        if read.parts.is_empty() {
+            if let Some(before) = untouched {
+                self.set_schedule(e, before);
+            }
+            return;
+        }
+        let before = untouched.unwrap_or(held);
+        let today = e.door.today();
+        let day = before.due.get(..10).unwrap_or(&today);
+        let mut due = read.due(day).unwrap_or_default();
+        if due.len() == 10
+            && !before.all_day
+            && let Some(time) = before.due.get(10..)
+        {
+            due.push_str(time);
+        }
+        let made = Schedule {
+            all_day: due.len() == 10,
+            due,
+            anchor: match read.rule {
+                Some(_) => RecurrenceAnchor::Scheduled,
+                None => before.anchor,
+            },
+            rule: read.rule.or_else(|| before.rule.clone()),
+        };
+        self.set_schedule(e, made.clone());
+        self.from_title = Some(FromTitle { said, made, before });
+    }
+
+    fn set_schedule(&mut self, e: &mut Event<'_>, schedule: Schedule) {
+        e.ui.fields.reset("due", schedule.due);
+        self.all_day = schedule.all_day;
+        self.anchor = schedule.anchor;
+        self.repeat = repeat_choice(schedule.rule.as_deref(), self.anchor);
+        self.rule = schedule.rule.filter(|_| self.repeat == "custom");
+        self.date_error = None;
     }
 
     fn check_alert(
@@ -4451,6 +4295,7 @@ impl TaskForm {
             .map_err(|err| err.0)?
             .rows;
         b.ui.fields.get_or("title", &task.title);
+        self.kept = typed::phrases_in(&task.title, &b.door.now_local());
         let due = due_wall(&task, b.door).unwrap_or_default();
         self.all_day = !matches!(task.due_timing.as_deref(), Some("zoned" | "floating"));
         self.original_due = Some(due.clone());
@@ -4590,7 +4435,7 @@ impl TaskForm {
 
     /// The Save payload, or `None` with the form's error set.
     fn payload(&mut self, e: &mut Event<'_>) -> Option<Map<String, Value>> {
-        let title = e.ui.fields.value("title").unwrap_or("").trim().to_owned();
+        let title = self.read_title(e.door, &e.ui.fields).words;
         if title.is_empty() {
             self.title_error = Some(words::error_title_required(EN));
             return None;
@@ -4843,11 +4688,11 @@ impl TaskForm {
                 .iter()
                 .map(|sub| task_row(&mut b.sel, b.door, sub, &today, "sub", false, false))
                 .collect();
-            let mut pinned = None;
+            let mut pinned = Vec::new();
             if self.capturing {
-                let [row, keys] = capture_row(b, Landing::Subtask(&id), None);
+                let (row, keys) = capture_row(b, Landing::Subtask(&id), None);
                 rows.push(row);
-                pinned = Some(keys);
+                pinned = keys;
             }
             let add = blocks::action(
                 &mut b.sel,
@@ -5005,14 +4850,16 @@ impl RoomScreen for TaskForm {
         )
         .required()
         .title();
-        if let Some((label, _)) = &self.date_chip {
-            title = title.chip(blocks::removable_chip(
-                &mut b.sel,
-                "field/title/date-chip",
-                label,
-                Handler::Tag("chip:remove-date".to_owned()),
-            ));
-        }
+        let read = self.read_title(b.door, &b.ui.fields);
+        let line = b.ui.fields.value("title").unwrap_or_default().to_owned();
+        let held = self.schedule(&b.ui.fields);
+        title = typed::mark(b, title, &line, &read, |kind| match kind {
+            typed::Kind::Day => held.due.get(..10) == read.date.as_deref(),
+            typed::Kind::Time => held.due.get(11..16) == read.time.as_deref(),
+            typed::Kind::Repeat => {
+                held.rule == read.rule && held.anchor == RecurrenceAnchor::Scheduled
+            }
+        });
         if let Some(err) = &self.title_error {
             title = title.error(err);
         }
@@ -5142,7 +4989,9 @@ impl RoomScreen for TaskForm {
     }
 
     fn take_words(&mut self, e: &mut Event<'_>, words: &str) {
-        e.ui.fields.reset("title", super::home_add::one_line(words));
+        let title = super::home_add::one_line(words);
+        self.kept = typed::phrases_in(&title, &e.door.now_local());
+        e.ui.fields.reset("title", title);
         self.keep_draft(e);
     }
 
@@ -5182,54 +5031,25 @@ impl TaskForm {
                 }
             };
         }
+        if let Some(phrase) = typed::kept_phrase(tag) {
+            self.kept.push(phrase.to_owned());
+            self.follow_title(e);
+            return Outcome::default();
+        }
         match tag {
-            "title" if self.is_new() => Outcome::default(),
             "title" => {
-                if let Input::Text(text) = input {
-                    let read = extract_typed_date(
-                        text,
-                        &e.door.today(),
-                        &e.door.shift_day(&e.door.today(), 1),
-                    );
-                    if let Some((clean, label, iso)) = read.filter(|_| !still_typing_weekday(text))
-                    {
-                        if let Some(f) = e.ui.fields.get_mut("title") {
-                            f.set(&clean);
-                        }
-                        e.ui.fields.get_or("due", "");
-                        if let Some(f) = e.ui.fields.get_mut("due") {
-                            f.set(&iso);
-                        }
-                        self.all_day = iso.len() <= 10;
-                        self.date_chip = Some((label, iso));
-                        self.date_needs_review = false;
-                        self.preview_confirm = false;
-                    } else {
-                        let retained_explicit_choice = self.preview_confirm;
-                        if !retained_explicit_choice
-                            && self.date_chip.is_some()
-                            && let Some(due) = e.ui.fields.get_mut("due")
-                        {
-                            // A previously inferred date must not survive after the member
-                            // replaces its title with a conflicting or date-free phrase.
-                            due.set("");
-                        }
-                        self.date_needs_review =
-                            contains_date_word(text) && !retained_explicit_choice;
-                        if !retained_explicit_choice {
-                            self.preview_confirm = false;
-                            self.date_chip = None;
-                        }
-                    }
+                self.follow_title(e);
+                if self.is_new() {
+                    return Outcome::default();
                 }
-                Outcome::default()
-            }
-            "chip:remove-date" => {
-                self.date_chip = None;
-                self.date_needs_review = false;
-                if let Some(f) = e.ui.fields.get_mut("due") {
-                    f.set("");
+                let title = e.ui.fields.value("title").unwrap_or_default();
+                if self.from_title.is_some() {
+                    self.preview_confirm = false;
                 }
+                self.date_needs_review = !self.preview_confirm
+                    && self.from_title.is_none()
+                    && self.kept.is_empty()
+                    && contains_date_word(title);
                 Outcome::default()
             }
             "star" => {
@@ -5309,13 +5129,11 @@ impl TaskForm {
                     return Outcome::default();
                 }
                 let title = e.ui.fields.value("title").unwrap_or("").to_owned();
-                if contains_date_word(&title) {
+                if self.from_title.is_some() || !self.kept.is_empty() {
+                    self.date_needs_review = false;
+                } else if contains_date_word(&title) {
                     self.preview_confirm = valid_quick_date(text);
                     self.date_needs_review = !self.preview_confirm;
-                    if self.preview_confirm {
-                        self.date_chip =
-                            Some((super::said::wall(EN, e.door, text), text.to_owned()));
-                    }
                 } else {
                     self.date_needs_review = contains_invalid_explicit_date(&title);
                 }

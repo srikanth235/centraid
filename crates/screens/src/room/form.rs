@@ -55,6 +55,7 @@ pub fn text(
             row: false,
             compact: false,
             lines: 0,
+            read_words: Vec::new(),
         }),
     );
     let text = text.error(&error);
@@ -438,6 +439,14 @@ impl Field {
     pub fn chip(mut self, chip: wire::RoomChip) -> Self {
         if let Some(I::Text(text)) = &mut self.0.input {
             text.chips.push(chip);
+        }
+        self
+    }
+
+    #[must_use]
+    pub fn read_word(mut self, typed: &str) -> Self {
+        if let Some(I::Text(text)) = &mut self.0.input {
+            text.read_words.push(typed.to_owned());
         }
         self
     }

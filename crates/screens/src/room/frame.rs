@@ -290,6 +290,7 @@ impl Frame {
             remove_selector_id: clear_selector_id.clone(),
             icon: String::new(),
             selector_id: String::new(),
+            remove_label: String::new(),
         });
         let sheet = (!filters.is_empty()).then(|| {
             let mut sections = filters;
@@ -400,6 +401,7 @@ impl Frame {
                 remove_selector_id: clear_item.selector_id.clone(),
                 icon: String::new(),
                 selector_id: String::new(),
+                remove_label: String::new(),
             });
             if let Some(menu) = filter.menu.as_mut() {
                 menu.sections

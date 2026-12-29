@@ -73,14 +73,15 @@ struct RoomTagsBlock: View {
     }
 }
 
-/// A tag on its capsule: its word opens the tag, its X takes it off. A chip with a glyph is an offer to add.
+/// A tag on its capsule: its word opens the tag, its X takes it off. A chip with a glyph and no X is an
+/// offer to add.
 struct RoomTagChip: View {
     let chip: Centraid_Core_V1_RoomChip
     let onTap: (String) -> Void
 
     private var opens: Bool { !chip.selectorID.isEmpty }
     private var comesOff: Bool { !chip.removeSelectorID.isEmpty }
-    private var offered: Bool { !chip.icon.isEmpty }
+    private var offered: Bool { !chip.icon.isEmpty && !comesOff }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -112,7 +113,7 @@ struct RoomTagChip: View {
                 }
                 .buttonStyle(.plain)
                 .fixedSize()
-                .accessibilityLabel(KitWords.removeChip(label: chip.label))
+                .accessibilityLabel(chip.removeLabel.isEmpty ? KitWords.removeChip(label: chip.label) : chip.removeLabel)
                 .accessibilityIdentifier(chip.removeSelectorID)
             }
         }
@@ -132,8 +133,9 @@ struct RoomTagChip: View {
 
     private var word: some View {
         HStack(spacing: 4) {
-            if offered {
-                CentraidIconView(iconKey: chip.icon, tint: Surface.meta, size: 12)
+            if !chip.icon.isEmpty {
+                CentraidIconView(iconKey: chip.icon, tint: offered ? Surface.meta : Surface.ink, size: offered ? 12 : 15)
+                    .accessibilityHidden(true)
             }
             Text(chip.label)
                 .kitType(.meta)

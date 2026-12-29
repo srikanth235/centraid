@@ -415,7 +415,7 @@ fn the_line_under_quick_add_reads_the_time_the_phone_keeps() {
     );
     let line = text(&typed.shown[0]);
     assert!(
-        line.contains("Tomorrow 9:00 AM, from “tomorrow 9am”"),
+        line.contains("9:00 AM") && line.contains("Saved as “buy milk”."),
         "{line}"
     );
     assert!(!line.contains("09:00"), "{line}");

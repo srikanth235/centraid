@@ -712,6 +712,8 @@ message RoomChip {
   string icon = 4;
   // A tap on the chip itself ("Add a tag"). Empty: the chip is not a key.
   string selector_id = 5;
+  // What the cross is spoken as when it does more than remove ("Keep “7am” as words").
+  string remove_label = 6;
 }
 
 message RoomMenu {
@@ -1150,6 +1152,8 @@ message RoomText {
   bool compact = 10;
   // The paragraph's box keeps this many lines and its text scrolls inside, so nothing under it moves.
   uint32 lines = 11;
+  // Words of `value` read as a day, a time or a repeat, as they stand in it: tinted at their last place.
+  repeated string read_words = 12;
 }
 
 message RoomMoney {

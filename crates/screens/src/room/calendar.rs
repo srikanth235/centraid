@@ -4303,8 +4303,7 @@ struct Quick {
 impl QuickAddRoom {
     fn read(&self, door: &dyn Door, typed: &str) -> Quick {
         let today = door.today();
-        let tomorrow = door.shift_day(&today, 1);
-        let when = super::reminders::read_when(typed, &today, &tomorrow);
+        let when = super::reminders_typed::read_day(typed, &door.now_local());
         let words: Vec<&str> = when.words.split_whitespace().collect();
         let date_like = words.iter().position(|word| {
             let lower = word.to_ascii_lowercase();
@@ -4323,7 +4322,7 @@ impl QuickAddRoom {
         let day = self
             .chosen
             .clone()
-            .or_else(|| when.date.as_ref().map(|(_, day)| day.clone()))
+            .or_else(|| when.date.clone())
             .or_else(|| (!unread).then(|| today.clone()));
         let starts = match (&day, &when.time) {
             (Some(day), Some(time)) => format!("{day}T{time}"),

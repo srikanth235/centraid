@@ -57,6 +57,7 @@ pub mod photos;
 pub mod reminders;
 pub mod reminders_smart;
 mod reminders_staged;
+mod reminders_typed;
 pub(crate) mod reminders_view;
 mod repeat_sheet;
 pub mod rooms;

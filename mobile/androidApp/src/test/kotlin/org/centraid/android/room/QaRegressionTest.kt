@@ -12,7 +12,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.centerLeft
 import androidx.compose.ui.test.click
@@ -370,11 +372,18 @@ class QaRegressionTest {
                                         selector_id = "field/quick",
                                         hint = "Add a reminder",
                                         focused = true,
-                                        note = if (typed.contains("tomorrow", ignoreCase = true)) "Tomorrow, from “tomorrow”" else "",
+                                        note = if (typed.contains("tomorrow", ignoreCase = true)) "Saved as “Errand”. No alert" else "",
                                         info_selector_id = "capture/info",
                                         info_label = "Reminder details",
                                         preview = RoomGlyph(icon = "CheckCircle", hue_key = "slate"),
-                                        text = RoomText(value_ = typed, accepted_seq = acceptedSeq, submit_selector_id = "capture/return"),
+                                        text = RoomText(
+                                            value_ = typed,
+                                            accepted_seq = acceptedSeq,
+                                            submit_selector_id = "capture/return",
+                                            read_words = listOf("tomorrow").filter(typed::contains),
+                                            chips = listOf(RoomChip(label = "Tomorrow", icon = "Calendar", remove_selector_id = "typed/day/keep", remove_label = "Keep “tomorrow” as words"))
+                                                .filter { typed.contains("tomorrow") },
+                                        ),
                                     ), RoomField(
                                         selector_id = "field/capture_notes",
                                         hint = "Notes",
@@ -418,6 +427,8 @@ class QaRegressionTest {
         assertTrue("focused row stays above the real Inbox footer with Undo", fieldWithUndo.bottom <= footerWithUndo.top)
         assertTrue(rule.onNodeWithTag("field/capture_notes").fetchSemanticsNode().boundsInRoot.bottom <= footerWithUndo.top)
         assertTrue("due preview stays above the real Inbox footer with Undo", previewWithUndo.bottom <= footerWithUndo.top)
+        rule.onNodeWithTag("typed/day/keep").assertContentDescriptionEquals("Keep “tomorrow” as words").assertHeightIsAtLeast(48.dp).performClick()
+        assertTrue(taps.contains("typed/day/keep"))
         rule.onNodeWithTag("field/quick-input").performImeAction()
         rule.waitForIdle()
         rule.onNodeWithTag("field/quick-input").assertIsDisplayed()

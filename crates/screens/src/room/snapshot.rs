@@ -467,6 +467,9 @@ fn chips_of(chips: &[wire::RoomChip]) -> String {
             if !chip.remove_selector_id.is_empty() {
                 let _ = write!(text, " x{}", sel(&chip.remove_selector_id));
             }
+            if !chip.remove_label.is_empty() {
+                let _ = write!(text, " says={}", q(&chip.remove_label));
+            }
             if !chip.selector_id.is_empty() {
                 let _ = write!(text, " key{}", sel(&chip.selector_id));
             }
@@ -2102,6 +2105,9 @@ fn field_of(out: &mut Out, depth: usize, field: &wire::RoomField) {
             }
         }
         Some(I::Text(text)) => {
+            if !text.read_words.is_empty() {
+                out.line(depth + 1, "read", &[("", q(&text.read_words.join(" | ")))]);
+            }
             if !text.chips.is_empty() {
                 out.line(depth + 1, "chips", &[("", chips_of(&text.chips))]);
             }

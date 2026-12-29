@@ -222,11 +222,11 @@ internal fun TagChip(chip: RoomChip, onTap: (String) -> Unit, onCard: Boolean = 
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp, if (removable) Alignment.End else Alignment.CenterHorizontally),
             ) {
-                if (chip.icon.isNotEmpty()) CentraidIcon(chip.icon, tint = Surface.meta, size = 12.dp)
+                if (chip.icon.isNotEmpty()) CentraidIcon(chip.icon, tint = if (removable) Surface.ink else Surface.meta, size = if (removable) 15.dp else 12.dp)
                 Text(
                     chip.label,
                     style = kitTextStyle(KitType.Meta),
-                    color = if (chip.icon.isEmpty()) Surface.ink else Surface.meta,
+                    color = if (chip.icon.isEmpty() || removable) Surface.ink else Surface.meta,
                 )
             }
             if (removable && press != null) {
@@ -234,7 +234,7 @@ internal fun TagChip(chip: RoomChip, onTap: (String) -> Unit, onCard: Boolean = 
                     Modifier
                         .size(TagTarget)
                         .then(press.button { onTap(chip.remove_selector_id) })
-                        .semantics { contentDescription = KitWords.removeChip(chip.label) }
+                        .semantics { contentDescription = chip.remove_label.ifEmpty { KitWords.removeChip(chip.label) } }
                         .testTag(chip.remove_selector_id)
                         // Only the glyph occupies the leading half. Both actions keep their full width.
                         .padding(end = TagTarget - RemoveSlot),

@@ -60,6 +60,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -72,13 +73,13 @@ import centraid.core.v1.RoomText
 import centraid.core.v1.RoomTextKind
 import androidx.compose.ui.text.style.TextAlign
 import org.centraid.android.kit.CentraidIcon
-import org.centraid.android.kit.KitChip
 import org.centraid.android.kit.KitGeometry
 import org.centraid.android.kit.KitText
 import org.centraid.android.kit.KitType
 import org.centraid.design.CentraidScale
 import org.centraid.android.kit.StateColor
 import org.centraid.android.kit.Surface
+import org.centraid.android.kit.AppAccent
 import org.centraid.android.kit.appAccent
 import org.centraid.android.theme.centraidDark
 import org.centraid.android.kit.grown
@@ -399,7 +400,7 @@ internal fun RoomTextField(
                 singleLine = !multiline,
                 minLines = text.lines.coerceAtLeast(1),
                 maxLines = if (text.lines > 0) text.lines else if (multiline) Int.MAX_VALUE else 1,
-                visualTransformation = if (text.suggest == null) VisualTransformation.None else mentionTint(appAccent("people").text, appAccent("people").tint ?: appAccent("people").wash(centraidDark())),
+                visualTransformation = lineTint(text, mention = appAccent("people"), read = appAccent(), dark = centraidDark()),
                 textStyle = kitTextStyle(textRung).copy(color = if (quietNote) Surface.meta else Surface.ink, textAlign = if (rowMode) TextAlign.End else if (unit) TextAlign.Center else TextAlign.Unspecified),
                 cursorBrush = SolidColor(Surface.ink),
                 keyboardOptions = keyboardOptions,
@@ -446,20 +447,8 @@ internal fun RoomTextField(
         if (unit) KitText(field.suffix, KitType.Row, Surface.ink)
         }
         if (text.chips.isNotEmpty()) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                text.chips.forEach { chip ->
-                    KitChip(
-                        label = chip.label,
-                        selected = true,
-                        onClick = {
-                            if (chip.remove_selector_id.isNotEmpty()) onTap(chip.remove_selector_id)
-                        },
-                        modifier = Modifier.testTag(chip.remove_selector_id.ifEmpty { "chip-${chip.label}" }),
-                    )
-                }
+            FlowRow(Modifier.then(if (inlineCapture) Modifier.padding(start = captureWords()) else Modifier)) {
+                text.chips.forEach { chip -> TagChip(chip, onTap, onCard = inlineCapture || plain) }
             }
         }
         val suggest = text.suggest
@@ -472,7 +461,7 @@ internal fun RoomTextField(
                 KitType.Meta,
                 Surface.meta,
                 Modifier
-                    .then(if (inlineCapture) Modifier.padding(start = 44.dp) else Modifier)
+                    .then(if (inlineCapture) Modifier.padding(start = captureWords()) else Modifier)
                     .testTag("${field.selector_id}-note"),
             )
         }
@@ -487,11 +476,20 @@ internal fun RoomTextField(
     }
 }
 
-/** Mentions and `#tags` in the text, in the one chip style the note editor wears. */
-private fun mentionTint(ink: androidx.compose.ui.graphics.Color, tint: androidx.compose.ui.graphics.Color) = VisualTransformation { typed ->
-    val styled = androidx.compose.ui.text.buildAnnotatedString {
-        append(typed)
-        mentionSpans(typed.text).forEach { addStyle(mentionStyle(ink, tint), it.first, it.last + 1) }
+/** Mentions and `#tags` in the one chip style the note editor wears, and the app's tint behind the words the core read. */
+private fun lineTint(text: RoomText, mention: AppAccent, read: AppAccent, dark: Boolean): VisualTransformation {
+    if (text.suggest == null && text.read_words.isEmpty()) return VisualTransformation.None
+    return VisualTransformation { typed ->
+        val styled = androidx.compose.ui.text.buildAnnotatedString {
+            append(typed)
+            if (text.suggest != null) {
+                mentionSpans(typed.text).forEach { addStyle(mentionStyle(mention.text, mention.tint ?: mention.wash(dark)), it.first, it.last + 1) }
+            }
+            text.read_words.forEach { words ->
+                val at = typed.text.lastIndexOf(words)
+                if (at >= 0) addStyle(SpanStyle(background = read.tint ?: read.wash(dark)), at, at + words.length)
+            }
+        }
+        TransformedText(styled, OffsetMapping.Identity)
     }
-    TransformedText(styled, OffsetMapping.Identity)
 }

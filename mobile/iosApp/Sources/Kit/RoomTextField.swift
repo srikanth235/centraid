@@ -303,15 +303,6 @@ struct RoomTextField: View {
                     .foregroundStyle(inCard ? Surface.meta : Surface.body)
                     .accessibilityHidden(true)
             }
-            if !text.chips.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(Array(text.chips.enumerated()), id: \.offset) { _, chip in
-                            RoomChipView(chip: chip, onTap: onTap)
-                        }
-                    }
-                }
-            }
             HStack(spacing: infoSelectorID.isEmpty ? 8 : 12) {
             if let preview {
                 if infoSelectorID.isEmpty {
@@ -347,6 +338,12 @@ struct RoomTextField: View {
                     Text(label).kitType(.row).foregroundStyle(Surface.ink).fixedSize()
                 }
                 inputControl
+                    .background(alignment: .leading) {
+                        if !text.readWords.isEmpty {
+                            RoomReadWords(line: typed, words: text.readWords, tint: accent.tint ?? accent.wash(dark: colorScheme == .dark))
+                                .kitType(rung)
+                        }
+                    }
                     .multilineTextAlignment(text.row ? .trailing : hasUnit ? .center : .leading)
                     .accessibilityIdentifier(selectorID)
                     .accessibilityLabel(spokenLabel)
@@ -396,6 +393,14 @@ struct RoomTextField: View {
             }
             }
             .padding(.top, infoSelectorID.isEmpty ? 0 : 10)
+            if !text.chips.isEmpty {
+                KitWrapLayout(spacing: 0, lineSpacing: 0, constrainToWidth: true) {
+                    ForEach(text.chips, id: \.removeSelectorID) { chip in
+                        RoomTagChip(chip: chip, onTap: onTap)
+                    }
+                }
+                .padding(.leading, infoSelectorID.isEmpty ? 0 : 32 + 12)
+            }
             if drawsSuggestions, text.hasSuggest, KitSuggestionList.isOpen(text.suggest) {
                 KitSuggestionList(suggest: text.suggest, onTap: onTap)
                     .id("\(selectorID)-suggest")
@@ -413,6 +418,7 @@ struct RoomTextField: View {
                     .accessibilityIdentifier("\(selectorID)-note")
             }
         }
+        .frame(maxWidth: hasUnit && !unitOnOneLine ? .infinity : nil, alignment: .leading)
         .onAppear {
             if let held = typing?.fields[selectorID] { sync = held }
             let shown = sync.appear(remoteValue: text.value, acceptedSeq: text.acceptedSeq)
@@ -523,6 +529,34 @@ struct RoomTextField: View {
     static func limited(_ value: String, to maxChars: UInt32) -> String {
         guard maxChars > 0 else { return value }
         return String(value.unicodeScalars.prefix(Int(maxChars)))
+    }
+}
+
+/// The tint behind the words the core read from a line, laid out as the field lays out its text. A line
+/// longer than the field scrolls inside it, out of step with this, so it goes untinted.
+private struct RoomReadWords: View {
+    let line: String
+    let words: [String]
+    let tint: Color
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            Text(marked).lineLimit(1).fixedSize()
+            Color.clear.frame(width: 0, height: 0)
+        }
+        .foregroundStyle(.clear)
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+
+    private var marked: AttributedString {
+        var marked = AttributedString(line)
+        for word in words {
+            if let range = marked.range(of: word, options: .backwards) {
+                marked[range].backgroundColor = tint
+            }
+        }
+        return marked
     }
 }
 

@@ -209,10 +209,10 @@ pub fn chip(label: &str, tone: wire::RoomTone) -> wire::RoomChip {
         remove_selector_id: String::new(),
         icon: String::new(),
         selector_id: String::new(),
+        remove_label: String::new(),
     }
 }
 
-/// A chip the member can remove: a typed date that became a chip.
 pub fn removable_chip(sel: &mut Sel, id: &str, label: &str, handler: Handler) -> wire::RoomChip {
     wire::RoomChip {
         label: label.to_owned(),
@@ -220,6 +220,7 @@ pub fn removable_chip(sel: &mut Sel, id: &str, label: &str, handler: Handler) ->
         remove_selector_id: sel.on(id, handler),
         icon: String::new(),
         selector_id: String::new(),
+        remove_label: String::new(),
     }
 }
 
