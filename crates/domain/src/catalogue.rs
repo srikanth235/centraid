@@ -954,6 +954,8 @@ pub const ACTIONS: &[ActionDecl] = &[
             req("arrived_label", Ty::Text),
             req("arrived_via", Ty::OneOf(&["ics"])),
             opt("rejected", Ty::Int),
+            opt("require_complete", Ty::Bool),
+            opt("dry_run", Ty::Bool),
         ],
     )
     .here(&[Scope::Home])
@@ -1940,6 +1942,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             req("cards", Ty::Text),
             opt("dry_run", Ty::Bool),
             opt("merge", Ty::Bool),
+            opt("require_complete", Ty::Bool),
         ],
     )
     .pair("entity.trash")
@@ -1954,6 +1957,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             req("csv", Ty::Text),
             opt("dry_run", Ty::Bool),
             opt("merge", Ty::Bool),
+            opt("require_complete", Ty::Bool),
         ],
     )
     .pair("entity.trash")

@@ -6693,6 +6693,7 @@ struct ImportIcsRoom {
 struct IcsFile {
     name: String,
     events: Vec<Value>,
+    rejected: usize,
 }
 
 impl RoomScreen for ImportIcsRoom {
@@ -6750,18 +6751,29 @@ impl RoomScreen for ImportIcsRoom {
             let count = |label: String, value: u64| {
                 blocks::fact(&label, &value.to_string(), wire::RoomFactKind::Text)
             };
+            let mut facts = vec![
+                count(words::ics_events(EN), fresh),
+                count(words::ics_repeating(EN), repeating),
+                count(words::ics_already_here(EN), held),
+            ];
+            if file.rejected > 0 {
+                facts.push(count(words::ics_skipped(EN), file.rejected as u64));
+            }
+            let heading = if fresh == 0 {
+                words::ics_none_ready(EN)
+            } else {
+                words::ics_ready(EN)
+            };
             content.push(
-                blocks::section(&mut b.sel, "section/ready", &words::ics_ready(EN))
+                blocks::section(&mut b.sel, "section/ready", &heading)
                     .style(wire::RoomSectionStyle::Eyebrow)
-                    .block(blocks::inline_facts(vec![
-                        count(words::ics_events(EN), fresh),
-                        count(words::ics_repeating(EN), repeating),
-                        count(words::ics_already_here(EN), held),
-                    ]))
+                    .block(blocks::inline_facts(facts))
                     .into_block(),
             );
             if fresh == 0 {
-                content.push(blocks::quiet(&words::ics_nothing_new(EN)));
+                if file.rejected == 0 {
+                    content.push(blocks::quiet(&words::ics_nothing_new(EN)));
+                }
             } else {
                 let mut import = blocks::action(
                     &mut b.sel,
@@ -6854,13 +6866,31 @@ impl ImportIcsRoom {
         if parsed.events.is_empty() {
             return Err(words::error_ics_empty(EN));
         }
+        let preview = e
+            .door
+            .command_result(
+                "event.import_ics",
+                &json!({
+                    "events": parsed.events,
+                    "arrived_via": "ics",
+                    "arrived_label": words::origin_ics(EN),
+                    "dry_run": true,
+                }),
+            )
+            .map_err(|_| invalid())?;
+        let readable: std::collections::BTreeSet<usize> =
+            serde_json::from_value(preview["readable"].clone()).map_err(|_| invalid())?;
+        let total = parsed.events.len();
+        let events: Vec<_> = parsed
+            .events
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, event)| readable.contains(&(i + 1)).then_some(event))
+            .collect();
         Ok(IcsFile {
             name: file.name.clone(),
-            events: parsed
-                .events
-                .iter()
-                .map(|event| serde_json::to_value(event).map_err(|_| invalid()))
-                .collect::<Result<_, _>>()?,
+            rejected: total - events.len(),
+            events,
         })
     }
 
@@ -6871,6 +6901,7 @@ impl ImportIcsRoom {
         let event_count = file.events.len() as u64;
         let input = json!({
             "events": file.events,
+            "rejected": file.rejected,
             "arrived_via": "ics",
             "arrived_label": words::origin_ics(EN),
         });

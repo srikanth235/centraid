@@ -71,9 +71,11 @@ catalog! {
     plain ics_choose_file = ("Choose a calendar file (.ics)", "Choose a calendar file (.ics)");
     plain ics_choose_another = ("Choose another file", "Choose another file");
     plain ics_ready = ("Ready to import", "Ready to import");
+    plain ics_none_ready = ("No events to import", "No events to import");
     plain ics_events = ("Events", "Events");
     plain ics_repeating = ("Repeating", "Repeating");
     plain ics_already_here = ("Already here", "Already here");
+    plain ics_skipped = ("Skipped", "Skipped");
     plain ics_nothing_new = ("Every event in this file is already here.", "Every event in this file is already here.");
     counted ics_import_count = ("Import 1 event", "Import {n} events");
     plain more_export = ("Export", "Export");

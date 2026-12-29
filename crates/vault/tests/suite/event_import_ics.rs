@@ -225,6 +225,12 @@ fn a_partial_share_stages_no_events_or_uid_keys_before_a_reviewed_import() {
     let mut missing = event("weekly-b", "Visit", "");
     missing.as_object_mut().unwrap().remove("uid");
     let reviewed = file(vec![good, missing], None);
+    let mut preview = reviewed.clone();
+    preview["dry_run"] = json!(true);
+    let before = world.one::<i64>("SELECT writes FROM vault", &[]);
+    let planned = world.ok("event.import_ics", preview);
+    assert_eq!(planned["readable"], json!([1]));
+    assert_eq!(world.one::<i64>("SELECT writes FROM vault", &[]), before);
     let mut shared = reviewed.clone();
     shared["require_complete"] = json!(true);
     let kept = world.ok("event.import_ics", shared);
