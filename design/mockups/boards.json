@@ -633,6 +633,18 @@
           ]
         },
         {
+          "title": "Widgets you make (target)",
+          "boards": [
+            {"name": "WidgetMenu", "title": "1 · Add a list as a widget, from its menu"},
+            {"name": "WidgetNew", "title": "1 · Choose its size and see it"},
+            {"name": "WidgetPlace", "title": "1 · Put it on the Home Screen, on iPhone"},
+            {"name": "WidgetSmall", "title": "2 · What a small one looks like, for each thing"},
+            {"name": "WidgetMorning", "title": "3 · The Morning widget: choose and order its parts"},
+            {"name": "WidgetsYours", "title": "4 · Your widgets, in Settings"},
+            {"name": "WidgetHome", "title": "5 · On the Home Screen: Morning, a list and water"}
+          ]
+        },
+        {
           "title": "Change safely: Trash, Empty trash and More in every app",
           "boards": [
             {"name": "TrashNotes", "title": "1 · Notes trash"},

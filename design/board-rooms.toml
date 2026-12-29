@@ -2178,3 +2178,24 @@ reach = "manual: not built yet (target)"
 
 [HealthWater]
 reach = "manual: not built yet (target)"
+
+[WidgetMenu]
+reach = "manual: not built yet (target)"
+
+[WidgetNew]
+reach = "manual: not built yet (target)"
+
+[WidgetPlace]
+reach = "manual: not built yet (target)"
+
+[WidgetSmall]
+reach = "manual: not built yet (target)"
+
+[WidgetMorning]
+reach = "manual: not built yet (target)"
+
+[WidgetsYours]
+reach = "manual: not built yet (target)"
+
+[WidgetHome]
+reach = "manual: not built yet (target)"
