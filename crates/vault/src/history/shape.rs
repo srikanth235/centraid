@@ -199,6 +199,18 @@ const NON_LOOKUPS: &[(&str, Role)] = &[
         Role::Outside("B1: a dismissed match names two lines and belongs to neither"),
     ),
     (
+        "money_repeat",
+        Role::Outside("An account's repeats have their own edits"),
+    ),
+    (
+        "money_repeat_term",
+        Role::Outside("A change applies to future payments"),
+    ),
+    (
+        "money_repeat_day",
+        Role::Outside("A single decision survives deleting its transaction"),
+    ),
+    (
         "budget",
         Role::Outside("B1: a budget is not part of its category's snapshot"),
     ),

@@ -319,6 +319,12 @@ pub fn is_id_column(table: &str, column: &str) -> bool {
             | ("transfer", "outflow_id" | "inflow_id")
             | ("txn_split", "txn_id" | "category_id")
             | ("txn_match_dismissal", "hand_id" | "statement_id")
+            | (
+                "money_repeat",
+                "id" | "account_id" | "to_account_id" | "source_id"
+            )
+            | ("money_repeat_term", "repeat_id" | "category_id")
+            | ("money_repeat_day", "repeat_id" | "txn_id" | "other_id")
             | ("budget", "category_id")
             | ("checkpoint", "account_id")
             | ("rule", "id" | "category_id")

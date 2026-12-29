@@ -327,6 +327,10 @@ fn merge(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             txn::refile_parts_into(ctx, loser, winner)?;
             apply_budget_choices(connection, loser, winner, &input.budget_choices)?;
             connection.execute(
+                "UPDATE money_repeat_term SET category_id=?2 WHERE category_id=?1",
+                rusqlite::params![loser_bytes, winner_bytes],
+            )?;
+            connection.execute(
                 "UPDATE rule SET category_id = ?2 WHERE category_id = ?1",
                 rusqlite::params![loser_bytes, winner_bytes],
             )?;

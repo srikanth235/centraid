@@ -78,6 +78,7 @@ pub mod measurement;
 pub mod mention;
 pub mod goal;
 pub mod money;
+pub mod money_repeat;
 pub mod note;
 pub mod note_portable;
 pub mod origin_cursor;
@@ -555,6 +556,7 @@ impl Registry {
             locker::definitions,
             goal::definitions,
             money::definitions,
+            money_repeat::definitions,
             note::definitions,
             mention::definitions,
             person::definitions,
@@ -685,6 +687,7 @@ const CALLER_MINTED_ID_COMMANDS: &[&str] = &[
     "task.add",
     "touch.log",
     "txn.add",
+    "txn.add_repeat",
     "txn.transfer",
     "workout.log",
 ];

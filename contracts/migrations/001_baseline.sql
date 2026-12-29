@@ -1405,6 +1405,57 @@ CREATE TRIGGER txn_match_dismissal_is_a_hand_line_against_a_statement_line BEFOR
                       AND s.id = new.statement_id AND s.entered = 'statement')
   BEGIN SELECT RAISE(ABORT, 'a dismissal is a hand line against a statement line of one account'); END;
 
+CREATE TABLE money_repeat (
+  id BLOB PRIMARY KEY CHECK (length(id) = 16),
+  account_id BLOB NOT NULL REFERENCES account(id) ON DELETE CASCADE CHECK (length(account_id) = 16),
+  to_account_id BLOB REFERENCES account(id) ON DELETE CASCADE CHECK (to_account_id IS NULL OR length(to_account_id) = 16),
+  source_id BLOB REFERENCES txn(id) ON DELETE SET NULL CHECK (source_id IS NULL OR length(source_id) = 16),
+  revision INTEGER NOT NULL CHECK (revision > 0),
+  stopped_on TEXT CHECK (date(stopped_on) IS stopped_on),
+  CHECK (account_id <> to_account_id)
+) STRICT;
+CREATE INDEX money_repeat_by_account ON money_repeat(account_id, id);
+CREATE INDEX money_repeat_by_destination ON money_repeat(to_account_id, id) WHERE to_account_id IS NOT NULL;
+CREATE INDEX money_repeat_by_source ON money_repeat(source_id) WHERE source_id IS NOT NULL;
+
+CREATE TABLE money_repeat_term (
+  repeat_id BLOB NOT NULL REFERENCES money_repeat(id) ON DELETE CASCADE CHECK (length(repeat_id) = 16),
+  revision INTEGER NOT NULL CHECK (revision > 0),
+  effective_on TEXT NOT NULL CHECK (date(effective_on) IS effective_on),
+  starts_on TEXT NOT NULL CHECK (date(starts_on) IS starts_on),
+  rrule TEXT NOT NULL CHECK (length(rrule) BETWEEN 1 AND 512),
+  mode TEXT NOT NULL,
+  mode_domain TEXT GENERATED ALWAYS AS ('repeat_mode') VIRTUAL,
+  title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 1 AND 200),
+  memo TEXT CHECK (length(memo) <= 2000),
+  amount_minor INTEGER NOT NULL CHECK (amount_minor <> 0 AND amount_minor > -9223372036854775808),
+  to_amount_minor INTEGER CHECK (to_amount_minor IS NULL OR (to_amount_minor > 0 AND amount_minor < 0 AND category_id IS NULL)),
+  category_id BLOB REFERENCES grouping(id) ON DELETE SET NULL CHECK (category_id IS NULL OR length(category_id) = 16),
+  FOREIGN KEY (mode, mode_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
+  PRIMARY KEY (repeat_id, effective_on, revision)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX money_repeat_terms_by_mode ON money_repeat_term(mode, mode_domain);
+CREATE INDEX money_repeat_terms_by_window ON money_repeat_term(effective_on || ':' || revision, repeat_id);
+CREATE INDEX money_repeat_terms_by_revision ON money_repeat_term(repeat_id, revision);
+CREATE INDEX money_repeat_terms_by_category ON money_repeat_term(category_id) WHERE category_id IS NOT NULL;
+
+CREATE TABLE money_repeat_day (
+  repeat_id BLOB NOT NULL REFERENCES money_repeat(id) ON DELETE CASCADE CHECK (length(repeat_id) = 16),
+  day TEXT NOT NULL CHECK (date(day) IS day),
+  revision INTEGER NOT NULL CHECK (revision >= 0),
+  decision TEXT NOT NULL,
+  decision_domain TEXT GENERATED ALWAYS AS ('repeat_decision') VIRTUAL,
+  txn_id BLOB UNIQUE REFERENCES txn(id) ON DELETE SET NULL CHECK (txn_id IS NULL OR length(txn_id) = 16),
+  other_id BLOB UNIQUE REFERENCES txn(id) ON DELETE SET NULL CHECK (other_id IS NULL OR length(other_id) = 16),
+  CHECK (txn_id <> other_id),
+  CHECK (decision <> 'skip' OR (txn_id IS NULL AND other_id IS NULL)),
+  FOREIGN KEY (decision, decision_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
+  PRIMARY KEY (repeat_id, day)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX money_repeat_day_by_decision ON money_repeat_day(decision, decision_domain);
+CREATE INDEX money_repeat_day_by_revision ON money_repeat_day(repeat_id, revision, day);
+CREATE INDEX money_repeat_day_by_auto ON money_repeat_day(repeat_id, day) WHERE decision = 'auto';
+
 -- B1: a budget and a rule belong to their category but are not part of its snapshot (setting a budget
 -- writes no copy of the category's other budgets or rules). Keyed by `(category_id, month, currency)`
 -- so multi-currency budgets keep one budget per category, month, and ISO currency code.
@@ -1723,6 +1774,8 @@ INSERT INTO home_shape (kind, home_kind, shallow) VALUES
 INSERT INTO concept_kind (code) VALUES
   ('tag'), ('category'), ('workout_kind'), ('touch_kind'), ('relation');
 INSERT INTO vocab (domain, code) VALUES
+  ('repeat_mode','auto'), ('repeat_mode','ask'),
+  ('repeat_decision','skip'), ('repeat_decision','auto'), ('repeat_decision','add'), ('repeat_decision','change'),
   ('container_kind','notebook'), ('container_kind','folder'), ('container_kind','album'),
   ('container_kind','list'), ('container_kind','task_list'), ('container_kind','calendar'),
   ('palette','blue'), ('palette','mustard'), ('palette','violet'), ('palette','petrol'),

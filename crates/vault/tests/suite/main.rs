@@ -76,6 +76,7 @@ mod mentions;
 mod merges;
 mod migration_spike;
 mod money;
+mod money_repeat;
 mod note_import_counts;
 mod note_portable;
 mod note_tags;

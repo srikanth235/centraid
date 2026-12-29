@@ -59,7 +59,7 @@ const GROUPS: [&str; 21] = [
 
 /// The closed list of verbs. A new verb is a decision of its own: it is added here, in the change
 /// that adds the command.
-const VERBS: [&str; 115] = [
+const VERBS: [&str; 122] = [
     "add",
     "add_date",
     "add_guest",
@@ -67,8 +67,10 @@ const VERBS: [&str; 115] = [
     "add_note",
     "add_org",
     "add_relationship",
+    "add_repeat",
     "advance_cursor",
     "apply",
+    "apply_repeat",
     "asset_add",
     "asset_remove",
     "asset_reorder",
@@ -94,6 +96,7 @@ const VERBS: [&str; 115] = [
     "edit_item",
     "edit_occurrence",
     "edit_org",
+    "edit_repeat",
     "empty_trash",
     "export",
     "export_all",
@@ -109,6 +112,7 @@ const VERBS: [&str; 115] = [
     "import_apple_xml",
     "import_csv",
     "import_ics",
+    "import_repeat",
     "import_vcf",
     "keep_version",
     "link_transfer",
@@ -143,8 +147,10 @@ const VERBS: [&str; 115] = [
     "reorder_contact_points",
     "replace",
     "respond",
+    "respond_repeat",
     "restore",
     "restore_many",
+    "restore_repeat",
     "restore_version",
     "retitle",
     "save",
@@ -167,6 +173,7 @@ const VERBS: [&str; 115] = [
     "stage",
     "statement",
     "stop",
+    "stop_repeat",
     "style",
     "take_stated",
     "totp_code",

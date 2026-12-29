@@ -9,7 +9,7 @@
 
 /// The verbs a member or the assistant intends. System verbs belong to services such as
 /// chat history and are never exposed to the assistant as actions.
-pub const ACTION_VERBS: [&str; 91] = [
+pub const ACTION_VERBS: [&str; 98] = [
     "add",
     "add_date",
     "add_guest",
@@ -17,7 +17,9 @@ pub const ACTION_VERBS: [&str; 91] = [
     "add_note",
     "add_org",
     "add_relationship",
+    "add_repeat",
     "apply",
+    "apply_repeat",
     "asset_add",
     "asset_remove",
     "asset_reorder",
@@ -36,6 +38,7 @@ pub const ACTION_VERBS: [&str; 91] = [
     "edit_item",
     "edit_occurrence",
     "edit_org",
+    "edit_repeat",
     "empty_trash",
     "export",
     "export_all",
@@ -48,6 +51,7 @@ pub const ACTION_VERBS: [&str; 91] = [
     "import_apple_xml",
     "import_csv",
     "import_ics",
+    "import_repeat",
     "import_vcf",
     "keep_here",
     "keep_version",
@@ -76,7 +80,9 @@ pub const ACTION_VERBS: [&str; 91] = [
     "reorder_contact_points",
     "replace",
     "respond",
+    "respond_repeat",
     "restore",
+    "restore_repeat",
     "restore_version",
     "retitle",
     "save",
@@ -95,6 +101,7 @@ pub const ACTION_VERBS: [&str; 91] = [
     "snooze",
     "split",
     "stop",
+    "stop_repeat",
     "style",
     "take_stated",
     "totp_code",

@@ -1253,6 +1253,11 @@ fn confirm(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         "UPDATE source SET entity_id = ?1 WHERE entity_id = ?2",
         [hand_bytes, statement_bytes],
     )?;
+    connection.execute(
+        "UPDATE money_repeat SET source_id=?1, revision=revision+1 WHERE source_id=?2",
+        [hand_bytes, statement_bytes],
+    )?;
+    crate::links::repoint(connection, statement, hand)?;
     entity::purge_one(ctx, statement, &mut Vec::new())?;
     // A statement line is nobody's hand line any more: what it was told not to match goes.
     connection.execute(

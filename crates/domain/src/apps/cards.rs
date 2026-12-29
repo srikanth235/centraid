@@ -117,10 +117,10 @@ pub const PAYMENTS: Read<TxnSummary> = cards!(
     "cards.payments",
     "txn",
     TxnSummary::of,
-    &["account", "txn_split", "transfer"],
+    &["account", "txn_split", "transfer", "money_repeat_day"],
     "SELECT t.id AS id, e.title AS title, t.account_id AS account_id, ae.title AS account_title, \
             a.currency AS currency, t.posted_on AS posted_on, t.amount_minor AS amount_minor, \
-            t.status AS status, t.entered AS entered, t.memo AS memo, e.starred_at AS starred_at, \
+            t.status AS status, t.entered AS entered, (t.entered='hand' AND (EXISTS (SELECT 1 FROM money_repeat_day d WHERE d.txn_id=t.id AND d.decision='auto') OR EXISTS (SELECT 1 FROM money_repeat_day d WHERE d.other_id=t.id AND d.decision='auto'))) AS expected, t.memo AS memo, e.starred_at AS starred_at, \
             (SELECT s.category_id FROM txn_split s WHERE s.txn_id = t.id \
               ORDER BY s.position LIMIT 1) AS category_id, \
             (SELECT ce.title FROM txn_split s JOIN entity ce ON ce.id = s.category_id \

@@ -691,13 +691,6 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     world.ok("flag.set", json!({ "id": photo, "flag": "archived" }));
     world.ok("flag.set", json!({ "id": locker_item, "flag": "starred" }));
     world.ok("locker.mark_used", json!({ "item_id": locker_item }));
-    let tagged_note = id_for(&world, "note");
-    for index in 0..55 {
-        world.ok(
-            "tag.add",
-            json!({ "ids": [tagged_note, locker_item], "label": format!("Audit label {index:02}") }),
-        );
-    }
     world.ok(
         "edge.add",
         json!({ "from": album, "rel": "contains", "to": photo }),
@@ -783,6 +776,12 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     );
     let trashed_event = id_for(&world, "event");
     world.ok("entity.trash", json!({ "id": trashed_event }));
+    world.ok(
+        "txn.add_repeat",
+        json!({"id":world.vault.ids().next(),"account_id":account,
+            "term":{"mode":"ask","starts_on":"2026-03-17","rrule":"FREQ=MONTHLY",
+                    "payment":{"title":"Rent","amount_minor":-120000}}}),
+    );
     let txn = world.made(
         "txn.add",
         json!({ "account_id": account, "posted_on": "2026-06-15",
@@ -1125,6 +1124,13 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         world.ok(
             "edge.add",
             json!({ "from": selected[index % 2], "rel": "depicts", "to": person }),
+        );
+    }
+    let tagged_note = id_for(&world, "note");
+    for index in 0..55 {
+        world.ok(
+            "tag.add",
+            json!({ "ids": [tagged_note, locker_item], "label": format!("Audit label {index:02}") }),
         );
     }
     let reader = world.reader();

@@ -625,6 +625,7 @@ impl Core {
             #[cfg(test)]
             progress: tests::Progress::default(),
         });
+        handle.tidy_in_background("centraid-money-repeats", Tidy::Repeats);
         handle.start_trash_tidy();
         handle.start_index_drain();
         handle.start_revision_tidy();
@@ -749,6 +750,7 @@ const REVISION_BATCH: usize = centraid_vault::history::DEFAULT_ENTITY_BATCH;
 /// Which launch pass a batch belongs to.
 #[derive(Clone, Copy)]
 enum Tidy {
+    Repeats,
     Trash,
     Files,
     /// The search rows a commit left owed (a label of thousands, trashed or restored).
@@ -844,7 +846,7 @@ impl HandleState {
     /// means the vault was busy and nothing ran.
     fn tidy_step(&self, which: Tidy, after: &str) -> Result<Option<(usize, Option<String>)>> {
         self.check_open()?;
-        if !self.idle() {
+        if !matches!(which, Tidy::Repeats) && !self.idle() {
             return Ok(None);
         }
         // Taken without marking: the tidy's own hold is not a request.
@@ -856,6 +858,20 @@ impl HandleState {
             return Err(CoreError::Unpaired);
         };
         Ok(Some(match which {
+            Tidy::Repeats => {
+                self.refuse_if_read_only()?;
+                let batch = centraid_vault::commands::money_repeat::catch_up_batch(
+                    vault,
+                    &self.registry,
+                    &self.owner(),
+                    after,
+                )?;
+                if !batch.tables.is_empty() {
+                    crate::events::ChangeFeed::new(self.events()).committed(&batch.tables);
+                    self.fold_wal_if_oversized(vault);
+                }
+                (batch.added, batch.next)
+            }
             Tidy::Trash => {
                 let collecting = after == COLLECTING;
                 let cursor = (!collecting && !after.is_empty()).then_some(after);
@@ -964,6 +980,12 @@ impl HandleState {
                             break;
                         }
                     }
+                }
+                #[cfg(test)]
+                if matches!(which, Tidy::Repeats)
+                    && let Some(state) = weak.upgrade()
+                {
+                    state.progress.repeats_finished.signal();
                 }
                 #[cfg(test)]
                 if matches!(which, Tidy::Trash)
@@ -2162,6 +2184,13 @@ impl HandleState {
                 crate::api::command(vault, &self.registry, &owner, &call, &changes, None)?
             };
             self.fold_wal_if_oversized(vault);
+            if outcome.status == centraid_vault::CommandStatus::Executed
+                && !outcome.replayed
+                && (name == "txn.import_repeat"
+                    || (name == "txn.add_repeat" && outcome.output["more"] == true))
+            {
+                self.tidy_in_background("centraid-money-repeats", Tidy::Repeats);
+            }
             finish(vault, outcome)
         })
     }
@@ -2491,6 +2520,15 @@ impl HandleState {
                 }
                 let answer = host.call(self, &request)?;
                 if let Some(wire::room_request::Kind::Lifecycle(lifecycle)) = &request.kind {
+                    if lifecycle.phase() == wire::room_lifecycle::Phase::Foreground {
+                        let front = self.foreground_if_shelved();
+                        if front.is_some() || self.vaults().is_none() {
+                            front
+                                .as_deref()
+                                .unwrap_or(self)
+                                .tidy_in_background("centraid-money-repeats", Tidy::Repeats);
+                        }
+                    }
                     self.follow_lifecycle(lifecycle);
                 }
                 Ok(response(wire::response::Kind::Room(answer)))
@@ -4479,6 +4517,7 @@ mod tests {
     #[derive(Default)]
     pub(super) struct Progress {
         pub(super) trash_finished: Signal,
+        pub(super) repeats_finished: Signal,
         pub(super) route_locked: Signal,
         pub(super) route_registered: Signal,
     }
@@ -4559,6 +4598,72 @@ mod tests {
                 .with_vault(|vault| Ok(vault.found("Test", "Owner")?))
                 .expect("it founds");
             Self { dir, handle }
+        }
+    }
+
+    #[test]
+    fn money_repeat_catches_missed_days_on_open_without_writing_them_again() {
+        use centraid_domain::apps::money::TXN_ACTIVITY;
+        use centraid_domain::read::{Args, Reader};
+        use centraid_vault::clock::{FixedClock, SeededIds};
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().expect("a directory");
+        let file = dir.path().join("vault.db");
+        let clock = Arc::new(FixedClock::frozen());
+        let ids = Arc::new(SeededIds::new("money-repeat-open"));
+        let config = || CoreConfig::new(&file).with_clock(clock.clone(), ids.clone());
+        let handle = Core::open(config()).expect("opens");
+        let id = handle
+            .with_vault(|vault| {
+                vault.found("Test", "Owner")?;
+                Ok(vault.ids().next())
+            })
+            .expect("founds");
+        let account = handle
+            .command(
+                "account.add",
+                &json!({
+                    "title":"Everyday","type":"checking","currency":"USD"
+                }),
+                "repeat-account",
+            )
+            .expect("creates an account");
+        let added = handle
+            .command(
+                "txn.add_repeat",
+                &json!({
+                    "id":id,"account_id":account.output["id"],
+                    "term":{"starts_on":"2026-01-02","mode":"auto","rrule":"FREQ=DAILY;COUNT=3",
+                            "payment":{"title":"Bus","amount_minor":-220}}
+                }),
+                "repeat-plan",
+            )
+            .expect("creates a repeat");
+        assert_eq!(added.output["added"], json!([]));
+        handle.close();
+        clock.advance_days(6);
+        for _ in 0..2 {
+            let opened = Core::open(config()).expect("reopens");
+            opened
+                .progress
+                .repeats_finished
+                .wait("the launch pass never finished");
+            let rows = Reader::open(&file)
+                .expect("read door")
+                .all(&TXN_ACTIVITY, &Args::new())
+                .expect("activity");
+            assert_eq!(
+                rows.iter()
+                    .map(|row| row.posted_on.as_str())
+                    .collect::<Vec<_>>(),
+                ["2026-01-04", "2026-01-03", "2026-01-02"]
+            );
+            assert!(
+                rows.iter()
+                    .all(|row| row.expected && row.amount_minor == -220)
+            );
+            opened.close();
         }
     }
 

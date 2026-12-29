@@ -1,3 +1,8 @@
+pub mod coming_up;
+pub mod repeats;
+
+pub use coming_up::coming_up;
+
 use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, exported, plain};
@@ -188,6 +193,14 @@ struct RecurringGroup {
     regular: bool,
 }
 
+fn payee_key(payee: &str) -> String {
+    payee
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
 impl RecurringAccumulator {
     /// Add one page in the read's descending day order. Calling this once per page preserves
     /// intervals across page boundaries without retaining the statement rows.
@@ -196,12 +209,7 @@ impl RecurringAccumulator {
             if row.amount_minor >= 0 {
                 continue;
             }
-            let normalized_payee = row
-                .payee
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .to_lowercase();
+            let normalized_payee = payee_key(&row.payee);
             if normalized_payee.is_empty() {
                 continue;
             }
@@ -354,6 +362,7 @@ pub struct TxnSummary {
     pub amount_minor: i64,
     pub status: String,
     pub entered: String,
+    pub expected: bool,
     pub memo: Option<String>,
     pub starred_at: Option<String>,
     /// The first split's category, or none when the row is uncategorised.
@@ -375,6 +384,7 @@ impl TxnSummary {
             amount_minor: row.get("amount_minor")?,
             status: row.get("status")?,
             entered: row.get("entered")?,
+            expected: row.get("expected")?,
             memo: row.get("memo")?,
             starred_at: opt_instant(row, "starred_at")?,
             category_id: opt_id(row, "category_id")?,
@@ -395,6 +405,7 @@ pub struct TxnDetail {
     pub amount_minor: i64,
     pub status: String,
     pub entered: String,
+    pub expected: bool,
     pub memo: Option<String>,
     pub check_number: Option<String>,
     pub value_date: Option<String>,
@@ -418,6 +429,7 @@ impl TxnDetail {
             amount_minor: row.get("amount_minor")?,
             status: row.get("status")?,
             entered: row.get("entered")?,
+            expected: row.get("expected")?,
             memo: row.get("memo")?,
             check_number: row.get("check_number")?,
             value_date: row.get("value_date")?,
@@ -1277,6 +1289,7 @@ pub const TXN_ACTIVITY: Read<TxnSummary> = read(
                      ae.title AS account_title, a.currency AS currency, \
                      t.posted_on AS posted_on, t.amount_minor AS amount_minor, \
                      t.status AS status, t.entered AS entered, t.memo AS memo, \
+                     (t.entered='hand' AND (EXISTS (SELECT 1 FROM money_repeat_day d WHERE d.txn_id=t.id AND d.decision='auto') OR EXISTS (SELECT 1 FROM money_repeat_day d WHERE d.other_id=t.id AND d.decision='auto'))) AS expected, \
                      e.starred_at AS starred_at, \
                      (SELECT s.category_id FROM txn_split s WHERE s.txn_id = t.id \
                       ORDER BY s.position LIMIT 1) AS category_id, \
@@ -1291,7 +1304,13 @@ pub const TXN_ACTIVITY: Read<TxnSummary> = read(
               WHERE e.deleted_at IS NULL AND (t.posted_on, t.id) < (:after_day, :after_id) \
               ORDER BY t.posted_on DESC, t.id DESC LIMIT :n",
         params: &[],
-        reads: &["txn", "account", "txn_split", "transfer"],
+        reads: &[
+            "money_repeat_day",
+            "txn",
+            "account",
+            "txn_split",
+            "transfer",
+        ],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[desc("posted_on", "after_day"), desc_id("id", "after_id")],
@@ -1312,6 +1331,7 @@ macro_rules! activity_filter {
                          WHERE s.txn_id = t.id AND s.category_id = :category_id \
                      ), 0) ELSE t.amount_minor END AS amount_minor, \
                      t.status AS status, t.entered AS entered, t.memo AS memo, \
+                     (t.entered='hand' AND (EXISTS (SELECT 1 FROM money_repeat_day d WHERE d.txn_id=t.id AND d.decision='auto') OR EXISTS (SELECT 1 FROM money_repeat_day d WHERE d.other_id=t.id AND d.decision='auto'))) AS expected, \
                      e.starred_at AS starred_at, \
                      (SELECT s.category_id FROM txn_split s WHERE s.txn_id = t.id \
                       ORDER BY s.position LIMIT 1) AS category_id, \
@@ -1351,7 +1371,13 @@ pub const TXN_ACTIVITY_FILTERED: Read<TxnSummary> = read(
             "(:account_id = x'' OR t.account_id = :account_id)"
         ),
         params: FILTERED_ACTIVITY_PARAMS,
-        reads: &["txn", "txn_split", "account", "transfer"],
+        reads: &[
+            "money_repeat_day",
+            "txn",
+            "txn_split",
+            "account",
+            "transfer",
+        ],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[desc("posted_on", "after_day"), desc_id("id", "after_id")],
@@ -1365,7 +1391,13 @@ pub const ACCOUNT_ACTIVITY_FILTERED: Read<TxnSummary> = read(
         shape: Shape::PagedList,
         sql: activity_filter!("txn_by_account_day", "t.account_id = :account_id"),
         params: FILTERED_ACTIVITY_PARAMS,
-        reads: &["txn", "txn_split", "account", "transfer"],
+        reads: &[
+            "money_repeat_day",
+            "txn",
+            "txn_split",
+            "account",
+            "transfer",
+        ],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[desc("posted_on", "after_day"), desc_id("id", "after_id")],
@@ -1381,6 +1413,7 @@ pub const TXN_BY_ACCOUNT: Read<TxnSummary> = read(
                      ae.title AS account_title, a.currency AS currency, \
                      t.posted_on AS posted_on, t.amount_minor AS amount_minor, \
                      t.status AS status, t.entered AS entered, t.memo AS memo, \
+                     (t.entered='hand' AND (EXISTS (SELECT 1 FROM money_repeat_day d WHERE d.txn_id=t.id AND d.decision='auto') OR EXISTS (SELECT 1 FROM money_repeat_day d WHERE d.other_id=t.id AND d.decision='auto'))) AS expected, \
                      e.starred_at AS starred_at, \
                      (SELECT s.category_id FROM txn_split s WHERE s.txn_id = t.id \
                       ORDER BY s.position LIMIT 1) AS category_id, \
@@ -1396,7 +1429,13 @@ pub const TXN_BY_ACCOUNT: Read<TxnSummary> = read(
                 AND (t.posted_on, t.id) < (:after_day, :after_id) \
               ORDER BY t.posted_on DESC, t.id DESC LIMIT :n",
         params: ACCOUNT_PARAM,
-        reads: &["txn", "account", "txn_split", "transfer"],
+        reads: &[
+            "money_repeat_day",
+            "txn",
+            "account",
+            "txn_split",
+            "transfer",
+        ],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[desc("posted_on", "after_day"), desc_id("id", "after_id")],
@@ -1412,6 +1451,7 @@ pub const TXN_BY_CATEGORY: Read<TxnSummary> = read(
                      ae.title AS account_title, a.currency AS currency, \
                      t.posted_on AS posted_on, SUM(s.amount_minor) AS amount_minor, \
                      t.status AS status, t.entered AS entered, t.memo AS memo, \
+                     (t.entered='hand' AND (EXISTS (SELECT 1 FROM money_repeat_day d WHERE d.txn_id=t.id AND d.decision='auto') OR EXISTS (SELECT 1 FROM money_repeat_day d WHERE d.other_id=t.id AND d.decision='auto'))) AS expected, \
                      e.starred_at AS starred_at, \
                      (SELECT s.category_id FROM txn_split s WHERE s.txn_id = t.id \
                       ORDER BY s.position LIMIT 1) AS category_id, \
@@ -1429,7 +1469,13 @@ pub const TXN_BY_CATEGORY: Read<TxnSummary> = read(
               GROUP BY s.txn_id \
               ORDER BY s.txn_id DESC LIMIT :n",
         params: CATEGORY_PARAM,
-        reads: &["txn_split", "txn", "account", "transfer"],
+        reads: &[
+            "money_repeat_day",
+            "txn_split",
+            "txn",
+            "account",
+            "transfer",
+        ],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[desc_id("id", "after_id")],
@@ -1445,6 +1491,7 @@ pub const TXN_BY_ID: Read<TxnDetail> = read(
                      (SELECT title FROM entity WHERE id = account.id) AS account_title, account.currency AS currency, \
                      txn.posted_on AS posted_on, txn.amount_minor AS amount_minor, \
                      txn.status AS status, txn.entered AS entered, txn.memo AS memo, \
+                     (txn.entered='hand' AND (EXISTS (SELECT 1 FROM money_repeat_day WHERE money_repeat_day.txn_id=txn.id AND money_repeat_day.decision='auto') OR EXISTS (SELECT 1 FROM money_repeat_day WHERE money_repeat_day.other_id=txn.id AND money_repeat_day.decision='auto'))) AS expected, \
                      txn.check_number AS check_number, txn.value_date AS value_date, \
                      txn.original_amount_minor AS original_amount_minor, \
                      txn.original_currency AS original_currency, \
@@ -1455,7 +1502,7 @@ pub const TXN_BY_ID: Read<TxnDetail> = read(
               JOIN account ON account.id = txn.account_id \
               WHERE txn.id = :id AND entity.deleted_at IS NULL",
         params: BY_ID_PARAM,
-        reads: &["txn", "account"],
+        reads: &["money_repeat_day", "txn", "account"],
         across: &["entity"],
         bound: 1,
         cursor: &[],
@@ -2121,6 +2168,9 @@ pub const PROTECTED_ACCOUNTS: Read<Count> = read(
 );
 
 pub const READS: &[ReadDecl] = &[
+    repeats::REPEATS.decl,
+    repeats::REPEAT_DUE.decl,
+    coming_up::COMING_UP.decl,
     ACCOUNT_LINES.decl,
     PROTECTED_ACCOUNTS.decl,
     PAYEE_CATEGORY.decl,

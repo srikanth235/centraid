@@ -74,6 +74,15 @@ pub(super) fn fields(connection: &Connection, id: &str, kind: Kind) -> Result<Fi
             "SELECT notes FROM activity WHERE id=?1",
             "SELECT k.title FROM activity t JOIN entity k ON k.id=t.type_id AND k.deleted_at IS NULL WHERE t.id=?1 UNION ALL SELECT p.title FROM activity t JOIN entity p ON p.id=t.place_id AND p.deleted_at IS NULL WHERE t.id=?1",
         ),
+        Kind::Account => (
+            "SELECT t.title || ' ' || coalesce(t.memo, '') FROM money_repeat r
+             JOIN money_repeat_term t ON t.repeat_id=r.id
+             LEFT JOIN entity dest ON dest.id=r.to_account_id
+             WHERE r.account_id=?1 AND r.stopped_on IS NULL AND dest.deleted_at IS NULL
+               AND t.revision=(SELECT max(revision) FROM money_repeat_term v WHERE v.repeat_id=r.id)
+               AND t.effective_on=(SELECT max(effective_on) FROM money_repeat_term v WHERE v.repeat_id=r.id)",
+            "SELECT NULL WHERE ?1 IS NOT NULL",
+        ),
         Kind::Txn => (
             "SELECT memo FROM txn WHERE id=?1 UNION ALL SELECT memo FROM txn_split WHERE txn_id=?1",
             "SELECT c.title FROM txn_split s JOIN entity c ON c.id=s.category_id AND c.deleted_at IS NULL WHERE s.txn_id=?1 UNION ALL SELECT a.title FROM txn t JOIN entity a ON a.id=t.account_id AND a.deleted_at IS NULL WHERE t.id=?1 UNION ALL SELECT check_number FROM txn WHERE id=?1 UNION ALL SELECT stated_title FROM source WHERE entity_id=?1",

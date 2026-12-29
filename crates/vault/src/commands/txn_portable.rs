@@ -335,18 +335,18 @@ fn map_json(context: &'static str, error: serde_json::Error) -> VaultError {
     }
 }
 
-fn write_json_value<W: Write, T: Serialize>(writer: &mut W, value: &T) -> Result<()> {
+pub(super) fn write_json_value<W: Write, T: Serialize>(writer: &mut W, value: &T) -> Result<()> {
     serde_json::to_writer(&mut *writer, value).map_err(|error| map_json("txn.export_json", error))
 }
 
-fn write_array_start<W: Write>(writer: &mut W, key: &str) -> Result<()> {
+pub(super) fn write_array_start<W: Write>(writer: &mut W, key: &str) -> Result<()> {
     writer.write_all(b",\"")?;
     writer.write_all(key.as_bytes())?;
     writer.write_all(b"\":[")?;
     Ok(())
 }
 
-fn write_array_item<W: Write, T: Serialize>(
+pub(super) fn write_array_item<W: Write, T: Serialize>(
     writer: &mut W,
     first: &mut bool,
     item: &T,
@@ -769,6 +769,7 @@ fn write_ledger_json<W: Write>(
     stream_budgets(connection, include_trashed, writer)?;
     stream_checkpoints(connection, account_bytes, include_trashed, writer)?;
     stream_rules(connection, account_bytes, writer)?;
+    super::money_repeat::export(connection, account_bytes, include_trashed, writer)?;
     let count = stream_transactions(connection, account_bytes, include_trashed, writer)?;
     stream_transfers(connection, account_bytes, include_trashed, writer)?;
 

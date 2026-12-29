@@ -334,7 +334,7 @@ fn pre_account(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 
 /// The tables that keep a figure in an account's currency, each with the filter that reaches the
 /// account's rows. `original_*` (another currency) and a budget (per category) are not among them.
-const FIGURES: [(&str, &str, &str); 10] = [
+const FIGURES: [(&str, &str, &str); 12] = [
     (
         "goal",
         "target_minor",
@@ -365,6 +365,16 @@ const FIGURES: [(&str, &str, &str); 10] = [
     ("checkpoint", "balance_minor", "account_id = ?1"),
     ("rule", "min_minor", "account_id = ?1"),
     ("rule", "max_minor", "account_id = ?1"),
+    (
+        "money_repeat_term",
+        "amount_minor",
+        "repeat_id IN (SELECT id FROM money_repeat WHERE account_id = ?1)",
+    ),
+    (
+        "money_repeat_term",
+        "to_amount_minor",
+        "repeat_id IN (SELECT id FROM money_repeat WHERE to_account_id = ?1)",
+    ),
 ];
 
 /// How an account's figures scale when its currency changes: `Some((true, f))` multiplies by `f`,
@@ -387,7 +397,11 @@ pub(crate) fn rescale_sentence(
     id: &str,
     currency: &str,
 ) -> Result<Option<String>> {
-    let Some((up, factor)) = scale(connection, id, currency)? else {
+    let scaled = scale(connection, id, currency)?;
+    if let Some(sentence) = super::money_repeat::currency_check(connection, id, currency, scaled)? {
+        return Ok(Some(sentence));
+    }
+    let Some((up, factor)) = scaled else {
         return Ok(None);
     };
     let id_bytes = crate::id::parse_id_bytes(id)?;
@@ -428,6 +442,7 @@ pub(crate) fn rescale_sentence(
 pub(crate) fn relabel(connection: &Connection, id: &str, currency: &str) -> Result<bool> {
     let id_bytes = crate::id::parse_id_bytes(id)?;
     let scaled = scale(connection, id, currency)?;
+    super::money_repeat::relabel(connection, id_bytes, currency)?;
     let (up, factor) = scaled.unwrap_or((true, 1));
     let operator = if up { '*' } else { '/' };
     // Change both ends atomically so the range never inverts. The account FK is deferred.

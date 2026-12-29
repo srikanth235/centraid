@@ -6,6 +6,14 @@ use centraid_vault::lookups;
 
 use crate::action::{ActionDecl, Handoff, Scope, Ty, act, mint, mint_req, opt, req, screen};
 
+const fn restore_repeat(qualifier: &'static str, inverse: &'static str) -> ActionDecl {
+    const INPUT: &[crate::action::Field] = &[req("expected_rev", Ty::Int), req("id", Ty::Text)];
+    act("txn", "restore_repeat", "txn.restore_repeat", INPUT)
+        .q(qualifier)
+        .pair(inverse)
+        .hand(Handoff::Open)
+}
+
 pub const ACTIONS: &[ActionDecl] = &[
     act(
         "goal",
@@ -183,6 +191,76 @@ pub const ACTIONS: &[ActionDecl] = &[
     .here(&[Scope::Account])
     .pair("checkpoint.record")
     .say("log", &["account"]),
+    act(
+        "txn",
+        "add_repeat",
+        "txn.add_repeat",
+        &[
+            req("account_id", Ty::Text),
+            mint_req("id"),
+            opt("source_id", Ty::NullableText),
+            req("term", Ty::Object),
+            opt("to_account_id", Ty::NullableText),
+        ],
+    )
+    .pair("txn.restore_repeat/add")
+    .hand(Handoff::Open),
+    act(
+        "txn",
+        "edit_repeat",
+        "txn.edit_repeat",
+        &[
+            req("expected_rev", Ty::Int),
+            req("id", Ty::Text),
+            req("term", Ty::Object),
+        ],
+    )
+    .pair("txn.restore_repeat/edit")
+    .hand(Handoff::Open),
+    act(
+        "txn",
+        "stop_repeat",
+        "txn.stop_repeat",
+        &[req("expected_rev", Ty::Int), req("id", Ty::Text)],
+    )
+    .pair("txn.restore_repeat/stop")
+    .hand(Handoff::Open),
+    act(
+        "txn",
+        "respond_repeat",
+        "txn.respond_repeat",
+        &[
+            req("day", Ty::Text),
+            req("decision", Ty::OneOf(&["add", "change", "skip"])),
+            req("expected_rev", Ty::Int),
+            req("id", Ty::Text),
+            opt("payment", Ty::Object),
+        ],
+    )
+    .pair("txn.restore_repeat/respond")
+    .hand(Handoff::Open),
+    act(
+        "txn",
+        "apply_repeat",
+        "txn.apply_repeat",
+        &[req("expected_rev", Ty::Int), req("id", Ty::Text)],
+    )
+    .pair("txn.restore_repeat/apply")
+    .hand(Handoff::Open),
+    act(
+        "txn",
+        "import_repeat",
+        "txn.import_repeat",
+        &[req("item", Ty::Object)],
+    )
+    .pair("txn.restore_repeat/import")
+    .hand(Handoff::Open),
+    restore_repeat("add", "txn.add_repeat"),
+    restore_repeat("edit", "txn.edit_repeat"),
+    restore_repeat("stop", "txn.stop_repeat"),
+    restore_repeat("respond", "txn.respond_repeat"),
+    restore_repeat("apply", "txn.apply_repeat"),
+    restore_repeat("import", "txn.import_repeat"),
     act(
         "rule",
         "add",
