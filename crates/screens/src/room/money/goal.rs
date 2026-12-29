@@ -630,6 +630,7 @@ impl GoalForm {
         self.accounts
             .iter()
             .find(|account| account.id == self.typed.account_id)
+            .or(self.accounts.first())
             .map_or("", |account| account.currency.as_str())
     }
 
@@ -734,7 +735,8 @@ impl GoalForm {
             .goal
             .as_ref()
             .map_or(0, |goal| goal.saved_minor - goal.starting_minor);
-        (!title.is_empty() && !currency.is_empty() && starting_minor >= 0).then(|| Goal {
+        let kept = !self.typed.account_id.is_empty();
+        (!title.is_empty() && kept && starting_minor >= 0).then(|| Goal {
             id: self.editing.clone().unwrap_or_default(),
             title: title.to_owned(),
             account_id: self.typed.account_id.clone(),

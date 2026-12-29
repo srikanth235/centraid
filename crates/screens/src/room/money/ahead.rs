@@ -193,7 +193,7 @@ fn totals(b: &mut Build<'_>, ahead: &ComingUp, today: &str) -> Vec<wire::RoomBlo
                     word
                 }
             };
-            blocks::facts(vec![
+            blocks::inline_facts(vec![
                 blocks::fact(
                     &label(words::ahead_out(EN)),
                     &shown(flow.outgoing_minor),

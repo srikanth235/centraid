@@ -214,7 +214,7 @@ impl View {
             selector_id,
             summary: words::report_chart(EN, self.months as u64),
             series: vec![
-                series(false, words::report_full_months(EN), "petrol"),
+                series(false, words::report_full_months(EN), "money"),
                 series(true, words::report_this_month(EN), "graphite"),
             ],
             x_ticks: summary

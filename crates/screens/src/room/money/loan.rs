@@ -293,8 +293,11 @@ pub(super) fn top(
     let field = extra
         .field(&mut b.sel, "extra", &words::loan_extra(EN), &loan.currency)
         .build();
-    let mut more = vec![form::form(vec![field], Vec::new(), Save::None)];
-    more.extend(faster(&loan, &plan).map(|line| blocks::quiet(&line)));
+    let said = faster(&loan, &plan).unwrap_or_else(|| words::loan_if_more_hint(EN));
+    let more = vec![
+        blocks::quiet(&said),
+        form::form(vec![field], Vec::new(), Save::None),
+    ];
     content.push(
         blocks::section(&mut b.sel, "section/loan/extra", &words::loan_if_more(EN))
             .blocks(more)

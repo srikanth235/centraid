@@ -138,6 +138,7 @@ catalog! {
     plain loan_repeat_auto = ("added for you", "added for you");
     plain loan_repeat_ask = ("asks first", "asks first");
     plain loan_if_more = ("If you paid more", "If you paid more");
+    plain loan_if_more_hint = ("Type what you could add each month to see when the loan would end and how much less interest there would be.", "Type what you could add each month to see when the loan would end and how much less interest there would be.");
     plain loan_extra = ("Extra each month", "Extra each month");
     plain loan_extra_once = ("Extra this time · optional", "Extra this time · optional");
     counted loan_faster = ("Paid off about {month}, 1 month sooner, with about {saved} less interest.", "Paid off about {month}, {n} months sooner, with about {saved} less interest.");
