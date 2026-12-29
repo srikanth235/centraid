@@ -39,7 +39,6 @@ struct KitMenuList: View {
         .scrollBounceBehavior(.basedOnSize)
         .frame(width: Self.width)
         .frame(maxHeight: 520)
-        .fixedSize(horizontal: false, vertical: true)
         .accessibilityIdentifier(menu.selectorID)
     }
 
