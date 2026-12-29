@@ -1338,6 +1338,17 @@ impl Door for CtxDoor<'_> {
         self.ctx.reader().map_err(|error| Refused::of(&error))
     }
 
+    fn set_creation_place(
+        &self,
+        owner: &str,
+        id: &str,
+        place: Option<centraid_vault::creation_place::CreationPlace>,
+    ) -> std::result::Result<bool, Refused> {
+        self.ctx
+            .set_creation_place(owner, id, place)
+            .map_err(|error| Refused::of(&error))
+    }
+
     fn vault_id(&self) -> String {
         self.ctx.vault_id()
     }

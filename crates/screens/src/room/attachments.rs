@@ -352,6 +352,9 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
             }
             let made = done.output.as_ref().and_then(|out| out["id"].as_str());
             let mut out = Outcome::done(&done.sentence, done.undo);
+            if matches!(kind, "camera" | "scan") {
+                return Some(super::location::capture(e.door, &done, out));
+            }
             if kind == "edited"
                 && let Some(made) = made
             {
@@ -384,9 +387,8 @@ fn place_in(e: &Event<'_>, item: &str, command: &str) -> &'static str {
 fn content_route(kind: &str, media_type: &str, name: &str) -> Option<(&'static str, &'static str)> {
     use centraid_vault::commands::photo::Form;
     match (kind, Form::of(media_type)) {
-        ("photo" | "edited" | "camera" | "picture", Some(Form::Photo)) => {
-            Some(("photo.add", "picker"))
-        }
+        ("camera", Some(Form::Photo)) => Some(("photo.add", "camera")),
+        ("photo" | "edited" | "picture", Some(Form::Photo)) => Some(("photo.add", "picker")),
         ("picture", Some(Form::Video))
             if preview_kind(media_type, name) == wire::ShellPreviewKind::Video =>
         {
@@ -631,7 +633,14 @@ mod tests {
         );
         let picker = Some(("photo.add", "picker"));
         for kind in ["photo", "camera", "picture", "edited"] {
-            assert_eq!(content_route(kind, "image/jpeg", "tree.jpg"), picker);
+            assert_eq!(
+                content_route(kind, "image/jpeg", "tree.jpg"),
+                if kind == "camera" {
+                    Some(("photo.add", "camera"))
+                } else {
+                    picker
+                }
+            );
             assert_eq!(content_route(kind, "application/pdf", "tree.pdf"), None);
             assert_eq!(content_route(kind, "audio/mpeg", "song.mp3"), None);
             assert_eq!(

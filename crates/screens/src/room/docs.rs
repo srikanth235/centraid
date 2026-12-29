@@ -2500,6 +2500,7 @@ impl RoomScreen for DocDetail {
         }
 
         let edit = (!missing && editable).then(|| Handler::Tag("edit".to_owned()));
+        let recorded = super::location::recorded(b, &self.id);
         let mut menu = doc_menu(
             &mut b.sel,
             "header/menu",
@@ -2511,7 +2512,10 @@ impl RoomScreen for DocDetail {
         if !missing {
             menu = menu.share();
         }
-        let menu = menu.trash(Handler::Tag("trash".to_owned())).build();
+        let menu = menu
+            .location(recorded)
+            .trash(Handler::Tag("trash".to_owned()))
+            .build();
 
         let path = match doc.parent_id.as_deref() {
             Some(folder) => folder_path(b, folder),

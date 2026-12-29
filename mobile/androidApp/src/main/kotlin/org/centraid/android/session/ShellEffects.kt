@@ -45,6 +45,7 @@ import org.centraid.android.kit.ClipboardSensitivity
 import org.centraid.android.kit.SecretStores
 import org.centraid.android.kit.ChatModelStore
 import org.centraid.android.kit.ModelFileTransfer
+import org.centraid.android.kit.OwnerPrompt
 import org.centraid.android.kit.effectAttempt
 import org.centraid.android.screens.ShareCopyFailed
 import org.centraid.android.screens.shareCopy
@@ -397,6 +398,9 @@ internal class ShellEffects(
             }
             effect.clipboard_copy != null -> copyToClipboard(effect.clipboard_copy!!)
             effect.permission_status != null -> permissionStatus(effect.permission_status!!.kind)
+            effect.current_location != null -> currentLocation(context, effect.current_location!!, OwnerPrompt.resumed) {
+                ui?.ask(it)
+            }
             effect.phone_watch != null -> phoneWatch(
                 effect.phone_watch!!.system,
                 effect.phone_watch!!.on,
@@ -809,6 +813,7 @@ private fun appDetailsIntent(packageName: String) =
     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
 
 internal fun settingsIntent(system: String, packageName: String): Intent = when {
+    system == "location_services" -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
     system == "screen_lock" -> Intent(Settings.ACTION_SECURITY_SETTINGS)
     system == "exact_alarms" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
         Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.fromParts("package", packageName, null))

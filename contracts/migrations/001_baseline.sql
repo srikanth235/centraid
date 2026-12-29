@@ -687,6 +687,14 @@ CREATE TABLE place (
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
 ) STRICT;
 
+CREATE TABLE creation_place (
+  entity_id    BLOB PRIMARY KEY CHECK (length(entity_id) = 16),
+  entity_kind  TEXT NOT NULL,
+  lat_e2       INTEGER NOT NULL CHECK (lat_e2 BETWEEN -9000 AND 9000),
+  lon_e2       INTEGER NOT NULL CHECK (lon_e2 BETWEEN -18000 AND 18000),
+  FOREIGN KEY (entity_id, entity_kind) REFERENCES entity(id, kind) ON DELETE CASCADE
+) STRICT;
+
 -- D1, D5, L3, L4. `timing` says how `starts`/`ends` read (A2): a zoned time is an instant, a floating
 -- one a wall clock to the minute, an all-day one a date; `zone` is set exactly when zoned. The
 -- calendar is the event's HOME (`entity.parent_id`, required by `entity_kind.may_be_top`).
@@ -786,7 +794,7 @@ CREATE TABLE reminder (
   field_id      BLOB CHECK (field_id IS NULL OR length(field_id) = 16),
   offset_min    INTEGER NOT NULL,
   snoozed_until INTEGER CHECK (snoozed_until IS NULL OR snoozed_until >= 0),
-  cadence_from  INTEGER CHECK (cadence_from IS NULL OR (cadence_from >= 0 AND entity_kind = 'person'
+  cadence_from  INTEGER CHECK (cadence_from IS NULL OR (cadence_from >= 0
                   AND offset_min = 0 AND date_id IS NULL AND field_id IS NULL)),
   via_child     INTEGER GENERATED ALWAYS AS (date_id IS NOT NULL OR field_id IS NOT NULL OR cadence_from IS NOT NULL) VIRTUAL,
   dated_field   INTEGER GENERATED ALWAYS AS (CASE WHEN field_id IS NOT NULL THEN 1 END) VIRTUAL,
@@ -808,6 +816,10 @@ CREATE TRIGGER event_edit_clears_its_snooze AFTER UPDATE OF starts, ends, timing
   BEGIN UPDATE reminder SET snoozed_until = NULL WHERE entity_id = new.id AND snoozed_until IS NOT NULL; END;
 CREATE INDEX reminder_by_cadence ON reminder(entity_id) WHERE cadence_from IS NOT NULL;
 CREATE TRIGGER reminder_needs_a_cadence BEFORE INSERT ON reminder
+  WHEN new.cadence_from IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM person WHERE id = new.entity_id AND cadence_days IS NOT NULL AND id IS NOT (SELECT self_id FROM vault))
+  BEGIN SELECT RAISE(ABORT, 'Choose how often to keep in touch first.'); END;
+CREATE TRIGGER reminder_edit_needs_a_cadence BEFORE UPDATE OF entity_id, cadence_from ON reminder
   WHEN new.cadence_from IS NOT NULL AND NOT EXISTS (
     SELECT 1 FROM person WHERE id = new.entity_id AND cadence_days IS NOT NULL AND id IS NOT (SELECT self_id FROM vault))
   BEGIN SELECT RAISE(ABORT, 'Choose how often to keep in touch first.'); END;
@@ -1698,7 +1710,7 @@ INSERT INTO vocab (domain, code) VALUES
   ('palette','slate'),
   ('arrival_via','picker'), ('arrival_via','vcard'), ('arrival_via','markdown'), ('arrival_via','csv'),
   ('arrival_via','scan'), ('arrival_via','upload'), ('arrival_via','share'), ('arrival_via','ics'),
-  ('arrival_via','apple_health'),
+  ('arrival_via','apple_health'), ('arrival_via','camera'),
   ('contact_point_kind','phone'), ('contact_point_kind','email'), ('contact_point_kind','address'),
   ('contact_point_kind','url'), ('contact_point_kind','handle'), ('contact_point_kind','social'), ('contact_point_kind','im'),
   ('photo_form','photo'), ('photo_form','video'), ('photo_form','scan'),
@@ -1731,7 +1743,7 @@ INSERT INTO vocab (domain, code) VALUES
 
 
 INSERT INTO arrival_via_kind (via, entity_kind) VALUES
-  ('picker','photo'), ('vcard','person'), ('markdown','note'), ('csv','person'), ('csv','locker_item'),
+  ('picker','photo'), ('camera','photo'), ('scan','photo'), ('vcard','person'), ('markdown','note'), ('csv','person'), ('csv','locker_item'),
   ('csv','txn'), ('scan','document'), ('upload','document'),
   ('share','document'), ('share','photo'), ('share','note'), ('ics','event'),
   ('apple_health','workout'), ('apple_health','reading');

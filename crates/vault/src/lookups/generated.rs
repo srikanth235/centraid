@@ -183,7 +183,7 @@ codes! { MessageNotice, 1;
     DocTruncated => "doc_truncated",
 }
 
-pub const ARRIVAL_VIA: [&str; 9] = [
+pub const ARRIVAL_VIA: [&str; 10] = [
     "picker",
     "vcard",
     "markdown",
@@ -193,6 +193,7 @@ pub const ARRIVAL_VIA: [&str; 9] = [
     "share",
     "ics",
     "apple_health",
+    "camera",
 ];
 
 pub const CONTAINER_KIND: [&str; 6] = [
@@ -265,7 +266,7 @@ codes! { TxnStatus, 3;
 }
 
 macro_rules! vocab_json {
-    (arrival_via) => { r#"["picker", "vcard", "markdown", "csv", "scan", "upload", "share", "ics", "apple_health"]"# };
+    (arrival_via) => { r#"["picker", "vcard", "markdown", "csv", "scan", "upload", "share", "ics", "apple_health", "camera"]"# };
     (container_kind) => { r#"["notebook", "folder", "album", "list", "task_list", "calendar"]"# };
     (event_availability) => { r#"["busy", "free", "tentative"]"# };
     (event_guest_role) => { r#"["required", "optional", "non-participant"]"# };

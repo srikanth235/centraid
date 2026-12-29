@@ -580,6 +580,93 @@ fn the_same_bytes_offered_twice_commit_once_and_a_trashed_photograph_stays_trash
 }
 
 #[test]
+fn creation_location_belongs_only_to_fresh_captures_without_an_existing_place() {
+    use centraid_vault::creation_place::CreationPlace;
+    let w = world("creation-place");
+    let point = Some(CreationPlace {
+        lat_e2: 3800,
+        lon_e2: -900,
+    });
+    for via in ["picker", "share"] {
+        let id = id_of(&photo(
+            &w,
+            via,
+            json!({ "arrived_via":via, "arrived_label":"picked.jpg" }),
+        ));
+        assert!(
+            !w.vault().set_creation_place(&id, point).unwrap().value,
+            "{via}"
+        );
+    }
+    let raw = id_of(&photo(&w, "without-origin", json!({})));
+    assert!(!w.vault().set_creation_place(&raw, point).unwrap().value);
+    let existing = id_of(&photo(
+        &w,
+        "prior-coordinates",
+        json!({"arrived_via":"camera","arrived_label":"shot.jpg","lat":48.8584,"lon":2.2945}),
+    ));
+    assert!(
+        !w.vault()
+            .set_creation_place(&existing, point)
+            .unwrap()
+            .value
+    );
+    assert_eq!(
+        w.one::<f64>("SELECT lat FROM photo WHERE id = ?1", &[&existing]),
+        48.8584
+    );
+
+    let capture = |seed| {
+        id_of(&photo(
+            &w,
+            seed,
+            json!({"arrived_via":"camera","arrived_label":"photo.jpg"}),
+        ))
+    };
+    let shot = capture("fresh");
+    let commit = w.vault().set_creation_place(&shot, point).unwrap();
+    assert!(commit.value);
+    assert!(commit.tables.iter().any(|table| table == "creation_place"));
+    assert!(
+        !w.vault()
+            .set_creation_place(
+                &shot,
+                Some(CreationPlace {
+                    lat_e2: 1000,
+                    lon_e2: 2000
+                })
+            )
+            .unwrap()
+            .value
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT lat_e2 FROM creation_place WHERE entity_id=?1",
+            &[&shot]
+        ),
+        3800
+    );
+    assert!(
+        w.one::<Option<f64>>("SELECT lat FROM photo WHERE id=?1", &[&shot])
+            .is_none()
+    );
+    assert!(w.vault().set_creation_place(&shot, None).unwrap().value);
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM creation_place WHERE entity_id=?1",
+            &[&shot]
+        ),
+        0
+    );
+    let trashed = capture("trashed");
+    w.ok("entity.trash", json!({"ids":[trashed]}));
+    assert!(!w.vault().set_creation_place(&trashed, point).unwrap().value);
+    let stale = capture("stale");
+    w.scratch.clock.advance_ms(60_001);
+    assert!(!w.vault().set_creation_place(&stale, point).unwrap().value);
+}
+
+#[test]
 fn a_picked_photograph_is_an_arrival_and_the_form_follows_the_bytes() {
     let w = world("dp_photo_arrival");
     let id = id_of(&photo(

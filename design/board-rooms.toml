@@ -1011,6 +1011,21 @@ world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
 
+[LocationConnection]
+room = "settings/location"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
+
+[LocationConnected]
+reach = "manual: enable Location in Connected apps"
+
+[LocationRemove]
+reach = "manual: choose Remove location from a saved item"
+
+[LocationSaved]
+reach = "manual: open Location when saved on a new item"
+
 [ConnectedApps]
 room = "settings/apps"
 world = "demo"

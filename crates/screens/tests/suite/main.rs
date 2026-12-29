@@ -23,6 +23,7 @@ mod chat_trash;
 mod chat_undone_title;
 mod chats_error;
 mod courtyard;
+mod creation_location;
 mod design_rulings;
 mod docs_file_import;
 mod error_words;

@@ -518,6 +518,15 @@ pub trait Door {
         None
     }
 
+    fn set_creation_place(
+        &self,
+        _owner: &str,
+        _id: &str,
+        _place: Option<centraid_vault::creation_place::CreationPlace>,
+    ) -> Result<bool, Refused> {
+        Ok(false)
+    }
+
     /// What a draft is kept under for the vault in front.
     fn vault_id(&self) -> String {
         String::new()

@@ -148,6 +148,7 @@ pub const DEVICE_KEYS: &[KeyDecl] = &[
     key("setup.not-now", "D8", Core, Settings, Opaque),
     key("setup.backup-landed", "D8", Core, Settings, Opaque),
     key("gw", "D8", Core, Settings, Opaque),
+    key("location.access", "D8", Core, Device, Json(1)),
     key("install-id", "D8", Core, Device, Opaque),
     family("follower-device.", "D8", Shell, Settings, Opaque),
     family("follow.", "D13", Core, Device, Json(1)),

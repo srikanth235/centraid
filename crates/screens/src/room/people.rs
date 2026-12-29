@@ -2776,7 +2776,7 @@ impl RoomScreen for TouchKindSheet {
                 let sentence = fill(&words::catch_up_logged(EN), &[("kind", &kind.title)]);
                 let mut outcome = Outcome::done(&sentence, done.undo);
                 outcome.nav = super::screen::Nav::Pop;
-                outcome
+                super::location::capture(e.door, &done, outcome)
             }
             Err(refused) => Outcome::refuse(&refused.0),
         }
@@ -2941,13 +2941,26 @@ impl RoomScreen for TouchForm {
             Handler::Tag("touch:remove".to_owned()),
         );
         remove.link = true;
+        let mut content = vec![kind, form::form(fields, Vec::new(), Save::Explicit(save))];
+        if super::location::recorded(b, &self.id) {
+            let label = crate::strings::follow::location_saved(EN);
+            let location = blocks::row(
+                &mut b.sel,
+                "touch/location",
+                &label,
+                super::location::page(&self.id),
+            )
+            .chevron();
+            content.push(
+                blocks::section(&mut b.sel, "section/location", "")
+                    .block(location.into_block())
+                    .into_block(),
+            );
+        }
+        content.push(blocks::action_stack(vec![remove]));
         room(wire::RoomKind::Sheet, &self.key())
             .title(&words::touch_edit(EN))
-            .ready(vec![
-                kind,
-                form::form(fields, Vec::new(), Save::Explicit(save)),
-                blocks::action_stack(vec![remove]),
-            ])
+            .ready(content)
             .build()
     }
 

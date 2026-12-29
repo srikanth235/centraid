@@ -26,6 +26,7 @@ internal class RoomShellEffectPerformer(
         effect.photo_delete != null -> run(effect)
         effect.model_download != null -> run(effect)
         effect.permission_status != null -> run(effect)
+        effect.current_location != null -> run(effect)
         effect.model_download_pause != null -> run(effect)
         effect.delete_model_file != null -> run(effect)
         effect.render_edit != null -> run(effect)

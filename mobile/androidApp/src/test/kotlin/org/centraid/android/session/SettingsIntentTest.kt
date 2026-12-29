@@ -34,6 +34,16 @@ class SettingsIntentTest {
     }
 
     @Test
+    fun locationServicesAndAppPermissionUseSeparateSettings() {
+        val location = settingsIntent("location_services", app)
+        assertEquals(Settings.ACTION_LOCATION_SOURCE_SETTINGS, location.action)
+        assertEquals(null, location.data)
+        val permission = settingsIntent("location", app)
+        assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, permission.action)
+        assertEquals("package:$app", permission.dataString)
+    }
+
+    @Test
     fun otherStoresKeepAppDetails() {
         val intent = settingsIntent("contacts", app)
         assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, intent.action)

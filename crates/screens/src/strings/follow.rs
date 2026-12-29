@@ -4,6 +4,23 @@
 //! the phone app's own name with the phone's in front, so it is not taken for Centraid's own app.
 
 catalog! {
+    plain location = ("Location", "Location");
+    plain location_connect = ("Connect location", "Connect location");
+    plain location_disconnect = ("Disconnect location", "Disconnect location");
+    plain location_saved = ("Location when saved", "Location when saved");
+    plain location_open = ("Open in Maps", "Open in Maps");
+    plain location_remove = ("Remove location", "Remove location");
+    plain location_remove_sure = ("Remove this location?", "Remove this location?");
+    plain location_gone = ("Location removed", "Location removed");
+    plain location_accuracy = ("Approximate location when you saved this item.", "Approximate location when you saved this item.");
+    plain location_for = ("Save your approximate location with new notes, scans, photos you take here, expenses, workouts and interactions as you record them.", "Save your approximate location with new notes, scans, photos you take here, expenses, workouts and interactions as you record them.");
+    plain location_scope = ("Only while Centraid is open. If your phone has no location, your item still saves. Imported items and later edits stay as they are.", "Only while Centraid is open. If your phone has no location, your item still saves. Imported items and later edits stay as they are.");
+    plain location_kept = ("Disconnecting leaves saved locations on your items. Remove a location from the item itself.", "Disconnecting leaves saved locations on your items. Remove a location from the item itself.");
+    plain location_disabled = ("Location access is off", "Location access is off");
+    plain location_unavailable = ("Location is off on this phone", "Location is off on this phone");
+    plain location_device = ("Couldn’t save this choice. Try again.", "Couldn’t save this choice. Try again.");
+    plain location_map_error = ("Couldn’t open the map.", "Couldn’t open the map.");
+
     plain connection_details = ("Connection details", "Connection details");
     plain follow_row = ("Connect {store}", "Connect {store}");
     plain calendar_meta = (

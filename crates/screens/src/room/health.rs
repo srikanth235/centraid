@@ -3060,7 +3060,9 @@ impl RoomScreen for WorkoutDetailRoom {
             blocks_out.push(blocks::origin(&mut b.sel, &line, None));
         }
 
+        let recorded = super::location::recorded(b, &self.id);
         let menu = workout_menu(&mut b.sel, "menu", &self.id, detail.starred_at.is_some())
+            .location(recorded)
             .trash(item_menu::to_trash(&self.id, true))
             .build();
 
@@ -3191,6 +3193,7 @@ struct WorkoutForm {
     loaded: bool,
     drafted: bool,
     dirty: bool,
+    default_start: Option<String>,
     expected_rev: Option<i64>,
     selected_type: String,
     original_fields: BTreeMap<String, String>,
@@ -3204,6 +3207,7 @@ impl WorkoutForm {
             drafted: false,
             dirty: false,
             expected_rev: None,
+            default_start: None,
             selected_type: "run".to_owned(),
             original_fields: BTreeMap::new(),
         }
@@ -3216,6 +3220,7 @@ impl WorkoutForm {
             drafted: false,
             dirty: false,
             expected_rev: None,
+            default_start: None,
             selected_type: "run".to_owned(),
             original_fields: BTreeMap::new(),
         }
@@ -3357,7 +3362,9 @@ impl RoomScreen for WorkoutForm {
                 }
                 self.drafted = true;
             } else {
-                b.ui.fields.get_or("starts", &now_typed(b.door));
+                let start = now_typed(b.door);
+                b.ui.fields.get_or("starts", &start);
+                self.default_start = Some(start);
             }
             if self.id.is_some() {
                 for name in [
@@ -3514,6 +3521,9 @@ impl RoomScreen for WorkoutForm {
             return Outcome::default();
         }
         if let Input::Moment(value) = input {
+            if tag == "starts" {
+                self.default_start = None;
+            }
             e.ui.fields.reset(tag, value.clone());
         }
         if matches!(input, Input::Text(_) | Input::Moment(_)) {
@@ -3665,15 +3675,14 @@ impl RoomScreen for WorkoutForm {
         match e.door.act(&act) {
             Ok(done) => {
                 self.clear_draft(e.door);
-                Outcome {
-                    nav: super::screen::Nav::Pop,
-                    status: Some(super::screen::Status {
-                        sentence: done.sentence,
-                        undo: done.undo,
-                        refused: false,
-                        seq: 0,
-                    }),
-                    ..Outcome::default()
+                let mut out = Outcome::done(&done.sentence, done.undo);
+                out.nav = super::screen::Nav::Pop;
+                if self.default_start.as_deref() == Some(starts_typed.as_str())
+                    && starts_typed.starts_with(&e.door.today())
+                {
+                    super::location::capture(e.door, &done, out)
+                } else {
+                    out
                 }
             }
             Err(refused) => Outcome::refuse(&refused.0),

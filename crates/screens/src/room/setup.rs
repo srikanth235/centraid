@@ -369,6 +369,7 @@ pub fn registry() -> Registry {
     Registry::new()
         .exact(COURTYARD, || Box::new(Courtyard))
         .exact(CONNECTED_APPS, || Box::new(ConnectedApps))
+        .merge(super::location::registry())
 }
 
 struct Courtyard;
@@ -385,6 +386,7 @@ impl RoomScreen for ConnectedApps {
         let stores = stores(b, None);
         let mut rows = store_rows(b, &stores);
         rows.push(super::docs::connected_folders_row(b));
+        rows.push(super::location::connection_row(b));
         let list = blocks::section(&mut b.sel, "apps/stores", "")
             .blocks(rows)
             .into_block();

@@ -2680,6 +2680,7 @@ message ShellEffect {
     ShellModelDownloadPause model_download_pause = 18;
     DeleteModelFile delete_model_file = 19;
     ShellSetAppIcon set_app_icon = 42;
+    ShellCurrentLocation current_location = 43;
   }
 }
 
@@ -2925,6 +2926,17 @@ message ShellPermissionStatus {
   string kind = 1;
 }
 
+message ShellCurrentLocation {
+  bool ask_permission = 1;
+}
+
+message ShellPosition {
+  double latitude = 1;
+  double longitude = 2;
+  double accuracy_m = 3;
+  int64 measured_at_ms = 4;
+}
+
 message ShellDone {}
 
 message ShellPreviewClosed {
@@ -2974,6 +2986,7 @@ message ShellEffectResult {
     ShellOwner owner = 6;
     ShellPhotoDeleted photo_deleted = 7;
     ShellPreviewClosed preview_closed = 8;
+    ShellPosition position = 9;
   }
 }
 

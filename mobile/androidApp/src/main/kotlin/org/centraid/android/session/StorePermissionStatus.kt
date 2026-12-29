@@ -17,6 +17,7 @@ internal fun existingStoreGrant(context: Context, system: String): FollowGrant {
         "photos", "camera_roll" -> return mediaGrant(context.grantedMedia())
         "contacts" -> Manifest.permission.READ_CONTACTS
         "calendar" -> Manifest.permission.READ_CALENDAR
+        "location" -> return context.locationGrant()
         "camera" -> Manifest.permission.CAMERA
         "notifications" -> if (Build.VERSION.SDK_INT >= 33) Manifest.permission.POST_NOTIFICATIONS else null
         else -> null

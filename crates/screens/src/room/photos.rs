@@ -2037,7 +2037,9 @@ impl RoomScreen for PhotoViewer {
         }
 
         let page = Scope::Library.photo(&self.id);
+        let recorded = super::location::recorded(b, &self.id);
         let mut menu = ItemMenu::new(&mut b.sel, "viewer/menu", &self.id)
+            .location(recorded)
             .share()
             .star(photo.starred)
             .tag()

@@ -1344,6 +1344,21 @@ fn keep_in_touch_is_opt_in_and_tracks_contact_without_moving_birthday_alerts() {
     };
     assert_eq!(fires(), ["2026-02-14T09:00"]);
     let alert = id_of(&w.ok("reminder.add", input.clone()), "id");
+    let no_cadence = add(&w, "Bea");
+    for sql in [
+        "INSERT INTO reminder (id,entity_id,entity_kind,offset_min,cadence_from)
+         SELECT zeroblob(16),?1,entity_kind,offset_min,cadence_from FROM reminder WHERE id=?2",
+        "UPDATE reminder SET entity_id=?1 WHERE id=?2",
+    ] {
+        let attempt = w.vault().commit(|tx| {
+            tx.connection().execute(
+                sql,
+                [common::bind_param(&no_cadence), common::bind_param(&alert)],
+            )?;
+            Ok(())
+        });
+        assert!(attempt.is_err_and(|error| error.to_string().contains("how often")));
+    }
     assert!(w.refused("reminder.add", input.clone()).contains("already"));
     assert_eq!(fires(), ["2026-01-08T09:00", "2026-02-14T09:00"]);
     w.scratch.clock.advance_days(7);

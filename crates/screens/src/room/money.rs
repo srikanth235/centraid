@@ -2817,7 +2817,9 @@ impl RoomScreen for TxnDetailRoom {
         let (shown, tone) = flow_look(txn.amount_minor, &txn.currency);
         let amount_str = fmt_minor(txn.amount_minor, &txn.currency);
         let starred = txn.starred_at.is_some();
+        let recorded = super::location::recorded(b, &self.id);
         let page_menu = txn_menu(&mut b.sel, "menu", &self.id, starred, !transfers.is_empty())
+            .location(recorded)
             .trash(item_menu::to_trash(&self.id, true))
             .build();
 
@@ -3647,6 +3649,7 @@ struct TxnForm {
     more: bool,
     dirty: bool,
     drafted: bool,
+    resumed: bool,
     error: Option<String>,
     date_error: Option<String>,
     value_date_error: Option<String>,
@@ -3729,6 +3732,7 @@ impl TxnForm {
             more: false,
             dirty: false,
             drafted: false,
+            resumed: false,
             error: None,
             date_error: None,
             value_date_error: None,
@@ -3998,8 +4002,8 @@ impl RoomScreen for TxnForm {
                         .iter()
                         .any(|name| !self.fields.get_or(name, "").value().is_empty());
             } else {
-                let restored = self.restore_draft(b.door);
-                if !restored {
+                self.resumed = self.restore_draft(b.door);
+                if !self.resumed {
                     self.fields.set_str("date", &b.door.today());
                 }
                 if self.account_id.is_empty() {
@@ -4730,15 +4734,16 @@ impl TxnForm {
                 Ok(done) => {
                     save_last_used_account(e.door, &self.account_id);
                     self.clear_draft(e.door);
-                    Outcome {
-                        nav: super::screen::Nav::Pop,
-                        status: Some(super::screen::Status {
-                            sentence: done.sentence,
-                            undo: done.undo,
-                            refused: false,
-                            seq: 0,
-                        }),
-                        ..Outcome::default()
+                    let mut out = Outcome::done(&done.sentence, done.undo);
+                    out.nav = super::screen::Nav::Pop;
+                    if signed < 0
+                        && date == e.door.today()
+                        && (value_date.is_empty() || value_date == date)
+                        && !self.resumed
+                    {
+                        super::location::capture(e.door, &done, out)
+                    } else {
+                        out
                     }
                 }
                 Err(refused) => Outcome::refuse(&refused.0),

@@ -546,6 +546,15 @@ CREATE TABLE contact_point (
   FOREIGN KEY (kind, kind_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
 ) STRICT;
 
+-- table creation_place on creation_place
+CREATE TABLE creation_place (
+  entity_id    BLOB PRIMARY KEY CHECK (length(entity_id) = 16),
+  entity_kind  TEXT NOT NULL,
+  lat_e2       INTEGER NOT NULL CHECK (lat_e2 BETWEEN -9000 AND 9000),
+  lon_e2       INTEGER NOT NULL CHECK (lon_e2 BETWEEN -18000 AND 18000),
+  FOREIGN KEY (entity_id, entity_kind) REFERENCES entity(id, kind) ON DELETE CASCADE
+) STRICT;
+
 -- table derivative on derivative
 CREATE TABLE derivative (
   blob       BLOB NOT NULL REFERENCES blob(hash) ON DELETE CASCADE CHECK (length(blob) = 32),
@@ -1182,7 +1191,7 @@ CREATE TABLE reminder (
   field_id      BLOB CHECK (field_id IS NULL OR length(field_id) = 16),
   offset_min    INTEGER NOT NULL,
   snoozed_until INTEGER CHECK (snoozed_until IS NULL OR snoozed_until >= 0),
-  cadence_from  INTEGER CHECK (cadence_from IS NULL OR (cadence_from >= 0 AND entity_kind = 'person'
+  cadence_from  INTEGER CHECK (cadence_from IS NULL OR (cadence_from >= 0
                   AND offset_min = 0 AND date_id IS NULL AND field_id IS NULL)),
   via_child     INTEGER GENERATED ALWAYS AS (date_id IS NOT NULL OR field_id IS NOT NULL OR cadence_from IS NOT NULL) VIRTUAL,
   dated_field   INTEGER GENERATED ALWAYS AS (CASE WHEN field_id IS NOT NULL THEN 1 END) VIRTUAL,
@@ -1820,6 +1829,12 @@ CREATE TRIGGER reading_bounds_update BEFORE UPDATE OF metric, value ON reading
     SELECT 1 FROM health_metric WHERE code = new.metric
        AND (new.value < min_value OR new.value > max_value))
   BEGIN SELECT RAISE(ABORT, 'reading outside declared bounds'); END;
+
+-- trigger reminder_edit_needs_a_cadence on reminder
+CREATE TRIGGER reminder_edit_needs_a_cadence BEFORE UPDATE OF entity_id, cadence_from ON reminder
+  WHEN new.cadence_from IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM person WHERE id = new.entity_id AND cadence_days IS NOT NULL AND id IS NOT (SELECT self_id FROM vault))
+  BEGIN SELECT RAISE(ABORT, 'Choose how often to keep in touch first.'); END;
 
 -- trigger reminder_lead_change_clears_the_snooze on reminder
 CREATE TRIGGER reminder_lead_change_clears_the_snooze AFTER UPDATE OF offset_min ON reminder

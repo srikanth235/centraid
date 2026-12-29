@@ -153,6 +153,15 @@ pub trait RoomCtx {
     /// What a draft is kept under for the vault in front.
     fn vault_id(&self) -> String;
 
+    fn set_creation_place(
+        &self,
+        _vault: &str,
+        _id: &str,
+        _place: Option<centraid_vault::creation_place::CreationPlace>,
+    ) -> Result<bool> {
+        Ok(false)
+    }
+
     /// Whether a vault is in front. A fresh install holds none, and no read can succeed.
     fn founded(&self) -> bool;
 

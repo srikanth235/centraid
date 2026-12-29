@@ -177,6 +177,7 @@ final class RoomStore: ObservableObject {
     private var pumpTask: Task<Void, Never>?
     private var effectTask: Task<Void, Never>?
     private var coreEffectTasks: [UUID: Task<Void, Never>] = [:]
+    private var locationRequests: [UInt64: CurrentLocationRequest] = [:]
     private var changeTask: Task<Void, Never>?
     private let documentText = DocumentTextIndex()
     private var widgetSyncGeneration: UInt64 = 0
@@ -255,7 +256,10 @@ final class RoomStore: ObservableObject {
                    ["document", "shelf", "vault"].contains(change.table) {
                     self.documentText.refresh(core: self.core, switched: change.table != "document")
                 }
-                if change.table == "vault" { self?.resetPhotoContent() }
+                if change.table == "vault" {
+                    self?.cancelLocationRequests()
+                    self?.resetPhotoContent()
+                }
                 if change.table == "appearance" || change.table == "shelf" { await self?.refreshAppearance() }
                 if change.table == "shelf" || change.table == "vault" {
                     await self?.observeStoreAccess()
@@ -339,6 +343,7 @@ final class RoomStore: ObservableObject {
     #endif
 
     func stop() {
+        cancelLocationRequests()
         documentText.stop()
         resetPhotoContent()
         started = false
@@ -438,6 +443,7 @@ final class RoomStore: ObservableObject {
 
     func lifecycle(foreground: Bool) {
         if !foreground {
+            cancelLocationRequests()
             documentText.stop()
             if !backgrounded {
                 secureEpochFloor &+= 1
@@ -1110,6 +1116,28 @@ final class RoomStore: ObservableObject {
         if let pending = activeOwnerCheck {
             activeOwnerCheck = nil
             answer(pending.effect, instance: pending.instance, failed: EffectReason.cancelled)
+        }
+    }
+
+    private func cancelLocationRequests() {
+        for request in locationRequests.values { request.cancel() }
+    }
+
+    private func requestLocation(
+        _ purpose: CurrentLocationRequest.Purpose,
+        effect: Centraid_Core_V1_ShellEffect,
+        instance: UInt64
+    ) {
+        guard !backgrounded, purpose != .connect || !locationRequests.values.contains(where: { $0.purpose == .connect }) else {
+            answer(effect, instance: instance, failed: EffectReason.cancelled)
+            return
+        }
+        let request = CurrentLocationRequest(purpose)
+        locationRequests[effect.effectID] = request
+        request.start { [weak self] outcome in
+            guard let self else { return }
+            self.locationRequests[effect.effectID] = nil
+            self.answer(effect, instance: instance, outcome: outcome, quiet: purpose != .connect)
         }
     }
 
@@ -3239,9 +3267,14 @@ final class RoomStore: ObservableObject {
                     ))
                 }
             }
+        case .currentLocation(let location)?:
+            requestLocation(location.askPermission ? .connect : .read, effect: effect, instance: instance)
         case .permissionStatus(let permission)?:
             var grant = Centraid_Core_V1_ShellGrant()
             switch permission.kind {
+            case "location":
+                requestLocation(.status, effect: effect, instance: instance)
+                return
             case "photos":
                 grant.grant = Self.followGrant(PHPhotoLibrary.authorizationStatus(for: .readWrite))
             case "camera":
@@ -3547,13 +3580,14 @@ final class RoomStore: ObservableObject {
     private func answer(
         _ effect: Centraid_Core_V1_ShellEffect,
         instance: UInt64,
-        outcome: Centraid_Core_V1_ShellEffectResult.OneOf_Outcome
+        outcome: Centraid_Core_V1_ShellEffectResult.OneOf_Outcome,
+        quiet: Bool = false
     ) {
         guard answeredEffectIDs.insert(effect.effectID).inserted else { return }
         var result = Centraid_Core_V1_ShellEffectResult()
         result.effectID = effect.effectID
         result.outcome = outcome
-        send(instance: instance, event: .effectResult(result))
+        enqueue(Self.roomSend(instance: instance, event: .effectResult(result)), instance: instance, quiet: quiet)
     }
 
     private func donePicking() {
@@ -4492,7 +4526,7 @@ final class RoomStore: ObservableObject {
         switch effect.kind {
         case .ownerCheck(let check)?: return check.cancel
         case .clipboardCopy(let copy)?: return !copy.sealed || copy.clearOwned_p
-        case .share?, .previewFile?: return false
+        case .share?, .previewFile?, .currentLocation?: return false
         default: return true
         }
     }
@@ -4505,7 +4539,7 @@ final class RoomStore: ObservableObject {
         guard responseEpoch < secureEpochFloor else { return true }
         if isLifecycleControl(effect) { return true }
         switch effect.kind {
-        case .ownerCheck?, .clipboardCopy?, .share?, .previewFile?: return false
+        case .ownerCheck?, .clipboardCopy?, .share?, .previewFile?, .currentLocation?: return false
         default: return true
         }
     }

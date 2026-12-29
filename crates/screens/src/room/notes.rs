@@ -1736,6 +1736,7 @@ struct JournalEntryForm {
     day: String,
     /// The day the entry is for: the page's, or the day the words kept unsaved were written for.
     entry_day: String,
+    resumed: bool,
     loaded: bool,
     drafted: bool,
     error: Option<String>,
@@ -1746,6 +1747,7 @@ impl JournalEntryForm {
         Self {
             day: day.to_owned(),
             entry_day: day.to_owned(),
+            resumed: false,
             loaded: false,
             drafted: false,
             error: None,
@@ -1763,6 +1765,7 @@ impl JournalEntryForm {
         if let Some(day) = text("day") {
             day.clone_into(&mut self.entry_day);
         }
+        self.resumed = true;
         self.drafted = true;
     }
 
@@ -1892,7 +1895,11 @@ impl RoomScreen for JournalEntryForm {
                 super::draft::clear(e.door, JOURNAL_DRAFT);
                 let mut out = Outcome::done(&done.sentence, done.undo);
                 out.nav = super::screen::Nav::Pop;
-                out
+                if !self.resumed && self.entry_day == e.door.today() {
+                    super::location::capture(e.door, &done, out)
+                } else {
+                    out
+                }
             }
             Err(refused) => {
                 self.error = Some(refused.0.clone());
@@ -2232,7 +2239,9 @@ impl RoomScreen for NoteEditor {
         }
 
         if let Some(id) = &self.id {
+            let recorded = super::location::recorded(b, id);
             let menu = note_menu(&mut b.sel, "header/menu", id, starred)
+                .location(recorded)
                 .share_by(Handler::Tag("share".to_owned()))
                 .tag_by(Handler::Tag("tag-field:open".to_owned()))
                 .trash(Handler::Tag("trash".to_owned()))
@@ -2544,7 +2553,16 @@ impl NoteEditor {
                     self.id = Some(id);
                     self.expected_rev = Some(0);
                     self.autosave_phase = wire::RoomAutosavePhase::Saved;
-                    Outcome::done(&done.sentence, done.undo)
+                    let out = Outcome::done(&done.sentence, done.undo);
+                    if self
+                        .journal_on
+                        .as_ref()
+                        .is_none_or(|day| day == &door.today())
+                    {
+                        super::location::capture(door, &done, out)
+                    } else {
+                        out
+                    }
                 }
                 Err(refused) => {
                     self.autosave_phase = wire::RoomAutosavePhase::Refused;

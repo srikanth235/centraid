@@ -535,6 +535,10 @@
             {"name": "LockScreen", "title": "5 · Locker locked"},
             {"name": "Settings", "title": "6 · Settings"},
             {"name": "ConnectedApps", "title": "6 · Connected apps, from Settings (#1301)"},
+            {"name": "LocationConnection", "title": "Connect location"},
+            {"name": "LocationConnected", "title": "Location connected"},
+            {"name": "LocationSaved", "title": "Location when saved"},
+            {"name": "LocationRemove", "title": "Remove this location?"},
             {"name": "ExportEverything", "title": "6 · Export everything, from Settings (#1301)"},
             {"name": "SearchWhyMatched", "title": "2 · Search, why each result matched"},
             {"name": "FilterSheet", "title": "2 · Filter sheet"}

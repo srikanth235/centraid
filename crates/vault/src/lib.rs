@@ -30,6 +30,7 @@ pub mod canonical;
 pub mod chat;
 pub mod clock;
 pub mod commands;
+pub mod creation_place;
 pub mod custody;
 pub mod decode;
 pub mod document_text;

@@ -1543,6 +1543,9 @@ final class RoomStoreTests: XCTestCase {
                 return .picked(.with { $0.items = [.with { $0.path = "/picked/scan"; $0.name = "scan.pdf" }] })
             case .permissionStatus?:
                 return .grant(.with { $0.grant = .granted })
+            case .currentLocation(let location)?:
+                if location.askPermission { return .grant(.with { $0.grant = .granted }) }
+                return .position(.with { $0.accuracyM = 750 })
             default:
                 return .done(.init())
             }
@@ -1555,9 +1558,12 @@ final class RoomStoreTests: XCTestCase {
             let answer = try XCTUnwrap(next)
             XCTAssertEqual(answer.effectID, UInt64(index + 1))
             switch index {
-            case 0, 13:
+            case 0, 13, 14:
                 guard case .grant(let grant)? = answer.outcome else { return XCTFail("Expected a grant") }
                 XCTAssertEqual(grant.grant, .granted)
+            case 15:
+                guard case .position(let position)? = answer.outcome else { return XCTFail("Expected a position") }
+                XCTAssertEqual(position.accuracyM, 750)
             case 4:
                 guard case .owner(let owner)? = answer.outcome else { return XCTFail("Expected owner check") }
                 XCTAssertTrue(owner.passed)
@@ -1570,7 +1576,7 @@ final class RoomStoreTests: XCTestCase {
                 guard case .done? = answer.outcome else { return XCTFail("Expected completion") }
             }
         }
-        XCTAssertEqual(performed, Array(1...14).map { UInt64($0) })
+        XCTAssertEqual(performed, effects.map(\.effectID))
     }
 
     func testRoomEffectCancellationIsForwardedAsCancelledFailure() async throws {
@@ -2261,6 +2267,10 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertFalse(RoomStore.allowsInactiveSecureOriginEffect(sealedCopy))
         XCTAssertTrue(RoomStore.allowsInactiveSecureOriginEffect(clearOwned))
         XCTAssertFalse(RoomStore.allowsInactiveSecureOriginEffect(share))
+        let location = Centraid_Core_V1_ShellEffect.with { $0.kind = .currentLocation(.init()) }
+        XCTAssertFalse(RoomStore.allowsInactiveSecureOriginEffect(location))
+        XCTAssertFalse(RoomStore.allows(effect: location, responseEpoch: 4, secureEpochFloor: 5))
+        XCTAssertTrue(RoomStore.allows(effect: location, responseEpoch: 5, secureEpochFloor: 5))
         let preview = Centraid_Core_V1_ShellEffect.with { $0.kind = .previewFile(.init()) }
         XCTAssertFalse(RoomStore.allowsInactiveSecureOriginEffect(preview))
         XCTAssertFalse(RoomStore.allows(effect: preview, responseEpoch: 4, secureEpochFloor: 5))
@@ -2353,6 +2363,8 @@ final class RoomStoreTests: XCTestCase {
             .with { $0.kind = .photoDelete(.init()) },
             .with { $0.kind = .modelDownload(.init()) },
             .with { $0.kind = .permissionStatus(.init()) },
+            .with { $0.kind = .currentLocation(.with { $0.askPermission = true }) },
+            .with { $0.kind = .currentLocation(.init()) },
         ]
         return effects.enumerated().map { index, effect in
             var identified = effect

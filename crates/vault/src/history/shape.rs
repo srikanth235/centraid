@@ -157,6 +157,12 @@ const NON_LOOKUPS: &[(&str, Role)] = &[
     ),
     // Not an entity's state.
     (
+        "creation_place",
+        Role::Outside(
+            "private capture metadata: a removed location must not return with a revision",
+        ),
+    ),
+    (
         "vault",
         Role::Outside("the vault's own row and write counter"),
     ),

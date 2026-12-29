@@ -459,6 +459,33 @@ fn shot(local: &str, seed: &str, extra: Value) -> Value {
 }
 
 #[test]
+fn creation_location_never_fills_missing_camera_roll_coordinates() {
+    let w = world("creation-place-follow");
+    let tally = roll(
+        &w,
+        Some("k|0"),
+        false,
+        vec![shot("L0", "outside", json!({"lat":null,"lon":null}))],
+    );
+    assert_eq!(tally["added"], json!(1));
+    let id = w.one::<String>(
+        "SELECT entity_id FROM source WHERE system='camera_roll'",
+        &[],
+    );
+    let point = centraid_vault::creation_place::CreationPlace {
+        lat_e2: 3800,
+        lon_e2: -900,
+    };
+    assert!(
+        !w.vault()
+            .set_creation_place(&id, Some(point))
+            .unwrap()
+            .value
+    );
+    assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM creation_place", &[]), 0);
+}
+
+#[test]
 fn a_roll_pass_adds_photographs_that_are_a_stores_with_no_place_and_a_point_on_the_map() {
     let w = world("dpf_roll");
     let tally = roll(

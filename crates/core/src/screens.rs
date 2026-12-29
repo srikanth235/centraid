@@ -999,6 +999,23 @@ impl crate::rooms::RoomCtx for HandleState {
         HandleState::device_core_write(self, key, value)
     }
 
+    fn set_creation_place(
+        &self,
+        owner: &str,
+        id: &str,
+        place: Option<centraid_vault::creation_place::CreationPlace>,
+    ) -> Result<bool> {
+        if let Some(front) = self.foreground_if_shelved() {
+            return crate::rooms::RoomCtx::set_creation_place(&*front, owner, id, place);
+        }
+        if owner.is_empty() || self.device_vault_id() != owner {
+            return Ok(false);
+        }
+        let result = self.with_vault(|vault| Ok(vault.set_creation_place(id, place)?))?;
+        crate::events::ChangeFeed::new(self.events()).committed(&result.tables);
+        Ok(result.value)
+    }
+
     fn vault_id(&self) -> String {
         self.foreground_if_shelved()
             .map_or_else(|| self.device_vault_id(), |front| front.device_vault_id())

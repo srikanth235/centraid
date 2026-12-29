@@ -211,6 +211,20 @@ impl<'a> ItemMenu<'a> {
     }
 
     #[must_use]
+    pub(super) fn location(self, recorded: bool) -> Self {
+        if !recorded {
+            return self;
+        }
+        let open = super::location::page(&self.id);
+        self.own(
+            "location",
+            &crate::strings::follow::location_saved(EN),
+            "MapPin",
+            open,
+        )
+    }
+
+    #[must_use]
     pub fn history(mut self, page: &str) -> Self {
         let handler = Handler::Open(format!("{page}/versions"));
         self.history = vec![self.item("versions", &words::history_title(EN), "History", handler)];

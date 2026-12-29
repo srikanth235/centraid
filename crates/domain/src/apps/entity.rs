@@ -501,6 +501,26 @@ pub const ACTION_SUBJECT: Read<(String, String)> = read(
     |row| Ok((row.get("kind")?, row.get("title")?)),
 );
 
+pub const CREATION_PLACE: Read<centraid_vault::creation_place::CreationPlace> = read(
+    ReadDecl {
+        name: "entity.creation_place",
+        shape: Shape::ByKey,
+        sql: "SELECT p.lat_e2, p.lon_e2 FROM creation_place p \
+              JOIN entity e ON e.id=p.entity_id WHERE p.entity_id=:id AND e.deleted_at IS NULL",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["creation_place", "entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| {
+        Ok(centraid_vault::creation_place::CreationPlace {
+            lat_e2: row.get("lat_e2")?,
+            lon_e2: row.get("lon_e2")?,
+        })
+    },
+);
+
 pub const META_BY_ID: Read<EntityMeta> = read(
     ReadDecl {
         name: "entity.meta_by_id",
@@ -1163,6 +1183,7 @@ pub const READS: &[ReadDecl] = &[
     NAMEABLE.decl,
     SOURCE_ENTITY.decl,
     ACTION_SUBJECT.decl,
+    CREATION_PLACE.decl,
     META_BY_ID.decl,
     SAME_NAME.decl,
     ATTACHMENTS.decl,

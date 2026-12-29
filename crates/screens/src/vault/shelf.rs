@@ -1026,6 +1026,7 @@ impl Shelf {
             // THE WELCOME FLAG LIVES IN THE DEVICE STORE, WHICH A BACKUP DOES NOT CARRY: a restored
             // vault that holds only its founding rows would be called day one and shown Welcome.
             let _ = core.device_core_write(crate::room::first::WELCOME_SEEN, Some("1"));
+            let _ = core.device_core_write(crate::room::location::ACCESS, None);
             let _ = core.device_core_write(crate::room::setup::RESTORED, Some("1"));
             self.pump(&vault_id, &core);
             inner.holdings.push(Holding {

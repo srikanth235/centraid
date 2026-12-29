@@ -283,6 +283,7 @@ struct Entry {
 }
 
 pub struct Rooms {
+    locations: super::location::Pending,
     registry: Registry,
     stacks: BTreeMap<String, Vec<Entry>>,
     next: u64,
@@ -323,6 +324,7 @@ impl Rooms {
     pub fn new(registry: Registry) -> Self {
         Self {
             registry,
+            locations: super::location::Pending::default(),
             stacks: BTreeMap::new(),
             next: 1,
             revisions: AtomicU64::new(0),
@@ -524,6 +526,7 @@ impl Rooms {
             unread: None,
         };
         rebuild(&mut entry, door)?;
+        Self::check_location(&mut entry, door);
         self.next += 1;
         if !replace && let Some(stack) = self.stacks.get_mut(tab) {
             for old in stack {
@@ -582,6 +585,12 @@ impl Rooms {
         Ok(self.shown(tab, movement))
     }
 
+    fn check_location(entry: &mut Entry, door: &dyn Door) {
+        if let Some(check) = super::location::check(&entry.screen.key(), door) {
+            let _ = take_outcome(entry, check, door);
+        }
+    }
+
     fn shown(&self, tab: &str, movement: Move) -> Shown {
         let stack = &self.stacks[tab];
         self.shown_at(tab, stack.len() - 1, movement)
@@ -623,6 +632,7 @@ impl Rooms {
     /// vault, while `door` already points at the incoming one. Pending exports are only removed
     /// through the core's generated-path cleanup, which checks the owning awake vault.
     pub fn reset_for_vault(&mut self, door: &dyn Door, old_vault_id: &str) -> Vec<Shown> {
+        self.locations = super::location::Pending::default();
         // Draft resumes are a cold-start behavior. A foreground vault switch already owns the
         // Home rebuild and outgoing-vault draft cleanup, so it must not trigger the incoming
         // vault's editor as a navigation side effect.
@@ -724,6 +734,11 @@ impl Rooms {
         instance: u64,
         event: &wire::RoomEvent,
     ) -> Result<Option<Shown>, Refusal> {
+        if let Some(E::EffectResult(result)) = &event.kind
+            && self.locations.accept(door, result)
+        {
+            return Ok(None);
+        }
         let (tab, at) = match self.locate(instance) {
             Ok(located) => located,
             Err(Refusal::NoInstance(_))
@@ -821,6 +836,14 @@ impl Rooms {
                 then
             }
         };
+        if let Some(entry) = self
+            .stacks
+            .get_mut(&tab)
+            .and_then(|stack| stack.get_mut(at))
+            && let Some(effect) = entry.outbox.last()
+        {
+            self.locations.track(door, effect, &mut entry.pending);
+        }
         let next_undo_generation = door.undo_generation();
         if next_undo_generation != undo_generation {
             let committing = self.stacks[&tab][at].id;
@@ -1648,6 +1671,7 @@ impl Rooms {
         door: &dyn Door,
         lock: impl FnOnce() -> Result<(), E>,
     ) -> Vec<Shown> {
+        self.locations = super::location::Pending::default();
         // Finish the active field even when the shell was suspended before its debounce fired.
         // Keep a refused draft in the existing room. Locker must lock regardless of the result.
         if let Some(entry) = self
@@ -1716,6 +1740,7 @@ impl Rooms {
                 continue;
             };
             let _ = rebuild(entry, door);
+            Self::check_location(entry, door);
         }
         tabs.into_iter()
             .filter_map(|tab| {
@@ -2546,6 +2571,7 @@ fn own(entry: &mut Entry, tag: &str, input: &Input, door: &dyn Door) -> Then {
             door,
         };
         super::inline::on(&mut event, tag, input)
+            .or_else(|| super::location::check_result(&event, tag, input))
             .or_else(|| super::follow::handle(&mut event, tag))
             .or_else(|| super::attachments::handle_preview(&event, tag, input))
             .or_else(|| super::item_menu::handle(&mut event, tag))

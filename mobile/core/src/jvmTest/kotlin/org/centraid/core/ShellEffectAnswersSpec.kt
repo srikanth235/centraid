@@ -2,10 +2,12 @@ package org.centraid.core
 
 import centraid.core.v1.FollowRequest
 import centraid.core.v1.FollowVerb
+import centraid.core.v1.ShellCurrentLocation
 import centraid.core.v1.ShellDone
 import centraid.core.v1.ShellEffect
 import centraid.core.v1.ShellEffectResult
 import centraid.core.v1.ShellOwnerCheck
+import centraid.core.v1.ShellPosition
 import centraid.core.v1.ShellPreviewClosed
 import centraid.core.v1.ShellPreviewFile
 import centraid.core.v1.ShellStoreRead
@@ -38,6 +40,18 @@ class ShellEffectAnswersSpec : StringSpec({
                 ShellEffect(effect_id = 7, owner_check = ShellOwnerCheck()),
                 ShellEffectResult(effect_id = 8, done = ShellDone()),
             )
+        }
+    }
+
+    "a position may answer only a location read and never the permission prompt" {
+        val result = ShellEffectResult(effect_id = 14, position = ShellPosition(latitude = 12.5, longitude = -9.0))
+        val read = ShellEffect(effect_id = 14, current_location = ShellCurrentLocation())
+        ShellEffectAnswers.roomResult(read, result).effect_result shouldBe result
+        shouldThrow<IllegalArgumentException> {
+            ShellEffectAnswers.roomResult(read.copy(current_location = ShellCurrentLocation(ask_permission = true)), result)
+        }
+        shouldThrow<IllegalArgumentException> {
+            ShellEffectAnswers.roomResult(ShellEffect(effect_id = 14, owner_check = ShellOwnerCheck()), result)
         }
     }
 

@@ -484,7 +484,11 @@ fn settings_lists_the_connected_apps_and_offers_a_restore_and_an_export() {
     let apps = super::room_support::first(tap(&handle, settings.instance, "row/apps"));
     let said = text(&apps);
     assert!(said.contains("title=\"Connected apps\""), "{said}");
-    assert_eq!(said.matches("Not connected").count(), 5, "{said}");
+    assert_eq!(said.matches("Not connected").count(), 6, "{said}");
+    assert!(
+        said.contains("#apps/location") && said.contains("Location"),
+        "{said}"
+    );
     assert!(
         said.contains("iPhone Contacts") && said.contains("Nothing is sent back"),
         "{said}"
