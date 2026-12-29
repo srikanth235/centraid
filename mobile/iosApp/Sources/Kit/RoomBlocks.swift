@@ -937,6 +937,7 @@ struct RoomSectionBlock: View {
                     RoomBlockView(block: block, callbacks: callbacks)
                         .environment(\.blockInCard, true)
                         .environment(\.rowInCard, last ? .last : .middle)
+                        .modifier(RoomRowDrag(rows: section.blocks.map(\.row), index: index, callbacks: callbacks))
                     if !last, Self.wantsLine(under: block) {
                         KitHairline(inset: 14)
                     }

@@ -137,6 +137,7 @@ private class PdfHand(private val files: PdfFiles, private val scope: CoroutineS
     var stroke by mutableStateOf(emptyList<Offset>())
     var wash by mutableStateOf(PdfWords())
     var held by mutableStateOf<PdfHeld?>(null)
+    var released by mutableStateOf(0)
     private var grip: Grip = Grip.None
     private var start = Offset.Zero
     private var last = Offset.Zero
@@ -214,6 +215,13 @@ private class PdfHand(private val files: PdfFiles, private val scope: CoroutineS
     override fun up(at: Offset) {
         if (travelled) finish(at) else tap(at)
         grip = Grip.None
+        released++
+    }
+
+    /** The core may answer a touch by changing nothing, so what the finger drew does not wait for a change. */
+    suspend fun letGo() {
+        delay(700)
+        if (grip == Grip.None) settle()
     }
 
     override fun lost() {
@@ -368,6 +376,7 @@ internal fun PdfPageCanvas(
         onCanvas(RoomCanvasEvent(selector_id = page.selector_id, pdf_found = RoomPdfFound(page = page.page, find = page.find, count = places.size)))
     }
     LaunchedEffect(page.marks) { hand.settle() }
+    LaunchedEffect(hand.released) { if (hand.released > 0) hand.letGo() }
     LaunchedEffect(page.page) {
         hand.sight = PdfSight()
         hand.resting = null

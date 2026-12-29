@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import centraid.core.v1.RoomProseTapped
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.draw.drawWithContent
@@ -594,8 +592,14 @@ private fun RoomCardSectionBlock(
                 )
             }
         }
+        val rows = section.blocks.mapNotNull { it.row }
+        val moves = rows.size == section.blocks.size && rows.any { it.move_selector_id.isNotEmpty() }
         CompositionLocalProvider(LocalBlockInCard provides true) {
-            section.blocks.forEachIndexed { index, child ->
+            if (moves) {
+                ReorderRows(rows, onChange, rowSpacing = 0.dp) { index, lift ->
+                    RoomRowBlock(row = rows[index], onTap = onTap, hairline = index < rows.lastIndex, lift = lift)
+                }
+            } else section.blocks.forEachIndexed { index, child ->
                 val last = index == section.blocks.lastIndex
                 if (child.row != null) {
                     RoomRowBlock(row = child.row!!, onTap = onTap, hairline = !last)
@@ -910,24 +914,11 @@ internal fun searchHighlighted(
     }
 }
 
-/** Two lines at the start of a row that moves: the row follows the finger from here at once, and from anywhere after a hold. */
 @Composable
-private fun RowGrip(lift: RowLift?) {
-    val held by rememberUpdatedState(lift)
-    Box(
-        Modifier
-            .size(width = 40.dp, height = KitGeometry.ROW_MIN)
-            .pointerInput(Unit) {
-                detectVerticalDragGestures(
-                    onDragEnd = { held?.onDrop?.invoke() },
-                    onDragCancel = { held?.onDrop?.invoke() },
-                ) { pointer, amount ->
-                    pointer.consume()
-                    held?.onDrag?.invoke(amount)
-                }
-            },
-        contentAlignment = Alignment.Center,
-    ) { CentraidIcon("Grip", tint = Surface.meta, size = 20.dp) }
+private fun RowGrip() {
+    Box(Modifier.size(width = ROW_GRIP, height = KitGeometry.ROW_MIN), contentAlignment = Alignment.Center) {
+        CentraidIcon("Grip", tint = Surface.meta, size = 20.dp)
+    }
 }
 
 @Composable
@@ -1008,7 +999,7 @@ internal fun RoomRowBlock(
             if (row.picking) {
                 RoomPickBox(row.selected, Modifier.padding(start = 12.dp))
             }
-            if (row.move_grip) RowGrip(lift)
+            if (row.move_grip) RowGrip()
             row.mark?.let { mark ->
                 Box(
                     Modifier

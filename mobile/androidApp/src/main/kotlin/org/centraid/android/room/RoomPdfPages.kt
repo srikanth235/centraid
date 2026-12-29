@@ -151,6 +151,7 @@ internal fun RoomPdfPagesBlock(
         contentPadding = PaddingValues(16.dp, 10.dp, 16.dp, LocalCanvasFoot.current + 16.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
+        userScrollEnabled = held == null,
         modifier = modifier
             .fillMaxWidth()
             .testTag("pdf-pages")

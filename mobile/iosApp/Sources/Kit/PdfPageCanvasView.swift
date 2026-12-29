@@ -22,6 +22,7 @@ struct PdfPageCanvasView: View {
     @State private var wanted: CGPoint?
     @State private var asking = false
     @State private var held: PdfHeld?
+    @State private var released = 0
     @State private var found: [[CGRect]] = []
     @State private var lines: [PdfWords] = []
     @Environment(\.appAccent) private var accent
@@ -73,6 +74,7 @@ struct PdfPageCanvasView: View {
         .task(id: FindKey(path: path, page: page.page, find: page.find)) { await find() }
         .task(id: LinesKey(path: path, page: page.page, wanted: voiceOver && page.tool == .highlight)) { await readLines() }
         .onChange(of: page.marks) { _, _ in settle() }
+        .task(id: released) { await letGo() }
         .onChange(of: page.page) { _, _ in
             settle()
             sight = PdfSight()
@@ -237,6 +239,7 @@ struct PdfPageCanvasView: View {
         case .up(let at):
             if travelled { finish(at) } else { tap(at) }
             grip = .none
+            released += 1
         case .lost:
             settle()
             grip = .none
@@ -466,6 +469,13 @@ struct PdfPageCanvasView: View {
                 self.resting = nil
             }
         }
+    }
+
+    /// The core may answer a touch by changing nothing, so what the finger drew does not wait for a change.
+    private func letGo() async {
+        guard released > 0 else { return }
+        try? await Task.sleep(for: .milliseconds(700))
+        if !Task.isCancelled, grip == .none { settle() }
     }
 
     private func settle() {

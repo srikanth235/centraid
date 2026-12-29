@@ -1,7 +1,5 @@
 package org.centraid.android.kit
 
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.mutableIntStateOf
@@ -95,8 +93,10 @@ internal fun menuOrdered(actions: List<KitRowAction>, labels: List<String>): Lis
     return first + listed.sortedBy { labels.indexOf(it.label) } + last
 }
 
-/** A row a long press lifts, to drag it to a new place. */
-public class RowLift(val onDrag: (Float) -> Unit, val onDrop: () -> Unit)
+/** A row that can be dragged to a new place. Held and let go where it is, it opens its [menu]. */
+public class RowLift {
+    var menu: Boolean by mutableStateOf(false)
+}
 
 private val ACTION_WIDTH = 76.dp
 private const val FULL_SWIPE = 0.6f
@@ -138,7 +138,6 @@ public fun KitSwipeRow(
     onTap: (() -> Unit)? = null,
     /** False where a long press does something else (it lifts a row to reorder it). */
     menuOnLongPress: Boolean = true,
-    /** Long press and drag moves the row; long press alone still opens the menu. */
     lift: RowLift? = null,
     menuActions: List<KitRowAction> = actions,
     content: @Composable () -> Unit,
@@ -218,40 +217,19 @@ public fun KitSwipeRow(
                         }
                     },
                 )
-                .then(
-                    if (lift == null) {
-                        Modifier.combinedClickable(
-                            onClick = {
-                                if (offset.value != 0f) offset.settleTo(0f, settle) else onTap?.invoke()
-                            },
-                            onLongClick = if (menuOnLongPress) ({ menu = true }) else null,
-                        )
-                    } else {
-                        Modifier
-                            .clickable {
-                                if (offset.value != 0f) offset.settleTo(0f, settle) else onTap?.invoke()
-                            }
-                            .pointerInput(lift) {
-                                var moved = 0f
-                                detectDragGesturesAfterLongPress(
-                                    onDragStart = { moved = 0f },
-                                    onDrag = { change, amount ->
-                                        change.consume()
-                                        moved += kotlin.math.abs(amount.y)
-                                        lift.onDrag(amount.y)
-                                    },
-                                    onDragEnd = {
-                                        lift.onDrop()
-                                        if (moved < viewConfiguration.touchSlop) menu = true
-                                    },
-                                    onDragCancel = { lift.onDrop() },
-                                )
-                            }
+                .combinedClickable(
+                    onClick = {
+                        if (offset.value != 0f) offset.settleTo(0f, settle) else onTap?.invoke()
                     },
+                    onLongClick = if (menuOnLongPress && lift == null) ({ menu = true }) else null,
                 ),
         ) {
             content()
-            KitMenu(expanded = menu, onDismissRequest = { menu = false }, modifier = Modifier.menuTestIds(), containerColor = Surface.card) {
+            val close = {
+                menu = false
+                lift?.menu = false
+            }
+            KitMenu(expanded = menu || lift?.menu == true, onDismissRequest = close, modifier = Modifier.menuTestIds(), containerColor = Surface.card) {
                 val apart = menuActions.indexOfFirst { it.tone == KitRowAction.Tone.Red }
                 menuActions.forEachIndexed { index, action ->
                     if (index > 0 && index == apart) KitMenuDivider()
@@ -262,7 +240,7 @@ public fun KitSwipeRow(
                         enabled = action.enabled,
                         opens = action.opensSubmenu,
                         onClick = {
-                            menu = false
+                            close()
                             action.onPress()
                         },
                         modifier = Modifier.testTag("row-menu-${action.id}"),
