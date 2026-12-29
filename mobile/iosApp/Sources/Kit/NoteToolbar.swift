@@ -113,5 +113,6 @@ struct NoteStyleKeyGlyph: View {
             .foregroundStyle(Surface.ink)
             .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
             .contentShape(Rectangle())
+            .accessibilityHidden(true)
     }
 }
