@@ -111,6 +111,15 @@ catalog! {
     plain field_direction = ("Type", "Type");
     plain direction_expense = ("Expense", "Expense");
     plain direction_income = ("Income", "Income");
+    plain direction_transfer = ("Transfer", "Transfer");
+    plain transfer_from = ("From", "From");
+    plain transfer_to = ("To", "To");
+    plain transfer_swap = ("Swap", "Swap");
+    plain transfer_arrives = ("Amount that arrives", "Amount that arrives");
+    plain transfer_then = ("{now}, then {after}", "{now}, then {after}");
+    plain transfer_note = ("Written to both accounts at once. A transfer is never counted as spending or income. When your bank’s lines arrive, Money asks if they are these.", "Written to both accounts at once. A transfer is never counted as spending or income. When your bank’s lines arrive, Money asks if they are these.");
+    plain transfer_saved = ("Transfer saved", "Transfer saved");
+    plain transfer_second_account = ("A transfer needs two accounts.", "A transfer needs two accounts.");
     plain field_account = ("Account", "Account");
     plain field_date = ("Date", "Date");
     plain field_title = ("Title", "Title");
@@ -270,11 +279,18 @@ catalog! {
     plain field_account_number = ("Account number · optional", "Account number · optional");
     plain field_account_number_hint = ("Last four digits are enough", "Last four digits are enough");
     plain field_currency = ("Currency", "Currency");
+    plain field_opening = ("What is in it", "What is in it");
+    plain field_opening_owed = ("What you owe", "What you owe");
+    plain field_opening_on = ("As of", "As of");
+    plain opening_day_ahead = ("Choose today or an earlier day.", "Choose today or an earlier day.");
+    plain opening_note = ("Money counts on from here. Older transactions you add later show in reports and leave this balance alone.", "Money counts on from here. Older transactions you add later show in reports and leave this balance alone.");
+    plain opening_changes = ("The balance goes from {before} to {after}.", "The balance goes from {before} to {after}.");
     plain type_checking = ("Checking", "Checking");
     plain type_savings = ("Savings", "Savings");
     plain type_credit = ("Credit card", "Credit card");
     plain type_cash = ("Cash", "Cash");
     plain type_investment = ("Investment", "Investment");
+    plain type_loan = ("Loan", "Loan");
 
     plain currency_title = ("Change currency", "Change currency");
     plain currency_confirm_title = ("Change currency to {currency}?", "Change currency to {currency}?");

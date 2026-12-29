@@ -427,9 +427,20 @@ fn dev_fail(what: &str) -> std::result::Result<(), Refused> {
 }
 
 impl CtxDoor<'_> {
-    fn unchanged_since(&self, record: &UndoRecord) -> std::result::Result<(), Refused> {
+    /// `later` holds the records a later step wrote again: that step's own receipt answers for them.
+    fn unchanged_since(
+        &self,
+        record: &UndoRecord,
+        later: &mut BTreeSet<String>,
+    ) -> std::result::Result<(), Refused> {
+        if let UndoRecord::Restore { pairs, .. } = record {
+            later.extend(pairs.iter().map(|(id, ..)| id.clone()));
+        }
         if let UndoRecord::Pair { heads, .. } = record {
             for (id, expected) in heads {
+                if !later.insert(id.clone()) {
+                    continue;
+                }
                 // A failed revision read is not evidence that the row still matches the
                 // command's receipt. Propagate the refusal so the inverse remains available.
                 if latest_revision(self.ctx, id)? != *expected {
@@ -1241,7 +1252,11 @@ impl Door for CtxDoor<'_> {
             step => vec![step],
         };
         // Every step is checked before any is taken back, so a changed record leaves all of them.
-        let mut result = steps.iter().try_for_each(|step| self.unchanged_since(step));
+        let mut later = BTreeSet::new();
+        let mut result = steps
+            .iter()
+            .rev()
+            .try_for_each(|step| self.unchanged_since(step, &mut later));
         while result.is_ok()
             && let Some(step) = steps.pop()
         {
