@@ -445,8 +445,7 @@ pub(crate) fn relabel(connection: &Connection, id: &str, currency: &str) -> Resu
     }
     for (table, column, filter) in FIGURES
         .iter()
-        .skip(1)
-        .filter(|(table, _, _)| *table != "rule")
+        .filter(|(table, _, _)| !matches!(*table, "rule" | "account"))
     {
         connection.execute(
             &format!("UPDATE {table} SET {column} = {column} {operator} {factor} WHERE {filter}"),

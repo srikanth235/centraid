@@ -325,6 +325,7 @@ fn parameter_value(
                 "place" => Some("place"),
                 "tag" => Some("tag"),
                 "source" | "destination" | "category" => Some("category"),
+                "id" if decl.name == "money.goal_entries" => Some("goal"),
                 "id" if decl.name == "photos.photo_albums" => Some("photo"),
                 "id" if matches!(
                     decl.name,
@@ -899,6 +900,8 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "records": [{ "external_id": "audit-current", "fields": {
                     "title": "Audit current", "posted_on": "2026-06-14", "amount_minor": -700 } }] }),
     );
+    let goal = world.made("goal.add",json!({"id":world.vault.ids().next(),"account_id":current,"title":"Family trip","currency":"USD","target_minor":24000,"starting_minor":500}));
+    world.ok("goal.record",json!({"id":goal,"entry_id":world.vault.ids().next(),"amount_minor":1500,"day":"2026-06-11"}));
     let match_hand = world.made(
         "txn.add",
         json!({ "account_id": account, "posted_on": "2026-06-15",

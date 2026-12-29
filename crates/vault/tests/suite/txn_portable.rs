@@ -799,3 +799,37 @@ fn export_json_filters_by_account_includes_trashed_and_falls_back_to_base64() {
             .any(|t| t["id"] == in_trashed_acct)
     );
 }
+
+#[test]
+fn goal_data_round_trips_through_actions_and_account_filters_without_duplicate_payments() {
+    let w = World::new();
+    let account = w.account("Everyday", "USD");
+    let other = w.account("Savings", "USD");
+    let goal=w.id("goal.add",json!({"id":w.scratch.vault.ids().next(),"account_id":account,"currency":"USD","title":"Bike","target_minor":6000,"starting_minor":1000,"monthly_minor":200,"by_day":"2027-03-31"}));
+    for (day, amount) in [("2026-12-01", 100), ("2026-12-14", -75)] {
+        w.ok("goal.record",json!({"id":goal,"entry_id":w.scratch.vault.ids().next(),"day":day,"amount_minor":amount}));
+    }
+    let (_, data) = w.ledger_json(json!({"account_id":account}));
+    assert_eq!(data["goals"][0]["target_minor"], 6000);
+    assert_eq!(data["goal_entries"][1]["amount_minor"], -75);
+    assert_eq!(data["goal_entries"].as_array().unwrap().len(), 2);
+    let (_, empty) = w.ledger_json(json!({"account_id":other}));
+    assert_eq!(empty["goals"], json!([]));
+    assert_eq!(empty["goal_entries"], json!([]));
+    let copy = World::with_blobs("goal-destination");
+    copy.ok(
+        "account.add",
+        json!({"id":account,"title":"Everyday","currency":"USD","type":"checking"}),
+    );
+    copy.ok("goal.add", data["goals"][0].clone());
+    for entry in data["goal_entries"].as_array().unwrap() {
+        copy.ok("goal.record", entry.clone());
+    }
+    let (_, restored) = copy.ledger_json(json!({}));
+    assert_eq!(data["goals"], restored["goals"]);
+    assert_eq!(data["goal_entries"], restored["goal_entries"]);
+    w.ok("entity.trash", json!({"id":goal}));
+    let (_, hidden) = w.ledger_json(json!({}));
+    assert_eq!(hidden["goal_entries"], json!([]));
+    assert_eq!(hidden["goals"], json!([]));
+}

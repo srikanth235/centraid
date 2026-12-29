@@ -3391,3 +3391,28 @@ fn automatic_cleanup_keeps_live_and_newly_retrashed_payments() {
         );
     }
 }
+
+#[test]
+fn goal_savings_are_undoable_and_scale_once_on_correcting_the_account_currency() {
+    let w = world("goal-history");
+    let account = account_in(&w, "Wallet", "checking", "USD");
+    let goal=w.ok("goal.add",json!({"id":w.scratch.vault.ids().next(),"account_id":account,"currency":"USD","title":"Paris","target_minor":25000,"monthly_minor":800,"starting_minor":5000}))["id"].as_str().unwrap().to_owned();
+    let entry = json!({"id":goal,"entry_id":w.scratch.vault.ids().next(),"day":"2026-10-23","amount_minor":2000});
+    w.ok("goal.record", entry.clone());
+    let seq = w.one::<i64>("SELECT MAX(seq) FROM revision WHERE entity_id=?1", &[&goal]);
+    w.ok("history.restore_version", json!({"id":goal,"seq":seq}));
+    assert_eq!(
+        w.one::<i64>("SELECT count(*) FROM goal_entry WHERE goal_id=?1", &[&goal]),
+        0
+    );
+    w.ok("goal.record", entry);
+    w.ok("account.edit", json!({"id":account,"currency":"JPY"}));
+    for (sql, want) in [
+        ("SELECT target_minor FROM goal WHERE id=?1", 250),
+        ("SELECT starting_minor FROM goal WHERE id=?1", 50),
+        ("SELECT monthly_minor FROM goal WHERE id=?1", 8),
+        ("SELECT amount_minor FROM goal_entry WHERE goal_id=?1", 20),
+    ] {
+        assert_eq!(w.one::<i64>(sql, &[&goal]), want);
+    }
+}

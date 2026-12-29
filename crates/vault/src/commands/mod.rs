@@ -675,6 +675,7 @@ const CALLER_MINTED_ID_COMMANDS: &[&str] = &[
     "document.add",
     "document.create_text",
     "event.propose",
+    "goal.add",
     "note.create",
     "person.add",
     "photo.add",

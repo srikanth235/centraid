@@ -245,7 +245,7 @@ impl World {
                 "SELECT home_kind FROM home_shape WHERE kind = ?1 ORDER BY home_kind LIMIT 1",
                 &[kind.as_str()],
             );
-            self.container(&parent_kind, "Holder", None)
+            self.made(Kind::parse(&parent_kind).expect("a home kind"), "Holder")
         });
         let id = self.mint();
         let title = if may_be_named { title } else { "" };

@@ -6,7 +6,7 @@ use centraid_domain::{
 use serde_json::{Value, json};
 
 fn account(world: &World, currency: &str) -> String {
-    world.made("account.add",json!({"title":"Wallet","type":"checking","currency":currency,"opening_on":"2026-10-01","opening_minor":1000}))
+    world.made("account.add",json!({"title":format!("Wallet {}",world.vault.ids().next()),"type":"checking","currency":currency,"opening_on":"2026-10-01","opening_minor":1000}))
 }
 
 fn plan(world: &World, account: &str) -> Value {

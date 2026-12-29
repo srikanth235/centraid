@@ -2189,6 +2189,7 @@ pub const KINDS: &[KindDecl] = &[
         Trash::Listed("money.trash"),
     )
     .sits_in(&["account"])
+    .not_top()
     .exports(Export::Within("txn"))
     .shares(Share::Never("a savings goal stays on the phone")),
     KindDecl::new(
