@@ -17,7 +17,7 @@ use super::item_menu::{self, ItemMenu};
 use super::locker_import as import;
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::selector::{Act, Handler, Sel};
-use super::{locker_make as make, locker_scan as scan};
+use super::{locker_files as files, locker_make as make, locker_scan as scan};
 use crate::strings::{
     Locale, calendar, fill, home as home_words, locker as words, naming, people, shared,
 };
@@ -160,6 +160,9 @@ pub fn registry() -> Registry {
         .exact(import::ALL, || Box::new(import::ImportList::items()))
         .exact(import::CHANGES, || Box::new(import::ImportList::changes()))
         .with(Box::new(|key| {
+            if let Some(id) = key.strip_prefix(files::ADD) {
+                return Some(Box::new(files::AddFile::to(id)));
+            }
             if let Some(code) = key.strip_prefix("locker/type/") {
                 return Some(Box::new(LockerKindRoom::of(code)?));
             }
@@ -189,6 +192,9 @@ pub fn registry() -> Registry {
                         item_id.to_owned(),
                         passkey_id.to_owned(),
                     )));
+                }
+                if let Some(rename) = files::RenameFile::of(rest) {
+                    return Some(Box::new(rename));
                 }
                 if let Some((id, seq)) = rest.rsplit_once("/versions/")
                     && let Ok(seq) = seq.parse::<i64>()
@@ -1268,6 +1274,11 @@ impl LockerDetailRoom {
     }
 }
 
+/// Asks who holds the phone before `tag` is done, for an item that asks each time.
+fn ask_again(tag: &str) -> Outcome {
+    owner_check(&format!("reprompt:{tag}"), words::reprompt_reason(EN))
+}
+
 impl RoomScreen for LockerDetailRoom {
     fn clear_ephemeral(&mut self) {
         self.revealed.clear();
@@ -1389,7 +1400,9 @@ impl RoomScreen for LockerDetailRoom {
         let mut own_facts = Vec::new();
         let mut added_facts = Vec::new();
         let mut notes_facts = Vec::new();
+        let shows_files = b.door.can(wire::RoomShellCan::SealedFile);
         let mut file_facts = Vec::new();
+        let mut held_files = Vec::new();
         let mut holds_secret = false;
         for f in &fields {
             let base_label = if f.field_key.as_deref() == Some("url") {
@@ -1415,6 +1428,10 @@ impl RoomScreen for LockerDetailRoom {
                 "sealed" => {
                     holds_secret = true;
                     self.secret_fact(&mut b.sel, f, &label)
+                }
+                "file" if shows_files => {
+                    held_files.push(f);
+                    continue;
                 }
                 "file" => {
                     // A sealed capture file has no plaintext name or bytes to show.
@@ -1565,6 +1582,9 @@ impl RoomScreen for LockerDetailRoom {
             blocks_out.push(blocks::inline_facts(carried));
         }
 
+        if !held_files.is_empty() {
+            blocks_out.extend(files::section(b, &self.id, &held_files));
+        }
         if !file_facts.is_empty() {
             blocks_out.push(
                 blocks::section(&mut b.sel, "section/files", &words::item_files_heading(EN))
@@ -1624,8 +1644,20 @@ impl RoomScreen for LockerDetailRoom {
         }
         blocks_out.push(blocks::inline_facts(dates));
 
+        let add_file = (shows_files && held_files.is_empty()).then(|| {
+            blocks::iconed_item(
+                blocks::menu_item(
+                    &mut b.sel,
+                    "file/add",
+                    &words::file_add(EN),
+                    Handler::Open(format!("{}{}", files::ADD, self.id)),
+                ),
+                "Paperclip",
+            )
+        });
         let menu = locker_menu(&mut b.sel, "menu", &self.id, item.starred_at.is_some())
             .own_items(passkey_menus)
+            .own_items(add_file)
             .own(
                 "lock",
                 &words::lock_action(EN),
@@ -1718,6 +1750,8 @@ impl RoomScreen for LockerDetailRoom {
                             self.perform_reveal(e, id)
                         } else if let Some(id) = rest.strip_prefix("copy:") {
                             self.perform_copy(e, id)
+                        } else if let Some(id) = rest.strip_prefix(files::OPEN) {
+                            files::show(e, &self.id, id)
                         } else {
                             Outcome::default()
                         }
@@ -1729,15 +1763,18 @@ impl RoomScreen for LockerDetailRoom {
         }
         if let Some(id) = tag.strip_prefix("reveal:") {
             if self.reprompt {
-                return Outcome::effect(
-                    &format!("reprompt:{tag}"),
-                    wire::shell_effect::Kind::OwnerCheck(wire::ShellOwnerCheck {
-                        reason: words::reprompt_reason(EN),
-                        ..wire::ShellOwnerCheck::default()
-                    }),
-                );
+                return ask_again(tag);
             }
             return self.perform_reveal(e, id);
+        }
+        if tag == files::SHOWN {
+            return files::shown(input);
+        }
+        if let Some(id) = tag.strip_prefix(files::OPEN) {
+            if self.reprompt {
+                return ask_again(tag);
+            }
+            return files::show(e, &self.id, id);
         }
         if let Some(id) = tag.strip_prefix("hide:") {
             self.revealed.remove(id);
@@ -1745,13 +1782,7 @@ impl RoomScreen for LockerDetailRoom {
         }
         if let Some(id) = tag.strip_prefix("copy:") {
             if self.reprompt {
-                return Outcome::effect(
-                    &format!("reprompt:{tag}"),
-                    wire::shell_effect::Kind::OwnerCheck(wire::ShellOwnerCheck {
-                        reason: words::reprompt_reason(EN),
-                        ..wire::ShellOwnerCheck::default()
-                    }),
-                );
+                return ask_again(tag);
             }
             return self.perform_copy(e, id);
         }

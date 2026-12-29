@@ -915,6 +915,28 @@ pub fn locker_passkeys(connection: &Connection) -> i64 {
     rows_of(connection, "SELECT count(*) FROM locker_item_passkey")
 }
 
+/// Every file kept in Locker, in order: its field's id and the hash its sealed bytes are stored under.
+#[must_use]
+pub fn locker_files(connection: &Connection) -> Vec<(String, String)> {
+    pairs(
+        connection,
+        "SELECT id, hex(value_blob) FROM locker_item_field WHERE kind = 'file' ORDER BY position, id",
+    )
+    .into_iter()
+    .map(|(id, blob)| (id, blob.to_lowercase()))
+    .collect()
+}
+
+/// How many documents, photos and pictures made from either a vault holds.
+#[must_use]
+pub fn documents_photos_and_derivatives(connection: &Connection) -> i64 {
+    rows_of(
+        connection,
+        "SELECT (SELECT count(*) FROM document) + (SELECT count(*) FROM photo)
+              + (SELECT count(*) FROM derivative)",
+    )
+}
+
 fn rows_of(connection: &Connection, sql: &str) -> i64 {
     connection
         .query_row(sql, [], |row| row.get(0))

@@ -716,6 +716,49 @@ impl Door for CtxDoor<'_> {
         Ok(done)
     }
 
+    fn locker_file_sealed(
+        &self,
+        item_id: &str,
+        path: &std::path::Path,
+        name: &str,
+        media_type: &str,
+    ) -> std::result::Result<serde_json::Value, Refused> {
+        self.ctx
+            .locker_file_sealed(item_id, path, name, media_type)
+            .map_err(|error| Refused::of(&error))
+    }
+
+    fn locker_file_note(
+        &self,
+        item_id: &str,
+        field_id: &str,
+    ) -> std::result::Result<centraid_core::locker_files::FileNote, Refused> {
+        self.ctx
+            .locker_file_note(item_id, field_id)
+            .map_err(|error| Refused::of(&error))
+    }
+
+    fn locker_file_renamed(
+        &self,
+        item_id: &str,
+        field_id: &str,
+        name: &str,
+    ) -> std::result::Result<serde_json::Value, Refused> {
+        self.ctx
+            .locker_file_renamed(item_id, field_id, name)
+            .map_err(|error| Refused::of(&error))
+    }
+
+    fn locker_file_opened(
+        &self,
+        item_id: &str,
+        field_id: &str,
+    ) -> std::result::Result<centraid_core::locker_files::OpenedFile, Refused> {
+        self.ctx
+            .locker_file_opened(item_id, field_id)
+            .map_err(|error| Refused::of(&error))
+    }
+
     fn locker_reveal_field(
         &self,
         item_id: &str,

@@ -278,6 +278,38 @@ pub trait RoomCtx {
 
     fn locker_seal_field(&self, field_id: &str, plaintext: &str) -> Result<(String, String)>;
 
+    /// Seal the app's own temporary copy at `path`, deleted at once, as a file of the item: the input of
+    /// `locker.set_field`.
+    fn locker_file_sealed(
+        &self,
+        item_id: &str,
+        path: &std::path::Path,
+        name: &str,
+        media_type: &str,
+    ) -> Result<serde_json::Value>;
+
+    /// What a file of the item is called, without its bytes.
+    fn locker_file_note(
+        &self,
+        item_id: &str,
+        field_id: &str,
+    ) -> Result<crate::locker_files::FileNote>;
+
+    /// The input of `locker.set_field` that gives a file another name.
+    fn locker_file_renamed(
+        &self,
+        item_id: &str,
+        field_id: &str,
+        name: &str,
+    ) -> Result<serde_json::Value>;
+
+    /// A file of the item in memory, for its page alone.
+    fn locker_file_opened(
+        &self,
+        item_id: &str,
+        field_id: &str,
+    ) -> Result<crate::locker_files::OpenedFile>;
+
     /// The fill desk of the vault in front; `None` with no vault to fill from.
     fn locker_fill(&self) -> Option<crate::locker_fill::Desk>;
 
