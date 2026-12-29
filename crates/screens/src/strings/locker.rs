@@ -255,6 +255,26 @@ catalog! {
     plain scan_damaged = ("Couldn’t find a setup key in that QR code. Type the key instead.", "Couldn’t find a setup key in that QR code. Type the key instead.");
     plain scan_failed = ("Couldn’t read the QR code. Try again.", "Couldn’t read the QR code. Try again.");
 
+    plain make_title = ("Generate", "Generate");
+    plain make_use = ("Use", "Use");
+    plain make_password = ("Password", "Password");
+    plain make_words = ("Words", "Words");
+    plain make_pin = ("PIN", "PIN");
+    plain make_again = ("Another one", "Another one");
+    plain make_count = ("How many", "How many");
+    plain make_between = ("Between words", "Between words");
+    plain make_hyphen = ("Hyphen", "Hyphen");
+    plain make_space = ("Space", "Space");
+    plain make_dot = ("Full stop", "Full stop");
+    plain make_comma = ("Comma", "Comma");
+    plain make_underscore = ("Underscore", "Underscore");
+    plain make_capitals = ("Capital letters", "Capital letters");
+    plain make_number = ("Add a number", "Add a number");
+    plain make_digits = ("Digits", "Digits");
+    plain make_password_note = ("Made on this phone and shown nowhere else.", "Made on this phone and shown nowhere else.");
+    plain make_words_note = ("Easier to read out, or to type on a television. Made on this phone and shown nowhere else.", "Easier to read out, or to type on a television. Made on this phone and shown nowhere else.");
+    plain make_pin_note = ("Made on this phone. A PIN is never a run like 1234 or one digit repeated.", "Made on this phone. A PIN is never a run like 1234 or one digit repeated.");
+
     plain save_title = ("Save this login in Locker?", "Save this login in Locker?");
     plain save_reason = ("Confirm it’s you to save this login.", "Confirm it’s you to save this login.");
     plain save_username = ("Username", "Username");

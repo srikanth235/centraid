@@ -200,6 +200,24 @@ pub fn change_moment(
     )
 }
 
+pub fn change_integer(
+    handle: &Handle,
+    instance: u64,
+    selector_id: &str,
+    seq: u64,
+    value: i64,
+) -> wire::RoomResponse {
+    send(
+        handle,
+        instance,
+        wire::room_event::Kind::Change(wire::RoomChange {
+            selector_id: selector_id.to_owned(),
+            seq,
+            value: Some(wire::room_change::Value::Integer(value)),
+        }),
+    )
+}
+
 pub fn change_flag(
     handle: &Handle,
     instance: u64,
