@@ -23,7 +23,7 @@ git diff -- contracts/schema
 | [Backup](backup/spec.md) | [States](backup/states.json), [verification controls](backup/check-controls.json) and [test scenarios](backup/tests.md). |
 | [Cryptography](crypto) | Identity, signing and [sealed backup object vectors](../crates/media/README.md). |
 | [Notifications](notify/reconcile-cases.json) | Reconciliation of desired and scheduled notifications. |
-| [Photos](photos/editor-geometry.json) | How edit operations map to the saved crop. |
+| [Photos](photos/edit-render.json) | A small picture, several edits, and the pixels each phone must make of them. |
 | [Screens](screens) | Money, note formatting and Chat rendering cases. |
 | [Time](time/README.md) | Recurrence rules, local time and occurrence exceptions. |
 | [Query plans](query-plan-allowlist.json) | Reviewed exceptions to query-plan checks. |

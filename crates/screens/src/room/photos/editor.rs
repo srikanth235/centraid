@@ -1,17 +1,28 @@
-//! Crop and rotate (PhotoEditor): a plan of ratio, crop, quarter turns, straighten and a flip, held
-//! here until Save new photo, which asks the shell to draw the edit from the original and adds what it drew as a
-//! new photo edited from this one. Nothing is written before that, and the original never is.
+//! The editor (PhotoEditor, PhotoEditAdjust, PhotoEditFilters): one plan the tools share, held here
+//! until Save, which asks the phone to draw it from the original and adds what it drew as a new photo
+//! edited from this one. Nothing is written before that, and the original never is.
+
+mod looks;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::photos as reads;
 use centraid_domain::read::Args;
 
+use super::super::attachments::{self, Made};
 use super::super::blocks::{self, glyph};
 use super::super::frame::room;
+use super::super::mint_uuid_v7;
 use super::super::screen::{Build, Event, Input, Outcome, RoomScreen};
-use super::super::selector::Handler;
-use super::{EN, original_at, send::MAX_BYTES};
-use crate::strings::{fill, photos as words, shared};
+use super::super::selector::{Handler, Sel};
+use super::edit::frame::Ratio;
+use super::edit::steps::Steps;
+use super::edit::{Original, Plan};
+use super::{EN, original_at, send::MAX_BYTES, stored};
+use crate::effect_reason;
+use crate::strings::{fill, photo_editor as words, photos as library, shared};
+
+const STAGE: &str = "edit/crop";
+const RENDERED: &str = "rendered:";
 
 enum EditSource {
     Store(String),
@@ -26,101 +37,58 @@ fn edit_source(url: wire::ContentUrl) -> Option<EditSource> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum Ratio {
-    #[default]
-    Original,
-    Square,
-    ThreeTwo,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tool {
+    Crop,
+    Adjust,
+    Filters,
 }
 
-impl Ratio {
-    fn of(id: &str) -> Self {
-        match id {
-            "square" => Self::Square,
-            "three-two" => Self::ThreeTwo,
-            _ => Self::Original,
-        }
-    }
+impl Tool {
+    const PHOTO: [Self; 3] = [Self::Crop, Self::Adjust, Self::Filters];
 
-    fn value(self) -> Option<f64> {
+    fn id(self) -> &'static str {
         match self {
-            Self::Original => None,
-            Self::Square => Some(1.0),
-            Self::ThreeTwo => Some(1.5),
+            Self::Crop => "crop",
+            Self::Adjust => "adjust",
+            Self::Filters => "filters",
         }
     }
 
     fn name(self) -> String {
         match self {
-            Self::Original => words::edit_ratio_original(EN),
-            Self::Square => words::edit_ratio_square(EN),
-            Self::ThreeTwo => words::edit_ratio_three_two(EN),
+            Self::Crop => words::edit_crop(EN),
+            Self::Adjust => words::edit_adjust(EN),
+            Self::Filters => words::edit_filters(EN),
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Self::Crop => "Crop",
+            Self::Adjust => "Sliders",
+            Self::Filters => "Filters",
         }
     }
 }
 
-/// The smallest side a crop keeps, in thousandths of the turned frame.
-const MIN_CROP_MILLI: u32 = 50;
-const MAX_STRAIGHTEN: i32 = 15;
-
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-struct Plan {
-    ratio: Ratio,
-    quarters: u32,
-    flip: bool,
-    /// The frame the member dragged or pinched to, in thousandths: left, top, width, height.
-    crop: Option<(u32, u32, u32, u32)>,
-    straighten: i32,
-}
-
-impl Plan {
-    fn edited(self) -> bool {
-        self != Self::default()
-    }
-
-    /// A crop the canvas sent, kept inside the turned frame and no smaller than the least side.
-    fn accept(&mut self, crop: &wire::RoomPhotoCropped) {
-        let side = |value: u32| value.clamp(MIN_CROP_MILLI, 1000);
-        let (w, h) = (side(crop.crop_w_milli), side(crop.crop_h_milli));
-        let x = crop.crop_x_milli.min(1000 - w);
-        let y = crop.crop_y_milli.min(1000 - h);
-        self.crop = Some((x, y, w, h));
-        self.straighten = crop.straighten.clamp(-MAX_STRAIGHTEN, MAX_STRAIGHTEN);
-    }
-
-    /// The crop in the turned frame, in thousandths of it: the member's own frame, else the
-    /// centred rectangle of the chosen ratio.
-    fn crop_milli(self, width: Option<i64>, height: Option<i64>) -> (u32, u32, u32, u32) {
-        if let Some(crop) = self.crop {
-            return crop;
-        }
-        let (Some(ratio), Some(w), Some(h)) = (self.ratio.value(), width, height) else {
-            return (0, 0, 1000, 1000);
-        };
-        if w <= 0 || h <= 0 {
-            return (0, 0, 1000, 1000);
-        }
-        let (w, h) = if self.quarters % 2 == 1 {
-            (h, w)
-        } else {
-            (w, h)
-        };
-        let frame = w as f64 / h as f64;
-        let milli = |fraction: f64| (fraction * 1000.0).round() as u32;
-        if ratio >= frame {
-            let side = frame / ratio;
-            (0, milli((1.0 - side) / 2.0), 1000, milli(side))
-        } else {
-            let side = ratio / frame;
-            (milli((1.0 - side) / 2.0), 0, milli(side), 1000)
-        }
-    }
+/// A render the phone was asked for and has not answered.
+struct Saving {
+    job: String,
+    made: Made,
 }
 
 pub(super) struct PhotoEditor {
     id: String,
     plan: Plan,
+    tool: Tool,
+    looks: looks::Looks,
+    /// The original without its colours, for as long as the member asks to see it.
+    comparing: bool,
+    /// What the vault and the phone say of the original; `None` before the first drawing.
+    original: Option<Original>,
+    measured: Option<wire::RoomPhotoMeasured>,
+    saving: Option<Saving>,
 }
 
 impl PhotoEditor {
@@ -128,159 +96,206 @@ impl PhotoEditor {
         Self {
             id,
             plan: Plan::default(),
+            tool: Tool::Crop,
+            looks: looks::Looks::default(),
+            comparing: false,
+            original: None,
+            measured: None,
+            saving: None,
         }
     }
 
-    fn save(&self, e: &mut Event<'_>) -> Outcome {
-        if !self.plan.edited() {
+    /// What the phone measured wins over what was written down when the photo was added.
+    fn original_of(&self, photo: &reads::PhotoDetail) -> Original {
+        let measured = self.measured.unwrap_or_default();
+        let side = |measured: u32, stored: Option<i64>| {
+            Some(measured)
+                .filter(|side| *side > 0)
+                .or_else(|| stored.and_then(|side| u32::try_from(side).ok()))
+                .filter(|side| *side > 0)
+        };
+        Original {
+            size: side(measured.width, photo.width).zip(side(measured.height, photo.height)),
+        }
+    }
+
+    fn changed(&self) -> bool {
+        self.plan.changes(&self.original.unwrap_or_default())
+    }
+
+    fn save(&mut self, e: &mut Event<'_>) -> Outcome {
+        let photo = match stored(e.door, &self.id) {
+            Ok(photo) => photo,
+            Err(why) => return Outcome::refuse(&why),
+        };
+        let original = self.original_of(&photo);
+        if !self.plan.changes(&original) {
             return Outcome::refuse(&words::edit_nothing(EN));
         }
-        let reader = match e.door.reader() {
-            Ok(reader) => reader,
-            Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
-        };
-        let photo = match reader.run(&reads::BY_ID, &Args::new().text("id", &self.id)) {
-            Ok(answer) => answer.rows.into_iter().next(),
-            Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
-        };
-        let Some(photo) = photo else {
-            return Outcome::refuse(&words::not_found(EN));
-        };
         if u64::try_from(photo.size).unwrap_or(u64::MAX) > MAX_BYTES {
             return Outcome::refuse(&shared::original_unavailable(EN));
         }
-        let source = original_at(e.door, &photo).and_then(edit_source);
-        let Some(source) = source else {
+        let Some(source) = original_at(e.door, &photo).and_then(edit_source) else {
             return Outcome::refuse(&shared::original_unavailable(EN));
         };
         let (path, os_ref) = match source {
             EditSource::Store(path) => (path, String::new()),
             EditSource::OsLibrary(os_ref) => (String::new(), os_ref),
         };
-        let (crop_x_milli, crop_y_milli, crop_w_milli, crop_h_milli) =
-            self.plan.crop_milli(photo.width, photo.height);
+        let crop = *self.plan.crop.now();
+        let (crop_x_milli, crop_y_milli, crop_w_milli, crop_h_milli) = crop.milli(original.size);
+        let size = original.size.map(|size| crop.saved(size, false));
         let stem = photo.title.trim();
         let stem = if stem.is_empty() {
-            words::kind_photo(EN)
+            library::kind_photo(EN)
         } else {
             stem.to_owned()
         };
+        let job = mint_uuid_v7(e.door.now_ms());
+        self.saving = Some(Saving {
+            job: job.clone(),
+            made: Made { size },
+        });
+        let (out_width, out_height) = size.unwrap_or_default();
         Outcome::effect(
-            &super::super::attachments::edited_tag(&self.id),
-            wire::shell_effect::Kind::RenderEdit(wire::ShellRenderEdit {
+            &format!("{RENDERED}{job}"),
+            wire::shell_effect::Kind::RenderEdit(Box::new(wire::ShellRenderEdit {
                 path,
                 os_ref,
                 name: format!("{stem}.jpg"),
-                quarters: self.plan.quarters % 4,
-                straighten: self.plan.straighten,
-                flip_horizontal: self.plan.flip,
+                quarters: crop.quarters % 4,
+                straighten: crop.straighten,
+                flip_horizontal: crop.flip,
                 crop_x_milli,
                 crop_y_milli,
                 crop_w_milli,
                 crop_h_milli,
-            }),
+                colours: Some(self.plan.colours()),
+                job_id: job,
+                out_width,
+                out_height,
+                ..Default::default()
+            })),
         )
     }
-}
 
-impl RoomScreen for PhotoEditor {
-    fn key(&self) -> String {
-        format!("photos/photo/{}/edit", self.id)
+    fn rendered(&mut self, e: &mut Event<'_>, job: &str, input: &Input) -> Outcome {
+        let Some(saving) = self.saving.take_if(|saving| saving.job == job) else {
+            return Outcome::default();
+        };
+        if let Some(wire::shell_effect_result::Outcome::Failed(failed)) =
+            super::super::export::effect_outcome(input)
+            && !failed.cancelled
+        {
+            return Outcome::refuse(&if failed.reason == effect_reason::STORAGE_FULL {
+                words::edit_save_full(EN)
+            } else {
+                words::edit_save_failed(EN)
+            });
+        }
+        let Ok(file) = attachments::picked("edited", input) else {
+            return Outcome::refuse(&words::edit_save_failed(EN));
+        };
+        let Some(file) = file else {
+            return Outcome::default();
+        };
+        let mut outcome = attachments::add_edited(e, &self.id, file, saving.made);
+        if let Some(status) = outcome.status.as_mut()
+            && !status.refused
+        {
+            status.sentence = words::edit_saved(EN);
+        }
+        outcome
     }
 
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let title = words::editor_title(EN);
-        let photo = match b.run(&reads::BY_ID, &Args::new().text("id", &self.id)) {
-            Ok(answer) => answer.rows.into_iter().next(),
-            Err(refused) => {
-                return room(wire::RoomKind::Editor, &self.key())
-                    .title(&title)
-                    .back(&mut b.sel, &words::title(EN))
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let Some(photo) = photo.filter(|photo| photo.form == "photo") else {
-            return room(wire::RoomKind::Editor, &self.key())
-                .title(&title)
-                .back(&mut b.sel, &words::title(EN))
-                .ready(vec![blocks::empty(
-                    glyph("Image", "photos"),
-                    &words::edit_not_a_photo(EN),
-                    None,
-                )])
-                .build();
-        };
-
-        let aspect = super::aspect_milli(photo.width, photo.height);
-        let turned_aspect = if self.plan.quarters % 2 == 1 && aspect > 0 {
-            1_000_000 / aspect
-        } else {
-            aspect
-        };
-        let (crop_x_milli, crop_y_milli, crop_w_milli, crop_h_milli) =
-            self.plan.crop_milli(photo.width, photo.height);
-        let crop = blocks::photo_crop(wire::RoomPhotoCrop {
-            selector_id: blocks::canvas(&mut b.sel, "edit/crop", "crop"),
+    fn stage(
+        &self,
+        b: &mut Build<'_>,
+        photo: &reads::PhotoDetail,
+        original: &Original,
+    ) -> wire::RoomBlock {
+        let crop = *self.plan.crop.now();
+        let (crop_x_milli, crop_y_milli, crop_w_milli, crop_h_milli) = crop.milli(original.size);
+        let turned = original.size.map_or(1000, |size| {
+            let (w, h) = crop.turned(size);
+            super::aspect_milli(Some(w.into()), Some(h.into()))
+        });
+        let mut stage = wire::RoomPhotoCrop {
+            selector_id: blocks::canvas(&mut b.sel, STAGE, "stage"),
             photo: Some(wire::RoomThumb {
                 r#ref: photo.id.clone(),
                 alt: photo.title.clone(),
                 hue_key: "photos".to_owned(),
                 ..Default::default()
             }),
-            aspect_milli: turned_aspect,
-            quarters: self.plan.quarters % 4,
-            flip_horizontal: self.plan.flip,
+            aspect_milli: turned,
+            quarters: crop.quarters % 4,
+            flip_horizontal: crop.flip,
             crop_x_milli,
             crop_y_milli,
             crop_w_milli,
             crop_h_milli,
-            straighten: self.plan.straighten,
-            hint: words::edit_crop_hint(EN),
-            straighten_label: String::new(),
-            slider_only: false,
+            straighten: crop.straighten,
+            finished_aspect_milli: (turned * crop_w_milli / crop_h_milli.max(1)).max(1),
+            ..Default::default()
+        };
+        if self.tool == Tool::Crop {
+            stage.stage = wire::RoomPhotoStage::Crop as i32;
+            stage.hint = words::edit_crop_hint(EN);
+            stage.colours = Some(self.plan.colours());
+            return blocks::photo_crop(stage);
+        }
+        stage.stage = wire::RoomPhotoStage::Finished as i32;
+        stage.hint = words::edit_compare_hint(EN);
+        stage.colours = Some(if self.comparing {
+            Plan::default().colours()
+        } else {
+            self.plan.colours()
         });
-        let slider = blocks::photo_crop(wire::RoomPhotoCrop {
-            selector_id: blocks::canvas(&mut b.sel, "edit/straighten", "crop"),
-            aspect_milli: turned_aspect,
-            quarters: self.plan.quarters % 4,
-            flip_horizontal: self.plan.flip,
-            crop_x_milli,
-            crop_y_milli,
-            crop_w_milli,
-            crop_h_milli,
-            straighten: self.plan.straighten,
+        let compare = if self.comparing {
+            words::edit_compare_back(EN)
+        } else {
+            words::edit_compare_show(EN)
+        };
+        stage.compare = Some(blocks::action(
+            &mut b.sel,
+            "edit/compare",
+            &compare,
+            "Eye",
+            Handler::Tag("compare".to_owned()),
+        ));
+        self.looks.dress(&mut stage, &self.plan, self.comparing);
+        blocks::photo_crop(stage)
+    }
+
+    fn crop_blocks(&self, b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
+        let crop = self.plan.crop.now();
+        let ratio = blocks::choice_block(wire::RoomChoice {
+            tinted: true,
+            ..blocks::choice(
+                &mut b.sel,
+                "edit/ratio",
+                "",
+                wire::RoomChoiceStyle::Segmented,
+                false,
+                Ratio::ALL
+                    .into_iter()
+                    .map(|ratio| blocks::option(ratio.id(), &ratio.name(), crop.ratio == ratio))
+                    .collect(),
+                "ratio",
+            )
+        });
+        let straighten = blocks::photo_crop(wire::RoomPhotoCrop {
+            selector_id: blocks::canvas(&mut b.sel, "edit/straighten", "stage"),
+            straighten: crop.straighten,
             straighten_label: fill(
                 &words::edit_straighten(EN),
-                &[("degrees", &signed_degrees(i64::from(self.plan.straighten)))],
+                &[("degrees", &signed_degrees(i64::from(crop.straighten)))],
             ),
             slider_only: true,
-            ..Default::default()
+            ..self.crop_now()
         });
-        let mut content = vec![
-            crop,
-            blocks::choice_block(wire::RoomChoice {
-                tinted: true,
-                ..blocks::choice(
-                    &mut b.sel,
-                    "edit/ratio",
-                    "",
-                    wire::RoomChoiceStyle::Segmented,
-                    false,
-                    [
-                        ("original", Ratio::Original),
-                        ("square", Ratio::Square),
-                        ("three-two", Ratio::ThreeTwo),
-                    ]
-                    .into_iter()
-                    .map(|(id, ratio)| blocks::option(id, &ratio.name(), self.plan.ratio == ratio))
-                    .collect(),
-                    "ratio",
-                )
-            }),
-        ];
-        content.push(slider);
-        let tools = vec![
+        let keys = blocks::key_row(vec![
             blocks::action(
                 &mut b.sel,
                 "edit/rotate",
@@ -295,67 +310,220 @@ impl RoomScreen for PhotoEditor {
                 "Flip",
                 Handler::Tag("flip".to_owned()),
             ),
-            blocks::action(
-                &mut b.sel,
-                "edit/reset",
-                &words::edit_reset(EN),
-                "Reset",
-                Handler::Tag("reset".to_owned()),
-            ),
-        ];
-        content.push(blocks::key_row(tools));
-        content.push(blocks::prose(&words::edit_explanation(EN)));
+            self.reset(&mut b.sel),
+        ]);
+        vec![ratio, straighten, keys]
+    }
+
+    fn crop_now(&self) -> wire::RoomPhotoCrop {
+        let crop = self.plan.crop.now();
+        let size = self.original.and_then(|original| original.size);
+        let (crop_x_milli, crop_y_milli, crop_w_milli, crop_h_milli) = crop.milli(size);
+        wire::RoomPhotoCrop {
+            quarters: crop.quarters % 4,
+            flip_horizontal: crop.flip,
+            crop_x_milli,
+            crop_y_milli,
+            crop_w_milli,
+            crop_h_milli,
+            ..Default::default()
+        }
+    }
+
+    fn reset(&self, sel: &mut Sel) -> wire::RoomAction {
+        let mut reset = blocks::action(
+            sel,
+            "edit/reset",
+            &words::edit_reset(EN),
+            "Reset",
+            Handler::Tag("reset".to_owned()),
+        );
+        reset.enabled = self.plan.is_set();
+        reset
+    }
+
+    /// The open tool's own steps, and the whole plan's Reset where the tool draws none.
+    fn history(&self, sel: &mut Sel) -> wire::RoomBlock {
+        let (can_undo, can_redo) = match self.tool {
+            Tool::Crop => able(&self.plan.crop),
+            Tool::Adjust => able(&self.plan.adjust),
+            Tool::Filters => able(&self.plan.look),
+        };
+        let mut undo = blocks::action(
+            sel,
+            "edit/undo",
+            &shared::undo_label(EN),
+            "Undo",
+            Handler::Tag("undo".to_owned()),
+        );
+        undo.enabled = can_undo;
+        let mut redo = blocks::action(
+            sel,
+            "edit/redo",
+            &shared::redo_label(EN),
+            "Redo",
+            Handler::Tag("redo".to_owned()),
+        );
+        redo.enabled = can_redo;
+        let mut keys = vec![undo, redo];
+        if self.tool != Tool::Crop {
+            keys.push(self.reset(sel));
+        }
+        blocks::toolbar(keys)
+    }
+
+    fn tabs(&self, sel: &mut Sel) -> wire::RoomBlock {
+        let tabs = Tool::PHOTO
+            .into_iter()
+            .map(|tool| wire::RoomAction {
+                primary: tool == self.tool,
+                ..blocks::action(
+                    sel,
+                    &format!("edit/tool/{}", tool.id()),
+                    &tool.name(),
+                    tool.icon(),
+                    Handler::Tag(format!("tool:{}", tool.id())),
+                )
+            })
+            .collect();
+        blocks::tabs(&words::edit_tools(EN), tabs)
+    }
+
+    fn step(&mut self, back: bool) {
+        fn go<T: Clone + PartialEq>(steps: &mut Steps<T>, back: bool) {
+            if back {
+                steps.undo();
+            } else {
+                steps.redo();
+            }
+        }
+        match self.tool {
+            Tool::Crop => go(&mut self.plan.crop, back),
+            Tool::Adjust => go(&mut self.plan.adjust, back),
+            Tool::Filters => go(&mut self.plan.look, back),
+        }
+    }
+}
+
+fn able<T: Clone + PartialEq>(steps: &Steps<T>) -> (bool, bool) {
+    (steps.can_undo(), steps.can_redo())
+}
+
+impl RoomScreen for PhotoEditor {
+    fn key(&self) -> String {
+        format!("photos/photo/{}/edit", self.id)
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let title = words::editor_title(EN);
+        let photo = match b.run(&reads::BY_ID, &Args::new().text("id", &self.id)) {
+            Ok(answer) => answer.rows.into_iter().next(),
+            Err(refused) => {
+                return room(wire::RoomKind::Editor, &self.key())
+                    .title(&title)
+                    .back(&mut b.sel, &library::title(EN))
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let Some(photo) = photo.filter(|photo| photo.form == "photo") else {
+            return room(wire::RoomKind::Editor, &self.key())
+                .title(&title)
+                .back(&mut b.sel, &library::title(EN))
+                .ready(vec![blocks::empty(
+                    glyph("Image", "photos"),
+                    &words::edit_not_supported(EN),
+                    None,
+                )])
+                .build();
+        };
+        let original = self.original_of(&photo);
+        self.original = Some(original);
+
+        let mut content = vec![self.stage(b, &photo, &original)];
+        content.extend(match self.tool {
+            Tool::Crop => self.crop_blocks(b),
+            Tool::Adjust => self.looks.adjust(&mut b.sel, &self.plan),
+            Tool::Filters => self.looks.filters(&mut b.sel, &self.plan, &photo),
+        });
+        content.push(self.history(&mut b.sel));
+        content.push(blocks::footer(&if self.saving.is_some() {
+            words::edit_saving_photo(EN)
+        } else {
+            words::edit_saves_photo(EN)
+        }));
+        content.push(self.tabs(&mut b.sel));
 
         let mut built = room(wire::RoomKind::Editor, &self.key())
             .title(&title)
-            .back(&mut b.sel, &shared::kit_dismiss(EN))
+            .back(&mut b.sel, &shared::kit_cancel(EN))
             .key(
                 &mut b.sel,
                 "header/save",
                 wire::RoomKeyRole::Verb,
                 "",
-                &words::edit_save(EN),
+                &shared::kit_save(EN),
                 Handler::Tag("save".to_owned()),
             )
             .ready(content)
             .build();
         if let Some(header) = built.header.as_mut() {
             for key in &mut header.keys {
-                key.enabled = self.plan.edited();
+                key.enabled = self.changed() && self.saving.is_none();
             }
         }
         built
     }
 
     fn unsaved(&self, _: &super::super::ui::Ui) -> bool {
-        self.plan.edited()
+        self.changed()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(mut outcome) = super::super::attachments::handle(e, tag, input) {
-            if let Some(status) = outcome.status.as_mut()
-                && !status.refused
-            {
-                status.sentence = words::edit_saved(EN);
-            }
+        use wire::room_canvas_event::Kind as Canvas;
+        if let Some(job) = tag.strip_prefix(RENDERED) {
+            return self.rendered(e, job, input);
+        }
+        if let Input::Canvas(Canvas::PhotoMeasured(measured)) = input {
+            self.measured = Some(*measured);
+            return Outcome::default();
+        }
+        if self.saving.is_some() {
+            return Outcome::default();
+        }
+        if tag == "compare" {
+            self.comparing = !self.comparing;
+            return Outcome::default();
+        }
+        self.comparing = false;
+        if let Some(outcome) = self.looks.on(&mut self.plan, tag, input) {
             return outcome;
         }
+        let size = self.original.and_then(|original| original.size);
         match (tag, input) {
-            ("crop", Input::Canvas(wire::room_canvas_event::Kind::PhotoCrop(crop))) => {
-                self.plan.accept(crop);
+            ("stage", Input::Canvas(Canvas::PhotoCrop(sent))) => {
+                self.plan.crop.change(|crop| crop.accept(sent, size, false));
             }
-            ("ratio", Input::Option(id)) => {
-                self.plan.ratio = Ratio::of(id);
-                self.plan.crop = None;
-            }
-            ("rotate", _) => {
-                self.plan.quarters = (self.plan.quarters + 1) % 4;
-                self.plan.crop = None;
-            }
-            ("flip", _) => self.plan.flip = !self.plan.flip,
-            ("reset", _) => self.plan = Plan::default(),
+            ("ratio", Input::Option(id)) => self.plan.crop.change(|crop| {
+                crop.ratio = Ratio::of(id);
+                crop.frame = None;
+            }),
+            ("rotate", _) => self.plan.crop.change(|crop| {
+                crop.quarters = (crop.quarters + 1) % 4;
+                crop.frame = None;
+            }),
+            ("flip", _) => self.plan.crop.change(|crop| crop.flip = !crop.flip),
+            ("reset", _) => self.plan.reset(),
+            ("undo" | "redo", _) => self.step(tag == "undo"),
             ("save", _) => return self.save(e),
-            _ => {}
+            _ => {
+                if let Some(tool) = tag
+                    .strip_prefix("tool:")
+                    .and_then(|id| Tool::PHOTO.into_iter().find(|tool| tool.id() == id))
+                {
+                    self.tool = tool;
+                }
+            }
         }
         Outcome::default()
     }
@@ -363,64 +531,13 @@ impl RoomScreen for PhotoEditor {
 
 /// "+3°", "−12°", "0°": the sign shown when there is one, a true minus.
 fn signed_degrees(degrees: i64) -> String {
-    if degrees == 0 {
-        "0°".to_owned()
-    } else if degrees < 0 {
-        format!("\u{2212}{}°", degrees.unsigned_abs())
-    } else {
-        format!("+{degrees}°")
-    }
+    format!("{}°", signed(degrees))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{Plan, Ratio};
-
-    #[test]
-    fn a_dragged_crop_stays_inside_the_frame_and_wins_over_the_ratio() {
-        let mut plan = Plan {
-            ratio: Ratio::Square,
-            ..Plan::default()
-        };
-        plan.accept(&centraid_api_proto::core_v1::RoomPhotoCropped {
-            crop_x_milli: 900,
-            crop_y_milli: 0,
-            crop_w_milli: 400,
-            crop_h_milli: 10,
-            straighten: 40,
-        });
-        assert_eq!(plan.crop, Some((600, 0, 400, 50)));
-        assert_eq!(plan.straighten, 15);
-        assert_eq!(plan.crop_milli(Some(4000), Some(3000)), (600, 0, 400, 50));
-    }
-
-    #[test]
-    fn a_ratio_crops_the_middle_of_the_turned_frame() {
-        let square = Plan {
-            ratio: Ratio::Square,
-            ..Plan::default()
-        };
-        assert_eq!(
-            square.crop_milli(Some(4000), Some(3000)),
-            (125, 0, 750, 1000)
-        );
-        let turned = Plan {
-            quarters: 1,
-            ..square
-        };
-        assert_eq!(
-            turned.crop_milli(Some(4000), Some(3000)),
-            (0, 125, 1000, 750)
-        );
-        let wide = Plan {
-            ratio: Ratio::ThreeTwo,
-            ..Plan::default()
-        };
-        assert_eq!(wide.crop_milli(Some(4000), Some(3000)), (0, 56, 1000, 889));
-        assert_eq!(
-            Plan::default().crop_milli(Some(4000), Some(3000)),
-            (0, 0, 1000, 1000)
-        );
-        assert_eq!(square.crop_milli(None, None), (0, 0, 1000, 1000));
+fn signed(value: i64) -> String {
+    match value {
+        0 => "0".to_owned(),
+        1.. => format!("+{value}"),
+        _ => format!("\u{2212}{}", value.unsigned_abs()),
     }
 }

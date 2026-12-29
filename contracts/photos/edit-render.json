@@ -1,0 +1,1052 @@
+{
+  "about": "Made by crates/screens/src/room/photos/edit/render.rs. Pixels are RRGGBB, 8-bit sRGB as encoded, top row first. RoomPhotoColours in room.proto states the steps. A still photo must match exactly; a video frame, or a preview drawn on the graphics chip, may differ by `most_difference_on_the_graphics_chip` in each of red, green and blue.",
+  "brightness_counts": [
+    [0,4],
+    [2,1],
+    [3,1],
+    [5,2],
+    [7,1],
+    [8,1],
+    [10,2],
+    [12,1],
+    [13,1],
+    [15,2],
+    [16,1],
+    [17,1],
+    [18,1],
+    [20,1],
+    [23,1],
+    [24,1],
+    [30,1],
+    [33,1],
+    [34,1],
+    [39,1],
+    [44,1],
+    [46,1],
+    [49,2],
+    [54,1],
+    [61,1],
+    [66,1],
+    [69,1],
+    [78,1],
+    [80,1],
+    [82,2],
+    [87,1],
+    [91,1],
+    [92,1],
+    [94,2],
+    [99,1],
+    [100,1],
+    [101,1],
+    [108,1],
+    [109,2],
+    [115,2],
+    [116,1],
+    [118,1],
+    [123,1],
+    [125,1],
+    [127,1],
+    [130,1],
+    [132,1],
+    [136,1],
+    [137,1],
+    [139,1],
+    [141,1],
+    [143,1],
+    [144,1],
+    [145,1],
+    [149,1],
+    [151,1],
+    [152,1],
+    [154,1],
+    [158,2],
+    [160,1],
+    [162,1],
+    [163,1],
+    [165,1],
+    [168,1],
+    [172,1],
+    [173,1],
+    [177,1],
+    [181,1],
+    [182,1],
+    [185,2],
+    [189,1],
+    [193,1],
+    [202,1],
+    [205,1],
+    [208,1],
+    [210,1],
+    [219,1],
+    [221,1],
+    [227,1],
+    [231,1],
+    [235,1],
+    [237,1],
+    [255,1]
+  ],
+  "cases": [
+    {
+      "expected": {
+        "height": 8,
+        "rows": [
+          "000000 171717 2e2e2e 454545 5c5c5c 737373 8b8b8b a2a2a2 b9b9b9 d0d0d0 e7e7e7 ffffff",
+          "000000 170000 2e0000 450000 5c0000 730000 8b0000 a20000 b90000 d00000 e70000 ff0000",
+          "000000 001700 002e00 004500 005c00 007300 008b00 00a200 00b900 00d000 00e700 00ff00",
+          "000000 000017 00002e 000045 00005c 000073 00008b 0000a2 0000b9 0000d0 0000e7 0000ff",
+          "ffff00 ffe809 ffd112 ffba1b ffa324 ff8c2d ff7436 ff5d3f ff4648 ff2f51 ff185a ff0063",
+          "e0ac8c d7a383 ce9a7a c59171 bc8868 b37f5f aa7656 a16d4d 986444 8f5b3b 865232 7d4929",
+          "5a96eb 639feb 6ca8eb 75b1eb 7ebaeb 87c3eb 90cceb 99d5eb a2deeb abe7eb b4f0eb bdf9eb",
+          "3c5a28 3c6331 3c6c3a 3c7543 3c7e4c 3c8755 3c905e 3c9967 3ca270 3cab79 3cb482 3cbd8b"
+        ],
+        "width": 12
+      },
+      "name": "nothing changed",
+      "plan": {
+        "colours": {
+          "curve": [
+            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+            "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+            "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+            "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+            "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+            "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+            "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+          ],
+          "matrix": [
+            [4096,0,0,0,0],
+            [0,4096,0,0,0],
+            [0,0,4096,0,0],
+            [0,0,0,4096,0]
+          ],
+          "unchanged": true
+        },
+        "crop_h_milli": 1000,
+        "crop_w_milli": 1000,
+        "crop_x_milli": 0,
+        "crop_y_milli": 0,
+        "flip_horizontal": false,
+        "quarters": 0,
+        "straighten": 0
+      }
+    },
+    {
+      "expected": {
+        "height": 12,
+        "rows": [
+          "3c5a28 5a96eb e0ac8c ffff00 000000 000000 000000 000000",
+          "3c6331 639feb d7a383 ffe809 000017 001700 170000 171717",
+          "3c6c3a 6ca8eb ce9a7a ffd112 00002e 002e00 2e0000 2e2e2e",
+          "3c7543 75b1eb c59171 ffba1b 000045 004500 450000 454545",
+          "3c7e4c 7ebaeb bc8868 ffa324 00005c 005c00 5c0000 5c5c5c",
+          "3c8755 87c3eb b37f5f ff8c2d 000073 007300 730000 737373",
+          "3c905e 90cceb aa7656 ff7436 00008b 008b00 8b0000 8b8b8b",
+          "3c9967 99d5eb a16d4d ff5d3f 0000a2 00a200 a20000 a2a2a2",
+          "3ca270 a2deeb 986444 ff4648 0000b9 00b900 b90000 b9b9b9",
+          "3cab79 abe7eb 8f5b3b ff2f51 0000d0 00d000 d00000 d0d0d0",
+          "3cb482 b4f0eb 865232 ff185a 0000e7 00e700 e70000 e7e7e7",
+          "3cbd8b bdf9eb 7d4929 ff0063 0000ff 00ff00 ff0000 ffffff"
+        ],
+        "width": 8
+      },
+      "name": "turned once",
+      "plan": {
+        "colours": {
+          "curve": [
+            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+            "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+            "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+            "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+            "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+            "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+            "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+          ],
+          "matrix": [
+            [4096,0,0,0,0],
+            [0,4096,0,0,0],
+            [0,0,4096,0,0],
+            [0,0,0,4096,0]
+          ],
+          "unchanged": true
+        },
+        "crop_h_milli": 1000,
+        "crop_w_milli": 1000,
+        "crop_x_milli": 0,
+        "crop_y_milli": 0,
+        "flip_horizontal": false,
+        "quarters": 1,
+        "straighten": 0
+      }
+    },
+    {
+      "expected": {
+        "height": 12,
+        "rows": [
+          "000000 000000 000000 000000 ffff00 e0ac8c 5a96eb 3c5a28",
+          "171717 170000 001700 000017 ffe809 d7a383 639feb 3c6331",
+          "2e2e2e 2e0000 002e00 00002e ffd112 ce9a7a 6ca8eb 3c6c3a",
+          "454545 450000 004500 000045 ffba1b c59171 75b1eb 3c7543",
+          "5c5c5c 5c0000 005c00 00005c ffa324 bc8868 7ebaeb 3c7e4c",
+          "737373 730000 007300 000073 ff8c2d b37f5f 87c3eb 3c8755",
+          "8b8b8b 8b0000 008b00 00008b ff7436 aa7656 90cceb 3c905e",
+          "a2a2a2 a20000 00a200 0000a2 ff5d3f a16d4d 99d5eb 3c9967",
+          "b9b9b9 b90000 00b900 0000b9 ff4648 986444 a2deeb 3ca270",
+          "d0d0d0 d00000 00d000 0000d0 ff2f51 8f5b3b abe7eb 3cab79",
+          "e7e7e7 e70000 00e700 0000e7 ff185a 865232 b4f0eb 3cb482",
+          "ffffff ff0000 00ff00 0000ff ff0063 7d4929 bdf9eb 3cbd8b"
+        ],
+        "width": 8
+      },
+      "name": "flipped, then turned three times",
+      "plan": {
+        "colours": {
+          "curve": [
+            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+            "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+            "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+            "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+            "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+            "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+            "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+          ],
+          "matrix": [
+            [4096,0,0,0,0],
+            [0,4096,0,0,0],
+            [0,0,4096,0,0],
+            [0,0,0,4096,0]
+          ],
+          "unchanged": true
+        },
+        "crop_h_milli": 1000,
+        "crop_w_milli": 1000,
+        "crop_x_milli": 0,
+        "crop_y_milli": 0,
+        "flip_horizontal": true,
+        "quarters": 3,
+        "straighten": 0
+      }
+    },
+    {
+      "expected": {
+        "height": 8,
+        "rows": [
+          "3c6c3a 6ca8eb ce9a7a ffd112 00002e 002e00 2e0000 2e2e2e",
+          "3c7543 75b1eb c59171 ffba1b 000045 004500 450000 454545",
+          "3c7e4c 7ebaeb bc8868 ffa324 00005c 005c00 5c0000 5c5c5c",
+          "3c8755 87c3eb b37f5f ff8c2d 000073 007300 730000 737373",
+          "3c905e 90cceb aa7656 ff7436 00008b 008b00 8b0000 8b8b8b",
+          "3c9967 99d5eb a16d4d ff5d3f 0000a2 00a200 a20000 a2a2a2",
+          "3ca270 a2deeb 986444 ff4648 0000b9 00b900 b90000 b9b9b9",
+          "3cab79 abe7eb 8f5b3b ff2f51 0000d0 00d000 d00000 d0d0d0"
+        ],
+        "width": 8
+      },
+      "name": "the middle square of a turned photo",
+      "plan": {
+        "colours": {
+          "curve": [
+            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+            "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+            "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+            "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+            "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+            "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+            "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+          ],
+          "matrix": [
+            [4096,0,0,0,0],
+            [0,4096,0,0,0],
+            [0,0,4096,0,0],
+            [0,0,0,4096,0]
+          ],
+          "unchanged": true
+        },
+        "crop_h_milli": 667,
+        "crop_w_milli": 1000,
+        "crop_x_milli": 0,
+        "crop_y_milli": 167,
+        "flip_horizontal": false,
+        "quarters": 1,
+        "straighten": 0
+      }
+    },
+    {
+      "expected": {
+        "height": 4,
+        "rows": [
+          "450000 5c0000 730000 8b0000 a20000 b90000",
+          "004500 005c00 007300 008b00 00a200 00b900",
+          "000045 00005c 000073 00008b 0000a2 0000b9",
+          "ffba1b ffa324 ff8c2d ff7436 ff5d3f ff4648"
+        ],
+        "width": 6
+      },
+      "name": "a dragged crop that rounds",
+      "plan": {
+        "colours": {
+          "curve": [
+            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+            "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+            "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+            "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+            "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+            "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+            "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+          ],
+          "matrix": [
+            [4096,0,0,0,0],
+            [0,4096,0,0,0],
+            [0,0,4096,0,0],
+            [0,0,0,4096,0]
+          ],
+          "unchanged": true
+        },
+        "crop_h_milli": 440,
+        "crop_w_milli": 540,
+        "crop_x_milli": 210,
+        "crop_y_milli": 185,
+        "flip_horizontal": false,
+        "quarters": 0,
+        "straighten": 0
+      }
+    },
+    {
+      "expected": {
+        "height": 8,
+        "rows": [
+          "000000 242424 454545 636363 7f7f7f 999999 b1b1b1 c5c5c5 d7d7d7 e7e7e7 f4f4f4 ffffff",
+          "000000 240000 450000 630000 7f0000 990000 b10000 c50000 d70000 e70000 f40000 ff0000",
+          "000000 002400 004500 006300 007f00 009900 00b100 00c500 00d700 00e700 00f400 00ff00",
+          "000000 000024 000045 000063 00007f 000099 0000b1 0000c5 0000d7 0000e7 0000f4 0000ff",
+          "ffff00 fff50e ffe81c ffd829 ffc637 ffb243 ff9a50 ff805b ff6467 ff4672 ff257d ff0087",
+          "f0ceb2 ebc6a9 e6bfa0 e0b797 daae8d d3a583 cc9c78 c5926d bd8862 b57e56 ac734a a3683e",
+          "7dbbf6 87c3f6 91caf6 9bd1f6 a4d8f6 addff6 b6e4f6 beeaf6 c5eff6 cdf4f6 d4f8f6 dafdf6",
+          "587d3c 588749 589155 589b61 58a46c 58ad77 58b682 58be8c 58c596 58cd9f 58d4a8 58dab1"
+        ],
+        "width": 12
+      },
+      "name": "brighter",
+      "plan": {
+        "colours": {
+          "curve": [
+            "0002030506080a0b0d0e101113141617191b1c1e1f212224252728292b2c2e2f",
+            "313234353738393b3c3e3f404243454647494a4b4d4e50515254555658595a5b",
+            "5d5e5f616263646667686a6b6c6d6e7071727375767778797b7c7d7e7f808283",
+            "84858687888a8b8c8d8e8f9091929495969798999a9b9c9d9e9fa0a1a2a3a4a5",
+            "a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b7b8b9babbbcbdbebfbfc0c1c2c3",
+            "c4c5c5c6c7c8c9cacacbcccdcececfd0d1d1d2d3d4d5d5d6d7d7d8d9dadadbdc",
+            "dcdddedfdfe0e1e1e2e3e3e4e4e5e6e6e7e8e8e9e9eaebebececedeeeeefeff0",
+            "f0f1f1f2f2f3f4f4f5f5f6f6f7f7f8f8f8f9f9fafafbfbfcfcfdfdfdfefeffff"
+          ],
+          "matrix": [
+            [4096,0,0,0,0],
+            [0,4096,0,0,0],
+            [0,0,4096,0,0],
+            [0,0,0,4096,0]
+          ],
+          "unchanged": false
+        },
+        "crop_h_milli": 1000,
+        "crop_w_milli": 1000,
+        "crop_x_milli": 0,
+        "crop_y_milli": 0,
+        "flip_horizontal": false,
+        "quarters": 0,
+        "straighten": 0
+      }
+    },
+    {
+      "expected": {
+        "height": 8,
+        "rows": [
+          "000000 020202 080808 131313 212121 343434 4c4c4c 676767 868686 aaaaaa d1d1d1 ffffff",
+          "000000 020000 080000 130000 210000 340000 4c0000 670000 860000 aa0000 d10000 ff0000",
+          "000000 000200 000800 001300 002100 003400 004c00 006700 008600 00aa00 00d100 00ff00",
+          "000000 000002 000008 000013 000021 000034 00004c 000067 000086 0000aa 0000d1 0000ff",
+          "ffff00 ffd300 ffab01 ff8803 ff6805 ff4d08 ff350b ff2210 ff1314 ff091a ff0220 ff0026",
+          "c5744d b56843 a65d3a 985232 8b492a 7e3f23 71371d 662f17 5b2712 50200e 461a0a 3d1507",
+          "2058d9 2663d9 2e6fd9 367bd9 3e88d9 4795d9 51a3d9 5cb2d9 67c1d9 73d1d9 7fe2d9 8cf3d9",
+          "0e2006 0e2609 0e2e0d 0e3612 0e3e17 0e471c 0e5123 0e5c2a 0e6731 0e7339 0e7f42 0e8c4c"
+        ],
+        "width": 12
+      },
+      "name": "darker",
+      "plan": {
+        "colours": {
+          "curve": [
+            "0000000000000000000000000101010101010101020202020202030303030404",
+            "0404050505050606060707070808080909090a0a0b0b0b0c0c0d0d0e0e0f0f10",
+            "10111112121313141415151617171818191a1a1b1c1c1d1e1e1f202021222323",
+            "242526262728292a2a2b2c2d2e2f2f30313233343536373838393a3b3c3d3e3f",
+            "4041424344454647494a4b4c4d4e4f5051525455565758595b5c5d5e5f616263",
+            "64666768696b6c6d6f70717374757778797b7c7e7f808283858688898b8c8e8f",
+            "9192949597989a9b9d9ea0a2a3a5a6a8aaabadafb0b2b4b5b7b9babcbec0c1c3",
+            "c5c7c8cacccecfd1d3d5d7d9dadcdee0e2e4e6e8e9ebedeff1f3f5f7f9fbfdff"
+          ],
+          "matrix": [
+            [4096,0,0,0,0],
+            [0,4096,0,0,0],
+            [0,0,4096,0,0],
+            [0,0,0,4096,0]
+          ],
+          "unchanged": false
+        },
+        "crop_h_milli": 1000,
+        "crop_w_milli": 1000,
+        "crop_x_milli": 0,
+        "crop_y_milli": 0,
+        "flip_horizontal": false,
+        "quarters": 0,
+        "straighten": 0
+      }
+    },
+    {
+      "expected": {
+        "height": 8,
+        "rows": [
+          "000000 000000 000000 0a0a0a 393939 676767 969696 c4c4c4 f3f3f3 ffffff ffffff ffffff",
+          "000000 000000 000000 0a0000 390000 670000 960000 c40000 f30000 ff0000 ff0000 ff0000",
+          "000000 000000 000000 000a00 003900 006700 009600 00c400 00f300 00ff00 00ff00 00ff00",
+          "000000 000000 000000 00000a 000039 000067 000096 0000c4 0000f3 0000ff 0000ff 0000ff",
+          "ffff00 ffff00 ffff00 fff400 ffc600 ff9900 ff6900 ff3a00 ff0d10 ff0022 ff0035 ff0047",
+          "ffd999 ffc686 ffb475 ffa362 f99151 e67f3f d46d2d c35a1a b14908 9f3700 8d2500 7a1200",
+          "35adff 47bfff 59d1ff 6ae3ff 7df4ff 8fffff a1ffff b3ffff c4ffff d6ffff e9ffff fbffff",
+          "003500 004700 005900 006a07 007d18 008f2a 00a13d 00b34f 00c461 00d672 00e984 00fb96"
+        ],
+        "width": 12
+      },
+      "name": "more contrast",
+      "plan": {
+        "colours": {
+          "curve": [
+            "0000000000000000000000000000000000000000000000000000000000000000",
+            "0000000000000000000000000000000000000000000000000000000000000000",
+            "00020507080a0d0f10121517181a1d1f21222527292a2d2f31323537393a3d3f",
+            "41424547494a4d4f51525557595a5d5f61626567696a6d6f71727577797a7d7f",
+            "81838486898b8d8f91939496999b9d9fa1a3a4a6a9abadafb1b3b4b6b9bbbdbf",
+            "c1c3c4c6c9cbcdcfd1d3d4d6d9dbdddfe1e3e4e6e9ebedeff1f3f4f6f9fbfdff",
+            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          ],
+          "matrix": [
+            [4096,0,0,0,0],
+            [0,4096,0,0,0],
+            [0,0,4096,0,0],
+            [0,0,0,4096,0]
+          ],
+          "unchanged": false
+        },
+        "crop_h_milli": 1000,
+        "crop_w_milli": 1000,
+        "crop_x_milli": 0,
+        "crop_y_milli": 0,
+        "flip_horizontal": false,
+        "quarters": 0,
+        "straighten": 0
+      }
+    },
+    {
+      "expected": {
+        "height": 8,
+        "rows": [
+          "404040 4b4b4b 575757 626262 6e6e6e 797979 858585 919191 9c9c9c a8a8a8 b3b3b3 bfbfbf",
+          "404040 4b4040 574040 624040 6e4040 794040 854040 914040 9c4040 a84040 b34040 bf4040",
+          "404040 404b40 405740 406240 406e40 407940 408540 409140 409c40 40a840 40b340 40bf40",
+          "404040 40404b 404057 404062 40406e 404079 404085 404091 40409c 4040a8 4040b3 4040bf",
+          "bfbf40 bfb444 bfa849 bf9d4d bf9152 bf8656 bf7a5b bf6e5f bf6364 bf5768 bf4c6d bf4071",
+          "b09686 ab9181 a78d7d a28878 9e8474 997f6f 957b6b 907666 8c7262 876d5d 836959 7e6454",
+          "6d8bb5 718fb5 7694b5 7a98b5 7f9db5 83a1b5 88a6b5 8caab5 91afb5 95b3b5 9ab8b5 9ebcb5",
+          "5e6d54 5e7158 5e765d 5e7a61 5e7f66 5e836a 5e886f 5e8c73 5e9178 5e957c 5e9a81 5e9e85"
+        ],
+        "width": 12
+      },
+      "name": "less contrast",
+      "plan": {
+        "colours": {
+          "curve": [
+            "40404141424243434444454546464747484849494a4a4b4b4c4c4d4d4e4e4f4f",
+            "50505151525253535454555556565757585859595a5a5b5b5c5c5d5d5e5e5f5f",
+            "60606161626263636464656566666767686869696a6a6b6b6c6c6d6d6e6e6f6f",
+            "70707171727273737474757576767777787879797a7a7b7b7c7c7d7d7e7e7f7f",
+            "80808181828283838484858586868787888889898a8a8b8b8c8c8d8d8e8e8f8f",
+            "90909191929293939494959596969797989899999a9a9b9b9c9c9d9d9e9e9f9f",
+            "a0a0a1a1a2a2a3a3a4a4a5a5a6a6a7a7a8a8a9a9aaaaababacacadadaeaeafaf",
+            "b0b0b1b1b2b2b3b3b4b4b5b5b6b6b7b7b8b8b9b9bababbbbbcbcbdbdbebebfbf"
+          ],
+          "matrix": [
+            [4096,0,0,0,0],
+            [0,4096,0,0,0],
+            [0,0,4096,0,0],
+            [0,0,0,4096,0]
+          ],
+          "unchanged": false
+        },
+        "crop_h_milli": 1000,
+        "crop_w_milli": 1000,
+        "crop_x_milli": 0,
+        "crop_y_milli": 0,
+        "flip_horizontal": false,
+        "quarters": 0,
+        "straighten": 0
+      }
+    },
+    {
+      "expected": {
+        "height": 8,
+        "rows": [
+          "000000 171717 2e2e2e 454545 5c5c5c 737373 8b8b8b a2a2a2 b9b9b9 d0d0d0 e7e7e7 ffffff",
+          "000000 290000 520000 7b0000 a40000 ce0000 f80000 ff0000 ff0000 ff0000 ff0000 ff0000",
+          "000000 001e00 003b00 005900 007600 009400 00b300 00d000 00ee00 00ff00 00ff00 00ff00",
+          "000000 00002c 000059 000085 0000b1 0000de 0000ff 0000ff 0000ff 0000ff 0000ff 0000ff",
+          "ffff00 fff300 ffd500 ffb700 ff9900 ff7a00 ff5b00 ff3d01 ff1f23 ff0044 ff0066 ff0089",
+          "ffa363 ff9a5a f99151 f08848 e77f3f de7636 d56d2d cc6424 c35b1b ba5212 b14909 a84000",
+          "259dff 2ea6ff 38b0ff 42baff 4bc3ff 55cdff 5fd7ff 68e0ff 72eaff 7bf3fb 85fdf3 8fffeb",
+          "286400 216f0b 1a7a16 138521 0c902c 059b37 00a541 00b04c 00bb57 00c662 00d16d 00dc78"
+        ],
+        "width": 12
+      },
+      "name": "more colour",
+      "plan": {
+        "colours": {
+          "curve": [
+            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+            "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+            "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+            "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+            "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+            "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+            "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+          ],
+          "matrix": [
+            [7321,-2929,-296,0,0],
+            [-871,5263,-296,0,0],
+            [-871,-2929,7896,0,0],
+            [0,0,0,4096,0]
+          ],
+          "unchanged": false
+        },
+        "crop_h_milli": 1000,
+        "crop_w_milli": 1000,
+        "crop_x_milli": 0,
+        "crop_y_milli": 0,
+        "flip_horizontal": false,
+        "quarters": 0,
+        "straighten": 0
+      }
+    },
+    {
+      "expected": {
+        "height": 8,
+        "rows": [
+          "000000 171717 2e2e2e 454545 5c5c5c 737373 8b8b8b a2a2a2 b9b9b9 d0d0d0 e7e7e7 ffffff",
+          "000000 050505 0a0a0a 0f0f0f 141414 181818 1e1e1e 222222 272727 2c2c2c 313131 363636",
+          "000000 101010 212121 313131 424242 525252 636363 747474 848484 959595 a5a5a5 b6b6b6",
+          "000000 020202 030303 050505 070707 080808 0a0a0a 0c0c0c 0d0d0d 0f0f0f 111111 121212",
+          "ededed dddddd cdcdcd bdbdbd adadad 9e9e9e 8d8d8d 7d7d7d 6d6d6d 5e5e5e 4e4e4e 3d3d3d",
+          "b5b5b5 acacac a3a3a3 9a9a9a 919191 888888 7f7f7f 767676 6d6d6d 646464 5b5b5b 525252",
+          "8f8f8f 989898 a0a0a0 a8a8a8 b1b1b1 b9b9b9 c1c1c1 cacaca d2d2d2 dbdbdb e3e3e3 ebebeb",
+          "505050 575757 5e5e5e 656565 6c6c6c 737373 7b7b7b 828282 898989 909090 979797 9e9e9e"
+        ],
+        "width": 12
+      },
+      "name": "no colour",
+      "plan": {
+        "colours": {
+          "curve": [
+            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+            "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+            "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+            "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+            "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+            "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+            "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+          ],
+          "matrix": [
+            [871,2929,296,0,0],
+            [871,2929,296,0,0],
+            [871,2929,296,0,0],
+            [0,0,0,4096,0]
+          ],
+          "unchanged": false
+        },
+        "crop_h_milli": 1000,
+        "crop_w_milli": 1000,
+        "crop_x_milli": 0,
+        "crop_y_milli": 0,
+        "flip_horizontal": false,
+        "quarters": 0,
+        "straighten": 0
+      }
+    },
+    {
+      "expected": {
+        "height": 8,
+        "rows": [
+          "000000 1c1712 372e25 534537 6e5c4a 8a735c a78b6f c2a282 deb994 fad0a6 ffe7b9 ffffcc",
+          "000000 1c0000 370000 530000 6e0000 8a0000 a70000 c20000 de0000 fa0000 ff0000 ff0000",
+          "000000 001700 002e00 004500 005c00 007300 008b00 00a200 00b900 00d000 00e700 00ff00",
+          "000000 000012 000025 000037 00004a 00005c 00006f 000082 000094 0000a6 0000b9 0000cc",
+          "ffff00 ffe807 ffd10e ffba16 ffa31d ff8c24 ff742b ff5d32 ff463a ff2f41 ff1848 ff004f",
+          "ffac70 ffa369 f79a62 ec915a e28853 d77f4c cc7645 c16d3e b66436 ac5b2f a15228 964921",
+          "6c96bc 779fbc 82a8bc 8cb1bc 97babc a2c3bc adccbc b8d5bc c2debc cde7bc d8f0bc e3f9bc",
+          "485a20 486327 486c2e 487536 487e3d 488744 48904b 489952 48a25a 48ab61 48b468 48bd6f"
+        ],
+        "width": 12
+      },
+      "name": "warmer",
+      "plan": {
+        "colours": {
+          "curve": [
+            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+            "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+            "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+            "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+            "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+            "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+            "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+          ],
+          "matrix": [
+            [4915,0,0,0,0],
+            [0,4096,0,0,0],
+            [0,0,3277,0,0],
+            [0,0,0,4096,0]
+          ],
+          "unchanged": false
+        },
+        "crop_h_milli": 1000,
+        "crop_w_milli": 1000,
+        "crop_x_milli": 0,
+        "crop_y_milli": 0,
+        "flip_horizontal": false,
+        "quarters": 0,
+        "straighten": 0
+      }
+    },
+    {
+      "expected": {
+        "height": 8,
+        "rows": [
+          "000000 12171c 252e37 374553 4a5c6e 5c738a 6f8ba7 82a2c2 94b9de a6d0fa b9e7ff ccffff",
+          "000000 120000 250000 370000 4a0000 5c0000 6f0000 820000 940000 a60000 b90000 cc0000",
+          "000000 001700 002e00 004500 005c00 007300 008b00 00a200 00b900 00d000 00e700 00ff00",
+          "000000 00001c 000037 000053 00006e 00008a 0000a7 0000c2 0000de 0000fa 0000ff 0000ff",
+          "ccff00 cce80b ccd116 ccba20 cca32b cc8c36 cc7441 cc5d4c cc4656 cc2f61 cc186c cc0077",
+          "b3aca8 aca39d a59a92 9e9188 96887d 8f7f72 887667 816d5c 7a6452 725b47 6b523c 644931",
+          "4896ff 4f9fff 56a8ff 5eb1ff 65baff 6cc3ff 73ccff 7ad5ff 82deff 89e7ff 90f0ff 97f9ff",
+          "305a30 30633b 306c46 307550 307e5b 308766 309071 30997c 30a286 30ab91 30b49c 30bda7"
+        ],
+        "width": 12
+      },
+      "name": "cooler",
+      "plan": {
+        "colours": {
+          "curve": [
+            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+            "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+            "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+            "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+            "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+            "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+            "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+          ],
+          "matrix": [
+            [3277,0,0,0,0],
+            [0,4096,0,0,0],
+            [0,0,4915,0,0],
+            [0,0,0,4096,0]
+          ],
+          "unchanged": false
+        },
+        "crop_h_milli": 1000,
+        "crop_w_milli": 1000,
+        "crop_x_milli": 0,
+        "crop_y_milli": 0,
+        "flip_horizontal": false,
+        "quarters": 0,
+        "straighten": 0
+      }
+    },
+    {
+      "expected": {
+        "height": 8,
+        "rows": [
+          "000000 3a3a3a 616161 7b7b7b 8c8c8c 999999 a5a5a5 b2b2b2 c1c1c1 d3d3d3 e7e7e7 ffffff",
+          "000000 3a0000 610000 7b0000 8c0000 990000 a50000 b20000 c10000 d30000 e70000 ff0000",
+          "000000 003a00 006100 007b00 008c00 009900 00a500 00b200 00c100 00d300 00e700 00ff00",
+          "000000 00003a 000061 00007b 00008c 000099 0000a5 0000b2 0000c1 0000d3 0000e7 0000ff",
+          "ffff00 ffe819 ffd32f ffc142 ffb252 ffa65f ff9a6b ff8d75 ff7b7d ff6284 ff3c8b ff0090",
+          "e1b8a6 d9b2a1 d1ad9d caa898 c3a493 bc9f8e b79b88 b19681 ac917a a78b71 a38566 9e7e59",
+          "8babeb 90b0eb 95b5eb 9abbeb 9fc1eb a3c8eb a8cfeb add7eb b2dfeb b7e7eb bdf0eb c4f9eb",
+          "728b58 729065 72956f 729a79 729f81 72a387 72a88d 72ad93 72b298 72b79c 72bda1 72c4a5"
+        ],
+        "width": 12
+      },
+      "name": "lighter shadows",
+      "plan": {
+        "colours": {
+          "curve": [
+            "000306090c0e111417191c1e212326282a2d2f313335383a3c3e404244454749",
+            "4b4d4e505253555658595b5c5e5f616263656667686a6b6c6d6e6f7172737475",
+            "767778797a7b7b7c7d7e7f80818182838484858687878889898a8b8b8c8d8d8e",
+            "8f8f9090919192939394949595969697989899999a9a9b9b9c9c9d9d9e9e9f9f",
+            "a0a0a1a1a2a2a3a3a4a4a5a5a6a6a7a7a8a8a9a9aaaaababacadadaeaeafafb0",
+            "b1b1b2b2b3b4b4b5b5b6b7b7b8b9b9bababbbcbcbdbebfbfc0c1c1c2c3c4c4c5",
+            "c6c7c7c8c9cacacbcccdcececfd0d1d2d3d3d4d5d6d7d8d9dadadbdcdddedfe0",
+            "e1e2e3e4e5e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+          ],
+          "matrix": [
+            [4096,0,0,0,0],
+            [0,4096,0,0,0],
+            [0,0,4096,0,0],
+            [0,0,0,4096,0]
+          ],
+          "unchanged": false
+        },
+        "crop_h_milli": 1000,
+        "crop_w_milli": 1000,
+        "crop_x_milli": 0,
+        "crop_y_milli": 0,
+        "flip_horizontal": false,
+        "quarters": 0,
+        "straighten": 0
+      }
+    },
+    {
+      "expected": {
+        "height": 8,
+        "rows": [
+          "000000 060606 151515 2a2a2a 444444 606060 7e7e7e 9a9a9a b5b5b5 cfcfcf e7e7e7 ffffff",
+          "000000 060000 150000 2a0000 440000 600000 7e0000 9a0000 b50000 cf0000 e70000 ff0000",
+          "000000 000600 001500 002a00 004400 006000 007e00 009a00 00b500 00cf00 00e700 00ff00",
+          "000000 000006 000015 00002a 000044 000060 00007e 00009a 0000b5 0000cf 0000e7 0000ff",
+          "ffff00 ffe801 ffd004 ffb608 ff9b0d ff7f14 ff611c ff4524 ff2b2d ff1537 ff0642 ff004c",
+          "e0a67f d69b74 cd9069 c3855d b97a52 ae6f48 a4643d 995933 8e4e29 834320 783818 6c2e11",
+          "428ceb 4c97eb 57a1eb 62aceb 6eb6eb 79c0eb 84caeb 8fd4eb 9adeeb a5e7eb aff0eb baf9eb",
+          "214210 214c17 21571f 216228 216e32 21793c 218446 218f51 219a5c 21a567 21af73 21ba7e"
+        ],
+        "width": 12
+      },
+      "name": "deeper shadows",
+      "plan": {
+        "colours": {
+          "curve": [
+            "000000000000000101010101020202020303040404050506060707080809090a",
+            "0b0b0c0d0d0e0f0f1011121213141515161718191a1b1c1c1d1e1f2021222324",
+            "25262728292a2b2c2d2e3031323334353637383a3b3c3d3e3f40424344454648",
+            "494a4b4c4e4f50515254555657595a5b5c5d5f60616264656667696a6b6c6e6f",
+            "70717374757678797a7b7d7e7f80828384858788898a8c8d8e8f909293949597",
+            "98999a9b9d9e9fa0a1a3a4a5a6a7a8aaabacadaeafb1b2b3b4b5b6b7b9babbbc",
+            "bdbebfc0c2c3c4c5c6c7c8c9cacbcdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdedf",
+            "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+          ],
+          "matrix": [
+            [4096,0,0,0,0],
+            [0,4096,0,0,0],
+            [0,0,4096,0,0],
+            [0,0,0,4096,0]
+          ],
+          "unchanged": false
+        },
+        "crop_h_milli": 1000,
+        "crop_w_milli": 1000,
+        "crop_x_milli": 0,
+        "crop_y_milli": 0,
+        "flip_horizontal": false,
+        "quarters": 0,
+        "straighten": 0
+      }
+    },
+    {
+      "expected": {
+        "height": 8,
+        "rows": [
+          "000000 0f0f0f 272727 404040 595959 727272 8c8c8c a5a5a5 bebebe d6d6d6 efefef ffffff",
+          "000000 1a0000 3f0000 640000 880000 ad0000 d30000 f70000 ff0000 ff0000 ff0000 ff0000",
+          "000000 001300 003000 004d00 006a00 008700 00a600 00c300 00e000 00fd00 00ff00 00ff00",
+          "000000 00001c 000043 00006a 000090 0000b7 0000df 0000ff 0000ff 0000ff 0000ff 0000ff",
+          "ffff00 fff800 ffda00 ffbd00 ff9f00 ff8200 ff6300 ff4512 ff282b ff0a45 ff005f ff0079",
+          "ffaa73 faa069 f0965f e78d55 dd834c d37942 c97038 c0662f b65c25 ac521b a34911 993f08",
+          "349cff 3fa6ff 49b0ff 53bbff 5dc5ff 67cfff 71d9ff 7be3ff 86edff 90f7fe 9afff9 a4fff3",
+          "2a5d07 256812 20731d 1c7e28 178933 13943e 0e9f49 09aa54 05b55f 00c06a 00cb75 00d680"
+        ],
+        "width": 12
+      },
+      "name": "vivid",
+      "plan": {
+        "colours": {
+          "curve": [
+            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+            "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+            "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+            "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+            "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+            "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+            "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+          ],
+          "matrix": [
+            [6514,-1898,-192,0,-41779],
+            [-564,5180,-192,0,-41779],
+            [-564,-1898,6886,0,-41779],
+            [0,0,0,4096,0]
+          ],
+          "unchanged": false
+        },
+        "crop_h_milli": 1000,
+        "crop_w_milli": 1000,
+        "crop_x_milli": 0,
+        "crop_y_milli": 0,
+        "flip_horizontal": false,
+        "quarters": 0,
+        "straighten": 0
+      }
+    },
+    {
+      "expected": {
+        "height": 8,
+        "rows": [
+          "000000 191816 32302c 4c4843 656059 7e796f 989286 b2aa9c cbc2b2 e4dac9 fdf2df fffff6",
+          "000000 160101 2c0301 420402 580503 6f0604 860804 9c0905 b20a06 c80c07 de0d07 f50e08",
+          "000000 021600 042c01 074201 095802 0b6f02 0d8603 109c03 12b204 14c804 16de05 19f505",
+          "000000 010115 02012a 03023f 030354 040469 05047f 060594 0706a9 0807bd 0907d2 0a08e8",
+          "ffff0e ffee15 ffd81d ffc225 ffac2c ff9634 ff803c ff6a43 ff544b fd3e53 fb285b f91162",
+          "edb68a e3ad82 daa379 d09a70 c69168 bc875f b27e56 a8744e 9e6b45 95613c 8b5834 814e2b",
+          "6e9ddc 77a6dd 81afdd 8ab8de 94c1de 9ecadf a7d4df b1dddf bae6e0 c4efe0 cdf8e1 d7ffe1",
+          "445b28 456431 466d39 487641 497f4a 4a8852 4b915b 4c9a63 4ea36b 4fac74 50b47c 51bd85"
+        ],
+        "width": 12
+      },
+      "name": "warm at 70",
+      "plan": {
+        "colours": {
+          "curve": [
+            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+            "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+            "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+            "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+            "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+            "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+            "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+          ],
+          "matrix": [
+            [3939,395,155,0,0],
+            [230,3938,128,0,0],
+            [130,88,3731,0,0],
+            [0,0,0,4096,0]
+          ],
+          "unchanged": false
+        },
+        "crop_h_milli": 1000,
+        "crop_w_milli": 1000,
+        "crop_x_milli": 0,
+        "crop_y_milli": 0,
+        "flip_horizontal": false,
+        "quarters": 0,
+        "straighten": 0
+      }
+    },
+    {
+      "expected": {
+        "height": 8,
+        "rows": [
+          "000000 15171a 2a2e34 3f454d 555c67 6a7381 808b9c 95a2b5 aab9cf bfd0e9 d5e7ff ebffff",
+          "000000 130001 270101 3a0102 4e0202 610203 760303 890304 9d0404 b00405 c40506 d80506",
+          "000000 021602 032d04 054306 065907 087009 09870b 0b9d0d 0cb40f 0eca11 0fe012 11f814",
+          "000000 000017 00002f 000146 01015d 010175 01018d 0101a5 0101bc 0102d3 0202eb 0202ff",
+          "e9fd1b e8e722 e6d129 e5ba30 e3a438 e28e3f e07646 df604e dd4a55 dc345c da1d63 d9066b",
+          "caada1 c2a497 ba9b8d b19283 a98979 a1806f 987765 906e5b 886551 805c47 77533d 6f4a32",
+          "5895fd 609efe 68a7ff 70b0ff 79b9ff 81c2ff 89cbff 91d4ff 9addff a2e6ff aaefff b2f8ff",
+          "395931 3a623b 3a6b45 3b734f 3c7c59 3c8563 3d8e6c 3e9776 3e9f80 3fa88a 40b194 40ba9e"
+        ],
+        "width": 12
+      },
+      "name": "cool",
+      "plan": {
+        "colours": {
+          "curve": [
+            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+            "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+            "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+            "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+            "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+            "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+            "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+          ],
+          "matrix": [
+            [3472,270,27,0,0],
+            [87,3979,30,0,0],
+            [98,328,4162,0,0],
+            [0,0,0,4096,0]
+          ],
+          "unchanged": false
+        },
+        "crop_h_milli": 1000,
+        "crop_w_milli": 1000,
+        "crop_x_milli": 0,
+        "crop_y_milli": 0,
+        "flip_horizontal": false,
+        "quarters": 0,
+        "straighten": 0
+      }
+    },
+    {
+      "expected": {
+        "height": 8,
+        "rows": [
+          "030303 191919 303030 474747 5e5e5e 747474 8c8c8c a3a3a3 bababa d0d0d0 e7e7e7 ffffff",
+          "030303 190303 300303 470303 5e0303 740303 8c0303 a30303 ba0303 d00303 e70303 ff0303",
+          "030303 031903 033003 034703 035e03 037403 038c03 03a303 03ba03 03d003 03e703 03ff03",
+          "030303 030319 030330 030347 03035e 030374 03038c 0303a3 0303ba 0303d0 0303e7 0303ff",
+          "ffff03 ffe80b ffd114 ffbb1d ffa426 ff8d2f ff7538 ff5f41 ff484a ff3153 ff1a5c ff0365",
+          "e0ad8d d7a484 cf9b7b c69272 bd896a b48061 ab7758 a26e4f 996646 905d3d 875434 7e4b2b",
+          "5c97eb 65a0eb 6da9eb 76b2eb 7fbbeb 88c4eb 91cdeb 9ad5eb a3deeb ace7eb b5f0eb bef9eb",
+          "3e5c2a 3e6533 3e6d3c 3e7645 3e7f4e 3e8857 3e9160 3e9a69 3ea371 3eac7a 3eb583 3ebe8c"
+        ],
+        "width": 12
+      },
+      "name": "soft at 10",
+      "plan": {
+        "colours": {
+          "curve": [
+            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+            "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+            "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+            "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+            "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+            "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+            "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+          ],
+          "matrix": [
+            [4056,0,0,0,10340],
+            [0,4056,0,0,10340],
+            [0,0,4056,0,10340],
+            [0,0,0,4096,0]
+          ],
+          "unchanged": false
+        },
+        "crop_h_milli": 1000,
+        "crop_w_milli": 1000,
+        "crop_x_milli": 0,
+        "crop_y_milli": 0,
+        "flip_horizontal": false,
+        "quarters": 0,
+        "straighten": 0
+      }
+    },
+    {
+      "expected": {
+        "height": 8,
+        "rows": [
+          "000000 171717 2e2e2e 454545 5c5c5c 737373 8b8b8b a2a2a2 b9b9b9 d0d0d0 e7e7e7 ffffff",
+          "000000 050505 0a0a0a 0f0f0f 141414 181818 1e1e1e 222222 272727 2c2c2c 313131 363636",
+          "000000 101010 212121 313131 424242 525252 636363 747474 848484 959595 a5a5a5 b6b6b6",
+          "000000 020202 030303 050505 070707 080808 0a0a0a 0c0c0c 0d0d0d 0f0f0f 111111 121212",
+          "ededed dddddd cdcdcd bdbdbd adadad 9e9e9e 8d8d8d 7d7d7d 6d6d6d 5e5e5e 4e4e4e 3d3d3d",
+          "b5b5b5 acacac a3a3a3 9a9a9a 919191 888888 7f7f7f 767676 6d6d6d 646464 5b5b5b 525252",
+          "8f8f8f 989898 a0a0a0 a8a8a8 b1b1b1 b9b9b9 c1c1c1 cacaca d2d2d2 dbdbdb e3e3e3 ebebeb",
+          "505050 575757 5e5e5e 656565 6c6c6c 737373 7b7b7b 828282 898989 909090 979797 9e9e9e"
+        ],
+        "width": 12
+      },
+      "name": "mono",
+      "plan": {
+        "colours": {
+          "curve": [
+            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+            "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+            "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+            "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+            "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+            "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+            "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+            "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+          ],
+          "matrix": [
+            [871,2929,296,0,0],
+            [871,2929,296,0,0],
+            [871,2929,296,0,0],
+            [0,0,0,4096,0]
+          ],
+          "unchanged": false
+        },
+        "crop_h_milli": 1000,
+        "crop_w_milli": 1000,
+        "crop_x_milli": 0,
+        "crop_y_milli": 0,
+        "flip_horizontal": false,
+        "quarters": 0,
+        "straighten": 0
+      }
+    },
+    {
+      "expected": {
+        "height": 6,
+        "rows": [
+          "9cbbd8 a6c4da afcddc b9d5de c2dfe1 cbe7e3 d5f0e5 def9e8 e6fce9 eefce9",
+          "fac4a2 f0bc9a e7b291 ddaa89 d4a181 c99878 c08f6f b78666 ac7c5c a37352",
+          "fffa4c ffec4e ffd754 ffc259 fbae5e f59962 f08465 eb6d67 e45268 dc3167",
+          "0e0e19 0f0f32 101046 101057 111166 121176 121285 131294 1313a3 1413ae",
+          "121d11 1a3f19 215b1f 277224 2d8728 329d2d 37b131 3dc636 42db3a 46eb3e",
+          "1c0f0f 3a1111 531313 681514 7b1616 8f1817 a11918 b41b1a c71c1b d51d1c"
+        ],
+        "width": 10
+      },
+      "name": "cropped, adjusted and filtered together",
+      "plan": {
+        "colours": {
+          "curve": [
+            "000000000000000000000000000000020507090b0d0f10121416181a1c1d1f21",
+            "23242628292b2d2e303133353638393b3c3e3f404243454647494a4c4d4e5051",
+            "5253555657595a5b5c5d5f6061626365666768696a6c6d6e6f70717274757677",
+            "78797a7b7c7d7e808182838485868788898a8b8c8d8e8f909293949596979899",
+            "9a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeb0b1b2b3b4b5b6b7b8b9ba",
+            "bbbcbdbebfc0c1c2c3c4c5c6c7c8cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadb",
+            "dddedfe0e1e2e3e4e5e6e7e8e9eaebecedeff0f1f2f3f4f5f6f7f8f9fafbfcfd",
+            "feffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          ],
+          "matrix": [
+            [3197,898,91,0,56872],
+            [247,3544,84,0,56872],
+            [227,765,2573,0,56872],
+            [0,0,0,4096,0]
+          ],
+          "unchanged": false
+        },
+        "crop_h_milli": 700,
+        "crop_w_milli": 800,
+        "crop_x_milli": 100,
+        "crop_y_milli": 100,
+        "flip_horizontal": true,
+        "quarters": 2,
+        "straighten": 0
+      }
+    }
+  ],
+  "most_difference_on_the_graphics_chip": 1,
+  "picture": {
+    "height": 8,
+    "rows": [
+      "000000 171717 2e2e2e 454545 5c5c5c 737373 8b8b8b a2a2a2 b9b9b9 d0d0d0 e7e7e7 ffffff",
+      "000000 170000 2e0000 450000 5c0000 730000 8b0000 a20000 b90000 d00000 e70000 ff0000",
+      "000000 001700 002e00 004500 005c00 007300 008b00 00a200 00b900 00d000 00e700 00ff00",
+      "000000 000017 00002e 000045 00005c 000073 00008b 0000a2 0000b9 0000d0 0000e7 0000ff",
+      "ffff00 ffe809 ffd112 ffba1b ffa324 ff8c2d ff7436 ff5d3f ff4648 ff2f51 ff185a ff0063",
+      "e0ac8c d7a383 ce9a7a c59171 bc8868 b37f5f aa7656 a16d4d 986444 8f5b3b 865232 7d4929",
+      "5a96eb 639feb 6ca8eb 75b1eb 7ebaeb 87c3eb 90cceb 99d5eb a2deeb abe7eb b4f0eb bdf9eb",
+      "3c5a28 3c6331 3c6c3a 3c7543 3c7e4c 3c8755 3c905e 3c9967 3ca270 3cab79 3cb482 3cbd8b"
+    ],
+    "width": 12
+  }
+}

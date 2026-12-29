@@ -1,4 +1,5 @@
 mod camera;
+mod edit;
 mod editor;
 pub(super) mod gallery;
 mod info;

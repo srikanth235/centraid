@@ -272,6 +272,10 @@ public enum CentraidCatalog {
             CentraidIconPath(d: "M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6", filled: false, evenOdd: false),
             CentraidIconPath(d: "M18.5 3.5a2.1 2.1 0 0 1 3 3L12 16l-4 1 1-4z", filled: false, evenOdd: false),
         ],
+        "Contrast": [
+            CentraidIconPath(d: "M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0z", filled: false, evenOdd: false),
+            CentraidIconPath(d: "M12 4v16M12 8h6M12 12h8M12 16h6", filled: false, evenOdd: false),
+        ],
         "Copy": [
             CentraidIconPath(d: "M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1z", filled: false, evenOdd: false),
             CentraidIconPath(d: "M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1", filled: false, evenOdd: false),
@@ -280,6 +284,9 @@ public enum CentraidCatalog {
             CentraidIconPath(d: "M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z", filled: false, evenOdd: false),
             CentraidIconPath(d: "M9 9h6v6H9z", filled: false, evenOdd: false),
             CentraidIconPath(d: "M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2", filled: false, evenOdd: false),
+        ],
+        "Crop": [
+            CentraidIconPath(d: "M6 2v16h16M2 6h16v16", filled: false, evenOdd: false),
         ],
         "Cup": [
             CentraidIconPath(d: "M5 8h12v5a5 5 0 01-5 5h-2a5 5 0 01-5-5zM17 9h2a2 2 0 010 4h-2M8 3v2M12 3v2", filled: false, evenOdd: false),
@@ -302,9 +309,15 @@ public enum CentraidCatalog {
         "Download": [
             CentraidIconPath(d: "M12 3v12m0 0 4-4m-4 4-4-4M5 21h14", filled: false, evenOdd: false),
         ],
+        "Droplet": [
+            CentraidIconPath(d: "M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z", filled: false, evenOdd: false),
+        ],
         "EnvelopeSimple": [
             CentraidIconPath(d: "M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", filled: false, evenOdd: false),
             CentraidIconPath(d: "M3 7l9 6 9-6", filled: false, evenOdd: false),
+        ],
+        "Eraser": [
+            CentraidIconPath(d: "M8 20h12M5 14l8-9 6 6-8 9H8z", filled: false, evenOdd: false),
         ],
         "Eye": [
             CentraidIconPath(d: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z", filled: false, evenOdd: false),
@@ -324,6 +337,10 @@ public enum CentraidCatalog {
         ],
         "Filter": [
             CentraidIconPath(d: "M22 3H2l8 9.46V19l4 2v-8.54z", filled: false, evenOdd: false),
+        ],
+        "Filters": [
+            CentraidIconPath(d: "M15 9a6 6 0 1 1-12 0 6 6 0 0 1 12 0z", filled: false, evenOdd: false),
+            CentraidIconPath(d: "M21 15a6 6 0 1 1-12 0 6 6 0 0 1 12 0z", filled: false, evenOdd: false),
         ],
         "Fingerprint": [
             CentraidIconPath(d: "M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4", filled: false, evenOdd: false),
@@ -635,6 +652,10 @@ public enum CentraidCatalog {
             CentraidIconPath(d: "M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2", filled: false, evenOdd: false),
             CentraidIconPath(d: "M9 9v1.5M15 9v1.5M12 9v4h-1M9.5 16a4 4 0 0 0 5 0", filled: false, evenOdd: false),
         ],
+        "Scissors": [
+            CentraidIconPath(d: "M9 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0z", filled: false, evenOdd: false),
+            CentraidIconPath(d: "M20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12", filled: false, evenOdd: false),
+        ],
         "Search": [
             CentraidIconPath(d: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z", filled: false, evenOdd: false),
             CentraidIconPath(d: "M20 20l-3.5-3.5", filled: false, evenOdd: false),
@@ -646,6 +667,10 @@ public enum CentraidCatalog {
         "Settings": [
             CentraidIconPath(d: "M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5h0a1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z", filled: false, evenOdd: false),
             CentraidIconPath(d: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z", filled: false, evenOdd: false),
+        ],
+        "Shade": [
+            CentraidIconPath(d: "M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0z", filled: false, evenOdd: false),
+            CentraidIconPath(d: "M12 4a8 8 0 0 1 0 16z", filled: true, evenOdd: false),
         ],
         "Share": [
             CentraidIconPath(d: "M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7", filled: false, evenOdd: false),
@@ -705,6 +730,9 @@ public enum CentraidCatalog {
         "TextStyle": [
             CentraidIconPath(d: "M4 7V4h16v3M9 20h6M12 4v16", filled: false, evenOdd: false),
         ],
+        "Thermometer": [
+            CentraidIconPath(d: "M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0z", filled: false, evenOdd: false),
+        ],
         "Threads": [
             CentraidIconPath(d: "M4 8h16", filled: false, evenOdd: false),
             CentraidIconPath(d: "M4 16h10", filled: false, evenOdd: false),
@@ -757,6 +785,9 @@ public enum CentraidCatalog {
         "Volume": [
             CentraidIconPath(d: "M4 9v6h4l5 4V5L8 9z", filled: false, evenOdd: false),
             CentraidIconPath(d: "M16.5 8.5a5 5 0 0 1 0 7", filled: false, evenOdd: false),
+        ],
+        "Wand": [
+            CentraidIconPath(d: "M5 19L15 9M14 4v3M12.5 5.5h3M19 9v3M17.5 10.5h3M18 3v2M17 4h2", filled: false, evenOdd: false),
         ],
         "Water": [
             CentraidIconPath(d: "M12 3l-5 7a6 6 0 0 0 10 0z", filled: false, evenOdd: false),

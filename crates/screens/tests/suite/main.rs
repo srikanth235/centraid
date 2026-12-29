@@ -79,6 +79,7 @@ mod permission_words;
 mod person_edit_form;
 mod person_links;
 mod photo_delete_choice;
+mod photo_editor;
 mod photo_info_card;
 mod photo_lists;
 mod photo_paging;

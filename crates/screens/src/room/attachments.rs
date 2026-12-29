@@ -191,12 +191,6 @@ fn previewed(input: &Input) -> Outcome {
     }
 }
 
-/// The tag an edited copy of `home` comes back under, however the shell made it.
-#[must_use]
-pub fn edited_tag(home: &str) -> String {
-    format!("{PREFIX}edited:{home}")
-}
-
 /// Asks the phone for a file. `kind` is what comes back in the tag; its last word picks the picker, so a
 /// note's own `note-photo` opens the photos like `photo` does.
 pub fn ask(kind: &str, home: &str) -> Outcome {
@@ -313,6 +307,15 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
     let Some((command, arrived_via)) = content_route(kind, &media_type, &title) else {
         return Some(Outcome::refuse(&shared::attachment_unavailable(EN)));
     };
+    if kind == "edited" {
+        let file = Picked {
+            blob,
+            name: title,
+            media_type,
+            size,
+        };
+        return Some(add_edited(e, home, file, Made::default()));
+    }
     let mut input = json!({
         "arrived_label": title,
         "arrived_via": arrived_via,
@@ -320,9 +323,7 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
         "media_type": media_type,
         "size": size,
     });
-    if !home.is_empty() && kind == "edited" {
-        input["edited_from"] = json!(home);
-    } else if !home.is_empty() {
+    if !home.is_empty() {
         input[place_in(e, home, command)] = json!(home);
         input["title"] = json!(title);
     } else if kind == "picture" {
@@ -340,30 +341,54 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
     let act = Act::new(command, input);
     Some(match e.door.act(&act) {
         Ok(done) => {
-            // Identical edits can resolve to an existing photo, even one in Trash
-            // after Undo. Keep the editor and the vault's explanation in that case.
-            if kind == "edited"
-                && done
-                    .output
-                    .as_ref()
-                    .is_some_and(|out| out["deduped"] == true)
-            {
-                return Some(Outcome::refuse(&done.sentence));
-            }
-            let made = done.output.as_ref().and_then(|out| out["id"].as_str());
-            let mut out = Outcome::done(&done.sentence, done.undo);
+            let out = Outcome::done(&done.sentence, done.undo);
             if matches!(kind, "camera" | "scan") {
                 return Some(super::location::capture(e.door, &done, out));
-            }
-            if kind == "edited"
-                && let Some(made) = made
-            {
-                out.nav = Nav::SwapCreated(format!("photos/photo/{made}"));
             }
             out
         }
         Err(refused) => Outcome::refuse(&refused.0),
     })
+}
+
+/// What Rust worked out of an edited copy before the phone drew it.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Made {
+    pub size: Option<(u32, u32)>,
+}
+
+/// Adds an edited copy of the photo `home` and opens it.
+pub(super) fn add_edited(e: &mut Event<'_>, home: &str, file: Picked, made: Made) -> Outcome {
+    let mut input = json!({
+        "arrived_label": file.name,
+        "arrived_via": "picker",
+        "blob": file.blob,
+        "media_type": file.media_type,
+        "size": file.size,
+        "edited_from": home,
+    });
+    if let Some((width, height)) = made.size {
+        input["width"] = json!(width);
+        input["height"] = json!(height);
+    }
+    let done = match e.door.act(&Act::new("photo.add", input)) {
+        Ok(done) => done,
+        Err(refused) => return Outcome::refuse(&refused.0),
+    };
+    // Identical edits can resolve to an existing photo, even one in Trash
+    // after Undo. Keep the editor and the vault's explanation in that case.
+    if done
+        .output
+        .as_ref()
+        .is_some_and(|out| out["deduped"] == true)
+    {
+        return Outcome::refuse(&done.sentence);
+    }
+    let mut out = Outcome::done(&done.sentence, done.undo);
+    if let Some(made) = done.output.as_ref().and_then(|out| out["id"].as_str()) {
+        out.nav = Nav::SwapCreated(format!("photos/photo/{made}"));
+    }
+    out
 }
 
 fn place_in(e: &Event<'_>, item: &str, command: &str) -> &'static str {

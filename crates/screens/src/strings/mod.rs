@@ -141,6 +141,7 @@ pub mod pairing;
 pub mod passes;
 pub mod people;
 pub mod permission;
+pub mod photo_editor;
 pub mod photos;
 pub mod quantity;
 pub mod reminders;
