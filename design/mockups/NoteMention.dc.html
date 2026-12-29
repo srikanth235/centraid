@@ -17,10 +17,14 @@ button{font:inherit;color:inherit}
 </style>
 </helmet>
 <div style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: var(--surface-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink);">
-  <!-- part:Form variant="autosave" t0="‹ Notes" t1="Saved · Edited 10:07" -->
+  <!-- part:Form variant="autosave-writing" t0="‹ Notes" t1="Saved" -->
   <div style="display: flex; align-items: center; justify-content: space-between; padding: 56px 20px 8px;">
     <a data-slot="t0" href="NotesHome.dc.html" aria-label="Back to Notes" style="height: 44px; padding: 0 18px; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--glass-card); display: flex; align-items: center; text-decoration: none; color: var(--text-ink); font-size: 16px; font-weight: 600;">‹ Notes</a>
-    <span data-slot="t1" style="font-size: 13px; color: var(--text-meta);">Saved · Edited 10:07</span>
+    <span data-slot="t1" style="margin-inline-start: 12px; font-size: 13px; color: var(--text-meta);">Saved</span>
+    <div role="group" aria-label="Undo and redo" style="display: flex; margin-inline-start: auto; margin-inline-end: 8px; height: 44px; box-sizing: border-box; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--glass-card); align-items: center;">
+      <button aria-label="Undo" style="width: 44px; height: 44px; border: none; background: none; display: flex; align-items: center; justify-content: center; color: var(--text-ink);"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11"></path></svg></button>
+      <button aria-label="Redo" disabled style="opacity: 0.35; width: 44px; height: 44px; border: none; background: none; display: flex; align-items: center; justify-content: center; color: var(--text-ink);"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13"></path></svg></button>
+    </div>
     <button aria-label="Note actions" style="width: 44px; height: 44px; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--glass-card); display: flex; align-items: center; justify-content: center;">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="var(--text-ink)" aria-hidden="true"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg>
     </button>

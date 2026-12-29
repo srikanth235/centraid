@@ -421,7 +421,7 @@
           ]
         },
         {
-          "title": "Notes, richer text (target)",
+          "title": "Notes, richer text",
           "boards": [
             {"name": "NoteRich", "title": "2 · A note with a link, a picture and a table"},
             {"name": "NoteTextMarks", "title": "2 · Text style, with strikethrough and highlight"},

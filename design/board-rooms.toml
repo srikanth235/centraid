@@ -1982,43 +1982,43 @@ reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell
 reach = "manual: the view menu id does not change the view from a launch"
 
 [NoteRich]
-reach = "manual: not built yet (target)"
+reach = "manual: needs an item id, typed text or a staged state"
 
 [NoteTextMarks]
-reach = "manual: not built yet (target)"
+reach = "manual: needs an item id, typed text or a staged state"
 
 [NoteUndo]
-reach = "manual: not built yet (target)"
+reach = "manual: needs an item id, typed text or a staged state"
 
 [NoteInsert]
-reach = "manual: not built yet (target)"
+reach = "manual: needs an item id, typed text or a staged state"
 
 [NoteTableEdit]
-reach = "manual: not built yet (target)"
+reach = "manual: needs an item id, typed text or a staged state"
 
 [NoteTableColumn]
-reach = "manual: not built yet (target)"
+reach = "manual: needs an item id, typed text or a staged state"
 
 [NoteTableRow]
-reach = "manual: not built yet (target)"
+reach = "manual: needs an item id, typed text or a staged state"
 
 [NoteTableWide]
-reach = "manual: not built yet (target)"
+reach = "manual: needs an item id, typed text or a staged state"
 
 [NoteCode]
-reach = "manual: not built yet (target)"
+reach = "manual: needs an item id, typed text or a staged state"
 
 [NoteListIndent]
-reach = "manual: not built yet (target)"
+reach = "manual: needs an item id, typed text or a staged state"
 
 [NoteWebLink]
-reach = "manual: not built yet (target)"
+reach = "manual: needs an item id, typed text or a staged state"
 
 [NoteLinkMenu]
-reach = "manual: not built yet (target)"
+reach = "manual: needs an item id, typed text or a staged state"
 
 [NotePictureMenu]
-reach = "manual: not built yet (target)"
+reach = "manual: needs an item id, typed text or a staged state"
 
 [PhotoEditAdjust]
 reach = "manual: not built yet (target)"
