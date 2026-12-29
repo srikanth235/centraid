@@ -210,7 +210,9 @@ impl Window {
                     payment_count = payment_count
                         .checked_add(payments)
                         .ok_or(ReportError::Overflow)?;
-                    if let Some(total_minor) = total(&spending(*amounts)?[..self.months])? {
+                    if payments > 0
+                        && let Some(total_minor) = total(&spending(*amounts)?[..self.months])?
+                    {
                         payees.push(Payee {
                             title,
                             total_minor,

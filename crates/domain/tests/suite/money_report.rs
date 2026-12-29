@@ -180,6 +180,53 @@ fn monthly_spending_and_category_pages_agree_through_splits_refunds_and_trash() 
 }
 
 #[test]
+fn split_payment_count_uses_each_category_net_and_the_full_prior_year() {
+    let world = World::new("money-report-offsets");
+    let account = account(&world, "USD");
+    for (day, amount) in [("2024-03-31", -900), ("2024-04-01", -200)] {
+        world.ok(
+            "txn.add",
+            json!({"account_id": account, "posted_on": day, "amount_minor": amount, "category_id": FOOD}),
+        );
+    }
+    let paid = world.made(
+        "txn.add",
+        json!({
+            "account_id": account, "posted_on": "2025-04-01", "amount_minor": -100,
+            "title": "Shop", "splits": [
+                {"category_id": FOOD, "amount_minor": 50},
+                {"category_id": FOOD, "amount_minor": -150}
+            ]
+        }),
+    );
+    world.ok(
+        "txn.add",
+        json!({
+            "account_id": account, "posted_on": "2025-04-02", "amount_minor": -800,
+            "title": "Station", "splits": [
+                {"category_id": FOOD, "amount_minor": -300},
+                {"category_id": FOOD, "amount_minor": 300},
+                {"category_id": "category:transport", "amount_minor": -800}
+            ]
+        }),
+    );
+    let reader = world.reader();
+    let window = Window::new("2026-03-31", 12, "USD").expect("year");
+    let all = overview(&reader, &window);
+    assert_eq!(all.summary.total_minor, Some(900));
+    assert_eq!(all.summary.previous_minor, Some(200));
+    assert_eq!(all.categories[1].payment_count, 1);
+    let groceries = detail(&reader, &window, Some(FOOD));
+    assert_eq!(groceries.summary.total_minor, Some(100));
+    assert_eq!(groceries.summary.change_minor, Some(-100));
+    assert_eq!(groceries.payment_count, 1);
+    assert_eq!(groceries.payees.len(), 1);
+    assert_eq!(groceries.largest.len(), 1);
+    assert_eq!(groceries.largest[0].id, paid);
+    assert_eq!(groceries.largest[0].amount_minor, 100);
+}
+
+#[test]
 fn empty_periods_exact_refunds_and_an_unfinished_month_stay_distinct() {
     let world = World::new("money-report-empty");
     let account = account(&world, "USD");

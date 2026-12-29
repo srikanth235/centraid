@@ -29,11 +29,10 @@ macro_rules! posted {
 
 macro_rules! payments {
     () => {
-        " COUNT(*) FILTER (WHERE t.posted_on >= :start_day \
-            AND coalesce(s.amount_minor,t.amount_minor) < 0 \
-            AND NOT EXISTS (SELECT 1 FROM txn_split p WHERE p.txn_id = s.txn_id \
-                AND p.category_id = s.category_id AND p.position < s.position \
-                AND p.amount_minor < 0)) AS payments "
+        " COUNT(*) FILTER (WHERE t.posted_on >= :start_day AND (s.category_id IS NULL OR ( \
+            SELECT MIN(p.position) = s.position AND SUM(p.amount_minor) < 0 \
+            FROM txn_split p INDEXED BY split_by_txn_category \
+            WHERE p.txn_id = s.txn_id AND p.category_id = s.category_id))) AS payments "
     };
 }
 
