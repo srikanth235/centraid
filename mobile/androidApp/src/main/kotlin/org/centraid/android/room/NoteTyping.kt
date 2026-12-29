@@ -71,15 +71,6 @@ internal sealed interface NoteDone {
     }
 }
 
-/** These words carrying on the word the keyboard is composing in [buffer], when it stands before the caret here too. */
-internal fun TextFieldValue.composing(buffer: TextFieldValue): TextFieldValue {
-    val at = buffer.composition ?: return this
-    val word = buffer.text.substring(at.min, at.max)
-    val from = selection.min - word.length
-    val same = composition == null && selection.collapsed && at.max == buffer.selection.min && text.regionMatches(from, word, 0, word.length)
-    return if (same) copy(composition = TextRange(from, selection.min)) else this
-}
-
 /** Draws [shown] while the keyboard's own buffer holds something else, with its caret at [caret]. */
 internal data class NoteBuffered(val shown: TextFieldValue, val caret: Int, val drawn: VisualTransformation) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
@@ -121,7 +112,6 @@ internal class NoteKeyboard : PlatformTextInputInterceptor {
         line.setSelection(start, from.text.length - end)
         line.commitText(to.text.substring(start, to.text.length - end), 1)
         line.setSelection(to.selection.start, to.selection.end)
-        to.composition?.let { line.setComposingRegion(it.start, it.end) }
         line.endBatchEdit()
     }
 }

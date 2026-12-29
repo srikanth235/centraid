@@ -388,6 +388,7 @@ private fun RoomStandardLayout(
     var captureHeightPx by remember(room.key) { mutableIntStateOf(0) }
     var messageHeightPx by remember(room.key) { mutableIntStateOf(0) }
     val toolbarHeight = remember(room.key) { mutableIntStateOf(0) }
+    val noteHistory = remember(room.key) { mutableStateOf<NoteHistory?>(null) }
     val preview = readyBlocks.firstOrNull()
     val hasPreview = preview?.photo_grid?.viewer != null || preview?.photo_crop?.slider_only == false
     val messageAnchor = if (hasPreview) remember(room.key) { CanvasMessageAnchor() } else null
@@ -527,6 +528,7 @@ private fun RoomStandardLayout(
                         compactTitle = compactCapture,
                         capturing = capturing,
                         writing = writing != null,
+                        history = noteHistory.value,
                         notSaved = save?.notSaved() == true,
                         heroLed = readyBlocks.firstOrNull()?.hero?.let { it.leading || !it.carded } == true,
                         appMark = room.hue_key.takeIf { room.kind == RoomKind.ROOM_KIND_APP_PLACE && room.selection?.on != true }.orEmpty(),
@@ -637,6 +639,7 @@ private fun RoomStandardLayout(
                                         LocalCanvasFills provides true,
                                         LocalCanvasFoot provides canvasFoot,
                                         LocalPageToolbarHeight provides toolbarHeight,
+                                        LocalNoteHistory provides noteHistory,
                                         LocalBandHazeState provides null,
                                     ) {
                                         RoomBlockView(block, onTap = onTap, onChange = onChange, modifier = Modifier.fillParentMaxHeight(), onCanvas = onCanvas)
@@ -1067,6 +1070,7 @@ internal fun RoomHeaderSlot(
     compactTitle: Boolean = false,
     capturing: Boolean = false,
     writing: Boolean = false,
+    history: NoteHistory? = null,
     notSaved: Boolean = false,
 ) {
     val inline = kind == RoomKind.ROOM_KIND_PUSHED_PAGE ||
@@ -1215,6 +1219,7 @@ internal fun RoomHeaderSlot(
             header.filter?.let { filter ->
                 RoomFilterSlot(filter, onTap)
             }
+            history?.let { NoteHistoryKeys(it) }
             header.keys.filterNot(standsBelow).forEach { key ->
                 RoomKeyButton(key, capturing = capturing, onTap = onTap)
             }

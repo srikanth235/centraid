@@ -70,6 +70,9 @@ internal class NoteWriter(editor: RoomNoteEditor, private val selectorId: String
     private var covered = false
     var send: (RoomCanvasEvent) -> Unit = {}
 
+    /** Turns the words the keyboard holds into others, without starting it again. */
+    var give: (TextFieldValue, TextFieldValue) -> Unit = { _, _ -> }
+
     var page by mutableStateOf(NotePage(editor))
         private set
     var spot by mutableStateOf(NoteSpot(0))
@@ -88,19 +91,27 @@ internal class NoteWriter(editor: RoomNoteEditor, private val selectorId: String
     private var holder: Any? = null
     private var buffer by mutableStateOf<NoteBuffer?>(null)
     private val pending = ArrayDeque<NoteDone>()
+    private var replaying = false
 
     /** The key, or the Return that opened or left a code block, whose answer says where the caret is. */
     var awaited by mutableLongStateOf(0L)
         private set
 
     /** The caret went to another editor, which has not taken the keyboard yet. */
-    var seeking = false
+    var seeking = editing
         private set
 
     /** Counts what the keyboard did while the caret was on its way: it is moved when that stops. */
     var flowing by mutableIntStateOf(0)
         private set
     private var headed by mutableStateOf(false)
+
+    /** The caret belongs in the title, not at [spot]. */
+    var titled by mutableStateOf(false)
+        private set
+
+    /** An Undo or Redo without its answer, which says whether the caret goes to the title or the body. */
+    private var turning = 0L
     val writing: Boolean get() = headed || focused
 
     /** One of the editors has the keyboard. */
@@ -138,7 +149,14 @@ internal class NoteWriter(editor: RoomNoteEditor, private val selectorId: String
     }
 
     fun retitle(typed: TextFieldValue) {
-        if (awaited != 0L || seeking) return hold(TITLE, title, typed)
+        if (awaited == 0L && !seeking) {
+            if (typed == title) buffer = null
+            if (buffer == null) return head(typed)
+        }
+        hold(TITLE, title, typed)
+    }
+
+    private fun head(typed: TextFieldValue) {
         title = noteTitle(typed)
         emit()
     }
@@ -146,29 +164,40 @@ internal class NoteWriter(editor: RoomNoteEditor, private val selectorId: String
     fun titleFocused(focused: Boolean) {
         headed = focused
         if (focused) {
+            // A page that opens in the body may give the title the keyboard on the way there.
+            titled = !seeking || asked > 0
             holds(TITLE)
-            title = title.copy(composition = null)
         } else if (holder === TITLE) {
             holder = null
+            titled = false
         }
     }
 
-    val titleBuffer: TextFieldValue get() = buffer?.takeIf { it.field === TITLE && (awaited != 0L || seeking) }?.value ?: title
+    val titleBuffer: TextFieldValue get() = buffered(TITLE) ?: title
 
     /** What the keyboard holds in an editor, when it is not what the page shows there. */
     fun buffered(field: Any): TextFieldValue? = buffer?.takeIf { it.field == field }?.value
 
-    /** The editor at [here] is drawn. Where the caret stands there, [put] gives the keyboard the page's words in place of its own. */
-    fun drew(here: NoteSpot, field: Any, put: (TextFieldValue, TextFieldValue) -> Unit) {
-        val held = buffer ?: return
-        if (awaited != 0L || here != spot || holder != null && holder != field) return
-        // The keyboard sends the word it is composing as a whole, and here it would stand a second time.
-        if (held.value.composition != null && entry.composition == null && flowing > 0) return
-        if (held.field == field && held.value != entry) put(held.value, entry)
-        buffer = null
+    /** The editor at [here] is drawn. */
+    fun drew(here: NoteSpot, field: Any) {
+        if (!titled && here == spot) settle(field, entry)
     }
 
-    /** The keyboard starts anew at [field]: it knows of no word being composed there. */
+    fun drewTitle() {
+        if (titled) settle(TITLE, title)
+    }
+
+    /**
+     * Gives the keyboard the page's words in a pause. While it is typing they would cross with its own, and a word
+     * it is composing it sends again as a whole.
+     */
+    private fun settle(field: Any, words: TextFieldValue) {
+        val held = buffer ?: return
+        if (awaited != 0L || flowing > 0 || held.value.composition != null || holder != null && holder != field) return
+        buffer = null
+        if (held.field == field && held.value != words) give(held.value, words)
+    }
+
     private fun holds(field: Any) {
         holder = field
         if (buffer?.field != field) buffer = null
@@ -180,12 +209,29 @@ internal class NoteWriter(editor: RoomNoteEditor, private val selectorId: String
         flowing = 0
     }
 
-    /** What is typed from now on is for where the caret goes. */
-    private fun movesOn() {
-        buffer = buffer?.let { it.copy(since = it.value.selection.min) }
+    /**
+     * What is typed from now on is for where the caret goes. The keyboard starts on an empty page, or it would
+     * take the words before the key for the start of the next word. One that is composing goes on with its word,
+     * unless the key [ends] it.
+     */
+    private fun movesOn(ends: Boolean = false) {
+        val held = buffer ?: holder?.let { NoteBuffer(it, if (it === TITLE) title else entry) } ?: return
+        if (held.value.composition != null && !ends) {
+            buffer = held.copy(since = held.value.selection.min)
+        } else {
+            buffer = NoteBuffer(held.field, TextFieldValue())
+            if (held.value.text.isNotEmpty()) give(held.value, TextFieldValue())
+        }
     }
 
-    private fun ask() {
+    /** A key of the keyboard's own, which letters may follow at once. Those after a held key are there already. */
+    private fun pressed() {
+        if (!replaying) movesOn()
+        flowing++
+    }
+
+    private fun ask(title: Boolean = false) {
+        titled = title
         asked++
         seeking = true
     }
@@ -205,16 +251,19 @@ internal class NoteWriter(editor: RoomNoteEditor, private val selectorId: String
     }
 
     private fun replay() {
+        replaying = true
         while (awaited == 0L) {
             when (val done = pending.removeFirstOrNull() ?: break) {
                 is NoteDone.Key -> act(done.format)
-                is NoteDone.Typed -> {
+                is NoteDone.Typed -> if (titled) {
+                    head(done.onto(title))
+                } else {
                     val back = done.put.isEmpty() && entry.selection.collapsed && entry.selection.min == 0
                     if (!back) put(done.onto(entry)) else backspaces(spot)
                 }
             }
         }
-        if (awaited == 0L) buffer?.let { entry = entry.composing(it.value) }
+        replaying = false
     }
 
     /** Puts the caret at a place in the body: [row] and [column] tell apart two empty cells that share one. */
@@ -270,7 +319,10 @@ internal class NoteWriter(editor: RoomNoteEditor, private val selectorId: String
         val kind = page.kind(here)
         val typedReturn = incoming.text.getOrNull(incoming.selection.min - 1) == '\n' &&
             incoming.text.removeRange(incoming.selection.min - 1, incoming.selection.min) == entry.text.removeRange(entry.selection.min, entry.selection.max)
-        if (kind == RoomNotePartKind.ROOM_NOTE_PART_KIND_TABLE && typedReturn) return nextCell()
+        if (kind == RoomNotePartKind.ROOM_NOTE_PART_KIND_TABLE && typedReturn) {
+            pressed()
+            return act(RoomNoteFormat.ROOM_NOTE_FORMAT_NEXT_CELL)
+        }
         val joined = entry.selection == TextRange(1) && incoming.text == entry.text.drop(1)
         if (joined && page.joinsAbove(here, 1)) return back(here)
 
@@ -284,8 +336,8 @@ internal class NoteWriter(editor: RoomNoteEditor, private val selectorId: String
         if (edited) page = page.write(next.text, here)
         val sent = emit()
         if (sent != null && typedReturn && page.opensOrLeavesCode(here, next.selection.min)) {
+            pressed()
             awaited = sent
-            flowing++
         }
         if (next.composition == null) lookForTrigger(afterEdit = edited)
     }
@@ -306,13 +358,12 @@ internal class NoteWriter(editor: RoomNoteEditor, private val selectorId: String
     }
 
     private fun back(here: NoteSpot) {
+        pressed()
         format(RoomNoteFormat.ROOM_NOTE_FORMAT_BACK, page.place(TextRange.Zero, here))
-        flowing++
     }
 
-    /** Return and the keyboard's Next. */
-    fun nextCell() {
-        format(RoomNoteFormat.ROOM_NOTE_FORMAT_NEXT_CELL)
+    fun typed(format: RoomNoteFormat) {
+        format(format)
         flowing++
     }
 
@@ -332,7 +383,7 @@ internal class NoteWriter(editor: RoomNoteEditor, private val selectorId: String
         else page.spot(page.end).let { it to page.words(TextRange(page.end), it) }
 
     fun format(format: RoomNoteFormat) {
-        movesOn()
+        movesOn(ends = format.turns())
         if (awaited != 0L) pending += NoteDone.Key(format) else act(format)
     }
 
@@ -350,20 +401,23 @@ internal class NoteWriter(editor: RoomNoteEditor, private val selectorId: String
             return
         }
         stand(at, near = spot)
-        editing = true
         awaited = key.seq
-        ask()
+        if (format.turns()) {
+            turning = key.seq
+        } else {
+            editing = true
+            ask()
+        }
     }
 
     /** Only [field], the editor that has the keyboard, can end the writing: a new one says it is not focused as it appears. */
     fun focusChanged(here: NoteSpot, kind: RoomNotePartKind, field: Any, focused: Boolean) {
         if (focused) {
             holds(field)
+            titled = false
             if (here != spot) {
                 spot = here
                 entry = TextFieldValue(page.words(here))
-            } else {
-                entry = entry.copy(composition = null)
             }
             this.focused = true
             editing = true
@@ -382,16 +436,23 @@ internal class NoteWriter(editor: RoomNoteEditor, private val selectorId: String
         if (state.takes(editor, writing)) {
             val old = page.body
             val before = selection
+            val retitled = title.text != editor.title
             page = NotePage(editor)
-            if (title.text != editor.title) {
-                title = TextFieldValue(editor.title, TextRange(title.selection.start.coerceAtMost(editor.title.length)))
-            }
+            if (retitled) title = TextFieldValue(editor.title, TextRange(caretAfterRemoteBody(title.text, editor.title)))
             val given = selected(editor)
             stand(given ?: if (old == editor.body) before else TextRange(caretAfterRemoteBody(old, editor.body)))
             if (opening != 0L && old != editor.body) {
                 opening = 0L
                 editing = true
                 ask()
+            }
+            if (turning != 0L) {
+                if (old != editor.body) {
+                    editing = true
+                    ask()
+                } else if (retitled && holder !== TITLE) {
+                    ask(title = true)
+                }
             }
             if (!readOnly) lookForTrigger(afterEdit = false)
         } else if (page.body == editor.body && page.parts != editor.parts) {
@@ -400,9 +461,10 @@ internal class NoteWriter(editor: RoomNoteEditor, private val selectorId: String
             stand(at, near = spot)
         }
         if (editor.accepted_seq > opening || this.covered && !covered) opening = 0L
+        if (editor.accepted_seq >= turning) turning = 0L
         this.covered = covered
         if (awaited != 0L && editor.accepted_seq >= awaited) awaited = 0L
-        if (pending.isNotEmpty() || buffer?.value?.composition != null) flowing++
+        if (pending.isNotEmpty()) flowing++
         replay()
     }
 
@@ -423,6 +485,8 @@ internal class NoteWriter(editor: RoomNoteEditor, private val selectorId: String
             ),
         )
     }
+
+    private fun RoomNoteFormat.turns() = this == RoomNoteFormat.ROOM_NOTE_FORMAT_UNDO || this == RoomNoteFormat.ROOM_NOTE_FORMAT_REDO
 
     private companion object {
         val TITLE = Any()

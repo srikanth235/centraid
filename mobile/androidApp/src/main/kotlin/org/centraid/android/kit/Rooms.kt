@@ -758,12 +758,6 @@ public fun HeaderKey(
     state: String = "",
     onPress: () -> Unit,
 ) {
-    val dark = centraidDark()
-    val plate = when {
-        active -> Surface.ink
-        LocalBandOpaqueFallback.current -> Surface.card
-        else -> Surface.card.copy(alpha = KEY_GLASS_ALPHA)
-    }
     val ink = when {
         !enabled -> Surface.meta
         active -> Surface.page
@@ -772,15 +766,7 @@ public fun HeaderKey(
     Box(
         modifier
             .size(KitGeometry.HEADER_KEY)
-            .shadow(
-                elevation = 2.dp,
-                shape = CircleShape,
-                clip = false,
-                ambientColor = Color.Black.copy(alpha = if (dark) 0.12f else 0.045f),
-                spotColor = Color.Black.copy(alpha = if (dark) 0.16f else 0.065f),
-            )
-            .clip(CircleShape)
-            .background(plate)
+            .headerKeyPlate(active)
             .filledClickable(enabled = enabled, filled = active, onClick = onPress)
             .testTag(testTag)
             .clearAndSetSemantics {
@@ -793,6 +779,24 @@ public fun HeaderKey(
     ) {
         CentraidIcon(iconKey = iconKey, tint = ink, size = 20.dp)
     }
+}
+
+/** What a header key stands on. */
+@Composable
+internal fun Modifier.headerKeyPlate(active: Boolean = false): Modifier {
+    val dark = centraidDark()
+    val plate = when {
+        active -> Surface.ink
+        LocalBandOpaqueFallback.current -> Surface.card
+        else -> Surface.card.copy(alpha = KEY_GLASS_ALPHA)
+    }
+    return shadow(
+        elevation = 2.dp,
+        shape = CircleShape,
+        clip = false,
+        ambientColor = Color.Black.copy(alpha = if (dark) 0.12f else 0.045f),
+        spotColor = Color.Black.copy(alpha = if (dark) 0.16f else 0.065f),
+    ).clip(CircleShape).background(plate)
 }
 
 /** The app's create key: a 48dp circle filled in the app's ink. */

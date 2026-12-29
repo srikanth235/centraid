@@ -200,12 +200,16 @@ internal fun NoteEditorCanvas(
     val selectorId = editor.selector_id.ifEmpty { "note_editor" }
     val bodyOnly = editor.body_only
     val writer = remember(selectorId) { NoteWriter(editor, selectorId) }
-    SideEffect { writer.send = onCanvas }
+    val keyboard = remember(selectorId) { NoteKeyboard() }
+    SideEffect {
+        writer.send = onCanvas
+        writer.give = keyboard::put
+    }
     val focusManager = LocalFocusManager.current
     val places = remember(selectorId) { ProsePlaces() }
     val scroll = rememberScrollState()
     val focus = remember(selectorId) { FocusRequester() }
-    val keyboard = remember(selectorId) { NoteKeyboard() }
+    val titleFocus = remember(selectorId) { FocusRequester() }
     // A reply can still describe the old caret when the member resumes writing elsewhere.
     val activeSuggestions = editor.suggest?.takeIf {
         writer.focused && !editor.read_only && it.trigger == writer.trigger?.trigger &&
@@ -214,10 +218,10 @@ internal fun NoteEditorCanvas(
     LaunchedEffect(selectorId, editor.focused) {
         if (editor.focused && !editor.read_only) writer.begin()
     }
-    LaunchedEffect(selectorId, writer.editing, writer.asked, writer.spot, writer.page.kind(writer.spot), writer.flowing) {
-        if (writer.editing && !editor.read_only) {
+    LaunchedEffect(selectorId, writer.editing, writer.titled, writer.asked, writer.spot, writer.page.kind(writer.spot), writer.flowing) {
+        if ((writer.editing || writer.titled) && !editor.read_only) {
             if (writer.flowing > 0) delay(NOTE_LULL_MS) else withFrameNanos { }
-            runCatching { focus.requestFocus() }
+            runCatching { (if (writer.titled) titleFocus else focus).requestFocus() }
             writer.sought()
         }
     }
@@ -238,10 +242,15 @@ internal fun NoteEditorCanvas(
     }
 
     val accent = appAccent()
+    val shownHistory = LocalNoteHistory.current
+    val history = editor.undo?.let { undo -> editor.redo?.let { redo -> NoteHistory(undo, redo, writer::format) } }?.takeIf { writer.writing && !editor.read_only }
+    SideEffect { shownHistory.value = history }
+    DisposableEffect(shownHistory) { onDispose { shownHistory.value = null } }
 
     InterceptPlatformTextInput(keyboard) { Column(
         modifier
             .fillMaxWidth()
+            .onPreviewKeyEvent { !editor.read_only && historyKey(it, writer::typed) }
             .testTag(selectorId),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -292,6 +301,8 @@ internal fun NoteEditorCanvas(
                 } else {
                     if (!bodyOnly) {
                         Box(Modifier.fillMaxWidth()) {
+                            val still = writer.flowing == 0
+                            SideEffect { if (still) writer.drewTitle() }
                             if (writer.title.text.isEmpty()) {
                                 KitText(KitWords.NOTE_EDITOR_TITLE, KitType.Hero, Surface.meta)
                             }
@@ -312,6 +323,7 @@ internal fun NoteEditorCanvas(
                                 keyboardActions = KeyboardActions(onNext = { writer.leaveTitle() }),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .focusRequester(titleFocus)
                                     .onFocusChanged { writer.titleFocused(it.isFocused) }
                                     .testTag("$selectorId-title")
                                     .semantics { contentDescription = KitWords.NOTE_EDITOR_TITLE },
@@ -349,7 +361,7 @@ internal fun NoteEditorCanvas(
                         Box(Modifier.fillMaxWidth().then(paper).heightIn(min = 140.dp)) {
                             Column(Modifier.fillMaxWidth().onGloballyPositioned { places.prose = it }) {
                                 CompositionLocalProvider(LocalTableBleed provides if (bodyOnly) KitGeometry.CARD_INSET else KitGeometry.GUTTER) {
-                                    NoteParts(writer, editor, NoteDesk(selectorId, places, scroll, focus, activeSuggestions, keyboard), onTap)
+                                    NoteParts(writer, editor, NoteDesk(selectorId, places, scroll, focus, activeSuggestions), onTap)
                                 }
                             }
                         }
@@ -405,7 +417,6 @@ private class NoteDesk(
     val scroll: ScrollState,
     val focus: FocusRequester,
     val suggestions: RoomNoteMentionSuggest?,
-    val keyboard: NoteKeyboard,
 )
 
 private fun NotePage.words(part: Int) = words(NoteSpot(part))
@@ -526,13 +537,13 @@ private fun NoteWords(
             .bringIntoViewRequester(reveal),
         propagateMinConstraints = true,
     ) {
-        val still = active && writer.flowing == 0
+        val still = active && !writer.titled && writer.flowing == 0
         SideEffect {
             // A table is composed while it is measured, too early to take the keyboard.
             if (still && writer.editing && writer.seeking && kind != RoomNotePartKind.ROOM_NOTE_PART_KIND_TABLE) {
                 runCatching { desk.focus.requestFocus() }
             }
-            writer.drew(here, field, desk.keyboard::put)
+            writer.drew(here, field)
         }
         if (active && desk.suggestions != null) NoteSuggestionAtCaret(desk.suggestions, cursor(), onTap)
         BasicTextField(
@@ -547,7 +558,7 @@ private fun NoteWords(
                 text -> KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
                 else -> KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next)
             },
-            keyboardActions = KeyboardActions(onNext = { writer.nextCell() }),
+            keyboardActions = KeyboardActions(onNext = { writer.typed(RoomNoteFormat.ROOM_NOTE_FORMAT_NEXT_CELL) }),
             modifier = Modifier
                 .onGloballyPositioned { placed ->
                     val tap = desk.places.tap

@@ -272,6 +272,8 @@ class QaRegressionTest {
         rule.onNodeWithTag("editor-title").performTextInput("Trip\nto Lisbon")
         assertEquals("Trip to Lisbon", edits.last().title)
         rule.onNodeWithTag("editor-title").performImeAction()
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(NOTE_LULL_MS + 100L)
         rule.onNodeWithTag("editor-body").assertIsFocused().performTextInput("Now ")
         assertEquals("Now Pack", edits.last().body)
     }

@@ -58,6 +58,18 @@ class NoteTypingTest {
     private inner class Keyboard(val writer: NoteWriter, val here: NoteSpot = writer.spot) {
         var value = writer.entry
 
+        init {
+            writer.give = { from, to ->
+                assertEquals("the page knows what the keyboard holds", value, from)
+                now(to)
+            }
+        }
+
+        fun pause() {
+            writer.sought()
+            writer.drew(writer.spot, here)
+        }
+
         fun type(text: String) = text.forEach { letter ->
             val at = value.selection
             now(TextFieldValue(value.text.replaceRange(at.min, at.max, letter.toString()), TextRange(at.min + 1)))
@@ -91,7 +103,7 @@ class NoteTypingTest {
         assertEquals("only the first Return has gone", 1, formats.size)
         assertEquals(0, edits.size)
         assertEquals("the page does not draw them in the old cell", "Cost", writer.entry.text)
-        assertEquals("the keyboard keeps what it wrote", "Cost\nab\nc", writer.buffered(NoteSpot(1, 0, 0))!!.text)
+        assertEquals("the keyboard keeps what it wrote", "ab\nc", writer.buffered(NoteSpot(1, 0, 0))!!.text)
 
         writer.answer(partsEditor().at(formats.last().seq, 0, 1))
         assertEquals("Paid byab", writer.cell(0, 1))
@@ -169,14 +181,13 @@ class NoteTypingTest {
         keyboard.now(TextFieldValue("It cost", TextRange(7), TextRange(3, 7)))
         writer.answer(partsEditor(first = "It **cos**").copy(accepted_seq = formats.single().seq, caret = 8))
         assertEquals("It **cost**", writer.entry.text)
-        assertEquals("the keyboard's next letters replace this word", TextRange(5, 9), writer.entry.composition)
-
         keyboard.now(TextFieldValue("It costs", TextRange(8), TextRange(3, 8)))
         keyboard.now(TextFieldValue("It costs ", TextRange(9)))
         assertEquals("It **costs **", writer.entry.text)
 
-        writer.drew(NoteSpot(0), NoteSpot(0)) { _, _ -> }
-        keyboard.value = writer.entry
+        keyboard.pause()
+        assertEquals(writer.entry, keyboard.value)
+        keyboard.now(writer.entry.copy(composition = TextRange(5, 10)))
         writer.format(RoomNoteFormat.ROOM_NOTE_FORMAT_CHECKLIST)
         keyboard.now(TextFieldValue("It **Costs a**", TextRange(12)))
         writer.answer(partsEditor(first = "- [ ] It **costs **").copy(accepted_seq = formats.last().seq, caret = 17))
@@ -194,14 +205,33 @@ class NoteTypingTest {
         writer.answer(partsEditor().at(formats.single().seq, 0, 1))
         assertEquals("Paid byt", writer.cell(0, 1))
         assertNull("the word is not the new cell's", writer.entry.composition)
-        writer.drew(writer.spot, NoteSpot(1, 0, 0)) { _, _ -> error("the keyboard would write the whole word again") }
+        keyboard.pause()
+        assertEquals("a word being composed stays the keyboard's", "Costt", keyboard.value.text)
         keyboard.now(TextFieldValue("Costta", TextRange(6), TextRange(0, 6)))
         keyboard.now(TextFieldValue("Coastal ", TextRange(8)))
         assertEquals("Cost", writer.cell(0, 0))
         assertEquals("Paid bytal ", writer.cell(0, 1))
-        var given: String? = null
-        writer.drew(writer.spot, NoteSpot(1, 0, 0)) { from, to -> given = from.text + ">" + to.text }
-        assertEquals("the word is over", "Coastal >Paid bytal ", given)
+        writer.drew(writer.spot, keyboard.here)
+        assertEquals("nothing is put in while letters come", "Coastal ", keyboard.value.text)
+        keyboard.pause()
+        assertEquals("Paid bytal ", keyboard.value.text)
+    }
+
+    @Test
+    fun aKeyGivesTheKeyboardAnEmptyPageSoThatTheNextWordIsItsOwn() {
+        val writer = writer(partsEditor())
+        writer.write(NoteSpot(1, 0, 0), within = null)
+        writer.focusChanged(writer.spot, writer.page.kind(writer.spot), writer.spot, focused = true)
+        val keyboard = Keyboard(writer)
+        writer.typed(RoomNoteFormat.ROOM_NOTE_FORMAT_NEXT_CELL)
+        assertEquals("", keyboard.value.text)
+        keyboard.now(TextFieldValue("fer", TextRange(3), TextRange(0, 3)))
+        writer.answer(partsEditor().at(formats.single().seq, 0, 1))
+        keyboard.now(TextFieldValue("ferr", TextRange(4), TextRange(0, 4)))
+        keyboard.now(TextFieldValue("Ferry ", TextRange(6)))
+        assertEquals("Paid byFerry ", writer.cell(0, 1))
+        keyboard.pause()
+        assertEquals("Paid byFerry ", keyboard.value.text)
     }
 
     @Test
@@ -223,8 +253,7 @@ class NoteTypingTest {
         val keyboard = Keyboard(writer)
         keyboard.type("\ntwo")
         assertEquals("- one\n- two", writer.entry.text)
-        writer.drew(NoteSpot(0), NoteSpot(0)) { _, _ -> }
-        keyboard.value = writer.entry
+        keyboard.pause()
         keyboard.type("!")
         assertEquals("- one\n- two!", edits.last().body.substringBefore("\n| "))
     }
