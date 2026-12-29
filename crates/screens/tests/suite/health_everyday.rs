@@ -310,7 +310,13 @@ fn workouts_are_grouped_by_month_and_filtered_by_kind_and_star() {
         line(&page, &format!("row #row/{dawn} ")).contains("star"),
         "{page}"
     );
-    assert!(page.contains("#menu/select"), "{page}");
+    let select = page.find("#filter/select").expect("Select in the funnel");
+    assert!(select < page.find("#filter/open").expect("Filter after Select"));
+    assert!(
+        !page.contains("#key/menu") && !page.contains("#menu/select"),
+        "{page}"
+    );
+    assert!(page.contains("#key/add"), "{page}");
 
     let run = page
         .lines()
@@ -341,6 +347,38 @@ fn workouts_are_grouped_by_month_and_filtered_by_kind_and_star() {
 }
 
 #[test]
+fn selecting_from_the_workout_funnel_keeps_the_filtered_rows() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "health-workout-select");
+    let run = workout(&handle, "Dawn loop", "run", "2026-11-24T07:00:00Z");
+    workout(&handle, "Lane swim", "swim", "2026-11-20T07:00:00Z");
+    command(
+        &handle,
+        "flag.set",
+        json!({ "flag": "starred", "ids": [run] }),
+        "star",
+    );
+    let shown = open(&handle, "health/workouts", true);
+    let filtered = first(tap(&handle, shown.instance, "filter/starred"));
+    let selecting = first(tap(&handle, filtered.instance, "filter/select"));
+    let page = text(&selecting);
+    assert!(
+        page.contains("Dawn loop") && !page.contains("Lane swim"),
+        "{page}"
+    );
+    assert!(!page.contains("#filter/select"), "{page}");
+    let picked = text(&first(tap(
+        &handle,
+        selecting.instance,
+        &format!("row/{run}"),
+    )));
+    assert!(
+        picked.contains("#selection/star") && picked.contains("#selection/trash"),
+        "{picked}"
+    );
+}
+
+#[test]
 fn a_filter_that_leaves_nothing_says_so_and_keeps_its_key() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "health-workout-none");
@@ -349,6 +387,10 @@ fn a_filter_that_leaves_nothing_says_so_and_keeps_its_key() {
     let none = text(&first(tap(&handle, shown.instance, "filter/starred")));
     assert!(none.contains("No workouts match"), "{none}");
     assert!(none.contains("filter/clear"), "{none}");
+    assert!(
+        !none.contains("#filter/select") && !none.contains("#key/menu"),
+        "{none}"
+    );
     assert!(!none.contains("Log a workout"), "{none}");
 }
 
