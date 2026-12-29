@@ -158,7 +158,8 @@ fn a_payment_already_there_can_repeat_and_its_page_leads_to_the_repeat() {
         "netflix",
     );
     let page = open(&handle, &format!("money/txn/{id}"), false);
-    let sheet = first(tap(&handle, page.instance, "menu/repeat"));
+    assert!(text(&page).contains(r#"fact "Repeat" "Never""#));
+    let sheet = first(tap(&handle, page.instance, "fact/repeat"));
     assert!(text(&sheet).contains("The 9th"), "{}", text(&sheet));
     tap(&handle, sheet.instance, "form/save");
     let held = repeats(&handle).remove(0);
@@ -166,11 +167,7 @@ fn a_payment_already_there_can_repeat_and_its_page_leads_to_the_repeat() {
     assert_eq!(lines(&handle).len(), 1, "no month is made up");
     let page = open(&handle, &format!("money/txn/{id}"), false);
     let shown = text(&page);
-    assert!(
-        shown.contains(&format!("money/repeat/{}", held.id)) || shown.contains("fact/repeat"),
-        "{shown}"
-    );
-    assert!(!shown.contains("menu/repeat"), "{shown}");
+    assert!(shown.contains(r#"fact "Repeat" "Monthly""#), "{shown}");
 
     let form = first(tap(&handle, page.instance, "fact/repeat"));
     change_text(&handle, form.instance, "field/amount", "799");

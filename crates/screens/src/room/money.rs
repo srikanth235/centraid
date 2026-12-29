@@ -2899,16 +2899,7 @@ impl RoomScreen for TxnDetailRoom {
         let recorded = super::location::recorded(b, &self.id);
         let repeat = required_rows!(&REPEAT_OF_TXN, Args::new().text("txn", &self.id)).pop();
         let sent = transfers.is_empty() || txn.amount_minor < 0;
-        let mut page_menu = txn_menu(&mut b.sel, "menu", &self.id, starred, !transfers.is_empty());
-        if repeat.is_none() && sent && splits.len() < 2 {
-            page_menu = page_menu.own(
-                "repeat",
-                &words::field_repeat(EN),
-                "Repeat",
-                Handler::Open(format!("money/txn/{}/repeat", self.id)),
-            );
-        }
-        let page_menu = page_menu
+        let page_menu = txn_menu(&mut b.sel, "menu", &self.id, starred, !transfers.is_empty())
             .location(recorded)
             .trash(item_menu::to_trash(&self.id, true))
             .build();
@@ -3014,6 +3005,18 @@ impl RoomScreen for TxnDetailRoom {
                 Handler::Open(format!("money/repeat/{}", repeat.id)),
             );
             facts.push(fact);
+        } else if sent && splits.len() < 2 {
+            facts.push(wire::RoomFact {
+                open_selector_id: b.sel.on(
+                    "fact/repeat",
+                    Handler::Open(format!("money/txn/{}/repeat", self.id)),
+                ),
+                ..blocks::fact(
+                    &words::field_repeat(EN),
+                    &words::repeat_never(EN),
+                    wire::RoomFactKind::Text,
+                )
+            });
         }
         let memo = txn.memo.as_deref().unwrap_or_default();
         if let Some(head) = &revision {
