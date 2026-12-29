@@ -864,52 +864,6 @@ impl crate::rooms::RoomCtx for HandleState {
                             }
                         }
                     }
-                    if let Some(passkeys) = item
-                        .get_mut("passkeys")
-                        .and_then(serde_json::Value::as_array_mut)
-                    {
-                        for passkey in passkeys {
-                            let sealed = passkey
-                                .get("private_key")
-                                .and_then(serde_json::Value::as_str)
-                                .map(str::to_owned);
-                            let key_id = passkey
-                                .get("key_id")
-                                .and_then(serde_json::Value::as_str)
-                                .map(str::to_owned);
-                            let passkey_id = passkey
-                                .get("passkey_id")
-                                .and_then(serde_json::Value::as_str)
-                                .map(str::to_owned);
-                            if let (Some(ct), Some(kid), Some(pid)) = (sealed, key_id, passkey_id) {
-                                if kid != expected_key_id {
-                                    return Err(crate::error::CoreError::InvalidRequest {
-                                        detail: "a Locker passkey belongs to a different key"
-                                            .to_owned(),
-                                    });
-                                }
-                                let plaintext =
-                                    centraid_vault::custody::locker_key::decrypt_under_locker_key(
-                                        key.as_bytes(),
-                                        &kid,
-                                        &pid,
-                                        &ct,
-                                    )
-                                    .map_err(|error| {
-                                        crate::error::CoreError::InvalidRequest {
-                                            detail: error.to_string(),
-                                        }
-                                    })?;
-                                if let Some(obj) = passkey.as_object_mut() {
-                                    obj.remove("key_id");
-                                    obj.insert(
-                                        "private_key".to_owned(),
-                                        serde_json::Value::String(plaintext),
-                                    );
-                                }
-                            }
-                        }
-                    }
                 }
             }
             if let Some(passphrase) = input.get("passphrase").and_then(serde_json::Value::as_str) {
