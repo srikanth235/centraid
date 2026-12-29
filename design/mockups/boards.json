@@ -424,6 +424,7 @@
           "boards": [
             {"name": "NoteRich", "title": "2 · A note with a link, a picture and a table"},
             {"name": "NoteTextMarks", "title": "2 · Text style, with strikethrough and highlight"},
+            {"name": "NoteUndo", "title": "2 · Writing, after Undo"},
             {"name": "NoteInsert", "title": "2 · Insert a photo, a table or code"},
             {"name": "NoteTableEdit", "title": "2 · Writing in a table"},
             {"name": "NoteTableColumn", "title": "2 · A table, the Column menu"},
