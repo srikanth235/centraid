@@ -94,7 +94,7 @@ class PhotoGridLazyTest {
                     androidx.compose.runtime.SideEffect { seen.add(inset) }
                     Column(Modifier.fillMaxSize()) {}
                 },
-                header = { Column(Modifier.height(headerHeight)) {} },
+                header = { Column(Modifier.photoHeaderShade { 1f }.height(headerHeight)) {} },
             )
         }
         rule.runOnIdle {

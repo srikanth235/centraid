@@ -230,7 +230,8 @@ private fun rememberSearchPhotoPaths(room: Room): Map<String, String> {
 internal fun PhotoLibraryStage(content: @Composable () -> Unit, header: @Composable () -> Unit) {
     SubcomposeLayout(Modifier.fillMaxSize()) { constraints ->
         val top = subcompose("header", header).single().measure(constraints.copy(minHeight = 0))
-        val inset = top.height.toDp()
+        // The shade overlaps the grid. Only the header above it reserves space.
+        val inset = (top.height - PHOTO_HEADER_FADE.roundToPx()).coerceAtLeast(0).toDp()
         val grid = subcompose("grid") {
             CompositionLocalProvider(LocalPhotoHeaderInset provides inset, content = content)
         }.single().measure(constraints)
