@@ -40,7 +40,6 @@ pub const ACTIONS: &[ActionDecl] = &[
             req("title", Ty::Text),
         ],
     )
-    .pair("goal.edit")
     .hand(Handoff::Open),
     act(
         "goal",
@@ -54,7 +53,6 @@ pub const ACTIONS: &[ActionDecl] = &[
             req("id", Ty::Text),
         ],
     )
-    .pair("goal.record")
     .hand(Handoff::Open),
     act(
         "account",

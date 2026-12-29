@@ -117,3 +117,42 @@ fn invalid_dates_currency_and_overdraw_cannot_change_a_goal() {
     assert_eq!(held(&w, &home), Some(42000));
     assert_eq!(held(&w, &foreign), None);
 }
+
+#[test]
+fn three_years_of_deposits_page_without_counting_the_opening_twice() {
+    use centraid_vault::id::parse_id_bytes;
+    let w = World::new("goal-volume");
+    let home = account(&w, "USD");
+    let db = rusqlite::Connection::open(w.vault.path()).expect("fixture");
+    db.pragma_update(None, "foreign_keys", "ON").unwrap();
+    let tx = db.unchecked_transaction().unwrap();
+    tx.execute(
+        "WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM s WHERE i<101)
+         INSERT INTO entity(id,kind,title,parent_id,parent_kind,created_at,updated_at)
+         SELECT CAST(printf('%016d',i) AS BLOB),'goal','Travel',?1,'account',1,1 FROM s",
+        [parse_id_bytes(&home).unwrap()],
+    )
+    .unwrap();
+    tx.execute_batch(
+        "INSERT INTO goal(id,target_minor,starting_minor) SELECT id,20000,500 FROM entity WHERE kind='goal';
+         WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM s WHERE i<180)
+         INSERT INTO goal_entry(goal_id,entry_id,day,amount_minor)
+         SELECT g.id,CAST(printf('%016d',i) AS BLOB),date('2024-01-01',printf('+%d day',6*i)),10 FROM goal g CROSS JOIN s;"
+    ).unwrap();
+    tx.commit().unwrap();
+    let reader = w.reader();
+    let before = reader.answered();
+    let all = reader.all(&GOALS, &Args::new()).unwrap();
+    assert_eq!(all.len(), 101);
+    assert_eq!(reader.answered() - before, 3);
+    assert!(all.iter().all(|g| g.saved_minor == 2300));
+    assert!(all.windows(2).all(|pair| pair[0].id < pair[1].id));
+    let before = reader.answered();
+    let entries = reader
+        .all(&ENTRIES, &Args::new().text("id", &all[0].id))
+        .unwrap();
+    assert_eq!(entries.len(), 180);
+    assert_eq!(reader.answered() - before, 4);
+    assert!(entries.windows(2).all(|pair| pair[0].day > pair[1].day));
+    assert_eq!(held(&w, &home), Some(232300));
+}
