@@ -83,6 +83,7 @@ class CalendarDayGridTest {
                 CompositionLocalProvider(
                     LocalDensity provides Density(2.15f, 1.2f),
                     LocalLayoutDirection provides direction.value,
+                    LocalCanvasFills provides true,
                 ) {
                     CalendarGridCanvas(grid, onTap = { taps.add(it) }, onCanvas = {})
                 }
@@ -104,7 +105,7 @@ class CalendarDayGridTest {
                 assertEquals(slot.left, line.left, 0f)
                 assertTrue(clock.left >= slot.right)
             }
-            for (hour in listOf(8, 15, 16, 17)) {
+            for (hour in listOf(14, 15, 16, 17)) {
                 val ruleY = bounds("calendar-slot-${day.day}-$hour").top
                 assertEquals(ruleY, bounds("calendar-hour-$hour").center.y, 0.51f)
             }

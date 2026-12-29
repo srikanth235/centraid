@@ -2105,10 +2105,10 @@ reach = "manual: not built yet (target)"
 reach = "manual: not built yet (target)"
 
 [CalendarThree]
-reach = "manual: not built yet (target)"
+reach = "manual: in Calendar tap View, then choose 3 days"
 
 [CalendarViewThree]
-reach = "manual: not built yet (target)"
+reach = "manual: in Calendar with 3 days chosen, tap View"
 
 [EventMenuCopy]
 reach = "manual: not built yet (target)"

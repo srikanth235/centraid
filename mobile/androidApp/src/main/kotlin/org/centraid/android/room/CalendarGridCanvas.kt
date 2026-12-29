@@ -107,11 +107,10 @@ import java.text.DateFormatSymbols
 import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 
-private const val DEFAULT_START_HOUR = 8
-private const val DEFAULT_END_HOUR = 18
+private const val DAY_MINUTES = 24 * 60
+private val HOURS = 0 until 24
 private val HOUR_ROW_HEIGHT = 56.dp
 private val GRID_EDGE = 18.dp
 private val STRIP = 52.dp
@@ -348,19 +347,14 @@ private fun CalendarDayView(
                 }
             }
         } else {
-            val (startHour, endHour) = remember(activeDay.items, activeDay.today, grid.now_minute) {
-                computeHourWindow(listOf(activeDay), grid.now_minute)
-            }
-            val openingRows = remember(activeDay.day) { openingRows(listOf(activeDay), grid.now_minute, startHour) }
+            val openingHour = remember(activeDay.day) { openingHour(listOf(activeDay), grid.now_minute) }
             // Slots round to whole pixels individually. Use their actual stride everywhere.
             val hourHeight = with(LocalDensity.current) { HOUR_ROW_HEIGHT.roundToPx().toDp() }
-            FillScroll(opensAt = hourHeight * openingRows) {
+            FillScroll(opensAt = hourHeight * openingHour) {
                 CalendarSingleDayTimeGrid(
                     day = activeDay,
                     timedItems = timedItems,
                     hourHeight = hourHeight,
-                    startHour = startHour,
-                    endHour = endHour,
                     nowMinute = if (activeDay.today) grid.now_minute else null,
                     onTap = onTap,
                     onCreateAt = onCreateAt,
@@ -375,6 +369,7 @@ private fun CalendarDayStrip(
     days: List<RoomCalendarDay>,
     onPickDay: (String) -> Unit,
     modifier: Modifier = Modifier.padding(horizontal = 12.dp),
+    dots: Boolean = true,
 ) {
     val steps = LocalStepActions.current
     val accent = appAccent("calendar")
@@ -434,7 +429,7 @@ private fun CalendarDayStrip(
                             maxLines = 1,
                         )
                     }
-                    Row(Modifier.height(5.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (dots) Row(Modifier.height(5.dp).testTag("calendar-dots-${day.day}"), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         day.dot_hue_keys.take(3).forEach { hue ->
                             Box(
                                 Modifier
@@ -471,7 +466,6 @@ private fun Modifier.hourSlot(
 @Composable
 private fun CalendarHourSlots(
     day: RoomCalendarDay,
-    hours: IntRange,
     marks: List<CalendarHourMark>,
     height: Dp,
     onCreateAt: (String, Int, Boolean) -> Unit,
@@ -481,7 +475,7 @@ private fun CalendarHourSlots(
         drawLine(line, Offset.Zero, Offset(size.width, 0f), KitGeometry.HAIRLINE.toPx())
     }
     Column(Modifier.fillMaxWidth()) {
-        hours.forEach { hour ->
+        HOURS.forEach { hour ->
             Spacer(slot.hourSlot(day, hour, marks[hour], onCreateAt))
         }
     }
@@ -492,33 +486,29 @@ private fun CalendarSingleDayTimeGrid(
     day: RoomCalendarDay,
     timedItems: List<RoomCalendarItem>,
     hourHeight: Dp,
-    startHour: Int,
-    endHour: Int,
     nowMinute: Int?,
     onTap: (String) -> Unit,
     onCreateAt: (String, Int, Boolean) -> Unit,
 ) {
-    val hours = startHour until endHour
-    val totalHeight = hourHeight * (endHour - startHour)
     val eventMinHeight = DAY_EVENT_MIN_HEIGHT * LocalDensity.current.fontScale.coerceAtLeast(1f)
     val minimumMinutes = kotlin.math.ceil(eventMinHeight / hourHeight * 60).toInt()
     val layouts = remember(timedItems, minimumMinutes) { layoutTimedItems(timedItems, minimumMinutes) }
     val clock = rememberCalendarClock()
 
     val strip = calendarStripWidth()
-    val column = Modifier.fillMaxWidth().padding(start = strip).height(totalHeight)
+    val column = Modifier.fillMaxWidth().padding(start = strip).height(hourHeight * HOURS.count())
     Box(Modifier.fillMaxWidth().padding(end = KitGeometry.GUTTER - LANE_GAP, top = GRID_EDGE, bottom = GRID_EDGE)) {
         HoldGridText {
             Box(Modifier.width(strip)) {
-                CalendarHourGutter(hours, clock.marks, hourHeight, LABEL_GAP, nowMinute)
+                CalendarHourGutter(clock.marks, hourHeight, LABEL_GAP, nowMinute)
             }
         }
         Box(column) {
-            CalendarHourSlots(day, hours, clock.marks, hourHeight, onCreateAt)
+            CalendarHourSlots(day, clock.marks, hourHeight, onCreateAt)
         }
-        if (nowMinute != null && nowMinute in (startHour * 60) until (endHour * 60)) {
+        if (nowMinute != null && nowMinute in 0 until DAY_MINUTES) {
             CalendarNowLine(
-                y = minuteToDp(nowMinute, startHour, hourHeight),
+                y = minuteToDp(nowMinute, hourHeight),
                 strip = strip,
             ) {
                 HoldGridText { CalendarNowBadge(clock, nowMinute, Modifier.width(strip)) }
@@ -526,7 +516,7 @@ private fun CalendarSingleDayTimeGrid(
         }
         Box(column) {
             layouts.forEach { placed ->
-                val topDp = minuteToDp(placed.item.start_minute, startHour, hourHeight)
+                val topDp = minuteToDp(placed.item.start_minute, hourHeight)
                 val durationMin = max(placed.item.end_minute - placed.item.start_minute, 30)
                 val heightDp = (hourHeight * (durationMin / 60f)).coerceAtLeast(eventMinHeight)
                 CalendarTimedBlock(
@@ -570,7 +560,7 @@ private fun CalendarColumnsView(
             .testTag(if (wide) "calendar-view-three" else "calendar-view-week"),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        CalendarDayStrip(days, onPickDay, Modifier.padding(start = gutter, end = 8.dp))
+        CalendarDayStrip(days, onPickDay, Modifier.padding(start = gutter, end = 8.dp), dots = false)
 
         if (pageScrolls) {
             days.filter { it.items.isNotEmpty() }.forEach { day ->
@@ -600,30 +590,27 @@ private fun CalendarColumnsView(
             if (wide) RoomHairline()
         }
 
-        val (startHour, endHour) = computeHourWindow(days, grid.now_minute)
         val hourHeight = with(LocalDensity.current) {
             (if (wide) HOUR_ROW_HEIGHT else COMPACT_HOUR_ROW_HEIGHT).roundToPx().toDp()
         }
-        val openingRows = remember(wide, days.first().day) { openingRows(days, grid.now_minute, startHour) }
-        if (!pageScrolls) FillScroll(opensAt = hourHeight * openingRows) {
-            val hours = startHour until endHour
-            val totalHeight = hourHeight * (endHour - startHour)
+        val openingHour = remember(wide, days.first().day) { openingHour(days, grid.now_minute) }
+        if (!pageScrolls) FillScroll(opensAt = hourHeight * openingHour) {
             val clock = rememberCalendarClock()
             val hourMarks = clock.marks
             val now = grid.now_minute.takeIf { minute ->
-                wide && days.any { it.today } && minute in (startHour * 60) until (endHour * 60)
+                wide && days.any { it.today } && minute in 0 until DAY_MINUTES
             }
             Row(Modifier.fillMaxWidth().padding(end = 8.dp, top = GRID_EDGE, bottom = GRID_EDGE)) {
                 HoldGridText {
                     Box(Modifier.width(gutter)) {
-                        CalendarHourGutter(hours, hourMarks, hourHeight, if (wide) LABEL_GAP else 4.dp, now)
+                        CalendarHourGutter(hourMarks, hourHeight, if (wide) LABEL_GAP else 4.dp, now)
                         if (now != null) {
-                            CalendarNowBadge(clock, now, Modifier.centerOnRule(minuteToDp(now, startHour, hourHeight)))
+                            CalendarNowBadge(clock, now, Modifier.centerOnRule(minuteToDp(now, hourHeight)))
                         }
                     }
                 }
 
-                Row(Modifier.weight(1f).height(totalHeight)) {
+                Row(Modifier.weight(1f).height(hourHeight * HOURS.count())) {
                     days.forEach { day ->
                         val timed = day.items.filter { !it.all_day }
                         val layouts = layoutTimedItems(timed)
@@ -634,14 +621,14 @@ private fun CalendarColumnsView(
                                 .border(width = 0.5.dp, color = Surface.line),
                         ) {
                             val colWidth = maxWidth
-                            CalendarHourSlots(day, hours, hourMarks, hourHeight, onCreateAt)
+                            CalendarHourSlots(day, hourMarks, hourHeight, onCreateAt)
 
-                            if (day.today && grid.now_minute in (startHour * 60) until (endHour * 60)) {
-                                CalendarNowLine(y = minuteToDp(grid.now_minute, startHour, hourHeight))
+                            if (day.today && grid.now_minute in 0 until DAY_MINUTES) {
+                                CalendarNowLine(y = minuteToDp(grid.now_minute, hourHeight))
                             }
 
                             layouts.forEach { placed ->
-                                val topDp = minuteToDp(placed.item.start_minute, startHour, hourHeight)
+                                val topDp = minuteToDp(placed.item.start_minute, hourHeight)
                                 val durationMin = max(placed.item.end_minute - placed.item.start_minute, 30)
                                 val heightDp = (hourHeight * (durationMin / 60f)).coerceAtLeast(if (wide) 28.dp else 24.dp)
                                 val laneW = colWidth / placed.laneCount
@@ -1144,7 +1131,7 @@ private fun CalendarBar(
                 if (item.a11y_label.isNotEmpty()) contentDescription = item.a11y_label
             },
     ) {
-        CalendarShortTitle(item.title, kitTextStyle(if (wide) KitType.Meta else KitType.Cell), calendarHueText(item))
+        KitText(item.title, if (wide) KitType.Meta else KitType.Cell, calendarHueText(item), maxLines = 1)
     }
 }
 
@@ -1399,37 +1386,16 @@ internal fun layoutTimedItems(items: List<RoomCalendarItem>, minimumMinutes: Int
 }
 
 /** Read once for a day: a live clock crossing an hour must not scroll away from the member’s place. */
-private fun openingRows(days: List<RoomCalendarDay>, nowMinute: Int, startHour: Int): Int {
-    val minute = if (days.any { it.today } && nowMinute in 0 until 1440) {
+private fun openingHour(days: List<RoomCalendarDay>, nowMinute: Int): Int {
+    val minute = if (days.any { it.today } && nowMinute in 0 until DAY_MINUTES) {
         nowMinute
     } else {
         days.flatMap { it.items }.filter { !it.all_day }.minOfOrNull { it.start_minute } ?: (8 * 60)
     }
-    return max(minute / 60 - 1 - startHour, 0)
+    return max(minute / 60 - 1, 0)
 }
 
-private fun computeHourWindow(days: List<RoomCalendarDay>, nowMinute: Int): Pair<Int, Int> {
-    var start = DEFAULT_START_HOUR
-    var end = DEFAULT_END_HOUR
-    for (day in days) {
-        for (item in day.items) {
-            if (item.all_day || item.overdue || (item.start_minute <= 0 && item.end_minute <= 0)) continue
-            start = min(start, item.start_minute / 60)
-            val endHour = (max(item.end_minute, item.start_minute + 30) + 59) / 60
-            end = max(end, endHour)
-        }
-    }
-    if (days.any { it.today } && nowMinute in 0 until 1440) {
-        start = min(start, nowMinute / 60)
-        end = max(end, (nowMinute / 60) + 1)
-    }
-    return start.coerceIn(0, 22) to end.coerceIn(start + 2, 24)
-}
-
-private fun minuteToDp(minute: Int, startHour: Int, hourHeight: Dp): Dp {
-    val offsetMinutes = (minute - startHour * 60).coerceAtLeast(0)
-    return hourHeight * (offsetMinutes / 60f)
-}
+private fun minuteToDp(minute: Int, hourHeight: Dp): Dp = hourHeight * (minute.coerceAtLeast(0) / 60f)
 
 internal fun slotTime(day: RoomCalendarDay, mark: CalendarHourMark): String =
     day.label.ifEmpty { day.day } + ", " + mark.spoken
@@ -1501,7 +1467,6 @@ private fun noonWord(locale: Locale, pm: String): String {
 
 @Composable
 private fun CalendarHourGutter(
-    hours: IntRange,
     marks: List<CalendarHourMark>,
     height: Dp,
     endPadding: Dp,
@@ -1511,7 +1476,7 @@ private fun CalendarHourGutter(
     val hourStyle = kitTextStyle(KitType.Hour)
     val periodStyle = kitTextStyle(KitType.Ampm)
     Column(Modifier.fillMaxWidth().padding(end = endPadding), horizontalAlignment = Alignment.End) {
-        hours.forEach { hour ->
+        HOURS.forEach { hour ->
             Box(Modifier.height(height)) {
                 if (nowMinute == null || nowMinute - hour * 60 !in -24..24) {
                     Row(Modifier.centerOnRule(0.dp).testTag("calendar-hour-$hour")) {

@@ -18,8 +18,12 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
@@ -117,6 +121,60 @@ class CalendarYearMonthTargetTest {
         assertEquals(day.day, created.day)
         assertEquals(0, created.minute)
         assertFalse(created.all_day)
+    }
+
+    @Test
+    fun everyEmptyHourOfTheDayCanBeHeldInDayThreeDaysAndWeek() {
+        val day = RoomCalendarDay(day = "2026-11-02", label = "Monday November 2", in_scope = true)
+        val view = mutableStateOf(RoomCalendarView.ROOM_CALENDAR_VIEW_DAY)
+        val emitted = mutableListOf<RoomCanvasEvent>()
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                CompositionLocalProvider(LocalCanvasFills provides true) {
+                    CalendarGridCanvas(
+                        grid = RoomCalendarGrid(view = view.value, days = listOf(day), now_minute = 1440),
+                        onTap = {},
+                        onCanvas = emitted::add,
+                    )
+                }
+            }
+        }
+        for (shown in listOf(
+            RoomCalendarView.ROOM_CALENDAR_VIEW_DAY,
+            RoomCalendarView.ROOM_CALENDAR_VIEW_THREE_DAYS,
+            RoomCalendarView.ROOM_CALENDAR_VIEW_WEEK,
+        )) {
+            rule.runOnIdle { view.value = shown }
+            for (hour in listOf(22, 5)) {
+                rule.onNodeWithTag("calendar-slot-${day.day}-$hour").performScrollTo().performTouchInput { longClick() }
+                assertEquals("$shown", hour * 60, emitted.removeAt(0).calendar_create?.minute)
+            }
+        }
+    }
+
+    @Test
+    fun aLongAllDayTitleEndsInAnEllipsisAndTheGridOfManyDaysHasNoDots() {
+        val title = "Expense the October train pass"
+        val days = (2..4).map { RoomCalendarDay(day = "2026-11-0$it", dot_hue_keys = listOf("red")) }
+        val item = RoomCalendarItem(title = title, selector_id = "pass", all_day = true)
+        val view = mutableStateOf(RoomCalendarView.ROOM_CALENDAR_VIEW_THREE_DAYS)
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                CalendarGridCanvas(
+                    grid = RoomCalendarGrid(view = view.value, days = days, bars = listOf(RoomCalendarBar(item = item, span = 1))),
+                    onTap = {},
+                    onCanvas = {},
+                )
+            }
+        }
+        for (shown in listOf(RoomCalendarView.ROOM_CALENDAR_VIEW_THREE_DAYS, RoomCalendarView.ROOM_CALENDAR_VIEW_WEEK)) {
+            rule.runOnIdle { view.value = shown }
+            val lines = mutableListOf<TextLayoutResult>()
+            rule.onNodeWithText(title, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(lines) }
+            assertEquals("$shown", 1, lines.single().lineCount)
+            assertTrue("$shown", lines.single().isLineEllipsized(0))
+            rule.onNodeWithTag("calendar-dots-2026-11-02", useUnmergedTree = true).assertDoesNotExist()
+        }
     }
 
     @Test

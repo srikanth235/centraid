@@ -643,7 +643,8 @@ struct CalendarGridCanvasView: View {
         let tint: Color = color.opacity(item.done ? 0.08 : 0.18)
         let corner: CGFloat = wide ? 6 : 4
         return Button { onTap(item.selectorID) } label: {
-            CalendarShortTitle(title: item.title)
+            Text(item.title)
+                .lineLimit(1)
                 .kitType(wide ? .meta : .cell)
                 .kitHeld()
                 .strikethrough(item.done)
@@ -844,6 +845,7 @@ struct CalendarGridCanvasView: View {
                 if dayLayout.day.today, grid.nowMinute < 1440 {
                     let nowY = CalendarGridMath.minuteOffset(grid.nowMinute)
                     if compact {
+                        let dotLeft: CGFloat = wide ? 0 : -3.5
                         HStack(spacing: 0) {
                             Circle()
                                 .fill(accent.fill)
@@ -852,7 +854,7 @@ struct CalendarGridCanvasView: View {
                                 .fill(accent.fill)
                                 .frame(height: 1.5)
                         }
-                        .offset(x: -3.5, y: nowY - 3.5)
+                        .offset(x: dotLeft, y: nowY - 3.5)
                         .accessibilityHidden(true)
                         .allowsHitTesting(false)
                     } else {
