@@ -439,7 +439,7 @@ private fun RoomPhotoFace(hero: RoomHero, onTap: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box(
         Modifier
-            .clip(RoundedCornerShape(percent = 40))
+            .clip(RoundedCornerShape(16.dp))
             .clickable(role = Role.Button) { open = true }
             .semantics { contentDescription = hero.mark_menu_label }
             .testTag(menu.selector_id),
