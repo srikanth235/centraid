@@ -6,6 +6,11 @@ account.add,account,add,,account.add,one,,pair:entity.trash,none,direct:create
 account.edit,account,edit,,account.edit,one,,pair:account.edit,none,direct:edit
 account.edit/currency,account,edit,currency,account.edit,one,,pair:account.edit/currency,outlined,handoff:destructive
 account.set_opening,account,set_opening,,account.set_opening,one,,restore,none,direct:edit:opening
+account.set_loan,account,set_loan,,account.set_loan,one,,restore,none,handoff:open
+txn.pay_loan,txn,pay_loan,,txn.pay_loan,one,,pair:txn.undo_loan_payment/pay,none,handoff:open
+txn.import_loan_payment,txn,import_loan_payment,,txn.import_loan_payment,one,,pair:txn.undo_loan_payment/import,none,handoff:open
+txn.undo_loan_payment/pay,txn,undo_loan_payment,pay,txn.undo_loan_payment,one,,pair:txn.pay_loan,none,handoff:open
+txn.undo_loan_payment/import,txn,undo_loan_payment,import,txn.undo_loan_payment,one,,pair:txn.import_loan_payment,none,handoff:open
 budget.set,budget,set,,budget.set,one,,pair:budget.set,none,direct:edit
 budget.set_carry,budget,set_carry,,budget.set_carry,one,,pair:budget.set_carry,none,direct:edit:carry
 category.add,category,add,,category.add,one,,pair:entity.purge,none,direct:create

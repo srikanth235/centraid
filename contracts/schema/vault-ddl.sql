@@ -182,6 +182,9 @@ CREATE INDEX grouping_labels ON grouping(label_type) WHERE label_type IS NOT NUL
 -- index home_shape_by_home on home_shape
 CREATE INDEX home_shape_by_home ON home_shape(home_kind, kind);
 
+-- index loan_by_paying_account on account
+CREATE INDEX loan_by_paying_account ON account(loan_paying_id, id) WHERE loan_paying_id IS NOT NULL;
+
 -- index locker_item_by_type on locker_item
 CREATE INDEX locker_item_by_type ON locker_item(type, id);
 
@@ -477,13 +480,23 @@ CREATE TABLE account (
   id            BLOB PRIMARY KEY CHECK (length(id) = 16),
   kind          TEXT GENERATED ALWAYS AS ('account') VIRTUAL,
   type          TEXT NOT NULL,
-  type_domain   TEXT GENERATED ALWAYS AS ('account_type') VIRTUAL,
+  type_domain   TEXT GENERATED ALWAYS AS (CASE WHEN loan_first_minor IS NULL THEN 'account_type' ELSE 'loan_type' END) VIRTUAL,
   currency      TEXT NOT NULL CHECK (length(currency) = 3 AND currency GLOB '[A-Z][A-Z][A-Z]'),
   -- Where the account stood on `opening_on`, SIGNED (a card owes: negative). The balance on any day is
   -- this plus the posted lines AFTER `opening_on`, derived at read time.
   opening_minor INTEGER NOT NULL DEFAULT 0,
   opening_on    TEXT CHECK (date(opening_on) IS opening_on),
   on_budget     INTEGER NOT NULL DEFAULT 1 CHECK (on_budget IN (0,1)),
+  loan_first_minor INTEGER,
+  loan_rate_bps INTEGER,
+  loan_payment_minor INTEGER,
+  loan_payment_day INTEGER,
+  loan_paying_id BLOB REFERENCES account(id) ON DELETE SET NULL CHECK (loan_paying_id IS NULL OR length(loan_paying_id) = 16),
+  CHECK (loan_paying_id IS NULL OR loan_paying_id <> id),
+  CHECK ((loan_first_minor IS NULL AND loan_rate_bps IS NULL AND loan_payment_minor IS NULL
+           AND loan_payment_day IS NULL AND loan_paying_id IS NULL)
+      OR (coalesce(loan_first_minor,0) > 0 AND coalesce(loan_rate_bps,-1) >= 0
+          AND coalesce(loan_payment_minor,0) > 0 AND coalesce(loan_payment_day,0) BETWEEN 1 AND 31)),
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
   -- An opening balance that is not nothing is as of a day: without it no one can say which lines it already holds.
   CHECK (opening_minor = 0 OR opening_on IS NOT NULL),
@@ -826,6 +839,18 @@ CREATE TABLE home_shape (
   -- 1: a row in this home is one level deep; it holds no row that sits in such a home itself.
   shallow   INTEGER NOT NULL DEFAULT 0 CHECK (shallow IN (0,1)),
   PRIMARY KEY (kind, home_kind)
+) STRICT, WITHOUT ROWID;
+
+-- table loan_payment on loan_payment
+CREATE TABLE loan_payment (
+  loan_id BLOB NOT NULL REFERENCES account(id) ON DELETE CASCADE CHECK (length(loan_id) = 16),
+  month TEXT NOT NULL CHECK (length(month) = 7 AND date(month || '-01') IS month || '-01'),
+  outflow_id BLOB NOT NULL UNIQUE REFERENCES txn(id) ON DELETE CASCADE CHECK (length(outflow_id) = 16),
+  inflow_id BLOB NOT NULL UNIQUE REFERENCES txn(id) ON DELETE CASCADE CHECK (length(inflow_id) = 16),
+  interest_id BLOB NOT NULL UNIQUE REFERENCES txn(id) ON DELETE CASCADE CHECK (length(interest_id) = 16),
+  created_here INTEGER NOT NULL CHECK (created_here IN (0, 1)),
+  PRIMARY KEY (loan_id, month),
+  CHECK (outflow_id <> inflow_id AND interest_id NOT IN (outflow_id, inflow_id))
 ) STRICT, WITHOUT ROWID;
 
 -- table locker_builtin_field on locker_builtin_field

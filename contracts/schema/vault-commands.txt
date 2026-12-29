@@ -1,6 +1,7 @@
 account.add
 account.edit
 account.remember_layout
+account.set_loan
 account.set_opening
 album.set_cover
 alert.snooze
@@ -161,14 +162,17 @@ txn.edit_repeat
 txn.export_csv
 txn.export_json
 txn.import
+txn.import_loan_payment
 txn.import_repeat
 txn.link_transfer
+txn.pay_loan
 txn.reconsider_match
 txn.respond_repeat
 txn.restore_repeat
 txn.split
 txn.stop_repeat
 txn.transfer
+txn.undo_loan_payment
 txn.unlink_transfer
 vault.export_all
 vault.rename
