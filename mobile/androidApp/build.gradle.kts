@@ -13,6 +13,7 @@
 // and everything above it is this module (#1135: the screens, the session and
 // every decision are Rust's).
 
+import com.android.build.api.variant.HostTestBuilder
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
@@ -128,6 +129,9 @@ android {
 }
 
 androidComponents {
+    beforeVariants(selector().withBuildType("release")) { variant ->
+        variant.hostTests.getValue(HostTestBuilder.UNIT_TEST_TYPE).enable = true
+    }
     onVariants(selector().withBuildType("release")) { variant ->
         val assets = requireNotNull(variant.sources.assets) { "Release variant has no asset sources" }
         assets.addGeneratedSourceDirectory(filterReleaseAssets) { task -> task.filteredAssets }
