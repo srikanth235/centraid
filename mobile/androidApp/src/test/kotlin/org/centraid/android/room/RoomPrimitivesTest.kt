@@ -28,16 +28,19 @@ import centraid.core.v1.RoomChoice
 import centraid.core.v1.RoomChoiceStyle
 import centraid.core.v1.RoomEmpty
 import centraid.core.v1.RoomGlyph
+import centraid.core.v1.RoomMark
 import centraid.core.v1.RoomOption
 import org.centraid.android.kit.EmptyStateView
 import org.centraid.android.kit.KitChoice
 import org.centraid.android.kit.KitSegment
 import org.centraid.android.kit.KitTile
 import org.centraid.android.kit.Surface
+import org.centraid.android.kit.appAccent
 import org.centraid.android.kit.kitBorderedCard
 import org.centraid.android.kit.kitCard
 import org.centraid.android.theme.CentraidTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,20 +57,28 @@ class RoomPrimitivesTest {
     private fun checkSurfaces(dark: Boolean) {
         lateinit var view: View
         var card = Color.Unspecified
+        var onFill = Color.Unspecified
         rule.setContent {
             view = LocalView.current
             CentraidTheme(dark = dark) {
                 card = Surface.card
+                onFill = appAccent().onFill
                 Row(Modifier.background(Color.Green)) {
                     Box(Modifier.testTag("plain").size(56.dp).kitCard())
                     Box(Modifier.testTag("field").size(56.dp).kitBorderedCard(RoundedCornerShape(20.dp), Color.Red)) {
                         Box(Modifier.fillMaxSize().background(Color.Blue))
                     }
                     KitTile("Check", Modifier.testTag("tile"), size = 40.dp, fill = Color.Magenta, shape = roomMarkShape(40.dp))
+                    RoomMarkView(RoomMark(glyph = RoomGlyph(icon = "NewChat")), onTap = {}, modifier = Modifier.testTag("ask"))
                 }
             }
         }
         val image = rule.runOnIdle { view.drawToBitmap() }
+        val ask = rule.onNodeWithTag("ask").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Search glyph uses the foreground paired with the accent fill",
+            (ask.left.toInt() until ask.right.toInt()).any { x -> image.getPixel(x, ask.center.y.toInt()) == onFill.toArgb() },
+        )
         for (id in listOf("plain", "field", "tile")) {
             val bounds = rule.onNodeWithTag(id).fetchSemanticsNode().boundsInRoot
             val x = bounds.left.toInt()

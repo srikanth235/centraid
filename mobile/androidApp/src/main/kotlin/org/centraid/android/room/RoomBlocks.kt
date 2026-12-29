@@ -298,8 +298,8 @@ internal fun RoomMarkView(
                 iconKey = glyph.icon.ifEmpty { "CheckCircle" },
                 modifier = modifier,
                 size = side,
-                fill = if (solid) (hue ?: accent.fill) else hue?.copy(alpha = 0.14f) ?: accent.wash(centraidDark()),
-                tint = if (solid) Color.White else hue ?: accent.text,
+                fill = if (solid) hue else hue?.copy(alpha = 0.14f) ?: accent.wash(centraidDark()),
+                tint = if (solid) null else hue ?: accent.text,
                 shape = roomMarkShape(side),
                 iconSize = side * 0.52f,
             )
