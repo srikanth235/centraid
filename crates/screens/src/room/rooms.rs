@@ -734,11 +734,23 @@ impl Rooms {
         instance: u64,
         event: &wire::RoomEvent,
     ) -> Result<Option<Shown>, Refusal> {
-        if let Some(E::EffectResult(result)) = &event.kind
-            && self.locations.accept(door, result)
-        {
-            return Ok(None);
-        }
+        let instance = if let Some(E::EffectResult(result)) = &event.kind {
+            if self.locations.accept(door, result) {
+                return Ok(None);
+            }
+            self.stacks
+                .values()
+                .filter_map(|stack| stack.last())
+                .find(|entry| {
+                    entry
+                        .pending
+                        .get(&result.effect_id)
+                        .is_some_and(|tag| tag.starts_with(super::location::CHECK))
+                })
+                .map_or(instance, |entry| entry.id)
+        } else {
+            instance
+        };
         let (tab, at) = match self.locate(instance) {
             Ok(located) => located,
             Err(Refusal::NoInstance(_))

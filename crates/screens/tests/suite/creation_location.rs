@@ -416,6 +416,25 @@ fn scanned_pdfs_and_camera_shots_but_not_chosen_or_duplicate_files() {
 }
 
 #[test]
+fn opening_location_from_apps_routes_the_permission_answer_to_the_new_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path(), "location-navigation");
+    connect(&handle, FollowGrant::Granted);
+    let apps = open(&handle, "settings/apps");
+    let response = send(&handle, &apps, tap("apps/location"));
+    let effect = response.effects.iter().find(|effect| {
+        matches!(effect.kind.as_ref(), Some(Kind::PermissionStatus(check)) if check.kind == "location")
+    }).expect("the new page checks the existing grant").effect_id;
+    let page = last(response);
+    assert_ne!(apps.instance, page.instance);
+    let update = last(reply(&handle, &apps, effect, grant(FollowGrant::Refused)));
+    assert_eq!(update.instance, page.instance);
+    assert!(rendered(&update).contains("Connect location"));
+    assert!(rendered(&open(&handle, "settings/apps")).contains("Not connected"));
+    assert!(new_note(&handle, "After settings").2.is_none());
+}
+
+#[test]
 fn a_grant_check_cannot_prompt_or_cancel_a_fresh_connection() {
     use super::promise_support::call;
     let dir = tempfile::tempdir().unwrap();
