@@ -1390,6 +1390,7 @@ CREATE TABLE thread (
 CREATE TABLE transfer (
   outflow_id BLOB NOT NULL UNIQUE REFERENCES txn(id) ON DELETE CASCADE CHECK (length(outflow_id) = 16),
   inflow_id  BLOB NOT NULL UNIQUE REFERENCES txn(id) ON DELETE CASCADE CHECK (length(inflow_id) = 16),
+  made_together INTEGER NOT NULL DEFAULT 0 CHECK (made_together IN (0,1)),
   PRIMARY KEY (outflow_id, inflow_id),
   CHECK (outflow_id <> inflow_id)
 ) STRICT, WITHOUT ROWID;

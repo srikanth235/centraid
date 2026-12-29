@@ -17,6 +17,7 @@ txn.import,txn,import,,txn.import,one,account,pair:entity.trash,none,handoff:pic
 txn.edit,txn,edit,,txn.edit,one,,restore,none,direct:edit
 txn.categorize,txn,categorize,,txn.categorize,set,,restore,none,direct:categorize
 txn.split,txn,split,,txn.split,one,,restore,none,direct:edit:split
+txn.transfer,txn,transfer,,txn.transfer,one,,pair:entity.trash,none,handoff:open
 txn.link_transfer,txn,link_transfer,,txn.link_transfer,one,,pair:txn.unlink_transfer,none,handoff:open
 txn.unlink_transfer,txn,unlink_transfer,,txn.unlink_transfer,one,,pair:txn.link_transfer,none,direct:unlink:transfer
 txn.confirm_match,txn,confirm_match,,txn.confirm_match,one,,restore,none,handoff:open
