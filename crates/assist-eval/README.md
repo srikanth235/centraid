@@ -57,8 +57,9 @@ A literal match alone cannot establish relevance.
 
 These are development diagnostics. Record the JSONL and worker log together.
 KV buffer allocation in the log is only one component of memory use. Shared
-host timings do not predict phone performance. Keep the production defaults
-until independent held-out scoring, multilingual and multimodal coverage,
+host timings do not predict phone performance. The production window is 8,192
+tokens (owner, 2026-12-29, #1301), because the action catalogue fills most of
+4,096. Keep the other production defaults until independent held-out scoring, multilingual and multimodal coverage,
 and representative phone latency and peak memory measurements are available.
 
 ### Diagnostic observations for #1292

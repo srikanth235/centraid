@@ -29,8 +29,8 @@ pub const ON_SIMULATOR: bool = cfg!(all(
     any(target_abi = "sim", target_arch = "x86_64")
 ));
 
-/// Default context window (4096 tokens).
-pub const DEFAULT_CONTEXT: u32 = 4096;
+/// Default context window (8192 tokens).
+pub const DEFAULT_CONTEXT: u32 = 8192;
 
 /// Engine configuration for the target device.
 #[derive(Debug, Clone)]
@@ -181,7 +181,7 @@ mod tests {
     }
 
     #[test]
-    fn the_default_context_costs_a_hundred_and_twenty_mebibytes_of_cache() {
+    fn the_default_context_keeps_its_cache_under_ninety_mebibytes() {
         const FULL_ATTENTION_LAYERS: u64 = 6;
         const KV_HEADS: u64 = 2;
         const HEAD_DIM: u64 = 256;
@@ -201,13 +201,13 @@ mod tests {
             * u64::from(Config::default().context);
         let q8_kv_bytes = f16_kv_bytes * Q8_0_BYTES / (2 * Q8_0_ELEMS);
         let recurrent_bytes = PINNED_SEQ_SLOTS * LINEAR_LAYERS * (RECURRENT + CONVOLUTION);
-        assert!(q8_kv_bytes <= 26 * MIB, "Q8_0 KV {q8_kv_bytes} bytes");
+        assert!(q8_kv_bytes <= 51 * MIB, "Q8_0 KV {q8_kv_bytes} bytes");
         assert!(
             recurrent_bytes < 40 * MIB,
             "recurrent {recurrent_bytes} bytes"
         );
         assert!(
-            (q8_kv_bytes + recurrent_bytes) / MIB < 70,
+            (q8_kv_bytes + recurrent_bytes) / MIB < 90,
             "{} MiB",
             (q8_kv_bytes + recurrent_bytes) / MIB
         );

@@ -261,6 +261,7 @@ fn action_card_from_decl(decl: &ActionDecl, op: String) -> ActionCard {
             !f.minted
                 && !decl.chat_fixed.iter().any(|(k, _)| *k == f.name)
                 && !f.screen
+                && !matches!(f.name, "expected_rev" | "expected_owed_minor" | "sealed")
                 && (f.required || !is_chat_hidden_field(f.name, has_id_slot))
         })
         .map(|f| {
