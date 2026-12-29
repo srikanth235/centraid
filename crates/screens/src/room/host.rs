@@ -206,7 +206,7 @@ fn inverse_input(
         .get("changed_ids")
         .and_then(serde_json::Value::as_array);
     let replaced = output.get("replaced");
-    for field in inverse.input {
+    for field in inverse.input.iter().filter(|field| !field.screen) {
         let value = if field.name == "ids" {
             changed_ids
                 .map(|changed| serde_json::Value::Array(changed.clone()))

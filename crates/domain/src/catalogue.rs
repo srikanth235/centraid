@@ -4,7 +4,7 @@
 
 use centraid_vault::lookups;
 
-use crate::action::{ActionDecl, Handoff, Scope, Ty, act, mint, mint_req, opt, req};
+use crate::action::{ActionDecl, Handoff, Scope, Ty, act, mint, mint_req, opt, req, screen};
 
 pub const ACTIONS: &[ActionDecl] = &[
     act(
@@ -284,6 +284,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         &[
             req("category_id", Ty::NullableText),
             opt("expected_rev", Ty::Int),
+            screen("expected_unfiled", Ty::Object),
             req("ids", Ty::List),
         ],
     )
@@ -611,6 +612,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "add",
         "tag.add",
         &[
+            screen("expected_tag", Ty::NullableText),
             opt("id", Ty::Text),
             opt("ids", Ty::List),
             req("label", Ty::Text),
@@ -639,6 +641,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "remove",
         "tag.remove",
         &[
+            screen("expected_tag", Ty::NullableText),
             opt("id", Ty::Text),
             opt("ids", Ty::List),
             req("label", Ty::Text),
@@ -990,6 +993,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("expected_rev", Ty::Int),
             opt("guests", Ty::List),
             req("id", Ty::Text),
+            screen("inline", Ty::Bool),
             opt("lat", Ty::Num),
             opt("location", Ty::NullableText),
             opt("lon", Ty::Num),
@@ -1155,7 +1159,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "task.add",
         &[
             opt("anchor", Ty::OneOf(&lookups::RecurrenceAnchor::CODES)),
-            opt("capture", Ty::Object),
+            screen("capture", Ty::Object),
             opt("description", Ty::NullableText),
             opt("done_at", Ty::NullableText),
             opt("due", Ty::NullableText),
@@ -1198,20 +1202,20 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("description", Ty::NullableText),
             opt("due", Ty::NullableText),
             opt("expected_rev", Ty::Int),
-            opt("expected_starred_at", Ty::Text),
+            screen("expected_starred_at", Ty::Text),
             req("id", Ty::Text),
             opt("location_lat", Ty::Num),
             opt("location_lon", Ty::Num),
             opt("location_name", Ty::NullableText),
             opt("location_proximity", Ty::NullableOneOf(&["enter", "leave"])),
             opt("location_radius_m", Ty::Num),
-            opt("parent_id", Ty::NullableText),
+            screen("parent_id", Ty::NullableText),
             opt("priority", Ty::Int),
             opt("reminders", Ty::List),
             opt("rule", Ty::NullableText),
             opt("scheduled_on", Ty::NullableText),
             opt("section_id", Ty::NullableText),
-            opt("starred", Ty::Bool),
+            screen("starred", Ty::Bool),
             opt("title", Ty::Text),
             opt("url", Ty::NullableText),
             opt("zone", Ty::NullableText),
@@ -1232,20 +1236,20 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("description", Ty::NullableText),
             opt("due", Ty::NullableText),
             opt("expected_rev", Ty::Int),
-            opt("expected_starred_at", Ty::Text),
+            screen("expected_starred_at", Ty::Text),
             req("id", Ty::Text),
             opt("location_lat", Ty::Num),
             opt("location_lon", Ty::Num),
             opt("location_name", Ty::NullableText),
             opt("location_proximity", Ty::NullableOneOf(&["enter", "leave"])),
             opt("location_radius_m", Ty::Num),
-            opt("parent_id", Ty::NullableText),
+            screen("parent_id", Ty::NullableText),
             opt("priority", Ty::Int),
             opt("reminders", Ty::List),
             opt("rule", Ty::NullableText),
             opt("scheduled_on", Ty::NullableText),
             opt("section_id", Ty::NullableText),
-            opt("starred", Ty::Bool),
+            screen("starred", Ty::Bool),
             opt("title", Ty::Text),
             opt("url", Ty::NullableText),
             opt("zone", Ty::NullableText),

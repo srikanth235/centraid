@@ -260,10 +260,7 @@ fn action_card_from_decl(decl: &ActionDecl, op: String) -> ActionCard {
         .filter(|f| {
             !f.minted
                 && !decl.chat_fixed.iter().any(|(k, _)| *k == f.name)
-                && !matches!(
-                    (decl.command, f.name),
-                    ("task.edit", "parent_id" | "starred" | "expected_starred_at")
-                )
+                && !f.screen
                 && (f.required || !is_chat_hidden_field(f.name, has_id_slot))
         })
         .map(|f| {

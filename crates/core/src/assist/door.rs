@@ -1108,15 +1108,12 @@ fn resolve_slots(
     chain_ids: &[String],
 ) -> Result<Map<String, Value>, String> {
     let mut out = Map::new();
+    let fields = centraid_domain::ACTIONS
+        .iter()
+        .find(|decl| decl.command == command && decl.name() == action_name)
+        .map_or(&[][..], |decl| decl.input);
     for (key, value) in slots {
-        // A saved proposal can bypass the current grammar. Chat moves and stars
-        // through their own actions, whose receipts describe what to undo.
-        if command == "task.edit"
-            && matches!(
-                key.as_str(),
-                "parent_id" | "starred" | "expected_starred_at"
-            )
-        {
+        if fields.iter().any(|field| field.screen && field.name == key) {
             return Err(centraid_vault::error::COULD_NOT_SAVE.to_owned());
         }
         let resolved = match value {

@@ -533,14 +533,7 @@ fn every_actions_input_is_its_commands_own_input_type() {
             properties
                 .keys()
                 .map(String::as_str)
-                // The screen supplies mention pins and the identity guards on its own.
-                .filter(|name| !matches!(
-                    (action.command, *name),
-                    (_, "mentions")
-                        | ("tag.add" | "tag.remove", "expected_tag")
-                        | ("txn.categorize", "expected_unfiled")
-                        | ("event.edit", "inline")
-                ))
+                .filter(|name| *name != "mentions")
                 .collect::<BTreeSet<_>>(),
             "{}: its input has the command's fields",
             action.name()

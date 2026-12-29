@@ -143,3 +143,30 @@ fn runtime_added_and_mutated_action_cards_pass_retrieval_gbnf_and_resolution_wit
         Err(AstGuardError::DuplicateNumericHandle { .. })
     ));
 }
+
+#[test]
+fn chat_offers_reminders_without_the_editors_capture_payload() {
+    let catalog = CatalogManifest::compiled();
+    let task = catalog
+        .actions
+        .iter()
+        .find(|a| a.command == "task.add")
+        .expect("add a reminder");
+    assert!(task.fields.iter().any(|f| f.name == "title"));
+    assert!(!task.fields.iter().any(|f| f.name == "capture"));
+    for action in &catalog.actions {
+        for decl in centraid_domain::ACTIONS
+            .iter()
+            .filter(|a| a.command == action.command)
+        {
+            for field in decl.input.iter().filter(|f| f.screen) {
+                assert!(
+                    !action.fields.iter().any(|f| f.name == field.name),
+                    "{}.{}",
+                    action.op,
+                    field.name
+                );
+            }
+        }
+    }
+}

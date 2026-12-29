@@ -163,6 +163,7 @@ pub struct Field {
     pub required: bool,
     /// An id the core mints when the input leaves it out.
     pub minted: bool,
+    pub screen: bool,
 }
 
 /// A required field.
@@ -173,6 +174,7 @@ pub const fn req(name: &'static str, ty: Ty) -> Field {
         ty,
         required: true,
         minted: false,
+        screen: false,
     }
 }
 
@@ -184,6 +186,15 @@ pub const fn opt(name: &'static str, ty: Ty) -> Field {
         ty,
         required: false,
         minted: false,
+        screen: false,
+    }
+}
+
+#[must_use]
+pub const fn screen(name: &'static str, ty: Ty) -> Field {
+    Field {
+        screen: true,
+        ..opt(name, ty)
     }
 }
 
@@ -195,6 +206,7 @@ pub const fn mint(name: &'static str) -> Field {
         ty: Ty::Text,
         required: false,
         minted: true,
+        screen: false,
     }
 }
 
@@ -206,6 +218,7 @@ pub const fn mint_req(name: &'static str) -> Field {
         ty: Ty::Text,
         required: true,
         minted: true,
+        screen: false,
     }
 }
 
