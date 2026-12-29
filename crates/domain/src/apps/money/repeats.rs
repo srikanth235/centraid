@@ -230,7 +230,7 @@ pub fn repeat_due(
     through: &str,
     after: Option<&str>,
 ) -> crate::read::error::Result<Answer<RepeatWindow>> {
-    if !super::day_distance(from, through).is_some_and(|span| span < 366) {
+    if super::day_distance(from, through).is_none_or(|span| span >= 366) {
         return Err(crate::read::ReadError::Param {
             read: REPEAT_DUE.decl.name,
             name: "to_day".to_owned(),
