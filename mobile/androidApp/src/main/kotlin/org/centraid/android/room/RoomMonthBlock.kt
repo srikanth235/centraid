@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import centraid.core.v1.RoomAction
 import centraid.core.v1.RoomDayMark
@@ -90,7 +91,7 @@ internal fun RoomMonthBlock(month: RoomMonth, onTap: (String) -> Unit, modifier:
         }
         if (month.legend.isNotEmpty()) {
             FlowRow(
-                Modifier.padding(start = 6.dp, end = 6.dp, top = 6.dp).clearAndSetSemantics { },
+                Modifier.padding(start = 10.dp, end = 10.dp, top = 6.dp).clearAndSetSemantics { },
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 month.legend.forEach { key ->
@@ -106,7 +107,7 @@ internal fun RoomMonthBlock(month: RoomMonth, onTap: (String) -> Unit, modifier:
 
 @Composable
 private fun MonthTitle(title: String, modifier: Modifier) =
-    KitText(title, KitType.Section, Surface.ink, modifier.padding(start = 6.dp).semantics { heading() })
+    KitText(title, KitType.Section, Surface.ink, modifier.padding(start = 10.dp).semantics { heading() })
 
 @Composable
 private fun MonthStep(key: RoomAction, back: Boolean, onTap: (String) -> Unit) {
@@ -148,7 +149,7 @@ private fun FittedNumber(text: String, color: Color, strong: Boolean = false) {
     val rung = if (strong) kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold) else kitTextStyle(KitType.Row)
     BasicText(
         text,
-        style = rung.copy(color = color, fontFeatureSettings = "tnum"),
+        style = rung.copy(color = color, fontFeatureSettings = "tnum", lineHeight = 1.2.em),
         maxLines = 1,
         softWrap = false,
         autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = rung.fontSize),
