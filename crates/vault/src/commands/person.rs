@@ -586,25 +586,35 @@ fn unrelate(connection: &Connection, one: &str, other: &str) -> Result<bool> {
     )? > 0)
 }
 
-/// `relative` is `word` to `person`: one word each way, in place of what the two were. A word with no
-/// known other side keeps the one said by hand there, else leaves it unsaid.
-fn relate(ctx: &CommandCtx<'_, '_>, person: &str, relative: &str, word: &str) -> Result<()> {
-    let connection = ctx.connection();
-    let back = match reciprocal_relation(word) {
-        Some(back) => Some(back.to_owned()),
-        None => {
-            let was = relation_word(connection, person, relative)?;
-            let worked_out = was.as_deref().and_then(reciprocal_relation);
-            relation_word(connection, relative, person)?
-                .filter(|back| worked_out != Some(back.as_str()))
-        }
-    };
-    unrelate(connection, person, relative)?;
+/// What `relative` is to `person`, and what `person` is to them. Two blanks: they are not related.
+#[derive(serde::Deserialize, serde::Serialize, PartialEq, Eq)]
+struct Relationship {
+    id: String,
+    related_id: String,
+    kind: Option<String>,
+    back: Option<String>,
+}
+
+fn relationship(connection: &Connection, person: &str, relative: &str) -> Result<Relationship> {
+    Ok(Relationship {
+        id: person.to_owned(),
+        related_id: relative.to_owned(),
+        kind: relation_word(connection, person, relative)?,
+        back: relation_word(connection, relative, person)?,
+    })
+}
+
+fn put_relationship(ctx: &CommandCtx<'_, '_>, wanted: &Relationship) -> Result<()> {
+    let (person, relative) = (wanted.id.as_str(), wanted.related_id.as_str());
+    unrelate(ctx.connection(), person, relative)?;
+    if wanted.kind.is_none() && wanted.back.is_none() {
+        return Ok(());
+    }
     for (from, to, word) in [
-        (person, relative, word),
-        (relative, person, back.as_deref().unwrap_or(NO_WORD)),
+        (person, relative, &wanted.kind),
+        (relative, person, &wanted.back),
     ] {
-        let label = ensure_concept(ctx, Kind::Relation, word)?;
+        let label = ensure_concept(ctx, Kind::Relation, word.as_deref().unwrap_or(NO_WORD))?;
         edge::put(
             ctx,
             from,
@@ -612,6 +622,58 @@ fn relate(ctx: &CommandCtx<'_, '_>, person: &str, relative: &str, word: &str) ->
             to,
             Some(&label),
             &Extras::default(),
+        )?;
+    }
+    Ok(())
+}
+
+/// `relative` is `word` to `person`: one word each way, in place of what the two were. A word with no
+/// known other side keeps the one said by hand there, else leaves it unsaid.
+fn relate(
+    ctx: &CommandCtx<'_, '_>,
+    person: &str,
+    relative: &str,
+    word: &str,
+) -> Result<Relationship> {
+    let was = relationship(ctx.connection(), person, relative)?;
+    let back = reciprocal_relation(word).map(str::to_owned).or_else(|| {
+        let worked_out = was.kind.as_deref().and_then(reciprocal_relation);
+        was.back
+            .clone()
+            .filter(|back| worked_out != Some(back.as_str()))
+    });
+    put_relationship(
+        ctx,
+        &Relationship {
+            id: person.to_owned(),
+            related_id: relative.to_owned(),
+            kind: Some(word.to_owned()),
+            back,
+        },
+    )?;
+    Ok(was)
+}
+
+/// Two people who are one are related to anyone else once: each way, the word of the one who stays,
+/// or of the one who goes where the first has none.
+fn merge_relationships(connection: &Connection, loser: &str, winner: &str) -> Result<()> {
+    let loser = crate::id::parse_id_bytes(loser)?;
+    let winner = crate::id::parse_id_bytes(winner)?;
+    for (own, other) in [("from_id", "to_id"), ("to_id", "from_id")] {
+        connection.execute(
+            &format!(
+                "DELETE FROM edge WHERE rel = 'related' AND {own} = ?1 AND {other} IN (
+                   SELECT x.{other} FROM edge x JOIN grouping c ON c.id = x.label_id
+                    WHERE x.{own} = ?2 AND x.rel = 'related' AND c.key <> ?3)"
+            ),
+            params![loser, winner, NO_WORD],
+        )?;
+        connection.execute(
+            &format!(
+                "DELETE FROM edge WHERE rel = 'related' AND {own} = ?2 AND {other} IN (
+                   SELECT {other} FROM edge WHERE {own} = ?1 AND rel = 'related')"
+            ),
+            params![loser, winner],
         )?;
     }
     Ok(())
@@ -1766,9 +1828,10 @@ fn pre_relationship(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     {
         return Ok(Some(sentence));
     }
-    Ok((relative(ctx)?.as_deref() == ctx.optional_str("id"))
-        .then(|| "a person cannot be related to themselves".to_owned()))
+    Ok((relative(ctx)?.as_deref() == ctx.optional_str("id")).then(|| NOT_THEMSELVES.to_owned()))
 }
+
+const NOT_THEMSELVES: &str = "a person cannot be related to themselves";
 
 #[derive(serde::Deserialize)]
 struct AddRelationshipInput {
@@ -1783,7 +1846,8 @@ const NO_WORD: &str = "related";
 
 /// What someone is to the person who is `word` to them. None for a word of the member's own. A word
 /// never guesses a man or a woman: a mother's other side is a child.
-fn reciprocal_relation(word: &str) -> Option<&'static str> {
+#[must_use]
+pub fn reciprocal_relation(word: &str) -> Option<&'static str> {
     Some(match word.trim().to_lowercase().as_str() {
         "parent" | "mother" | "father" => "child",
         "child" | "daughter" | "son" => "parent",
@@ -1821,8 +1885,35 @@ fn add_relationship(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             },
         )?,
     };
-    relate(ctx, &input.id, &target, &input.kind)?;
-    Ok(json!({ "related_id": target }))
+    let was = relate(ctx, &input.id, &target, &input.kind)?;
+    Ok(json!({ "related_id": target, "replaced": was }))
+}
+
+fn pre_set_relationship(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    let related = ctx.required_str("related_id")?;
+    if related == ctx.required_str("id")? {
+        return Ok(Some(NOT_THEMSELVES.to_owned()));
+    }
+    if let Some(sentence) = pre_live_person(ctx)? {
+        return Ok(Some(sentence));
+    }
+    refusal_unless_live_person(ctx.connection(), related)
+}
+
+/// Both words at once, as the member said them, so that setting it again takes it back.
+fn set_relationship(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
+    let mut wanted: Relationship = ctx.parse_input()?;
+    for word in [&mut wanted.kind, &mut wanted.back] {
+        *word = word
+            .take()
+            .filter(|word| !matches!(fold_label(word).as_str(), "" | NO_WORD));
+    }
+    let was = relationship(ctx.connection(), &wanted.id, &wanted.related_id)?;
+    if was == wanted {
+        return Ok(json!({ "changed": false }));
+    }
+    put_relationship(ctx, &wanted)?;
+    Ok(json!({ "changed": true, "replaced": was }))
 }
 
 // ---------------------------------------------------------------------------
@@ -2060,6 +2151,7 @@ fn merge(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     };
     // Every link, edge (a touch `with`, a list `contains`, a note `about`, a relation, a photo
     // `depicts`) and `[[mention]]`, with no duplicate in either direction.
+    merge_relationships(connection, loser, winner)?;
     let repointed = links::repoint(connection, loser, winner)?;
     let dates = merge_dates(ctx, loser, winner)?;
     let (points, same_points) = merge_points(connection, loser, winner)?;
@@ -2998,6 +3090,20 @@ const RELATIONSHIP: &str = r#"{
   }
 }"#;
 
+const SET_RELATIONSHIP: &str = r#"{
+  "type": "object",
+  "required": ["id", "related_id", "kind", "back"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "related_id": { "type": "string", "minLength": 1 },
+    "kind": { "type": ["string", "null"], "maxLength": 200,
+      "description": "What the related person is to this one; null when nobody has said." },
+    "back": { "type": ["string", "null"], "maxLength": 200,
+      "description": "What this person is to the related one. Null for both ends the relationship." }
+  }
+}"#;
+
 const MERGE: &str = r#"{
   "type": "object",
   "required": ["from", "into"],
@@ -3231,6 +3337,17 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 check: pre_relationship,
             }],
             add_relationship,
+        ),
+        CommandDefinition::plain(
+            "person.set_relationship",
+            "person",
+            SET_RELATIONSHIP,
+            Idempotency::Idempotent,
+            &[CommandCondition {
+                predicate: "two_live_people",
+                check: pre_set_relationship,
+            }],
+            set_relationship,
         ),
         permanent(CommandDefinition::plain(
             "person.merge",

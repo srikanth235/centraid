@@ -54,6 +54,7 @@ pub(crate) mod organize;
 mod pdf;
 pub mod people;
 mod people_doubles;
+mod people_relation;
 mod people_relations;
 mod people_ways;
 mod person_links;

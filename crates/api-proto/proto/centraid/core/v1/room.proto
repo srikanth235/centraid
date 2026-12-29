@@ -1286,6 +1286,10 @@ message RoomHero {
   // On a saved page only. The title replaces its label while editing. A body follows the title.
   RoomInlineText title_edit = 11;
   RoomInlineText body_edit = 12;
+  // Two people and what one is to the other: `mark`, the swap glyph over `joined_label`, then this
+  // mark. The title is then a sentence about them in the row type.
+  RoomMark joined_mark = 13;
+  string joined_label = 14;
 }
 
 // Tap the value itself to type. Send the field's text and sequence as usual.

@@ -1077,6 +1077,82 @@ fn each_person_is_told_what_the_other_is_to_them_and_an_own_word_is_never_repeat
     assert_eq!(word(&mia, &ada), ["goddaughter"], "and so does the other");
 }
 
+fn words_between(w: &World, one: &str, other: &str) -> [Vec<String>; 2] {
+    [(one, other), (other, one)].map(|(from, to)| {
+        w.strings(
+            "SELECT c.key FROM edge e JOIN grouping c ON c.id = e.label_id
+              WHERE e.from_id = ?1 AND e.to_id = ?2 AND e.rel = 'related'",
+            &[from, to],
+        )
+    })
+}
+
+fn relate(w: &World, id: &str, other: &str, kind: Option<&str>, back: Option<&str>) -> Json {
+    w.ok(
+        "person.set_relationship",
+        json!({ "id": id, "related_id": other, "kind": kind, "back": back }),
+    )
+}
+
+#[test]
+fn both_words_are_set_together_and_setting_what_was_replaced_takes_it_back() {
+    let w = World::new("people_set_relationship");
+    let (ada, mia) = (add(&w, "Ada"), add(&w, "Mia"));
+    let first = relate(&w, &ada, &mia, Some("Sister"), Some("sibling"));
+    assert_eq!(
+        first["replaced"],
+        json!({ "id": ada, "related_id": mia, "kind": null, "back": null })
+    );
+    assert_eq!(words_between(&w, &ada, &mia), [["sister"], ["sibling"]]);
+    assert_eq!(
+        relate(&w, &ada, &mia, Some("sister"), Some("sibling"))["changed"],
+        false
+    );
+
+    let second = relate(&w, &mia, &ada, Some("goddaughter"), Some(" "));
+    assert_eq!(
+        words_between(&w, &ada, &mia),
+        [["related"], ["goddaughter"]]
+    );
+    w.ok("person.set_relationship", second["replaced"].clone());
+    assert_eq!(words_between(&w, &ada, &mia), [["sister"], ["sibling"]]);
+
+    let gone = relate(&w, &ada, &mia, None, None);
+    assert_eq!(words_between(&w, &ada, &mia), [[""; 0], [""; 0]]);
+    w.ok("person.set_relationship", gone["replaced"].clone());
+    assert_eq!(words_between(&w, &ada, &mia), [["sister"], ["sibling"]]);
+    assert!(
+        w.refused(
+            "person.set_relationship",
+            json!({ "id": ada, "related_id": ada, "kind": "self", "back": null })
+        )
+        .contains("themselves")
+    );
+}
+
+#[test]
+fn two_people_merged_into_one_have_one_relationship_with_everyone_else() {
+    let w = World::new("people_merge_relations");
+    let (kept, gone) = (add(&w, "Ada L"), add(&w, "Ada Lindell"));
+    let (mia, leo, tom) = (add(&w, "Mia"), add(&w, "Leo"), add(&w, "Tom"));
+    relate(&w, &kept, &mia, Some("godmother"), None);
+    relate(&w, &gone, &mia, Some("friend"), Some("friend"));
+    relate(&w, &kept, &leo, None, Some("report"));
+    relate(&w, &gone, &leo, Some("manager"), Some("colleague"));
+    relate(&w, &gone, &tom, Some("doctor"), Some("patient"));
+    relate(&w, &gone, &kept, Some("sister"), Some("sister"));
+
+    w.ok("person.merge", json!({ "from": gone, "into": kept }));
+    assert_eq!(
+        words_between(&w, &kept, &mia),
+        [["godmother"], ["friend"]],
+        "each way, the one who stays keeps their own word and takes the other's where it has none"
+    );
+    assert_eq!(words_between(&w, &kept, &leo), [["manager"], ["report"]]);
+    assert_eq!(words_between(&w, &kept, &tom), [["doctor"], ["patient"]]);
+    assert_eq!(words_between(&w, &kept, &kept), [[""; 0], [""; 0]]);
+}
+
 #[test]
 fn a_relationship_is_a_labelled_edge_to_a_person_the_vault_may_already_know() {
     let w = World::new("people_relations");

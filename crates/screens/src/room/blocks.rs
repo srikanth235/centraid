@@ -340,6 +340,14 @@ impl Hero {
         self
     }
 
+    /// The other of two people, and the word between them.
+    #[must_use]
+    pub fn joined(mut self, label: &str, mark: wire::RoomMark) -> Self {
+        self.0.joined_label = label.to_owned();
+        self.0.joined_mark = Some(mark);
+        self
+    }
+
     #[must_use]
     pub fn starred(mut self, label: &str) -> Self {
         self.0.starred = label.to_owned();

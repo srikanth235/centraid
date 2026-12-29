@@ -2159,7 +2159,7 @@ reach = "manual: on Reminders tap New filter"
 reach = "manual: not built yet (target)"
 
 [PersonRelationNew]
-reach = "manual: not built yet (target)"
+reach = "manual: on a person’s page tap Add relationship, then choose a person and a word"
 
 [PersonPhotoMenu]
 reach = "manual: not built yet (target)"

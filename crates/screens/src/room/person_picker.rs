@@ -32,6 +32,8 @@ pub enum For {
     List,
     Merge,
     Interaction,
+    /// The other person of a relationship: a tap hands them back to the sheet.
+    Relative,
 }
 
 /// A person on only some of the photos starts unchanged. A tap applies to all, the next
@@ -109,6 +111,7 @@ impl PersonPicker {
             For::List => fill(&words::add_member_title(EN), &[("list", &self.name)]),
             For::Merge => super::naming::merge_pick_title("person", &self.name),
             For::Interaction => words::catch_up(EN),
+            For::Relative => words::relation_person(EN),
         }
     }
 
@@ -165,7 +168,7 @@ impl PersonPicker {
                 .into_iter()
                 .map(|person| person.id)
                 .collect(),
-            For::Merge | For::Interaction => Vec::new(),
+            For::Merge | For::Interaction | For::Relative => Vec::new(),
         };
         self.picked = held.iter().cloned().collect();
         self.held = Some(held);
@@ -243,6 +246,7 @@ impl PersonPicker {
     fn row(&self, b: &mut Build<'_>, person: &reads::Pick) -> wire::RoomBlock {
         let tap = match self.what {
             For::Interaction => Handler::Tag(format!("log:{}", person.id)),
+            For::Relative => Handler::Tag(format!("choose:{}", person.id)),
             For::Merge => Handler::Open(format!("person/{}/merge/{}", self.id, person.id)),
             For::List | For::Tie(_) => Handler::Tag(format!("tick:{}", person.id)),
         };
@@ -379,7 +383,7 @@ impl PersonPicker {
                     .into_block(),
             );
         }
-        if self.several() && !exact {
+        if (self.several() || matches!(self.what, For::Relative)) && !exact {
             let new = blocks::row(
                 &mut b.sel,
                 "pick/new",
@@ -416,7 +420,7 @@ impl PersonPicker {
     fn rel(&self) -> &'static str {
         match &self.what {
             For::Tie(tie) => tie.rel(),
-            For::List | For::Merge | For::Interaction => "contains",
+            For::List | For::Merge | For::Interaction | For::Relative => "contains",
         }
     }
 
@@ -501,6 +505,7 @@ impl RoomScreen for PersonPicker {
             For::List => format!("people/list/{}/add", self.id),
             For::Merge => format!("person/{}/merge", self.id),
             For::Interaction => super::people::LOG_INTERACTION.to_owned(),
+            For::Relative => super::people_relation::pick_route(&self.id),
         }
     }
 
@@ -561,6 +566,9 @@ impl RoomScreen for PersonPicker {
         if let Some(id) = tag.strip_prefix("log:") {
             return Outcome::swap(&format!("person/{id}/touch-kind"));
         }
+        if let Some(id) = tag.strip_prefix("choose:") {
+            return Outcome::answer(id);
+        }
         if let Some(id) = tag.strip_prefix("tick:") {
             if self.picked.remove(id) {
                 if self.photos.mixed(id) {
@@ -574,6 +582,12 @@ impl RoomScreen for PersonPicker {
         match tag {
             "new" => {
                 let title = e.ui.fields.value(SEARCH).unwrap_or("").trim().to_owned();
+                if matches!(self.what, For::Relative) {
+                    return Outcome::answer(&format!(
+                        "{}{title}",
+                        super::people_relation::NEW_NAME
+                    ));
+                }
                 if !title.is_empty() {
                     let id = super::mint_uuid_v7(e.door.now_ms());
                     self.picked.insert(id.clone());

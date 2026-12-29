@@ -463,14 +463,34 @@ internal fun RoomHeroBlock(
             horizontalAlignment = if (centred) Alignment.CenterHorizontally else Alignment.Start,
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (!beside) hero.mark?.let { RoomMarkView(it, onTap, size = if (round) 96.dp else 72.dp) }
+            val joined = hero.joined_mark
+            if (joined != null) {
+                Row(
+                    Modifier.clearAndSetSemantics {},
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    hero.mark?.let { RoomMarkView(it, onTap, size = 64.dp) }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CentraidIcon("Transfer", tint = Surface.ink, size = 22.dp)
+                        KitText(hero.joined_label, KitType.Meta, Surface.meta)
+                    }
+                    RoomMarkView(joined, onTap, size = 64.dp)
+                }
+            } else if (!beside) {
+                hero.mark?.let { RoomMarkView(it, onTap, size = if (round) 96.dp else 72.dp) }
+            }
             if (hero.carded && hero.noun.isNotEmpty()) KitText(hero.noun, KitType.Badge, appAccent().text)
             if (hero.leading && hero.chips.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     hero.chips.forEach { chip -> org.centraid.android.kit.StatusChipView(chip) }
                 }
             }
-            val titleRung = if (beside && !checkMarked) KitType.Key else KitType.Hero
+            val titleRung = when {
+                joined != null -> KitType.Row
+                beside && !checkMarked -> KitType.Key
+                else -> KitType.Hero
+            }
             @Composable
             fun Title(modifier: Modifier = Modifier) {
                 val edit = hero.title_edit

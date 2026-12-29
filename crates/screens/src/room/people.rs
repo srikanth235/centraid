@@ -15,6 +15,7 @@ use super::form::{self, Explicit, Save};
 use super::frame::{self, room};
 use super::item_menu::{self, ItemMenu};
 use super::people_doubles;
+use super::people_relation::{self, RelationSheet};
 use super::people_relations::{RELATIONS, Relations};
 use super::people_ways as ways;
 use super::person_picker::{For, PersonPicker, picks_of};
@@ -227,6 +228,15 @@ pub fn registry() -> Registry {
                         kinds: Vec::new(),
                         loaded: 50,
                     }));
+                }
+                if let Some(id) = rest.strip_suffix("/relation-with") {
+                    return Some(Box::new(PersonPicker::new(For::Relative, id)));
+                }
+                if let Some(id) = rest.strip_suffix("/relation") {
+                    return Some(Box::new(RelationSheet::new(id, None)));
+                }
+                if let Some((id, other)) = rest.split_once("/relation/") {
+                    return Some(Box::new(RelationSheet::new(id, Some(other))));
                 }
                 if let Some((id, source)) = rest.split_once("/with/") {
                     return Some(Box::new(WithSection {
@@ -2145,28 +2155,58 @@ impl RoomScreen for PersonDetail {
                 let word = if rel.relation.is_empty() && !rel.back.is_empty() {
                     fill(
                         &words::relation_back(EN),
-                        &[("name", &person.title), ("word", &rel.back)],
+                        &[
+                            ("name", &person.title),
+                            ("word", &people_relation::in_a_line(&rel.back)),
+                        ],
                     )
                 } else {
-                    rel.relation.clone()
+                    people_relation::in_a_line(&rel.relation)
                 };
                 let value = [rel.name.as_str(), word.as_str()]
                     .into_iter()
                     .filter(|part| !part.is_empty())
                     .collect::<Vec<_>>()
                     .join(" · ");
+                let at = format!("rel/{}", rel.id);
+                let open = blocks::iconed_item(
+                    blocks::menu_item(
+                        &mut b.sel,
+                        &format!("{at}/open"),
+                        &fill(&words::relation_open(EN), &[("name", &rel.name)]),
+                        Handler::Open(format!("person/{}", rel.id)),
+                    ),
+                    "User",
+                );
+                let menu = blocks::menu(
+                    &format!("{at}/menu"),
+                    vec![blocks::menu_section("", vec![open])],
+                    &mut b.sel,
+                );
                 about_rows.push(
                     blocks::row(
                         &mut b.sel,
-                        &format!("rel/{}", rel.id),
+                        &at,
                         &words::related(EN),
-                        Handler::Open(format!("person/{}", rel.id)),
+                        Handler::Open(people_relation::edit_route(&self.id, &rel.id)),
                     )
                     .meta(&value)
+                    .menu(menu)
                     .into_block(),
                 );
             }
         }
+        about_rows.push(
+            blocks::row(
+                &mut b.sel,
+                "rel/add",
+                &words::relation_add(EN),
+                Handler::Open(people_relation::add_route(&self.id)),
+            )
+            .mark(blocks::glyph_mark("Plus", ""))
+            .add()
+            .into_block(),
+        );
         if !about_rows.is_empty() {
             blocks_out.push(
                 blocks::section(&mut b.sel, "section/about", "")

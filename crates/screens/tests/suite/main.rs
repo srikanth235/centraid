@@ -93,6 +93,7 @@ mod people_touch_kinds;
 mod permission_words;
 mod person_edit_form;
 mod person_links;
+mod person_relation;
 mod person_ways;
 mod photo_delete_choice;
 mod photo_info_card;

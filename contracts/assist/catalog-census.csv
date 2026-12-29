@@ -137,7 +137,8 @@ person.add_date,person,add_date,,person.add_date,one,,restore,none,handoff:open
 person.edit_date,person,edit_date,,person.edit_date,one,,restore,none,handoff:open
 person.remove_date,person,remove_date,,person.remove_date,one,,restore,none,handoff:open
 person.add_note,person,add_note,,person.add_note,one,person,pair:entity.trash,none,direct:create:person
-person.add_relationship,person,add_relationship,,person.add_relationship,one,,pair:edge.remove,none,handoff:open
+person.add_relationship,person,add_relationship,,person.add_relationship,one,,pair:person.set_relationship,none,handoff:open
+person.set_relationship,person,set_relationship,,person.set_relationship,one,,pair:person.set_relationship,none,handoff:open
 person.save_contact_point,person,save_contact_point,,person.save_contact_point,one,,restore,none,handoff:open
 person.remove_contact_point,person,remove_contact_point,,person.remove_contact_point,one,,restore,none,handoff:open
 person.prefer_contact_point,person,prefer_contact_point,,person.prefer_contact_point,one,,restore,none,handoff:open

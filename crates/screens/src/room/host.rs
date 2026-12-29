@@ -926,7 +926,7 @@ impl Door for CtxDoor<'_> {
                         .and_then(serde_json::Value::as_array);
                     // A command that takes itself back and says what it replaced also wrote outside the
                     // record, where a revision does not reach.
-                    let by_receipt = decl.command == inverse.command
+                    let by_receipt = matches!(inverse.inverse, Inverse::Pair(name) if name == inverse.command)
                         && output
                             .get("replaced")
                             .is_some_and(serde_json::Value::is_object);

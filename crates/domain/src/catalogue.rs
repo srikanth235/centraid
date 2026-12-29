@@ -2136,7 +2136,20 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("related_id", Ty::Text),
         ],
     )
-    .pair("edge.remove")
+    .pair("person.set_relationship")
+    .hand(Handoff::Open),
+    act(
+        "person",
+        "set_relationship",
+        "person.set_relationship",
+        &[
+            req("back", Ty::NullableText),
+            req("id", Ty::Text),
+            req("kind", Ty::NullableText),
+            req("related_id", Ty::Text),
+        ],
+    )
+    .pair("person.set_relationship")
     .hand(Handoff::Open),
     act(
         "person",

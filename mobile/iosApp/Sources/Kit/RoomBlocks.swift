@@ -509,7 +509,22 @@ struct RoomHeroBlock: View {
 
     private var markBeside: Bool { hero.hasMark && (checkMarked || (hero.carded && !hero.leading)) }
 
-    private var titleType: KitType { markBeside && !checkMarked ? .key : .hero }
+    private var titleType: KitType {
+        if hero.hasJoinedMark { return .row }
+        return markBeside && !checkMarked ? .key : .hero
+    }
+
+    private var joinedMarks: some View {
+        HStack(spacing: 14) {
+            RoomMarkView(mark: hero.mark, onTap: onTap, size: 64)
+            VStack(spacing: 4) {
+                CentraidIconView(iconKey: "Transfer", tint: Surface.ink, size: 22)
+                Text(hero.joinedLabel).kitType(.meta).foregroundStyle(Surface.meta)
+            }
+            RoomMarkView(mark: hero.joinedMark, onTap: onTap, size: 64)
+        }
+        .accessibilityHidden(true)
+    }
 
     private func heading(_ title: String) -> some View {
         Text(title)
@@ -538,7 +553,9 @@ struct RoomHeroBlock: View {
             if hero.carded, !hero.noun.isEmpty {
                 Text(hero.noun).kitType(.meta).foregroundStyle(accent.text)
             }
-            if hero.hasMark, !markBeside {
+            if hero.hasJoinedMark {
+                joinedMarks
+            } else if hero.hasMark, !markBeside {
                 RoomMarkView(mark: hero.mark, onTap: onTap, size: heroRound ? 96 : 56)
             }
             if hero.leading, !hero.chips.isEmpty {
