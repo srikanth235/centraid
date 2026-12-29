@@ -457,3 +457,53 @@ fn an_earlier_version_says_a_field_that_was_emptied_is_gone() {
     assert!(gone.contains(&("Branch", true)), "{gone:?}");
     assert!(gone.contains(&("Username", false)), "{gone:?}");
 }
+
+#[test]
+fn no_export_carries_a_passkeys_private_key() {
+    const ITEM: &str = "019a3333-3333-7333-8333-dddddddddddd";
+    const PASSKEY: &str = "019a3333-3333-7333-8333-eeeeeeeeeeee";
+    const PRIVATE: &str = "SYNTHETIC-PASSKEY-KEY";
+    let sample = common::chat::sample_with_seed(common::seed());
+    sample.handle.locker_unlock().expect("unlocks");
+    common::command(
+        &sample.handle,
+        "locker.add_item",
+        &serde_json::json!({ "item_id": ITEM, "type": "login", "title": "Harbour Rail" }),
+        "export-add-item",
+    );
+    let (sealed, key_id) = sample
+        .handle
+        .locker_seal_field(PASSKEY, PRIVATE)
+        .expect("sealed");
+    common::command(
+        &sample.handle,
+        "locker.set_passkey",
+        &serde_json::json!({
+            "item_id": ITEM, "passkey_id": PASSKEY, "rp_id": "harbour-rail.example",
+            "private_key": sealed, "key_id": key_id
+        }),
+        "export-set-passkey",
+    );
+    let export = |input: serde_json::Value, key: &str| {
+        RoomCtx::command(&*sample.handle, "locker.export", &input, key)
+            .expect("exports")
+            .output
+    };
+    let plain = export(
+        serde_json::json!({ "confirm": true, "device_passcode": true }),
+        "export-plain",
+    );
+    let locked = export(
+        serde_json::json!({ "confirm": true, "device_passcode": true, "passphrase": "synthetic words" }),
+        "export-locked",
+    );
+    let opened =
+        centraid_vault::custody::locker_key::open_locker_export("synthetic words", &locked)
+            .expect("opens");
+    for written in [plain.to_string(), String::from_utf8(opened).expect("text")] {
+        assert!(written.contains("harbour-rail.example"));
+        for hidden in [PRIVATE, sealed.as_str(), "private_key"] {
+            assert!(!written.contains(hidden), "an export carries {hidden}");
+        }
+    }
+}
