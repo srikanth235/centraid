@@ -331,17 +331,19 @@ struct NoteEditorCanvasView: View {
     private var editableContent: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !editor.bodyOnly {
-                titleWords
-                    .overlay(alignment: .topLeading) {
-                        if localTitle.isEmpty {
-                            Text(KitWords.NOTE_EDITOR_TITLE)
-                                .kitType(.hero)
-                                .foregroundStyle(Surface.meta)
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
+                ZStack(alignment: .topLeading) {
+                    if localTitle.isEmpty {
+                        Text(KitWords.NOTE_EDITOR_TITLE)
+                            .kitType(.hero)
+                            .foregroundStyle(Surface.meta)
+                            .onTapGesture {
+                                bodyEditing = false
+                                titleEditing = true
+                            }
+                            .accessibilityHidden(true)
                     }
-                    .accessibilityLabel(KitWords.NOTE_EDITOR_TITLE)
+                    titleWords.accessibilityLabel(KitWords.NOTE_EDITOR_TITLE)
+                }
             }
 
             tagChipsView(titleGap: 10)

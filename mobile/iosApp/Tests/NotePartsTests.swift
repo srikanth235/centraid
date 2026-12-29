@@ -617,6 +617,24 @@ final class NoteWritingTests: XCTestCase {
         _ = try drawn { core.history == nil ? true : nil }
     }
 
+    func testAnEmptyTitlesWordsWrapAtTheLargestText() throws {
+        let (core, window) = try open(at: NSRange(location: 6, length: 0))
+        defer { window.isHidden = true }
+        window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        core.editor.title = ""
+        let title = try editor("editor-title", in: window)
+        let body = try editor("editor-body", in: window)
+        func below() -> CGFloat { body.convert(body.bounds, to: window).minY - title.convert(title.bounds, to: window).minY }
+        let line = NoteWords.title.type(.accessibility5, .light).lineHeight
+        _ = try drawn { title.text.isEmpty && title.frame.height > line - 1 ? true : nil }
+        turn()
+        let empty = below()
+        core.editor.title = "Trip"
+        _ = try drawn { title.text == "Trip" ? true : nil }
+        turn()
+        XCTAssertGreaterThanOrEqual(empty - below(), line)
+    }
+
     func testCodeIsAsTallAsItsLinesWhileItIsWritten() throws {
         let (_, window) = try open(at: NSRange(location: Int(Trip.range("ls").1), length: 0))
         defer { window.isHidden = true }
