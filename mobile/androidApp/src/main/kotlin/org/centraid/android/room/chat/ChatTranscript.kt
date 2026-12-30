@@ -131,11 +131,11 @@ internal fun ChatTranscript(thread: RoomChatThread, env: ChatEnv, modifier: Modi
         seenFirst = first
     }
     val farBelow by remember { derivedStateOf { offersLatest(hidden = tailTop + tailPx - (scroll.value + viewportPx), viewport = viewportPx) } }
-    val spacer = if (pinned) with(density) { (viewportPx - tailPx).coerceAtLeast(0).toDp() } else 0.dp
+    val spacer = if (pinned) with(density) { (viewportPx - tailPx - 2 * EDGE.roundToPx()).coerceAtLeast(0).toDp() } else 0.dp
 
     Box(modifier.fillMaxSize().onSizeChanged { viewportPx = it.height }) {
         Column(
-            Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp),
+            Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = KitGeometry.GUTTER, vertical = EDGE),
         ) {
             thread.earlier?.let { ChatButtons(listOf(it), env.onTap, Modifier.padding(bottom = 16.dp)) }
             if (head.isNotEmpty()) {
@@ -180,6 +180,7 @@ private fun ChatMessages(messages: List<RoomChatMessage>, env: ChatEnv) = messag
 }
 
 private const val AT_BOTTOM_PX = 16
+private val EDGE = 8.dp
 
 /** The key to the latest covers the page, so it stands only over more than a third of a page unread. */
 internal fun offersLatest(hidden: Int, viewport: Int): Boolean = viewport > 0 && hidden * 3 > viewport
