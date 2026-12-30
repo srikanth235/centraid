@@ -61,7 +61,7 @@ public class CentraidAutofillService : AutofillService() {
             callback.onSuccess()
             return
         }
-        val username = pages.filter { it.domain == page.domain }
+        val username = pages.filter { it.app == page.app && it.address == page.address }
             .map { it.typed(LockerFillBox.LOCKER_FILL_BOX_USERNAME) }.lastOrNull(String::isNotEmpty)
         val open = FillActivity.toKeep(
             this,

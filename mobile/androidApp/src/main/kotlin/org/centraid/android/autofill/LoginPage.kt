@@ -48,19 +48,18 @@ internal class LoginPage(val app: String, val boxes: List<LoginBox>) {
          * a password never goes to a site beside the one that is named.
          */
         fun of(app: String, page: List<PageBox>): LoginPage {
-            val found = page.mapIndexedNotNull { at, box -> kindOf(box)?.let { at to it } }.toMap(LinkedHashMap())
-            val passwords = found.filterValues { it.kind == LockerFillBox.LOCKER_FILL_BOX_PASSWORD }.keys
-            if (passwords.isEmpty()) {
-                found.entries.removeAll { (_, login) -> login.kind == LockerFillBox.LOCKER_FILL_BOX_USERNAME && !saysSo(login.box) }
-            } else if (found.values.none { it.kind == LockerFillBox.LOCKER_FILL_BOX_USERNAME }) {
-                val before = page.subList(0, passwords.first()).indexOfLast {
-                    it.domain == page[passwords.first()].domain && isPlainText(it)
-                }
-                if (before >= 0) found[before] = LoginBox(page[before], LockerFillBox.LOCKER_FILL_BOX_USERNAME)
+            val lead = page.firstOrNull { it.focused } ?: page.firstOrNull { kindOf(it) != null }
+                ?: return LoginPage(app, emptyList())
+            val fields = page.filter { it.domain == lead.domain && it.scheme == lead.scheme }
+            val boxes = fields.map(::kindOf).toMutableList()
+            val password = boxes.indexOfFirst { it?.kind == LockerFillBox.LOCKER_FILL_BOX_PASSWORD }
+            if (password < 0) {
+                boxes.removeAll { it?.kind == LockerFillBox.LOCKER_FILL_BOX_USERNAME && !saysSo(it.box) }
+            } else if (boxes.none { it?.kind == LockerFillBox.LOCKER_FILL_BOX_USERNAME }) {
+                val name = (password - 1 downTo 0).firstOrNull { boxes[it] == null && isPlainText(fields[it]) }
+                if (name != null) boxes[name] = LoginBox(fields[name], LockerFillBox.LOCKER_FILL_BOX_USERNAME)
             }
-            val boxes = found.toSortedMap().values.toList()
-            val lead = boxes.firstOrNull { it.box.focused } ?: boxes.firstOrNull()
-            return LoginPage(app, boxes.filter { it.box.domain == lead?.box?.domain })
+            return LoginPage(app, boxes.filterNotNull())
         }
 
         private fun kindOf(box: PageBox): LoginBox? {

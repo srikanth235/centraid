@@ -72,6 +72,46 @@ class LoginPageTest {
     }
 
     @Test
+    fun eachFrameFindsItsOwnNameBesideItsPassword() {
+        val name = web("text", words = "member number", focused = true)
+        val page = LoginPage.of(
+            "com.android.chrome",
+            listOf(web("email", domain = "news.example"), name, web("password")),
+        )
+        assertEquals("https://rail.example", page.address)
+        assertEquals(listOf(USERNAME, PASSWORD), page.boxes.map { it.kind })
+        assertEquals(name, page.boxes.first().box)
+    }
+
+    @Test
+    fun aPasswordElsewhereDoesNotMakeAnEmailSubscriptionALogin() {
+        val page = LoginPage.of(
+            "com.android.chrome",
+            listOf(web("email", domain = "news.example", focused = true), web("password")),
+        )
+        assertTrue(page.boxes.isEmpty())
+    }
+
+    @Test
+    fun aOneTimeCodeBeforeAPasswordKeepsItsOwnKind() {
+        assertEquals(listOf(CODE, PASSWORD), kinds(web("text", "one-time-code"), web("password")))
+    }
+
+    @Test
+    fun aBoxFromAnotherSchemeCannotSupplyTheName() {
+        val name = PageBox(id(), "rail.example", "http", hints = listOf("username"))
+        assertEquals(listOf(PASSWORD), kinds(name, web("password", focused = true)))
+    }
+
+    @Test
+    fun anExplicitCodeBetweenANameAndPasswordStaysACode() {
+        assertEquals(
+            listOf(USERNAME, CODE, PASSWORD),
+            kinds(web("text"), web("tel", "one-time-code"), web("password")),
+        )
+    }
+
+    @Test
     fun aNewPasswordIsKeptAndNeverFilled() {
         val page = LoginPage.of(
             "com.example.app",
