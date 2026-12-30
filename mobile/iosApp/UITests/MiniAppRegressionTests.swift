@@ -393,6 +393,12 @@ final class MiniAppRegressionTests: XCTestCase {
         app.el("tile/settings").tap()
         let row = app.buttons["choice/locker-lock"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5))
+        if !row.isHittable {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
+        }
+        XCTAssertTrue(row.isHittable)
         let original = row.label
         let frame = row.frame
         let card = app.buttons["row/apps"].firstMatch
