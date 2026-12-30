@@ -708,6 +708,7 @@ fn the_page_that_turns_filling_on_says_how_and_when_it_is_and_keeps_its_switches
     let page = turned_on(&phone, &iphone, G::Refused);
     for words in [
         "Fill in other apps",
+        "General, then AutoFill & Passwords",
         "2. Turn on Centraid",
         "Under “AutoFill from”",
         "This page says when it is on",

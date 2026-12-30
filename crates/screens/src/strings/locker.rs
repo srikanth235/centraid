@@ -241,7 +241,7 @@ catalog! {
     plain fill_on_title = ("Fill in other apps", "Fill in other apps");
     plain fill_on_what = ("Tap a login box in any app or website, and Locker puts the name and password in.", "Tap a login box in any app or website, and Locker puts the name and password in.");
     plain fill_on_open = ("1. Open Settings", "1. Open Settings");
-    plain fill_on_open_ios = ("Passwords, then AutoFill", "Passwords, then AutoFill");
+    plain fill_on_open_ios = ("General, then AutoFill & Passwords", "General, then AutoFill & Passwords");
     plain fill_on_open_android = ("Passwords, passkeys and accounts", "Passwords, passkeys and accounts");
     plain fill_on_turn_ios = ("2. Turn on Centraid", "2. Turn on Centraid");
     plain fill_on_under_ios = ("Under “AutoFill from”", "Under “AutoFill from”");
