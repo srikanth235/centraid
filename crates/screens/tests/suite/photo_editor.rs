@@ -1078,6 +1078,25 @@ mod video {
     }
 
     #[test]
+    fn a_phone_that_cannot_write_hdr_says_so_before_any_frame_is_written_again() {
+        let hdr = wire::RoomPhotoMeasured {
+            high_dynamic_range: true,
+            standard_range_only: true,
+            ..Default::default()
+        };
+        let mut editor = Editor::video_like("video-plain-phone", MINUTE, hdr);
+        editor.tap("edit/sound");
+        assert!(!editor.text().contains("HDR"), "{}", editor.text());
+        let asked = editor.save();
+        assert!(asked.plan.copy_frames && !asked.plan.standard_range);
+        editor.tap("edit/stop");
+        editor.drag(0, 30_000, false);
+        assert!(editor.text().contains("this phone can’t write"));
+        let asked = editor.save();
+        assert!(!asked.plan.copy_frames && asked.plan.standard_range);
+    }
+
+    #[test]
     fn saving_shows_how_far_it_is_and_can_be_stopped() {
         let mut editor = Editor::video("video-stop");
         editor.drag(0, 30_000, false);

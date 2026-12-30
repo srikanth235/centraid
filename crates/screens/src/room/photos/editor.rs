@@ -149,6 +149,7 @@ impl PhotoEditor {
                     .unwrap_or(stored.round() as u64)
             }),
             high_dynamic_range: measured.high_dynamic_range,
+            standard_range_only: measured.standard_range_only,
             silent: measured.silent,
             live: photo.motion_blob.is_some(),
         }
@@ -225,7 +226,8 @@ impl PhotoEditor {
         };
         let crop = *self.plan.crop.now();
         let (crop_x_milli, crop_y_milli, crop_w_milli, crop_h_milli) = crop.milli(original.size);
-        let copy_frames = video && !self.plan.redraws(&original);
+        let copy_frames =
+            video && !self.plan.redraws(&original) && !self.plan.leaves_range(&original);
         let drawn = original.size.map(|size| crop.saved(size, video));
         let (out_width, out_height) = drawn.filter(|_| !copy_frames).unwrap_or_default();
         let cut = film::sent(*self.plan.cut.now(), &original);
@@ -537,7 +539,9 @@ impl PhotoEditor {
     }
 
     fn promise(&self) -> String {
-        if self.plan.leaves_range(&self.now()) {
+        if self.plan.loses_range(&self.now()) {
+            words::edit_loses_range(EN)
+        } else if self.plan.leaves_range(&self.now()) {
             words::edit_leaves_range(EN)
         } else if self.video() {
             words::edit_saves_video(EN)
