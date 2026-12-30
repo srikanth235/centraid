@@ -109,7 +109,12 @@ private fun ChatPartView(part: ChatPart, message: RoomChatMessage, env: ChatEnv,
         ChatPart.LEAD -> reply?.let { ChatLead(it, env.onTap, said) }
         ChatPart.STATUS -> ChatStatus(message.chips)
         ChatPart.ITEMS -> ChatItems(message.items, env.onTap)
-        ChatPart.CHANGE, ChatPart.GRAPH, ChatPart.ROWS, ChatPart.PHOTOS, ChatPart.FACES, ChatPart.MORE, ChatPart.ADD -> Unit
+        ChatPart.CHANGE, ChatPart.GRAPH -> Unit
+        ChatPart.ROWS -> reply?.let { ChatRows(it, env.onTap) }
+        ChatPart.MORE -> reply?.takeIf { it.rows.isEmpty() }?.let { ChatRows(it, env.onTap) }
+        ChatPart.ADD -> reply?.takeIf { it.rows.isEmpty() && it.more == null }?.let { ChatRows(it, env.onTap) }
+        ChatPart.PHOTOS -> reply?.photos?.let { ChatPhotos(it, env.onTap) }
+        ChatPart.FACES -> reply?.let { ChatFaces(it.faces, env.onTap) }
         ChatPart.SOURCE -> reply?.source?.let { ChatSource(it, env.onTap) }
         ChatPart.NOTE -> reply?.let { ChatNote(it.note) }
         ChatPart.BUTTONS -> reply?.let { ChatButtons(it.buttons, env.onTap) }

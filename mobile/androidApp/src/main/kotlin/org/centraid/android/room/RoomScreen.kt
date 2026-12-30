@@ -173,6 +173,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.rememberUpdatedState
 import org.centraid.android.kit.StageScheme
+import org.centraid.android.room.chat.chatPhotoRefs
 import org.centraid.android.kit.StageKey
 import org.centraid.android.kit.StateColor
 import org.centraid.android.kit.Surface
@@ -211,6 +212,7 @@ private fun rememberSearchPhotoPaths(room: Room): Map<String, String> {
                 sequenceOf(block.row?.mark) + block.trash?.rows.orEmpty().asSequence().map { it.mark }
             }
             .mapNotNull { it?.thumb?.ref }
+            .plus(blocks.flatMap { it.chat_thread?.messages.orEmpty() }.flatMap(::chatPhotoRefs))
             .filter(::shouldResolvePhotoReference)
             .plus(room.avatars)
             .distinct()

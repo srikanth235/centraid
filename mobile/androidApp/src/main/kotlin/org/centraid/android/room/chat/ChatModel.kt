@@ -64,6 +64,12 @@ internal fun chatParts(message: RoomChatMessage): List<ChatPart> = buildList {
     if (message.ended != null) add(ChatPart.ENDED)
 }
 
+internal fun chatPhotoRefs(message: RoomChatMessage): List<String> = buildList {
+    message.reply?.rows?.mapNotNullTo(this) { it.mark?.thumb?.ref }
+    message.reply?.photos?.tiles?.mapNotNullTo(this) { it.thumb?.ref }
+    message.change?.rows?.mapNotNullTo(this) { it.mark?.thumb?.ref }
+}
+
 internal sealed interface ChatMenuEntry {
     data class Core(val action: RoomAction) : ChatMenuEntry
     data class SelectText(val label: String) : ChatMenuEntry

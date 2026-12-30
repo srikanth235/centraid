@@ -817,7 +817,7 @@ internal fun pickMark(selecting: Boolean, selected: Boolean, existing: Boolean):
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PhotoTileCell(
+internal fun PhotoTileCell(
     tile: RoomPhotoTile,
     paths: Map<String, String>,
     motion: PhotoMotion,
