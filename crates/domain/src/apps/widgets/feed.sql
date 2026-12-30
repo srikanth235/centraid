@@ -20,8 +20,8 @@ FROM entity e CROSS JOIN event t ON t.id=e.id
 WHERE e.id IN (:slot0,:slot1,:slot2,:slot3,:slot4,:slot5) AND e.deleted_at IS NULL
 UNION ALL
 SELECT * FROM (
- SELECT 'exception',o.series_id,coalesce(o.title,e.title),o.original_start,o.starts,o.ends,o.cancelled,t.starts,t.ends,t.timing,
- coalesce(o.location,'')||'|'||coalesce(o.lat||','||o.lon,'')
+ SELECT 'exception',o.series_id,coalesce(o.title,e.title),o.original_start,o.starts,o.ends,o.cancelled,t.starts,t.ends,
+ coalesce(o.location,'')||'|'||coalesce(o.lat||','||o.lon,''),NULL
  FROM occurrence o CROSS JOIN entity e ON e.id=o.series_id CROSS JOIN event t ON t.id=e.id
  WHERE o.series_id IN (:slot0,:slot1,:slot2,:slot3,:slot4,:slot5) AND o.original_start>=date(:day,'-9 days')
  AND e.deleted_at IS NULL LIMIT 64
@@ -137,8 +137,8 @@ SELECT * FROM (
 )
 UNION ALL
 SELECT * FROM (
- SELECT 'exception',o.series_id,coalesce(o.title,e.title),o.original_start,o.starts,o.ends,o.cancelled,t.starts,t.ends,t.timing,
- coalesce(o.location,'')||'|'||coalesce(o.lat||','||o.lon,'')
+ SELECT 'exception',o.series_id,coalesce(o.title,e.title),o.original_start,o.starts,o.ends,o.cancelled,t.starts,t.ends,
+ coalesce(o.location,'')||'|'||coalesce(o.lat||','||o.lon,''),NULL
  FROM event t INDEXED BY event_by_rule CROSS JOIN entity e ON e.id=t.id
  CROSS JOIN occurrence o ON o.series_id=t.id AND o.original_start>=date(:day,'-9 days') AND o.original_start<date(:until,'+2 days')
  WHERE :events AND t.rule IS NOT NULL AND t.starts<date(:until,'+1 day') AND t.status<>'cancelled'
@@ -146,8 +146,8 @@ SELECT * FROM (
 )
 UNION ALL
 SELECT * FROM (
- SELECT 'exception',o.series_id,coalesce(o.title,e.title),o.original_start,o.starts,o.ends,o.cancelled,t.starts,t.ends,t.timing,
- coalesce(o.location,'')||'|'||coalesce(o.lat||','||o.lon,'')
+ SELECT 'exception',o.series_id,coalesce(o.title,e.title),o.original_start,o.starts,o.ends,o.cancelled,t.starts,t.ends,
+ coalesce(o.location,'')||'|'||coalesce(o.lat||','||o.lon,''),NULL
  FROM occurrence o INDEXED BY occurrence_by_moved CROSS JOIN entity e ON e.id=o.series_id CROSS JOIN event t ON t.id=e.id
  WHERE :events AND o.starts>=date(:day,'-8 days') AND o.starts<date(:until,'+1 day')
  AND t.status<>'cancelled' AND e.deleted_at IS NULL AND (e.parent_id IS NULL OR instr(:hidden,e.parent_id)=0) LIMIT 64

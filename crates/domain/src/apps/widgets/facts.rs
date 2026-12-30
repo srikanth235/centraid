@@ -33,7 +33,6 @@ pub(super) struct Exception {
     pub cancelled: bool,
     pub base: String,
     pub base_end: Option<String>,
-    pub timing: String,
     pub place: Place,
 }
 
@@ -226,7 +225,7 @@ fn fact(r: &rusqlite::Row<'_>) -> rusqlite::Result<Fact> {
         "memory" => Fact::Memory(id()?, r.get(2)?, r.get(3)?),
         "event" => Fact::Event(event(r)?),
         "exception" => {
-            let place = r.get::<_, String>(10)?;
+            let place = r.get::<_, String>(9)?;
             let (name, at) = place.rsplit_once('|').unwrap_or_default();
             Fact::Exception(Exception {
                 id: id()?,
@@ -237,7 +236,6 @@ fn fact(r: &rusqlite::Row<'_>) -> rusqlite::Result<Fact> {
                 cancelled: r.get(6)?,
                 base: r.get(7)?,
                 base_end: r.get(8)?,
-                timing: r.get(9)?,
                 place: Place {
                     name: (!name.is_empty()).then(|| name.to_owned()),
                     at: at

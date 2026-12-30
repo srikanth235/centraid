@@ -158,13 +158,10 @@ pub(super) struct Appointment {
     pub place: Place,
 }
 
-fn duration(start: &str, end: Option<&str>, timing: &str) -> i64 {
-    let Some(end) = end else {
-        return if timing == "all-day" { DAY_MS } else { 0 };
-    };
+fn duration(start: &str, end: Option<&str>) -> i64 {
     let utc = FireZone::named("UTC").ok();
     let ms = |s| utc.as_ref().and_then(|z| instant_ms(s, z).ok());
-    ms(end)
+    end.and_then(ms)
         .zip(ms(start))
         .map_or(0, |(b, a)| b.saturating_sub(a))
 }
@@ -197,12 +194,18 @@ impl Expansion<'_> {
         place: Place,
     ) -> Option<Appointment> {
         let start = instant_ms(at, self.zone).ok()?;
+        let all_day = at.len() == 10;
+        let end = if all_day {
+            instant_ms(&shift_day(end, 1)?, self.zone)
+        } else {
+            instant_ms(end, self.zone)
+        };
         Some(Appointment {
             id: id.to_owned(),
             title: title.to_owned(),
             start,
-            end: instant_ms(end, self.zone).ok()?.max(start),
-            all_day: at.len() == 10,
+            end: end.ok()?.max(start),
+            all_day,
             day: civil_day(self.zone.zoned_parts(start)),
             place,
         })
@@ -214,16 +217,13 @@ impl Expansion<'_> {
         }
         let at = change.starts.as_ref()?;
         let end = change.ends.clone().unwrap_or_else(|| {
-            shift_temporal(
-                at,
-                duration(&change.base, change.base_end.as_deref(), &change.timing),
-            )
+            shift_temporal(at, duration(&change.base, change.base_end.as_deref()))
         });
         self.made(&change.id, &change.title, at, &end, change.place.clone())
     }
 
     fn of(&self, event: &Event, from: &str, through: &str, most: usize) -> Vec<Appointment> {
-        let delta = duration(&event.starts, event.ends.as_deref(), &event.timing);
+        let delta = duration(&event.starts, event.ends.as_deref());
         let Some(rule) = &event.rule else {
             return self
                 .made(

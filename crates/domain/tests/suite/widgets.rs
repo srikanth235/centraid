@@ -319,7 +319,8 @@ fn a_countdown_runs_to_an_event_and_ticks_the_list_the_member_picked() {
     );
     assert_eq!(day("2026-07-03T09:00:00Z").answer, "Today");
     assert_eq!(day("2026-07-04T09:00:00Z").answer, "Now");
-    assert_eq!(day("2026-07-08T09:00:00Z").answer, "3 days ago");
+    assert_eq!(day("2026-07-06T09:00:00Z").answer, "Now");
+    assert_eq!(day("2026-07-08T09:00:00Z").answer, "2 days ago");
     assert_eq!(day("2026-01-01T09:00:00Z").dots, Some((36, 36)));
     w.ok("entity.trash", json!({"id":list}));
     assert!(day("2026-06-15T09:00:00Z").heading.is_none());
