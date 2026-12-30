@@ -27,7 +27,7 @@ struct DayBars: View {
             let gap = count > 1 ? (space.size.width - wide * count) / (count - 1) : 0
             HStack(alignment: .bottom, spacing: gap) {
                 ForEach(bars.indices, id: \.self) { i in
-                    column(bars[i], wide: wide, height: height)
+                    column(bars[i], wide: wide, height: height, label: labelSide(i, wide: wide))
                 }
             }
             .overlay(alignment: .top) {
@@ -41,7 +41,13 @@ struct DayBars: View {
         .accessibilityHidden(true)
     }
 
-    private func column(_ bar: DayBar, wide: CGFloat, height: CGFloat) -> some View {
+    /// A label wider than its bar stays over the bars at both ends.
+    private func labelSide(_ i: Int, wide: CGFloat) -> Alignment {
+        guard wide < 10 else { return .bottom }
+        return i == 0 ? .bottomLeading : i == bars.count - 1 ? .bottomTrailing : .bottom
+    }
+
+    private func column(_ bar: DayBar, wide: CGFloat, height: CGFloat, label side: Alignment) -> some View {
         let share: CGFloat? = bar.value.map { CGFloat(min(max($0, 0), 1)) }
         let tall: CGFloat = share.map { max(6, height * $0) } ?? 3
         return VStack(spacing: 0) {
@@ -54,7 +60,7 @@ struct DayBars: View {
             if labelHeight > 0 {
                 Text(bar.label).font(bar.now ? strongFont : font)
                     .foregroundStyle(bar.now ? paint.text : paint.soft)
-                    .fixedSize().frame(width: wide, height: labelHeight, alignment: .bottom)
+                    .fixedSize().frame(width: wide, height: labelHeight, alignment: side)
             }
         }
         .frame(width: wide, height: height + labelHeight)

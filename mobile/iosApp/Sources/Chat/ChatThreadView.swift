@@ -151,9 +151,8 @@ struct RoomChatThreadBlock: View {
         .coordinateSpace(name: Self.scrollSpace)
         .background(GeometryReader { geometry in
             Color.clear
-                .onAppear { measured(geometry.size.height, geometry.safeAreaInsets.top) }
-                .onChange(of: geometry.size.height) { _, height in measured(height, geometry.safeAreaInsets.top) }
-                .onChange(of: geometry.safeAreaInsets.top) { _, top in measured(geometry.size.height, top) }
+                .onAppear { measured(geometry.size.height) }
+                .onChange(of: geometry.size.height) { _, height in measured(height) }
         })
         .onPreferenceChange(ChatTextEndKey.self) { edge in
             layout.edge = edge
@@ -178,7 +177,7 @@ struct RoomChatThreadBlock: View {
         }
         .onChange(of: thread.messages.first?.key) { previous, _ in
             if let previous, thread.messages.contains(where: { $0.key == previous }) {
-                proxy.scrollTo(previous, anchor: layout.topAnchor)
+                proxy.scrollTo(previous, anchor: .top)
             }
         }
     }
@@ -190,16 +189,15 @@ struct RoomChatThreadBlock: View {
         layout.held = true
         DispatchQueue.main.async {
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
-                proxy.scrollTo(key, anchor: layout.topAnchor)
+                proxy.scrollTo(key, anchor: .top)
             }
         }
     }
 
     /// What layout reports is kept off the view's state: only a change the view draws (a new viewport height,
     /// whether the reader is at the bottom) is written back, so layout never schedules the layout that made it.
-    private func measured(_ height: CGFloat, _ top: CGFloat) {
+    private func measured(_ height: CGFloat) {
         layout.viewport = height
-        layout.top = top
         if abs(height - viewportHeight) > 0.5 { viewportHeight = height }
         refreshBottom()
     }
@@ -393,11 +391,8 @@ struct RoomChatThreadBlock: View {
 private final class ChatLayoutBox {
     var edge: CGFloat = 0
     var viewport: CGFloat = 0
-    var top: CGFloat = 0
     /// The reader is on a question just sent: a growing answer leaves it in place until Latest is tapped.
     var held = false
-
-    var topAnchor: UnitPoint { UnitPoint(x: 0.5, y: viewport > 0 ? top / viewport : 0) }
 }
 
 /// Where the last message's own words end, without the room left under them for an answer.

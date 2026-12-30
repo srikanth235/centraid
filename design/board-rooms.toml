@@ -1678,14 +1678,14 @@ reach = "launch"
 
 [ChatSpending]
 room = "chat"
-events = ["say:How much did I spend in November?"]
+events = ["say:How much did I spend last month?"]
 world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
 
 [ChatSpendingCategory]
 room = "chat"
-events = ["say:How much did I spend in November?", "live/1/a/button/0"]
+events = ["say:How much did I spend last month?", "live/1/a/button/0"]
 world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"

@@ -40,7 +40,7 @@ struct ChatLeadView: View {
                 run.link = url
                 run.foregroundColor = Surface.ink
                 run.underlineStyle = Text.LineStyle(pattern: .solid, color: AppAccent(span.hueKey).text)
-                run.inlinePresentationIntent = .stronglyEmphasized
+                run.font = .kitScaled(20, weight: .semibold, at: typeSize)
             }
             out += run
         }
@@ -245,7 +245,7 @@ struct ChatNoteLine: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 7) {
-            CentraidIconView(iconKey: "Info", tint: Surface.meta, size: 16, grows: true)
+            CentraidIconView(iconKey: "Sparkle", tint: Surface.meta, size: 16, grows: true)
                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
                 .accessibilityHidden(true)
             Text(text)

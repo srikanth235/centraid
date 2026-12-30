@@ -355,21 +355,31 @@ final class RoomStore: ObservableObject {
         return nil
     }
 
-    /// `say:What is due?` asks Chat a question and waits for the whole answer.
+    /// `say:What is due?` asks Chat a question and waits for the whole answer. A launch can still replace the
+    /// room between typing and sending, so a question the thread does not show is sent again.
     private func say(_ question: String) async {
-        guard let instance = presentedRoom?.instance, let composer = chatThread?.composer else { return }
-        let seq = composer.draft.acceptedSeq + 1
-        var typed = Centraid_Core_V1_RoomChange()
-        typed.selectorID = composer.textSelectorID
-        typed.seq = seq
-        typed.text = question
-        await sendRoomRequest(Self.roomSend(instance: instance, event: .change(typed)), instance: instance)
-        var tap = Centraid_Core_V1_RoomTap()
-        tap.selectorID = composer.sendSelectorID
-        tap.fieldSelectorID = composer.textSelectorID
-        tap.seq = seq + 1
-        await sendRoomRequest(Self.roomSend(instance: instance, event: .tap(tap)), instance: instance)
-        while let thread = chatThread, thread.composer.streaming || thread.messages.last?.mine != false {
+        let before = chatThread?.messages.count ?? 0
+        while (chatThread?.messages.count ?? 0) <= before {
+            guard let instance = presentedRoom?.instance, let composer = chatThread?.composer, composer.enabled else {
+                await withCheckedContinuation { stateWaiters.append($0) }
+                continue
+            }
+            let seq = composer.draft.acceptedSeq + 1
+            var typed = Centraid_Core_V1_RoomChange()
+            typed.selectorID = composer.textSelectorID
+            typed.seq = seq
+            typed.text = question
+            await sendRoomRequest(Self.roomSend(instance: instance, event: .change(typed)), instance: instance)
+            var tap = Centraid_Core_V1_RoomTap()
+            tap.selectorID = composer.sendSelectorID
+            tap.fieldSelectorID = composer.textSelectorID
+            tap.seq = seq + 1
+            await sendRoomRequest(Self.roomSend(instance: instance, event: .tap(tap)), instance: instance)
+            if (chatThread?.messages.count ?? 0) <= before {
+                await withCheckedContinuation { stateWaiters.append($0) }
+            }
+        }
+        while let thread = chatThread, thread.composer.streaming || thread.messages.last?.mine == true {
             await withCheckedContinuation { stateWaiters.append($0) }
         }
     }
