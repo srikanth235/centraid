@@ -18,7 +18,7 @@ pub(crate) const ACCESS: &str = "location.access";
 const CONNECTION: &str = "settings/location";
 const SAVED: &str = "location/saved/";
 const SAVED_SHEET: &str = "location/sheet/";
-pub(super) const CHECK: &str = "location:check:";
+const CHECK: &str = "location:check:";
 const CAPTURE: &str = "location:capture:";
 const MAX_AGE_MS: i64 = 60_000;
 

@@ -757,11 +757,14 @@ fn the_page_that_turns_filling_on_says_how_and_when_it_is_and_keeps_its_switches
 }
 
 #[test]
-fn settings_leads_to_filling() {
+fn settings_leads_to_filling_and_hears_the_answer_the_phone_gives_for_settings() {
     let phone = Phone::new();
     let settings = open(&phone.handle, "settings", true);
-    let page = first(tap(&phone.handle, settings.instance, "row/locker-fill"));
-    assert_eq!(key_of(&page), "settings/locker-fill");
+    let mut tapped = tap(&phone.handle, settings.instance, "row/locker-fill");
+    assert_eq!(key_of(&tapped.shown[0]), "settings/locker-fill");
+    tapped.shown[0].instance = settings.instance;
+    let page = turned_on(&phone.handle, &tapped, wire::FollowGrant::Granted);
+    assert!(page.contains("Fill from Locker"), "{page}");
 }
 
 #[test]
