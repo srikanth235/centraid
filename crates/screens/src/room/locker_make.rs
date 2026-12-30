@@ -82,6 +82,21 @@ impl Make {
         };
     }
 
+    /// A PIN is read digit by digit.
+    fn drawn(&self) -> Zeroizing<String> {
+        if self.kind != Kind::Pin {
+            return self.made.clone();
+        }
+        let mut apart = Zeroizing::new(String::with_capacity(self.made.len() * 2));
+        for digit in self.made.chars() {
+            if !apart.is_empty() {
+                apart.push(' ');
+            }
+            apart.push(digit);
+        }
+        apart
+    }
+
     fn settings(&self, b: &mut Build<'_>) -> Vec<wire::RoomField> {
         match self.kind {
             Kind::Password => {
@@ -199,7 +214,7 @@ impl RoomScreen for Make {
             &mut b.sel,
             "again",
             &words::make_again(EN),
-            "",
+            "Refresh",
             Handler::Tag("again".to_owned()),
         );
         let save = Save::Explicit(form::explicit(
@@ -220,8 +235,7 @@ impl RoomScreen for Make {
             .secure()
             .ready(vec![
                 blocks::choice_block(kind),
-                blocks::made(&self.made),
-                blocks::action_stack(vec![again]),
+                blocks::made(&self.drawn(), self.kind == Kind::Pin, again),
                 form::form(settings, Vec::new(), save),
                 blocks::footnote(&self.kind.note()),
             ])

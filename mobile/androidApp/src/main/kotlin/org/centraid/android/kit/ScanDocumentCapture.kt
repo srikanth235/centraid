@@ -37,6 +37,7 @@ internal suspend fun captureDocument(
     context: Context,
     core: CentraidCore,
     capture: suspend (Uri) -> Boolean,
+    temporary: Boolean = false,
     askNextPage: suspend (Int, ScanReview) -> ScanNextAction,
 ): ShellEffectResult {
     val directory = ShareCopyCache.captures(context)
@@ -93,6 +94,9 @@ internal suspend fun captureDocument(
         return withContext(Dispatchers.IO) {
             try {
                 createMultiPagePdf(photos, pdf, frames)
+                if (temporary) {
+                    return@withContext copyToRead(context, pdf, KitWords.DOC_SCAN_DEFAULT_FILENAME, "application/pdf")
+                }
                 val staged = FileInputStream(pdf).use { input ->
                     Stage.stage(core, "application/pdf", pdf.length(), read = Stage.slices(input))
                 }
@@ -135,6 +139,7 @@ internal suspend fun captureDocument(
 internal suspend fun capturePhoto(
     context: Context,
     core: CentraidCore,
+    temporary: Boolean = false,
     capture: suspend (Uri) -> Boolean,
 ): ShellEffectResult {
     val directory = ShareCopyCache.captures(context)
@@ -147,6 +152,7 @@ internal suspend fun capturePhoto(
         if (!taken || photo.length() == 0L) {
             return ShellEffectResult(failed = ShellFailed(reason = EffectReason.CANCELLED, cancelled = true))
         }
+        if (temporary) return withContext(Dispatchers.IO) { copyToRead(context, photo, photo.name, "image/jpeg") }
         val staged = withContext(Dispatchers.IO) {
             FileInputStream(photo).use { Stage.stage(core, "image/jpeg", photo.length(), read = Stage.slices(it)) }
         }
@@ -170,6 +176,14 @@ internal suspend fun capturePhoto(
     } finally {
         photo.delete()
     }
+}
+
+/** [file] moved to where only the core reads it, and deletes it. */
+private fun copyToRead(context: Context, file: File, name: String, mediaType: String): ShellEffectResult {
+    val copy = FilesToRead.create(context)
+    if (!file.renameTo(copy)) return scanFailure(EffectReason.UNWRITABLE)
+    val item = ShellPickedItem(path = copy.path, name = name, media_type = mediaType, size = copy.length())
+    return ShellEffectResult(picked = ShellPicked(items = listOf(item)))
 }
 
 private class PdfWriteFailure(cause: IOException) : IOException(cause)

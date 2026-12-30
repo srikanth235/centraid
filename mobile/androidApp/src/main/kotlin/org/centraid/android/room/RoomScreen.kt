@@ -354,7 +354,7 @@ private fun RoomStandardLayout(
     val hasBar = showBand || room.selection?.on == true || room.search?.open_ == true || room.foot != null || room.action_bar != null ||
         room.timer != null || room.float_bar != null || pinned.any { !it.ruled }
     val solidFoot = room.action_bar?.labelled == false || pinned.any { it.ruled }
-    val walled = room.ready?.blocks?.firstOrNull()?.wall != null
+    val walled = room.isWall
     val listState = key(walled) { rememberRoomListState(dense = room.key == "notes") }
     val photoAway = remember(room.key) { mutableStateOf(false) }
     val photoDate = remember(room.key) { mutableStateOf("") }

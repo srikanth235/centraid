@@ -322,7 +322,16 @@ message RoomBlock {
     RoomPdfPages pdf_pages = 89;
     RoomSignature signature = 90;
     RoomPhotoCircle photo_circle = 97;
+    RoomMade made = 120;
   }
+}
+
+// WHAT LOCKER MADE, alone in a card with the key that makes another. Drawn in even letters, larger when
+// `large` (a PIN).
+message RoomMade {
+  string text = 1;
+  bool large = 2;
+  RoomAction again = 3;
 }
 
 // A MONTH IN A CARD: its title between a key back and a key forward, the weekday letters, and a cell
@@ -3217,14 +3226,8 @@ message RoomOpen {
 
 enum RoomShellCan {
   ROOM_SHELL_CAN_UNSPECIFIED = 0;
-  // Read a QR code (`ShellScanCode`).
-  ROOM_SHELL_CAN_SCAN_CODE = 1;
-  // Draw a number between two ends (`RoomSlider`).
-  ROOM_SHELL_CAN_SLIDER = 2;
-  // Take a file for Locker as a temporary copy, and show one from memory (`ShellShowSealedFile`).
-  ROOM_SHELL_CAN_SEALED_FILE = 3;
   // Fill in other apps (`LockerFillRequest`).
-  ROOM_SHELL_CAN_AUTOFILL = 4;
+  ROOM_SHELL_CAN_AUTOFILL = 1;
 }
 
 message RoomSend {
@@ -3380,7 +3383,8 @@ message ShellShowSealedFile {
 }
 
 // Read one QR code with the camera, or from a picture. The shell draws these words and nothing it read, and
-// answers `ShellScanned`, or `ShellFailed` when closed or not allowed. A picture is read and kept nowhere.
+// answers `ShellScanned`, or `ShellFailed` when closed or not allowed. A phone with no camera draws the
+// page without one. A picture is read and kept nowhere.
 message ShellScanCode {
   string title = 1;
   string body = 2;

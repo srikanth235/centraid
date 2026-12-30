@@ -3,6 +3,7 @@ package org.centraid.android.session
 import android.content.Context
 import centraid.core.v1.Room
 import org.centraid.android.kit.DevOwner
+import org.centraid.android.room.isWall
 import org.centraid.android.kit.OwnerPrompt
 import org.centraid.android.kit.DocumentTextIndex
 import android.database.ContentObserver
@@ -84,7 +85,7 @@ internal object AppSession {
     }
 
     fun onStop(room: Room?, passcode: OwnerPrompt.Passcode?): Presence =
-        if (passcode?.effectId == 0L && room?.secure == true && room.ready?.blocks?.any { it.wall != null } == true) {
+        if (passcode?.effectId == 0L && room?.secure == true && room.isWall) {
             Presence.HandedOff
         } else {
             Presence.Back(passcode?.effectId ?: 0L).also { passcode?.stop = it.delivered }

@@ -482,7 +482,7 @@ final class RoomStore: ObservableObject {
             withTransaction(transaction) {
                 sheet = nil
                 stage = nil
-                DocumentPreview.shared.dismissPlayback()
+                DocumentPreview.shared.leave()
             }
             activeShareController?.dismiss(animated: false)
             activeShareController = nil
@@ -3373,6 +3373,14 @@ final class RoomStore: ObservableObject {
             DocumentPreview.shared.show(file, in: instance) { [weak self] outcome in
                 self?.answer(effect, instance: instance, outcome: outcome)
             }
+        case .showSealedFile(let file)?:
+            guard !backgrounded else {
+                answer(effect, instance: instance, failed: EffectReason.cancelled)
+                return
+            }
+            DocumentPreview.shared.show(sealed: file, in: instance) { [weak self] outcome in
+                self?.answer(effect, instance: instance, outcome: outcome)
+            }
         case .saveFile(let file)?:
             var save = Centraid_Core_V1_SaveFilePath()
             save.path = file.path
@@ -3398,7 +3406,9 @@ final class RoomStore: ObservableObject {
                 }
             }
         case .pickPhoto(let pick)?:
-            let pickPhotos = pick.camera ? { FilePerformer.takePhoto($0) } : { FilePerformer.pickPhotos(pick, $0) }
+            let pickPhotos = pick.camera
+                ? { FilePerformer.takePhoto(temporary: pick.temporary, $0) }
+                : { FilePerformer.pickPhotos(pick, $0) }
             picking = instance
             pickPhotos { [weak self] result in
                 Task { @MainActor in
@@ -3406,7 +3416,9 @@ final class RoomStore: ObservableObject {
                     switch result {
                     case .success(let items):
                         let prepared: [Centraid_Core_V1_ShellPickedItem]?
-                        if pick.forChat {
+                        if pick.temporary {
+                            prepared = items
+                        } else if pick.forChat {
                             defer {
                                 for item in items {
                                     let url = URL(fileURLWithPath: item.path)
@@ -3433,12 +3445,12 @@ final class RoomStore: ObservableObject {
                     }
                 }
             }
-        case .scanDocument?:
-            FilePerformer.scanDocument { [weak self] result in
+        case .scanDocument(let scan)?:
+            FilePerformer.scanDocument(temporary: scan.temporary) { [weak self] result in
                 Task { @MainActor in
                     switch result {
                     case .success(let items):
-                        guard let staged = await self?.stagePickedItems(items) else {
+                        guard let staged = scan.temporary ? items : await self?.stagePickedItems(items) else {
                             self?.answer(effect, instance: instance, failed: EffectReason.unreadable)
                             return
                         }
@@ -3449,6 +3461,10 @@ final class RoomStore: ObservableObject {
                         self?.answer(effect, instance: instance, failed: failure.effectReason)
                     }
                 }
+            }
+        case .scanCode(let scan)?:
+            PairScan.run(setup: scan) { [weak self] outcome in
+                self?.answer(effect, instance: instance, outcome: outcome)
             }
         case .renderEdit(let edit)?:
             renderEdit(edit, effect: effect, instance: instance)
@@ -4630,7 +4646,7 @@ final class RoomStore: ObservableObject {
         guard responseEpoch < secureEpochFloor else { return true }
         if isLifecycleControl(effect) { return true }
         switch effect.kind {
-        case .ownerCheck?, .clipboardCopy?, .share?, .previewFile?, .currentLocation?: return false
+        case .ownerCheck?, .clipboardCopy?, .share?, .previewFile?, .showSealedFile?, .currentLocation?: return false
         default: return true
         }
     }

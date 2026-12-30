@@ -10,14 +10,13 @@ use super::locker_form::{field, only_item, secret, unlocked};
 use super::room_support::*;
 
 const SEED: &str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
-const CAN: &[wire::RoomShellCan] = &[wire::RoomShellCan::ScanCode];
 
 fn code_link() -> String {
     format!("otpauth://totp/Harbour%20Rail:alex@example.com?secret={SEED}&issuer=Harbour%20Rail")
 }
 
 fn form(handle: &Handle) -> wire::RoomShown {
-    let form = open_with(handle, "locker/new", CAN);
+    let form = open(handle, "locker/new", true);
     change_text(handle, form.instance, "field/title", "Harbour Rail");
     first(change_flag(handle, form.instance, "field/more", true))
 }
@@ -61,13 +60,23 @@ fn heard(handle: &Handle, form: &wire::RoomShown, outcome: Outcome) -> wire::Roo
 }
 
 #[test]
-fn a_phone_that_cannot_scan_is_offered_no_scan() {
+fn a_phone_with_no_camera_is_asked_for_a_picture() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let handle = unlocked(dir.path(), "scan-hidden");
-    let form = open(&handle, "locker/new", true);
-    let more = first(change_flag(&handle, form.instance, "field/more", true));
-    assert!(field(&more, "field/otp_seed").accessory.is_none());
-    assert!(!text(&more).contains("Scan a QR code"));
+    let handle = unlocked(dir.path(), "scan-picture");
+    let opened = first(room_call(
+        &handle,
+        wire::room_request::Kind::Open(wire::RoomOpen {
+            key: "locker/new".to_owned(),
+            tab: "home".to_owned(),
+            root: true,
+            platform: "android".to_owned(),
+            no_camera: true,
+            ..Default::default()
+        }),
+    ));
+    first(change_flag(&handle, opened.instance, "field/more", true));
+    let (_, page) = scan(&tap(&handle, opened.instance, "scan/otp_seed"));
+    assert_eq!(page.title, "Choose a picture of the QR code");
 }
 
 #[test]
@@ -102,7 +111,7 @@ fn a_scanned_key_goes_hidden_into_the_form_and_is_kept_by_save() {
 fn a_new_item_with_no_title_yet_is_not_named() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = unlocked(dir.path(), "scan-untitled");
-    let form = open_with(&handle, "locker/new", CAN);
+    let form = open(&handle, "locker/new", true);
     change_flag(&handle, form.instance, "field/more", true);
     let (_, asked) = scan(&tap(&handle, form.instance, "scan/otp_seed"));
     assert_eq!(
@@ -209,7 +218,7 @@ fn a_code_read_after_locker_locked_goes_nowhere() {
     let late = effect_answer(&handle, form.instance, effect, scanned(&code_link()));
     assert!(!format!("{late:?}").contains(SEED));
     handle.locker_unlock().expect("opens");
-    let form = open_with(&handle, "locker/new", CAN);
+    let form = open(&handle, "locker/new", true);
     let more = first(change_flag(&handle, form.instance, "field/more", true));
     assert!(secret(&more, "field/otp_seed").value.is_empty());
 }

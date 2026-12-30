@@ -149,6 +149,8 @@ struct RoomBlockView: View {
             RoomSignatureBlock(signature: signature, callbacks: callbacks)
         case .photoCircle(let circle)?:
             PhotoCircleCanvasView(circle: circle, callbacks: callbacks)
+        case .made(let made)?:
+            RoomMadeBlock(made: made, onTap: callbacks.tap)
         case .lockerCode(let code)?:
             RoomLockerCodeBlock(code: code, onTap: callbacks.tap)
         case .chatThread(let thread)?:

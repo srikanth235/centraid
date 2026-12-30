@@ -53,7 +53,7 @@
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Centraid copies your calendar's events into Calendar, in your own vault on this phone.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Centraid uses the camera to take a photo into Photos, to scan paper into Docs, and to read the QR code when you pair a backup device.</string>
+	<string>Centraid uses the camera to take a photo into Photos, to scan paper into Docs, and to read QR codes when you pair a backup device or add a one-time code to Locker.</string>
 	<key>NSContactsUsageDescription</key>
 	<string>Centraid copies the contacts you choose into People, in your own vault on this phone.</string>
 	<key>NSFaceIDUsageDescription</key>

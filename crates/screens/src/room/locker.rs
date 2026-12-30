@@ -1400,8 +1400,6 @@ impl RoomScreen for LockerDetailRoom {
         let mut own_facts = Vec::new();
         let mut added_facts = Vec::new();
         let mut notes_facts = Vec::new();
-        let shows_files = b.door.can(wire::RoomShellCan::SealedFile);
-        let mut file_facts = Vec::new();
         let mut held_files = Vec::new();
         let mut holds_secret = false;
         for f in &fields {
@@ -1429,16 +1427,8 @@ impl RoomScreen for LockerDetailRoom {
                     holds_secret = true;
                     self.secret_fact(&mut b.sel, f, &label)
                 }
-                "file" if shows_files => {
-                    held_files.push(f);
-                    continue;
-                }
                 "file" => {
-                    // A sealed capture file has no plaintext name or bytes to show.
-                    let mut fact =
-                        blocks::fact(&words::item_file_hidden(EN), "", wire::RoomFactKind::Secret);
-                    fact.sealed = true;
-                    file_facts.push(fact);
+                    held_files.push(f);
                     continue;
                 }
                 kind => blocks::fact_actions(
@@ -1585,13 +1575,6 @@ impl RoomScreen for LockerDetailRoom {
         if !held_files.is_empty() {
             blocks_out.extend(files::section(b, &self.id, &held_files));
         }
-        if !file_facts.is_empty() {
-            blocks_out.push(
-                blocks::section(&mut b.sel, "section/files", &words::item_files_heading(EN))
-                    .block(blocks::facts(file_facts))
-                    .into_block(),
-            );
-        }
 
         if let Ok(atts) = b.all(
             &entity_reads::ATTACHMENTS,
@@ -1644,7 +1627,7 @@ impl RoomScreen for LockerDetailRoom {
         }
         blocks_out.push(blocks::inline_facts(dates));
 
-        let add_file = (shows_files && held_files.is_empty()).then(|| {
+        let add_file = held_files.is_empty().then(|| {
             blocks::iconed_item(
                 blocks::menu_item(
                     &mut b.sel,
@@ -1866,9 +1849,6 @@ struct LockerItemForm {
     was_url_match_mode: Option<String>,
     tags: Vec<String>,
     tag_limit: usize,
-    drawing: bool,
-    gen_length: u32,
-    gen_symbols: bool,
     /// What the Generate sheet answered, until the form is drawn next.
     made: Option<Zeroizing<String>>,
     /// Secret fields whose text Rust put there, and whether it is shown as it arrives.
@@ -2084,20 +2064,9 @@ impl LockerItemForm {
             was_url_match_mode: None,
             tags: Vec::new(),
             tag_limit: MAX_TEXT,
-            drawing: false,
-            gen_length: crate::kit::password::DEFAULT_LENGTH,
-            gen_symbols: true,
             made: None,
             given: BTreeMap::new(),
         }
-    }
-
-    fn draw(&mut self, e: &mut Event<'_>) {
-        let value = crate::kit::password::generate_secure(self.gen_length, self.gen_symbols);
-        e.ui.fields.reset("password", value.as_str());
-        self.given.insert("password".to_owned(), true);
-        self.drawing = true;
-        self.dirty = true;
     }
 
     /// The fields the new type lacks become added fields, so nothing typed is lost; one that came
@@ -2326,14 +2295,11 @@ impl LockerItemForm {
                     Handler::Tag("gen:make".to_owned()),
                 ));
             }
-            if self.drawing {
-                entries.extend(self.generator(b));
-            }
         }
         if field.kind == "otp"
             && let Some(code) = entries.first_mut()
         {
-            code.accessory = scan::key(b, field.key);
+            code.accessory = Some(scan::key(b, field.key));
         }
         let holds_day =
             b.ui.fields
@@ -2344,34 +2310,6 @@ impl LockerItemForm {
             entries.push(remind_toggle(b, &format!("remind:{}", field.key), on));
         }
         entries
-    }
-
-    fn generator(&self, b: &mut Build<'_>) -> [wire::RoomField; 2] {
-        let lengths = crate::kit::password::LENGTHS
-            .iter()
-            .map(|length| {
-                let length = length.to_string();
-                let chosen = length == self.gen_length.to_string();
-                blocks::option(&length, &length, chosen)
-            })
-            .collect();
-        [
-            form::choice(
-                &mut b.sel,
-                "gen_length",
-                &words::gen_length(EN),
-                wire::RoomChoiceStyle::Menu,
-                lengths,
-            )
-            .build(),
-            form::toggle(
-                &mut b.sel,
-                "gen_symbols",
-                &words::gen_symbols(EN),
-                self.gen_symbols,
-            )
-            .build(),
-        ]
     }
 
     fn added_group(&self, b: &mut Build<'_>, added: &AddedField) -> wire::RoomFieldGroup {
@@ -2410,7 +2348,7 @@ impl LockerItemForm {
                 }
                 let mut secret = secret.build();
                 if added.kind == "otp" {
-                    secret.accessory = scan::key(b, &value_field);
+                    secret.accessory = Some(scan::key(b, &value_field));
                 }
                 entries.push(secret);
             }
@@ -2985,16 +2923,10 @@ impl RoomScreen for LockerItemForm {
         match (tag, input) {
             ("type", _) => return Outcome::push(&format!("{PICK_TYPE}{}", self.item_type)),
             ("item:save", _) => return self.save(e),
-            ("gen:make", _) if e.door.can(wire::RoomShellCan::Slider) => {
-                return Outcome::push(make::MAKE);
-            }
-            ("gen:make", _) => {
-                self.draw(e);
-                return Outcome::default();
-            }
+            ("gen:make", _) => return Outcome::push(make::MAKE),
             (_, Input::Tap) if tag.starts_with(scan::SCAN) => {
                 let title = e.ui.fields.value("title").unwrap_or_default();
-                return scan::ask(&tag[scan::SCAN.len()..], title);
+                return scan::ask(&tag[scan::SCAN.len()..], title, e.door.has_camera());
             }
             (_, Input::Effect(_)) => {
                 let Some(name) = tag.strip_prefix(scan::SCANNED) else {
@@ -3019,20 +2951,6 @@ impl RoomScreen for LockerItemForm {
                 for key in ["otp_seed", "recovery_codes"] {
                     self.given.insert(key.to_owned(), false);
                 }
-                return Outcome::default();
-            }
-            ("gen_length", Input::Option(choice)) => {
-                if let Ok(length) = choice.parse::<u32>()
-                    && crate::kit::password::LENGTHS.contains(&length)
-                {
-                    self.gen_length = length;
-                    self.draw(e);
-                }
-                return Outcome::default();
-            }
-            ("gen_symbols", Input::Flag(on)) => {
-                self.gen_symbols = *on;
-                self.draw(e);
                 return Outcome::default();
             }
             ("url_match_mode", Input::Option(mode)) => {

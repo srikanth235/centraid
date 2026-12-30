@@ -65,14 +65,57 @@ final class DocumentPreviewTests: XCTestCase {
         XCTAssertTrue(replies.isEmpty)
         preview.close(first, details: true)
         XCTAssertEqual(replies, [true])
-        XCTAssertFalse(FileManager.default.fileExists(atPath: first.url.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.file?.path ?? ""))
         let second = try start()
         preview.close(first, details: true)
         XCTAssertEqual(preview.showing?.id, second.id)
-        preview.dismissPlayback()
+        preview.leave()
         XCTAssertEqual(replies, [true, false])
         XCTAssertNil(preview.showing)
         XCTAssertTrue(FileManager.default.fileExists(atPath: original.path))
+    }
+
+    @MainActor
+    func testAFileKeptInLockerIsShownFromMemoryAndClosesWhenTheAppLeavesOrLocks() throws {
+        let root = FilePerformer.previewDirectory()
+        try? FileManager.default.removeItem(at: root)
+        let preview = DocumentPreview()
+        var closed = 0
+        func start() {
+            preview.show(sealed: .with {
+                $0.name = "Passport.txt"
+                $0.mediaType = "text/plain"
+                $0.kind = .text
+                $0.data = Data("made up".utf8)
+            }, in: 4) { reply in
+                guard case .previewClosed = reply else { return XCTFail("Unexpected reply") }
+                closed += 1
+            }
+        }
+        start()
+        XCTAssertNil(preview.showing?.file)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
+        preview.leave()
+        XCTAssertNil(preview.showing)
+        start()
+        preview.lock(5)
+        XCTAssertNotNil(preview.showing)
+        preview.lock(4)
+        XCTAssertNil(preview.showing)
+        XCTAssertEqual(closed, 2)
+    }
+
+    @MainActor
+    func testAPhotoTakenForLockerGoesWhereTheCoreDeletesIt() throws {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4)).image { $0.fill(CGRect(x: 0, y: 0, width: 4, height: 4)) }
+        let taken = try FilePerformer.takenPhoto([.originalImage: image], temporary: true)
+        defer { try? FileManager.default.removeItem(atPath: taken.path) }
+        let url = URL(fileURLWithPath: taken.path)
+        XCTAssertTrue(url.lastPathComponent.hasPrefix("centraid-import-"))
+        XCTAssertEqual(
+            url.deletingLastPathComponent().standardizedFileURL.path,
+            FileManager.default.temporaryDirectory.standardizedFileURL.path
+        )
     }
 
     @MainActor
@@ -108,7 +151,7 @@ final class DocumentPreviewTests: XCTestCase {
         }, in: 5) { _ in }
         XCTAssertEqual(preview.showing?.kind, .audio)
         XCTAssertEqual(preview.showing?.playOnOpen, true)
-        let link = try XCTUnwrap(preview.showing?.url)
+        let link = try XCTUnwrap(preview.showing?.file)
         let opened = await MediaPlayback.attachment(at: link, mediaType: "audio/wav")
         let playback = try XCTUnwrap(opened)
         XCTAssertFalse(playback.showsVideo)
@@ -129,7 +172,7 @@ final class DocumentPreviewTests: XCTestCase {
         let editor = preview.binding(for: 1)
         let sheet = preview.binding(for: 2)
         let file = DocumentPreview.Showing(
-            instance: 2, url: URL(fileURLWithPath: "/example.txt"), name: "example.txt", mediaType: "text/plain", kind: .text, playOnOpen: false
+            instance: 2, source: .file(URL(fileURLWithPath: "/example.txt")), name: "example.txt", mediaType: "text/plain", kind: .text, playOnOpen: false
         )
         preview.showing = file
         XCTAssertNil(editor.wrappedValue)

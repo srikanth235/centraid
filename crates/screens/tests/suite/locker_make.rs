@@ -9,10 +9,8 @@ use wire::room_field::Input;
 use super::locker_form::{field, labels, secret, unlocked};
 use super::room_support::*;
 
-const CAN: &[wire::RoomShellCan] = &[wire::RoomShellCan::Slider];
-
 fn sheet(handle: &Handle) -> (wire::RoomShown, wire::RoomShown) {
-    let form = open_with(handle, "locker/new", CAN);
+    let form = open(handle, "locker/new", true);
     let sheet = first(tap(handle, form.instance, "gen/make"));
     assert_eq!(key_of(&sheet), "locker/generate");
     let room = sheet.room.as_ref().expect("a room");
@@ -29,7 +27,7 @@ fn made(shown: &wire::RoomShown) -> String {
         .blocks
         .iter()
         .find_map(|block| match &block.kind {
-            Some(Kind::Prose(prose)) if prose.strong => Some(prose.text.clone()),
+            Some(Kind::Made(made)) => Some(made.text.clone()),
             _ => None,
         })
         .expect("what was made")
@@ -40,16 +38,6 @@ fn slider(shown: &wire::RoomShown, selector: &str) -> wire::RoomSlider {
         Some(Input::Slider(slider)) => *slider,
         other => panic!("not a slider: {other:?}"),
     }
-}
-
-#[test]
-fn a_phone_with_no_slider_keeps_the_generator_in_the_form() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let handle = unlocked(dir.path(), "make-hidden");
-    let form = open(&handle, "locker/new", true);
-    let drawn = first(tap(&handle, form.instance, "gen/make"));
-    assert_eq!(key_of(&drawn), "locker/new");
-    assert!(secret(&drawn, "field/password").shown);
 }
 
 #[test]
@@ -100,8 +88,17 @@ fn each_kind_is_drawn_to_its_own_settings() {
     let pin = first(change_option(&handle, sheet.instance, "choice/kind", "pin"));
     let digits = slider(&pin, "field/digits");
     assert_eq!((digits.value, digits.least, digits.most), (6, 4, 12));
-    assert_eq!(made(&pin).len(), 6);
-    assert!(made(&pin).chars().all(|digit| digit.is_ascii_digit()));
+    let read = made(&pin);
+    assert_eq!(read.split(' ').count(), 6);
+    assert!(
+        read.split(' ')
+            .all(|digit| digit.len() == 1 && digit.chars().all(|one| one.is_ascii_digit()))
+    );
+    let used = tap(&handle, sheet.instance, "form/save");
+    let kept = secret(&shown_at(&used, "locker/new"), "field/password")
+        .value
+        .clone();
+    assert_eq!(kept, read.replace(' ', ""));
 }
 
 #[test]
@@ -160,6 +157,6 @@ fn what_was_made_goes_when_locker_locks_and_is_never_scored() {
     handle.locker_lock().expect("locks");
     let after = format!("{:?} {:?}", background(&handle), foreground(&handle));
     assert!(!after.contains(&value));
-    let later = open_with(&handle, "locker/generate", CAN);
+    let later = open(&handle, "locker/generate", true);
     assert!(!text(&later).contains(&value));
 }

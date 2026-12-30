@@ -19,7 +19,6 @@ use super::search_rows::searched;
 const ITEM: &str = "019a1111-1111-7111-8111-111111111111";
 const NAME: &str = "Quillmark scan.pdf";
 const PDF: &[u8] = b"%PDF-1.7 zephyrine made-up words that stay inside Locker";
-const CAN: &[wire::RoomShellCan] = &[wire::RoomShellCan::SealedFile];
 
 struct Phone {
     dir: tempfile::TempDir,
@@ -53,7 +52,7 @@ impl Phone {
     }
 
     fn page(&self) -> wire::RoomShown {
-        open_with(&self.handle, &format!("locker/item/{ITEM}"), CAN)
+        open(&self.handle, &format!("locker/item/{ITEM}"), true)
     }
 
     fn sheet(&self, page: &wire::RoomShown) -> wire::RoomShown {
@@ -69,11 +68,24 @@ impl Phone {
     }
 
     fn pick(&self, sheet: &wire::RoomShown, path: &Path, name: &str) -> wire::RoomResponse {
-        let asked = tap(&self.handle, sheet.instance, "add/file");
+        self.pick_from("file", sheet, path, name)
+    }
+
+    fn pick_from(
+        &self,
+        from: &str,
+        sheet: &wire::RoomShown,
+        path: &Path,
+        name: &str,
+    ) -> wire::RoomResponse {
+        let asked = tap(&self.handle, sheet.instance, &format!("add/{from}"));
         let effect = asked.effects.first().expect("a picker");
-        assert!(
-            matches!(&effect.kind, Some(Ask::PickFile(pick)) if pick.temporary && !pick.multiple)
-        );
+        assert!(match &effect.kind {
+            Some(Ask::PickFile(pick)) => pick.temporary && !pick.multiple,
+            Some(Ask::PickPhoto(pick)) => pick.temporary && !pick.multiple,
+            Some(Ask::ScanDocument(scan)) => scan.temporary,
+            _ => false,
+        });
         effect_answer(
             &self.handle,
             sheet.instance,
@@ -147,18 +159,16 @@ fn files_under(dir: &Path, found: &mut Vec<PathBuf>) {
 }
 
 #[test]
-fn a_phone_that_cannot_show_one_is_offered_no_file() {
-    let phone = Phone::new("files-hidden");
-    let route = format!("locker/item/{ITEM}");
-    let plain = open_with(&phone.handle, &route, &[]);
-    assert!(!text(&plain).contains("Add a file"), "{}", text(&plain));
-    phone.add(PDF, NAME);
-    let held = text(&open_with(&phone.handle, &route, &[]));
-    assert!(held.contains("Protected file"), "{held}");
-    assert!(
-        !held.contains("Quillmark") && !held.contains("Add a file"),
-        "{held}"
-    );
+fn a_scan_and_a_new_photo_are_called_by_what_they_are() {
+    let phone = Phone::new("files-named");
+    for (from, called) in [("scan", "Scan"), ("camera", "Photo")] {
+        let page = phone.page();
+        let sheet = phone.sheet(&page);
+        phone.pick_from(from, &sheet, &phone.copy(PDF), "0B9F-made-up-name.jpg");
+        let page = text(&phone.page());
+        assert!(page.contains(called), "{page}");
+        assert!(!page.contains("made-up-name"), "{page}");
+    }
 }
 
 #[test]
@@ -228,7 +238,7 @@ fn a_file_is_nowhere_but_on_its_item() {
         "locker",
         "locker/type/codes",
     ] {
-        hidden(page, &text(&open_with(handle, page, CAN)));
+        hidden(page, &text(&open(handle, page, true)));
     }
     for page in ["home", "docs", "photos", "notes", "locker"] {
         for words in ["Quillmark", "zephyrine"] {

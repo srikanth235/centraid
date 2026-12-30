@@ -10,7 +10,7 @@ use wire::room_field::Input;
 
 use super::room_support::{
     add_login, change_flag, change_moment, change_option, change_text, command, first, key_of,
-    open, phone, reader, tap, text,
+    open, phone, reader, shown_at, tap, text,
 };
 
 const ITEM: &str = "019a1111-1111-7111-8111-111111111111";
@@ -293,32 +293,16 @@ fn a_saved_secret_can_be_taken_away_and_typing_keeps_it() {
 }
 
 #[test]
-fn a_drawn_password_is_shown_in_its_field_until_the_member_types() {
+fn a_made_password_is_shown_in_its_field_until_the_member_types() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = unlocked(dir.path(), "locker-generate");
     let form = open(&handle, "locker/new", true);
     assert!(!labels(&form).contains(&"Length"));
-    let drawn = first(tap(&handle, form.instance, "gen/make"));
-    let value = secret(&drawn, "field/password").clone();
-    assert!(value.shown);
-    assert_eq!(value.value.chars().count(), 20);
-    let longer = first(change_option(
-        &handle,
-        form.instance,
-        "field/gen_length",
-        "32",
-    ));
-    let longer = secret(&longer, "field/password").clone();
-    assert_eq!(longer.value.chars().count(), 32);
-    assert!(longer.rev > value.rev);
-    let plain = first(change_flag(
-        &handle,
-        form.instance,
-        "field/gen_symbols",
-        false,
-    ));
-    let plain = secret(&plain, "field/password").value.clone();
-    assert!(plain.chars().all(char::is_alphanumeric), "{}", plain.len());
+    let sheet = first(tap(&handle, form.instance, "gen/make"));
+    let used = tap(&handle, sheet.instance, "form/save");
+    let made = secret(&shown_at(&used, "locker/new"), "field/password").clone();
+    assert!(made.shown);
+    assert_eq!(made.value.chars().count(), 20);
     change_text(&handle, form.instance, "field/password", SECRET);
     let typed = first(change_flag(&handle, form.instance, "field/more", true));
     assert!(secret(&typed, "field/password").value.is_empty());

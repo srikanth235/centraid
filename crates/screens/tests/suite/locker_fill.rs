@@ -681,7 +681,7 @@ fn the_page_that_turns_filling_on_says_how_and_when_it_is_and_keeps_its_switches
 #[test]
 fn settings_leads_to_filling_only_on_a_phone_that_can_fill() {
     let phone = Phone::new();
-    let without = open_with(&phone.handle, "settings", &[wire::RoomShellCan::Slider]);
+    let without = open(&phone.handle, "settings", true);
     assert!(!text(&without).contains("Fill in other apps"));
     let with = open_with(&phone.handle, "settings", &[wire::RoomShellCan::Autofill]);
     let page = first(tap(&phone.handle, with.instance, "row/locker-fill"));

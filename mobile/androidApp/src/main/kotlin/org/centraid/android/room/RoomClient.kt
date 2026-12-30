@@ -115,6 +115,8 @@ internal class RoomClient internal constructor(
     val tabs: StateFlow<Map<String, RoomShown>> = byTab.asStateFlow()
     val underSheets: StateFlow<Map<String, RoomShown>> = underByTab.asStateFlow()
     val activeTab: StateFlow<String> = selectedTab.asStateFlow()
+
+    fun showsWall(): Boolean = byTab.value[selectedTab.value]?.room?.isWall == true
     val appearance: StateFlow<String> = appearanceState.asStateFlow()
     /** The room whose photo picker is up, until the core has its answer. */
     val picking: StateFlow<Long?> = pickingState.asStateFlow()
@@ -590,7 +592,8 @@ internal class RoomClient internal constructor(
                 val ownerCancel = effect.owner_check?.cancel == true
                 val inactiveRoomEffect = asker ?: room?.shown?.lastOrNull()?.instance
                 inactiveRoomEffect in inactiveSecureInstances && !ownerCancel &&
-                    (effect.owner_check != null || effect.clipboard_copy?.sealed_ == true || effect.preview_file != null)
+                    (effect.owner_check != null || effect.clipboard_copy?.sealed_ == true || effect.preview_file != null ||
+                        effect.show_sealed_file != null)
             }
             if (effects.any { it.owner_check?.cancel == true }) {
                 ownerPromptCancellationRevision.incrementAndGet()
@@ -683,7 +686,7 @@ internal class RoomClient internal constructor(
     }
 
     private fun isSecureEffect(effect: ShellEffect): Boolean =
-        effect.owner_check != null || effect.preview_file != null ||
+        effect.owner_check != null || effect.preview_file != null || effect.show_sealed_file != null ||
             effect.clipboard_copy?.clear_owned == true || effect.clipboard_copy?.sealed_ == true
 
     /** Room responses can be replayed while the caller is reloading; every effect runs once. */
@@ -935,3 +938,5 @@ internal fun drawsPoster(mediaType: String): Boolean = drawsWhole(mediaType) || 
 
 internal fun libraryVideoUri(osRef: String): String? =
     org.centraid.android.session.LibraryRoll.uriOf(osRef)?.takeIf { org.centraid.android.backup.LibraryRefs.row(osRef)?.video == true }?.toString()
+
+internal val centraid.core.v1.Room.isWall: Boolean get() = ready?.blocks?.firstOrNull()?.wall != null

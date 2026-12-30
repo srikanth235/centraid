@@ -143,6 +143,8 @@ pub(super) fn shown(input: &Input) -> Outcome {
 
 pub(super) struct AddFile {
     item_id: String,
+    /// What a photo or a scan is called: the phone knows neither by a name of its own.
+    called: Option<String>,
     waiting: Option<Chosen>,
 }
 
@@ -150,6 +152,7 @@ impl AddFile {
     pub(super) fn to(item_id: &str) -> Self {
         Self {
             item_id: item_id.to_owned(),
+            called: None,
             waiting: None,
         }
     }
@@ -161,7 +164,7 @@ impl AddFile {
         let input = match e.door.locker_file_sealed(
             &self.item_id,
             &chosen.path,
-            &chosen.name,
+            self.called.as_ref().unwrap_or(&chosen.name),
             &chosen.media_type,
         ) {
             Ok(input) => input,
@@ -274,6 +277,11 @@ impl RoomScreen for AddFile {
                 };
             }
             _ => return Outcome::default(),
+        };
+        self.called = match tag {
+            "camera" => Some(words::file_photo(EN)),
+            "scan" => Some(words::file_scanned(EN)),
+            _ => None,
         };
         self.waiting = None;
         Outcome::effect(PICKED, ask)

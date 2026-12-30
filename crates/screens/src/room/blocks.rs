@@ -1029,13 +1029,11 @@ pub fn prose(text: &str) -> wire::RoomBlock {
 
 /// What Locker just made, large in a card of its own.
 #[must_use]
-pub fn made(text: &str) -> wire::RoomBlock {
-    block(B::Prose(wire::RoomProse {
+pub fn made(text: &str, large: bool, again: wire::RoomAction) -> wire::RoomBlock {
+    block(B::Made(wire::RoomMade {
         text: text.to_owned(),
-        centred: true,
-        carded: true,
-        strong: true,
-        ..Default::default()
+        large,
+        again: Some(again),
     }))
 }
 

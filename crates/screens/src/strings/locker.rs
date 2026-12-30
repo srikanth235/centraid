@@ -99,7 +99,6 @@ catalog! {
     plain item_passkeys_heading = ("Passkeys", "Passkeys");
     plain item_passkey_rename = ("Rename passkey", "Rename passkey");
     plain item_passkey_name = ("Name", "Name");
-    plain item_files_heading = ("Private files", "Private files");
     plain item_file_hidden = ("Protected file", "Protected file");
     plain files_heading = ("Files", "Files");
     plain files_note = ("Protected like the rest of this item. They open only here, and never show in Docs, Photos or search.", "Protected like the rest of this item. They open only here, and never show in Docs, Photos or search.");
@@ -119,6 +118,7 @@ catalog! {
     plain file_photo = ("Photo", "Photo");
     plain file_pdf = ("PDF", "PDF");
     plain file_text = ("Text", "Text");
+    plain file_scanned = ("Scan", "Scan");
     plain item_reveal_note = ("Confirm it’s you to reveal this value.", "Confirm it’s you to reveal this value.");
     plain item_copied = ("Copied to clipboard.", "Copied to clipboard.");
     plain item_copy_failed = ("Couldn’t copy it. Try again.", "Couldn’t copy it. Try again.");
@@ -258,6 +258,7 @@ catalog! {
 
     plain scan_key = ("Scan a QR code", "Scan a QR code");
     plain scan_title = ("Point at the QR code", "Point at the QR code");
+    plain scan_title_picture = ("Choose a picture of the QR code", "Choose a picture of the QR code");
     plain scan_body = ("The website shows it when you turn on two-step sign-in. The code goes into “{title}”.", "The website shows it when you turn on two-step sign-in. The code goes into “{title}”.");
     plain scan_body_new = ("The website shows it when you turn on two-step sign-in.", "The website shows it when you turn on two-step sign-in.");
     plain scan_light = ("Light", "Light");

@@ -1857,6 +1857,16 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 action_of(out, depth + 1, "add", add);
             }
         }
+        B::Made(made) => {
+            out.line(
+                depth,
+                "made",
+                &[("", q(&made.text)), ("large", flag(made.large))],
+            );
+            if let Some(again) = &made.again {
+                action_of(out, depth + 1, "again", again);
+            }
+        }
         B::Signature(signature) => {
             out.line(
                 depth,

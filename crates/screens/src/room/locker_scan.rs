@@ -17,25 +17,27 @@ const EN: Locale = Locale::En;
 pub(super) const SCAN: &str = "scan:";
 pub(super) const SCANNED: &str = "scanned:";
 
-/// The key beside the code field `name`, on a phone that can read a QR code.
-pub(super) fn key(b: &mut Build<'_>, name: &str) -> Option<wire::RoomAction> {
-    (b.door.can(wire::RoomShellCan::ScanCode) && b.door.has_camera()).then(|| {
-        blocks::action(
-            &mut b.sel,
-            &format!("scan/{name}"),
-            &words::scan_key(EN),
-            "",
-            Handler::Tag(format!("{SCAN}{name}")),
-        )
-    })
+/// The key beside the code field `name`.
+pub(super) fn key(b: &mut Build<'_>, name: &str) -> wire::RoomAction {
+    blocks::action(
+        &mut b.sel,
+        &format!("scan/{name}"),
+        &words::scan_key(EN),
+        "",
+        Handler::Tag(format!("{SCAN}{name}")),
+    )
 }
 
-pub(super) fn ask(name: &str, title: &str) -> Outcome {
+pub(super) fn ask(name: &str, title: &str, camera: bool) -> Outcome {
     let title = title.trim();
     Outcome::effect(
         &format!("{SCANNED}{name}"),
         wire::shell_effect::Kind::ScanCode(wire::ShellScanCode {
-            title: words::scan_title(EN),
+            title: if camera {
+                words::scan_title(EN)
+            } else {
+                words::scan_title_picture(EN)
+            },
             body: if title.is_empty() {
                 words::scan_body_new(EN)
             } else {
