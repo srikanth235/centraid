@@ -938,6 +938,24 @@ final class RoomStore: ObservableObject {
         )[reference]
     }
 
+    /// A Live Photo's moving part, which the core named as one of this phone's own.
+    func livePhotoClip(_ hash: String, instance: UInt64) async -> LivePhotoClip? {
+        var request = Centraid_Core_V1_Request()
+        request.contentUrls.refs = [.with { $0.contentID = hash }]
+        guard let response = try? await core.call(request),
+              case .contentUrls(let answer)? = response.kind,
+              let place = answer.urls.first, isActivePhotoRoom(instance)
+        else { return nil }
+        switch place.source {
+        case .store where FileManager.default.fileExists(atPath: place.path):
+            return LivePhotoClip(url: URL(fileURLWithPath: place.path), copied: false)
+        case .osLibrary where !place.osRef.isEmpty:
+            return await PhoneLibrary.exportOriginal(ref: place.osRef).map { LivePhotoClip(url: $0, copied: true) }
+        default:
+            return nil
+        }
+    }
+
     /// The file a document preview draws from: the blob named by its hex hash, fetched into the Store when it is not there.
     func documentFile(_ hash: String) async -> String? {
         guard hash.count == 64, hash.allSatisfy(\.isHexDigit) else { return nil }
@@ -3519,6 +3537,7 @@ final class RoomStore: ObservableObject {
     func reportDeviceFacts(_ facts: Centraid_Core_V1_AssistFacts) async -> Bool {
         var report = Centraid_Core_V1_RoomDeviceFacts()
         report.facts = facts
+        report.reduceMotion = UIAccessibility.isReduceMotionEnabled
         report.modelsDir = ChatModelStore.directory.path
         report.cacheDir = ChatModelStore.cacheDirectory.path
         var roomReq = Centraid_Core_V1_RoomRequest()

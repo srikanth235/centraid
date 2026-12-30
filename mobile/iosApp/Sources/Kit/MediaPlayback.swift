@@ -35,7 +35,7 @@ final class MediaPlayback: ObservableObject {
         }
     }
 
-    private nonisolated static func localAsset(_ file: URL, mediaType: String?) -> AVURLAsset {
+    nonisolated static func localAsset(_ file: URL, mediaType: String?) -> AVURLAsset {
         var options: [String: Any] = [
             AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue
         ]
@@ -155,10 +155,11 @@ enum MediaPlaybackMath {
 
 struct MediaVideoSurface: UIViewRepresentable {
     let player: AVPlayer
+    var gravity = AVLayerVideoGravity.resizeAspect
 
     func makeUIView(context: Context) -> PlayerLayerView {
         let view = PlayerLayerView()
-        view.playerLayer.videoGravity = .resizeAspect
+        view.playerLayer.videoGravity = gravity
         view.playerLayer.player = player
         return view
     }

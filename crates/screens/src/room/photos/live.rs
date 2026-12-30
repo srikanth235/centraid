@@ -64,12 +64,11 @@ impl Live {
             live.plays = self.plays;
             live.hold_hint = words::live_hold(EN);
             live.play = Some(key(sel, "play", &words::live_play(EN), "Play"));
-            let sound = if self.sound {
-                words::live_sound_off(EN)
+            live.sound = Some(if self.sound {
+                key(sel, "sound", &words::live_sound_off(EN), "Volume")
             } else {
-                words::live_sound_on(EN)
-            };
-            live.sound = Some(key(sel, "sound", &sound, "Volume"));
+                key(sel, "sound", &words::live_sound_on(EN), "VolumeOff")
+            });
             live.sound_on = self.sound;
         } else if !still_away {
             if away(door, clip) == Some(Away::Absent) {

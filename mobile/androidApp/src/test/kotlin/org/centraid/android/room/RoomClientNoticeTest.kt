@@ -128,7 +128,7 @@ class RoomClientNoticeTest {
             client.background()
             client.foreground()
             client.scrolled(1, "note/1", 0)
-            client.reportDeviceFacts(centraid.core.v1.AssistFacts(), "", "")
+            client.reportDeviceFacts(centraid.core.v1.AssistFacts(), reduceMotion = false, "", "")
             advanceUntilIdle()
             assertEquals(5, asked)
             assertNull(client.notice.value)

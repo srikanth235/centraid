@@ -21,6 +21,7 @@ struct RoomCallbacks {
     let videoSource: (@MainActor (String) async -> PhotoContentLocation?)?
     let documentFile: (@MainActor (String) async -> String?)?
     let photoScope: String
+    var liveClip: (@MainActor (String) async -> LivePhotoClip?)? = nil
 }
 
 enum RoomToneStyle {

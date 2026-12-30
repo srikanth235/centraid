@@ -348,6 +348,7 @@ internal class RustRoot(private val lastAppearance: String) {
                 coversResolver = { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs, accepts = ::drawsPoster, supersedes = false) },
                 tileResolver = { refs -> roomClient.resolveTilePaths(photoScopeKey, refs) },
                 resolveVideo = { ref -> roomClient.resolvePhotoVideoPath(photoScopeKey, ref) },
+                livePhotoPlace = roomClient::livePhotoPlace,
             )
         }
         DisposableEffect(roomClient, photoScopeKey) {

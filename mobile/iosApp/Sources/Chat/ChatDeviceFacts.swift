@@ -69,6 +69,11 @@ final class ChatDeviceFacts {
                 MainActor.assumeIsolated { self?.refresh() }
             })
         }
+        observations.append(NotificationObservation(NotificationCenter.default.addObserver(
+            forName: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh(force: true) }
+        }))
         refresh()
     }
 

@@ -1,20 +1,17 @@
 package org.centraid.android.room
 
-import org.centraid.android.kit.MediaPlayback
-import org.centraid.android.kit.MediaTransport
-import org.centraid.android.kit.PlayKey
-import org.centraid.android.kit.VideoStage
-import org.centraid.android.kit.rememberMediaPlayback
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,12 +19,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -36,53 +34,56 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.SaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import kotlin.math.abs
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import centraid.core.v1.ContentUrl
+import centraid.core.v1.RoomAction
 import centraid.core.v1.RoomCanvasEvent
 import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomMediaKind
@@ -95,43 +96,51 @@ import centraid.core.v1.RoomPhotoTileKind
 import centraid.core.v1.RoomPhotoVerb
 import centraid.core.v1.RoomPhotoViewer
 import centraid.core.v1.RoomPhotoZoom
-import androidx.compose.material3.Text
-import androidx.compose.ui.graphics.Shadow
-import androidx.compose.foundation.layout.offset
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import org.centraid.android.kit.kitTextStyle
 import centraid.core.v1.RoomPhotoZoomed
 import centraid.core.v1.RoomShown
 import centraid.core.v1.RoomTransition
-import org.centraid.android.kit.CentraidIcon
-import org.centraid.android.kit.ContentImage
-import org.centraid.android.kit.PosterImage
-import org.centraid.android.kit.rememberStoredPoster
-import org.centraid.android.kit.clearContentImageCachePath
-import org.centraid.android.kit.HeaderKey
-import org.centraid.android.kit.KitGeometry
-import org.centraid.android.kit.KitSegmented
-import org.centraid.android.kit.KitText
-import org.centraid.android.kit.KitType
-import org.centraid.android.kit.KitWords
-import org.centraid.android.kit.StageKey
-import org.centraid.android.kit.Surface
-import org.centraid.android.kit.LibraryThumbnails
-import org.centraid.android.kit.LibraryTile
-import org.centraid.android.kit.TILE_IMAGE_MAX_DIMENSION
-import org.centraid.android.kit.appAccent
-import org.centraid.android.kit.StateColor
-import org.centraid.android.kit.bandFloor
-import org.centraid.android.kit.bandGround
-import org.centraid.android.kit.navigationFootPadding
-import org.centraid.android.theme.centraidColor
+import kotlin.math.abs
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
+import org.centraid.android.kit.CentraidIcon
+import org.centraid.android.kit.ContentImage
+import org.centraid.android.kit.HeaderKey
+import org.centraid.android.kit.KitGeometry
+import org.centraid.android.kit.KitSegmented
+import org.centraid.android.kit.KitText
+import org.centraid.android.kit.KitType
+import org.centraid.android.kit.KitWords
+import org.centraid.android.kit.LibraryThumbnails
+import org.centraid.android.kit.LibraryTile
+import org.centraid.android.kit.LivePhotoBar
+import org.centraid.android.kit.LivePhotoStage
+import org.centraid.android.kit.MediaPlayback
+import org.centraid.android.kit.MediaTransport
+import org.centraid.android.kit.PlayKey
+import org.centraid.android.kit.PosterImage
+import org.centraid.android.kit.StageKey
+import org.centraid.android.kit.StateColor
+import org.centraid.android.kit.Surface
+import org.centraid.android.kit.TILE_IMAGE_MAX_DIMENSION
+import org.centraid.android.kit.VideoStage
+import org.centraid.android.kit.appAccent
+import org.centraid.android.kit.bandFloor
+import org.centraid.android.kit.bandGround
+import org.centraid.android.kit.clearContentImageCachePath
+import org.centraid.android.kit.holdToPlay
+import org.centraid.android.kit.kitTextStyle
+import org.centraid.android.kit.navigationFootPadding
+import org.centraid.android.kit.rememberLivePhoto
+import org.centraid.android.kit.rememberMediaPlayback
+import org.centraid.android.kit.rememberStoredPoster
+import org.centraid.android.theme.centraidColor
 
 private val GRID_GAP = 2.dp
 private const val ROWS_AHEAD = 8
@@ -157,6 +166,7 @@ internal data class RoomPhotoContentResolver(
     val thumbnails: LibraryThumbnails? = null,
     val resolveVideo: suspend (String) -> String? = { null },
     val videoPlayback: @Composable (String) -> MediaPlayback = { rememberMediaPlayback(it) },
+    val livePhotoPlace: suspend (String) -> ContentUrl? = { null },
     /** A strip's covers: resolved beside the grid's thumbs and another strip's, none cancelling the others; null uses [resolve]. */
     val coversResolver: (suspend (List<String>) -> Map<String, String>)? = null,
     val documentFile: suspend (String) -> String? = { null },
@@ -1052,10 +1062,14 @@ private fun PhotoViewerCanvas(
         }
     }
     val video = videoPath?.let { resolver.videoPlayback(it) }
+    val live = viewer.live.takeIf { !viewer.slideshow }
+    val clip = rememberLivePhoto(live, ref, resolver.livePhotoPlace)
     val showTransport = video != null && !video.failed && !viewer.slideshow && (!chromeHidden || detailsOpen)
 
     val density = LocalDensity.current
     var barFoot by remember { mutableStateOf(0.dp) }
+    var screen by remember { mutableStateOf(IntSize.Zero) }
+    val photoShape = (current?.aspect_milli ?: 0).takeIf { it > 0 }?.let { it / 1000f } ?: 1f
     val toolbarHeight = LocalPageToolbarHeight.current
     DisposableEffect(toolbarHeight) { onDispose { toolbarHeight.intValue = 0 } }
 
@@ -1067,6 +1081,7 @@ private fun PhotoViewerCanvas(
                 alpha = 1f - (pull / 1500f).coerceAtMost(0.4f)
             }
             .background(ground)
+            .onSizeChanged { screen = it }
             .testTag(if (viewer.slideshow) "photo-viewer-slideshow" else "photo-viewer"),
     ) {
         Box(
@@ -1138,6 +1153,7 @@ private fun PhotoViewerCanvas(
                         },
                     )
                 }
+                .then(if (clip != null && clip.ready && !detailsOpen) Modifier.holdToPlay(clip) else Modifier)
                 .semantics {
                     if (viewer.slideshow) {
                         onClick(if (held) KitWords.PLAY else KitWords.PAUSE) {
@@ -1179,6 +1195,7 @@ private fun PhotoViewerCanvas(
                     }
                     CentraidIcon(iconKey = icon, tint = mediaTint, size = 48.dp)
                 }
+                if (clip != null) LivePhotoStage(clip, Modifier.aspectRatio(photoShape))
             }
 
             if (viewer.slideshow && held) PlayKey("photo-slideshow-play") { held = false }
@@ -1270,6 +1287,11 @@ private fun PhotoViewerCanvas(
                 }
             }
 
+            if (live != null && !chromeHidden && !detailsOpen) {
+                // On the photo's own top edge, or under the bar when the photo reaches behind it.
+                val photoTop = with(density) { ((screen.height - minOf(screen.height.toFloat(), screen.width / photoShape)) / 2f).toDp() }
+                LivePhotoBar(live, clip?.ready == true, onTap, Modifier.padding(top = (photoTop + 8.dp - barFoot).coerceAtLeast(0.dp)))
+            }
             Spacer(if (detailsOpen) Modifier.height(STAGE_OVER_INFO) else Modifier.weight(1f))
             Column(
                 if (detailsOpen) {
@@ -1310,6 +1332,18 @@ private fun PhotoViewerCanvas(
                         )
                     }
                 } else if (detailsOpen || !chromeHidden) {
+                    if (live != null && clip?.ready == true && !detailsOpen && live.hold_hint.isNotEmpty()) {
+                        KitText(
+                            live.hold_hint,
+                            KitType.Meta,
+                            Surface.meta,
+                            Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .bandGround(CircleShape)
+                                .padding(horizontal = 14.dp, vertical = 6.dp)
+                                .semantics { hideFromAccessibility() },
+                        )
+                    }
                     PhotoViewerNotes(viewer, detailsOpen, onTap)
                 }
                 if (detailsOpen) {
@@ -1342,7 +1376,8 @@ private fun PhotoViewerCanvas(
 @Composable
 private fun PhotoViewerNotes(viewer: RoomPhotoViewer, detailsOpen: Boolean, onTap: (String) -> Unit) {
     val caption = viewer.current?.caption.orEmpty().takeIf { !detailsOpen }.orEmpty()
-    if (caption.isEmpty() && viewer.original_note.isEmpty() && viewer.original_error.isEmpty()) return
+    val live = viewer.live
+    if (caption.isEmpty() && viewer.original_note.isEmpty() && viewer.original_error.isEmpty() && live?.note.isNullOrEmpty()) return
     Column(
         if (detailsOpen) {
             Modifier.padding(horizontal = KitGeometry.GUTTER)
@@ -1352,28 +1387,34 @@ private fun PhotoViewerNotes(viewer: RoomPhotoViewer, detailsOpen: Boolean, onTa
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (caption.isNotEmpty()) KitText(caption, KitType.Meta, Surface.ink)
-        if (viewer.original_note.isNotEmpty()) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                KitText(viewer.original_note, KitType.Meta, Surface.meta, Modifier.weight(1f))
-                viewer.original_load?.let { load ->
-                    Text(
-                        load.label,
-                        style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold),
-                        color = Surface.ink,
-                        modifier = Modifier
-                            .clickable { onTap(load.selector_id) }
-                            .padding(vertical = 14.dp)
-                            .testTag(load.selector_id),
-                    )
-                }
-            }
-        }
+        if (viewer.original_note.isNotEmpty()) AwayNote(viewer.original_note, viewer.original_load, onTap)
         if (viewer.original_error.isNotEmpty()) {
             KitText(viewer.original_error, KitType.Meta, StateColor.Red.text, Modifier.testTag("photo-viewer-original-error"))
+        }
+        if (live != null && live.note.isNotEmpty()) AwayNote(live.note, live.get_, onTap)
+        if (live != null && live.error.isNotEmpty()) KitText(live.error, KitType.Meta, StateColor.Red.text)
+    }
+}
+
+/** What is not on this phone, with the key that brings it. */
+@Composable
+private fun AwayNote(note: String, get: RoomAction?, onTap: (String) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        KitText(note, KitType.Meta, Surface.meta, Modifier.weight(1f))
+        get?.let {
+            Text(
+                it.label,
+                style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold),
+                color = Surface.ink,
+                modifier = Modifier
+                    .clickable { onTap(it.selector_id) }
+                    .padding(vertical = 14.dp)
+                    .testTag(it.selector_id),
+            )
         }
     }
 }

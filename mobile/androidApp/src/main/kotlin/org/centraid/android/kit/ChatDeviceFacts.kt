@@ -18,7 +18,7 @@ internal class ChatDeviceFacts(
     private val context: Context,
     private val scope: kotlinx.coroutines.CoroutineScope,
     /** Whether the core took the facts; only facts it took count as said. */
-    private val send: suspend (AssistFacts) -> Boolean,
+    private val send: suspend (AssistFacts, reduceMotion: Boolean) -> Boolean,
 ) {
     data class Override(
         val network: AssistNetwork? = null,
@@ -31,7 +31,7 @@ internal class ChatDeviceFacts(
     )
 
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
-    @Volatile private var lastSent: AssistFacts? = null
+    @Volatile private var lastSent: Pair<AssistFacts, Boolean>? = null
     private val refresher: () -> Unit = { refresh() }
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = refresh()
@@ -54,9 +54,9 @@ internal class ChatDeviceFacts(
 
     fun refresh(force: Boolean) {
         if (debugOverride.hold) return
-        val facts = read()
+        val facts = read() to reducedMotion(context)
         if (!force && facts == lastSent) return
-        scope.launch { if (send(facts)) lastSent = facts }
+        scope.launch { if (send(facts.first, facts.second)) lastSent = facts }
     }
 
     fun read(): AssistFacts {

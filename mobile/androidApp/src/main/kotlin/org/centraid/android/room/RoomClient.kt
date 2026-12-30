@@ -191,8 +191,19 @@ internal class RoomClient internal constructor(
         }
 
     /** What the phone says of itself, for Chat's model plan; sent at launch and on every change. */
-    suspend fun reportDeviceFacts(facts: centraid.core.v1.AssistFacts, modelsDir: String, cacheDir: String): CoreOutcome<Unit> =
-        sendRequest(RoomRequest(facts = centraid.core.v1.RoomDeviceFacts(facts = facts, models_dir = modelsDir, cache_dir = cacheDir)))
+    suspend fun reportDeviceFacts(
+        facts: centraid.core.v1.AssistFacts,
+        reduceMotion: Boolean,
+        modelsDir: String,
+        cacheDir: String,
+    ): CoreOutcome<Unit> =
+        sendRequest(
+            RoomRequest(
+                facts = centraid.core.v1.RoomDeviceFacts(
+                    facts = facts, models_dir = modelsDir, cache_dir = cacheDir, reduce_motion = reduceMotion,
+                ),
+            ),
+        )
 
     private val lastProgress = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Boolean>>()
 
@@ -338,6 +349,15 @@ internal class RoomClient internal constructor(
             }
         }
         return paths.takeIf { isCurrentPhotoResolution(scopeKey, revision.first, revision.second, supersedes) }
+    }
+
+    /** Where a Live Photo's moving part is, which the core named as one of this phone's own. */
+    suspend fun livePhotoPlace(clip: String): centraid.core.v1.ContentUrl? {
+        val asked = Envelope(
+            request_id = 0,
+            request = Request(content_urls = ContentUrlRequest(refs = listOf(ContentRef(content_id = clip)))),
+        )
+        return (callCore(asked) as? CoreOutcome.Answered)?.value?.response?.content_urls?.urls?.firstOrNull()
     }
 
     /** The file a document preview draws from: the blob named by its hex hash, fetched into the Store when it is not there. */

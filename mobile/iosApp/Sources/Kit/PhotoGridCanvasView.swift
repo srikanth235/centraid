@@ -1005,6 +1005,10 @@ private struct PhotoViewerView: View {
     @State private var dismissDrag: CGFloat = 0
     @State private var chromeHidden = false
     @State private var video: MediaPlayback?
+    @StateObject private var live = LivePhotoPlayback()
+    @GestureState private var holdsClip = false
+    @State private var heldClip = false
+    @State private var barFoot: CGFloat = 0
 
     @State private var slideshowPaused = false
     @State private var slideshowHeld = false
@@ -1052,6 +1056,11 @@ private struct PhotoViewerView: View {
                 VStack(spacing: 0) {
                     if !viewer.slideshow, !viewer.title.isEmpty, !chromeHidden {
                         viewerBar
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barFoot = $0 }
+                    }
+                    if viewer.hasLive, !viewer.slideshow, !chromeHidden, !detailsOpen {
+                        LivePhotoBar(live: viewer.live, ready: live.ready, onTap: callbacks.tap)
+                            .padding(.top, livePhotoTop(geo))
                     }
                     if detailsOpen {
                         ScrollView {
@@ -1079,6 +1088,15 @@ private struct PhotoViewerView: View {
                             }
                         }
                         if !viewer.slideshow, !chromeHidden {
+                            if viewer.hasLive, live.ready, !detailsOpen, !viewer.live.holdHint.isEmpty {
+                                Text(viewer.live.holdHint)
+                                    .kitType(.meta)
+                                    .foregroundStyle(Surface.meta)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 6)
+                                    .bandGround(Capsule(), solid: "bgElev")
+                                    .accessibilityHidden(true)
+                            }
                             viewerFooter
                         }
                     }
@@ -1109,7 +1127,22 @@ private struct PhotoViewerView: View {
                 }
                 video = MediaPlayback(item: item)
             }
-            .onDisappear { releaseVideo() }
+            .task(id: liveClipRef) {
+                live.close()
+                guard !liveClipRef.isEmpty, let find = callbacks.liveClip else { return }
+                let clip = await find(viewer.live.motionRef)
+                guard !Task.isCancelled else { return }
+                live.load(clip)
+                live.setSound(viewer.live.soundOn)
+                live.show(plays: viewer.live.plays)
+            }
+            .onChange(of: viewer.live.plays) { _, plays in live.show(plays: plays) }
+            .onChange(of: viewer.live.soundOn) { _, on in live.setSound(on) }
+            .onChange(of: holdsClip) { _, on in holdClip(on) }
+            .onDisappear {
+                releaseVideo()
+                live.close()
+            }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
                 slideshowPaused = true
             }
@@ -1147,6 +1180,32 @@ private struct PhotoViewerView: View {
         )
     }
 
+    private var liveClipRef: String {
+        viewer.hasLive && !viewer.slideshow && !viewer.live.motionRef.isEmpty ? "\(currentRef)|\(viewer.live.motionRef)" : ""
+    }
+
+    /// On the photo's own top edge, or under the bar when the photo reaches behind it.
+    private func livePhotoTop(_ geo: GeometryProxy) -> CGFloat {
+        let screen = wholeScreen(geo)
+        let aspect = PhotoGridMath.aspectRatio(for: viewer.current.aspectMilli)
+        let photoTop = (screen.height - min(screen.height, screen.width / aspect)) / 2
+        return max(0, photoTop + 8 - geo.safeAreaInsets.top - barFoot)
+    }
+
+    private func holdClip(_ on: Bool) {
+        if on {
+            heldClip = true
+            live.hold(true)
+            return
+        }
+        live.hold(false)
+        // The finger that lets go also ends a tap, which would hide the bars.
+        Task {
+            try? await Task.sleep(for: .milliseconds(250))
+            heldClip = false
+        }
+    }
+
     private func releaseVideo() {
         video?.teardown()
         video = nil
@@ -1181,6 +1240,12 @@ private struct PhotoViewerView: View {
                 } else if viewer.hasCurrent {
                     CentraidIconView(iconKey: viewer.current.kind.placeholderIcon, tint: Surface.meta, size: 36)
                 }
+                if viewer.hasLive, live.ready {
+                    MediaVideoSurface(player: live.player, gravity: .resizeAspectFill)
+                        .opacity(live.moving ? 1 : 0)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: live.moving)
+                        .accessibilityHidden(true)
+                }
             }
             .aspectRatio(aspect, contentMode: .fit)
             .clipped()
@@ -1195,6 +1260,8 @@ private struct PhotoViewerView: View {
             .accessibilityActions {
                 if viewer.slideshow {
                     Button(slideshowHeld ? KitWords.PLAY : KitWords.PAUSE) { slideshowHeld.toggle() }
+                } else if viewer.hasLive, viewer.live.hasPlay, live.ready {
+                    Button(viewer.live.play.label) { callbacks.tap(viewer.live.play.selectorID) }
                 }
             }
             .onTapGesture(count: 2) {
@@ -1205,7 +1272,7 @@ private struct PhotoViewerView: View {
                     slideshowHeld.toggle()
                     return
                 }
-                guard !detailsOpen else { return }
+                guard !detailsOpen, !heldClip else { return }
                 withAnimation(.easeInOut(duration: 0.2)) { chromeHidden.toggle() }
             }
             .gesture(
@@ -1221,8 +1288,17 @@ private struct PhotoViewerView: View {
                     }
             )
             .simultaneousGesture(
+                LongPressGesture(minimumDuration: 0.3, maximumDistance: 12)
+                    .sequenced(before: DragGesture(minimumDistance: 0))
+                    .updating($holdsClip) { value, held, _ in
+                        if case .second(true, _) = value { held = true }
+                    },
+                including: live.ready && !detailsOpen && !viewer.slideshow ? .all : .subviews
+            )
+            .simultaneousGesture(
                 DragGesture(minimumDistance: 16)
                     .onChanged { value in
+                        guard !heldClip else { return }
                         if zoomScale <= 1.01, !viewer.slideshow, !detailsOpen,
                            value.translation.height > 0,
                            value.translation.height > abs(value.translation.width) {
@@ -1237,6 +1313,7 @@ private struct PhotoViewerView: View {
                         }
                     }
                     .onEnded { value in
+                        guard !heldClip else { return }
                         let pulled = dismissDrag
                         if reduceMotion {
                             dismissDrag = 0
@@ -1320,6 +1397,7 @@ private struct PhotoViewerView: View {
 
     private var showsNotes: Bool {
         !caption.isEmpty || !viewer.originalNote.isEmpty || !viewer.originalError.isEmpty
+            || (viewer.hasLive && !viewer.live.note.isEmpty)
     }
 
     private var viewerNotes: some View {
@@ -1332,29 +1410,7 @@ private struct PhotoViewerView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             if !viewer.originalNote.isEmpty {
-                let layout = dynamicTypeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-                    : AnyLayout(HStackLayout(spacing: 12))
-                layout {
-                    Text(viewer.originalNote)
-                        .kitType(.meta)
-                        .foregroundStyle(Surface.meta)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if viewer.hasOriginalLoad {
-                        Button { callbacks.tap(viewer.originalLoad.selectorID) } label: {
-                            Text(viewer.originalLoad.label)
-                                .kitType(.meta)
-                                .kitStrong()
-                                .foregroundStyle(Surface.ink)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(minHeight: CentraidGeometry.targetMinCoarse)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier(viewer.originalLoad.selectorID)
-                    }
-                }
+                awayNote(viewer.originalNote, get: viewer.hasOriginalLoad ? viewer.originalLoad : nil)
             }
             if !viewer.originalError.isEmpty {
                 Text(viewer.originalError)
@@ -1363,6 +1419,43 @@ private struct PhotoViewerView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("photo-viewer-original-error")
+            }
+            if viewer.hasLive, !viewer.live.note.isEmpty {
+                awayNote(viewer.live.note, get: viewer.live.hasGet ? viewer.live.get : nil)
+            }
+            if viewer.hasLive, !viewer.live.error.isEmpty {
+                Text(viewer.live.error)
+                    .kitType(.meta)
+                    .foregroundStyle(StateColor.red.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    /// What is not on this phone, with the key that brings it.
+    private func awayNote(_ note: String, get: Centraid_Core_V1_RoomAction?) -> some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            Text(note)
+                .kitType(.meta)
+                .foregroundStyle(Surface.meta)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let get {
+                Button { callbacks.tap(get.selectorID) } label: {
+                    Text(get.label)
+                        .kitType(.meta)
+                        .kitStrong()
+                        .foregroundStyle(Surface.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(get.selectorID)
             }
         }
     }
