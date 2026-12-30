@@ -5,9 +5,9 @@
 //! | The question holds | The turn |
 //! | --- | --- |
 //! | `remind me to <x>` | proposes a reminder titled `<x>` (a change card) |
-//! | `plumber` | a read that matches no row ("Nothing in your vault answers that.") |
-//! | `due` | a read of the reminders |
-//! | `weather` | a route no one can read ("I didn’t understand that.") |
+//! | a phrase of [`COMMANDS`] | its command, on the date the question names when it names one |
+//! | `move them to <a date>` | a new date for what the answer before listed (one card, every row) |
+//! | `weather` | a route no one can read ("I didn’t understand. Did you mean:") |
 //! | `break the model` | a model failure ("Didn’t finish.") |
 //! | anything else | a short reply, streamed word by word (`CENTRAID_MOCK_MODEL_PACE_MS` slows it) |
 
@@ -26,6 +26,26 @@ pub fn wanted() -> bool {
     std::env::var(ENV).is_ok_and(|value| value == "1")
 }
 
+/// What a question holds and the command it becomes. ` [name]` is replaced by the date the question
+/// names, or left out.
+const COMMANDS: &[(&str, &str)] = &[
+    ("plumber", "find(event, query=\"plumber\")"),
+    ("than last month", "find(workout, start=@d1)"),
+    ("due", "find(task, status=open[due])"),
+    ("sleep", "find(daily_figure, metric=sleep_min[day])"),
+    ("steps", "find(daily_figure, metric=steps[day])"),
+    (
+        "eating out",
+        "calc(find(transaction, category=\"eating out\"[posted]), sum, amount)",
+    ),
+    ("spend", "calc(find(transaction[posted]), sum, amount)"),
+    ("photos", "find(photo[taken])"),
+    ("ravi", "find(person, query=\"Ravi\")"),
+    ("lunch", "find(event, query=\"Lunch with Ana\")"),
+    ("lease", "find(note, query=\"lease\")"),
+    ("today", "find(event[start])"),
+];
+
 pub struct MockModel;
 
 impl Model for MockModel {
@@ -37,12 +57,14 @@ impl Model for MockModel {
         if request.cancel.is_cancelled() {
             return Err(ModelError::Cancelled);
         }
-        let asked = resolved(&request.dynamic_prompt).to_lowercase();
+        let typed = resolved(&request.dynamic_prompt);
+        let asked = typed.to_lowercase();
+        let dated = request.dynamic_prompt.contains("@d1=");
         if asked.contains("break the model") {
             return Err(ModelError::Engine("asked to fail".to_owned()));
         }
         if request.gbnf_grammar.is_some() {
-            return Ok(output(route(&asked)));
+            return Ok(output(route(&typed, dated)));
         }
         let pace = std::env::var(PACE_ENV)
             .ok()
@@ -100,9 +122,10 @@ fn resolved(prompt: &str) -> String {
     asked
 }
 
-fn route(asked: &str) -> String {
+fn route(typed: &str, dated: bool) -> String {
+    let asked = typed.to_ascii_lowercase();
     if let Some(at) = asked.find("remind me to ") {
-        let title: String = asked[at + "remind me to ".len()..]
+        let title: String = typed[at + "remind me to ".len()..]
             .trim()
             .trim_end_matches(['.', '?', '!'])
             .chars()
@@ -115,16 +138,26 @@ fn route(asked: &str) -> String {
         };
         return format!("do(task.add(title=\"{title}\"))");
     }
-    if asked.contains("plumber") {
-        return "find(event, title=\"plumber\")".to_owned();
-    }
-    if asked.contains("due") {
-        return "find(task, status=open)".to_owned();
-    }
     if asked.contains("weather") {
         return "no tool fits".to_owned();
     }
-    "chat()".to_owned()
+    if asked.contains("move them to") {
+        return "do(task.edit(id=@s1, due=@d1))".to_owned();
+    }
+    let Some((_, command)) = COMMANDS.iter().find(|(held, _)| asked.contains(held)) else {
+        return "chat()".to_owned();
+    };
+    match command.split_once('[') {
+        Some((before, rest)) => {
+            let (name, after) = rest.split_once(']').unwrap_or((rest, ""));
+            if dated {
+                format!("{before}, {name}=@d1{after}")
+            } else {
+                format!("{before}{after}")
+            }
+        }
+        None => (*command).to_owned(),
+    }
 }
 
 #[cfg(test)]
@@ -140,11 +173,15 @@ mod tests {
     #[test]
     fn each_set_prompt_routes_to_its_turn() {
         assert_eq!(
-            route("remind me to bring ana a card."),
-            "do(task.add(title=\"bring ana a card\"))"
+            route("Remind me to bring Ana a card.", false),
+            "do(task.add(title=\"bring Ana a card\"))"
         );
-        assert!(route("when did i last see the plumber?").starts_with("find(event"));
-        assert!(route("what is due this week?").starts_with("find(task"));
-        assert_eq!(route("hello"), "chat()");
+        assert!(route("when did i last see the plumber?", false).starts_with("find(event"));
+        assert_eq!(
+            route("what is due this week?", true),
+            "find(task, status=open, due=@d1)"
+        );
+        assert_eq!(route("what is due?", false), "find(task, status=open)");
+        assert_eq!(route("hello", false), "chat()");
     }
 }

@@ -529,6 +529,7 @@ fn spending_bars(days: &Days) -> (Vec<Days>, &'static str) {
 
 pub(super) struct Spent {
     pub measured: Measured,
+    pub currency: String,
     pub top: Option<(String, String)>,
 }
 
@@ -688,6 +689,7 @@ pub(super) fn spending(
             .top
             .filter(|_| categories > 1)
             .map(|(id, title, _)| (id, title)),
+        currency,
     })
 }
 

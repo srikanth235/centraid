@@ -86,6 +86,55 @@ impl Cards {
         found
     }
 
+    pub(super) fn holds(&self, id: &str) -> bool {
+        self.0.contains_key(id)
+    }
+
+    /// Each repeating event on the day it is shown for: its start there, by its id.
+    pub(super) fn held_on(&mut self, starts: &BTreeMap<String, String>) {
+        for (id, start) in starts {
+            if let Some(Card::Event(event)) = self.0.get_mut(id) {
+                let timing = if start.len() > 10 {
+                    "floating"
+                } else {
+                    "all-day"
+                };
+                event.starts.clone_from(start);
+                timing.clone_into(&mut event.timing);
+            }
+        }
+    }
+
+    /// The reminders without the name of their list, under a sentence that says it.
+    pub(super) fn unfiled(&mut self) {
+        for card in self.0.values_mut() {
+            if let Card::Task(card) = card {
+                card.home = None;
+            }
+        }
+    }
+
+    pub(super) fn title(&self, id: &str) -> Option<&str> {
+        Some(match self.0.get(id)? {
+            Card::Task(card) => &card.row.title,
+            Card::Note(card) => &card.row.title,
+            Card::Doc(card) => &card.title,
+            Card::Payment(card) => &card.title,
+            Card::Workout(card) => &card.title,
+            Card::Person(card) => &card.title,
+            Card::Event(card) => &card.title,
+            Card::Locker(card) => &card.title,
+        })
+    }
+
+    /// The lists its reminders are in: a name and an id.
+    pub(super) fn lists(&self) -> impl Iterator<Item = (String, String)> {
+        self.0.values().filter_map(|card| match card {
+            Card::Task(card) => card.home.clone().zip(card.row.parent_id.clone()),
+            _ => None,
+        })
+    }
+
     fn take<R: 'static>(
         &mut self,
         b: &mut Build<'_>,

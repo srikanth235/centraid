@@ -209,6 +209,7 @@ pub fn proposal_to_wire(
             destructive: is_destructive_op(&command),
             when,
             changes: String::new(),
+            id: slot_text(&call.slots, "id").unwrap_or_default(),
         });
     }
 
@@ -344,6 +345,9 @@ impl CoreDoor {
             }
 
             let is_create = mints_id(&command);
+            if is_create && let Some(Value::String(title)) = input_map.get_mut("title") {
+                *title = super::reply::opening(title);
+            }
             let mut resolved_call = call.clone();
             if is_create && !input_map.contains_key("id") {
                 let minted = vault.ids().next();
@@ -484,6 +488,7 @@ impl CoreDoor {
                             .unwrap_or_default()
                             .to_owned(),
                         changes: row_changes.join("\n"),
+                        id: step_id,
                     });
                 }
                 ExecutionMode::Commit {

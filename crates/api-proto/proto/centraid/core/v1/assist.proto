@@ -603,6 +603,8 @@ message AssistPendingStep {
   // What moved on the row, spelled (`name "A" → "B"`): an edit's or a reschedule's own
   // line. Empty when the step names no field.
   string changes = 7;
+  // The row it changes, or the one it will make.
+  string id = 8;
 }
 
 // The member tapped Confirm.

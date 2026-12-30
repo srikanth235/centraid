@@ -268,6 +268,9 @@ catalog! {
     plain reply_add_time = ("Add a time", "Add a time");
     plain reply_inbox = ("Inbox", "Inbox");
     plain reply_add_category = ("Add a category", "Add a category");
+    plain reply_now = ("{label}: {to}", "{label}: {to}");
+    plain reply_was = ("{label}: {from} → {to}", "{label}: {from} → {to}");
+    plain reply_none = ("none", "none");
     plain reply_label_day = ("Day", "Day");
     plain reply_label_ends = ("Ends", "Ends");
     plain reply_label_list = ("List", "List");

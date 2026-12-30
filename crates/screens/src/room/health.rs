@@ -63,9 +63,8 @@ pub fn registry() -> Registry {
         .merge(water::registry())
         .exact(TRENDS, || Box::new(TrendsRoom::default()))
         .with(Box::new(|key| {
-            key.strip_prefix("health/metric/")
-                .filter(|code| SUMMARY_METRICS.contains(code))
-                .map(|code| Box::new(MetricRoom::new(code)) as Box<dyn RoomScreen>)
+            MetricRoom::of(key.strip_prefix("health/metric/")?)
+                .map(|page| Box::new(page) as Box<dyn RoomScreen>)
         }))
         .exact(HEALTH, || Box::new(SummaryRoom))
         .exact(CONNECT, || Box::new(ConnectRoom))
@@ -1785,25 +1784,61 @@ struct Bar {
 /// One metric's page: bars against the member's typical (days for a week or a month, each month's
 /// daily average for six months or a year), its daily average, best day or month, total and days
 /// above typical, then what the figure is. A day that is not over counts in the total alone.
+/// The page of one figure over the days a chat answered for.
+pub(super) fn metric_between(metric: &str, from: &str, to: &str) -> String {
+    format!("health/metric/{metric}/{from}/{to}")
+}
+
 struct MetricRoom {
     metric: String,
+    /// The days the page was opened on, until a period is chosen.
+    window: Option<(String, String)>,
     period: Period,
     readout_point_id: String,
 }
 
 impl MetricRoom {
-    fn new(metric: &str) -> Self {
-        Self {
+    fn of(rest: &str) -> Option<Self> {
+        let mut parts = rest.split('/');
+        let metric = parts.next().filter(|code| SUMMARY_METRICS.contains(code))?;
+        let window = match (parts.next(), parts.next(), parts.next()) {
+            (None, ..) => None,
+            (Some(from), Some(to), None)
+                if from <= to
+                    && [from, to]
+                        .iter()
+                        .all(|day| crate::kit::civil::epoch_day_of(day).is_some()) =>
+            {
+                Some((from.to_owned(), to.to_owned()))
+            }
+            _ => return None,
+        };
+        Some(Self {
             metric: metric.to_owned(),
+            window,
             period: Period::Week,
             readout_point_id: String::new(),
-        }
+        })
+    }
+
+    fn months(&self) -> Option<i64> {
+        let Some((from, to)) = &self.window else {
+            return self.period.months();
+        };
+        let days = crate::kit::civil::epoch_day_of(to)? - crate::kit::civil::epoch_day_of(from)?;
+        let month = |day: &str| -> Option<i64> {
+            Some(day.get(..4)?.parse::<i64>().ok()? * 12 + day.get(5..7)?.parse::<i64>().ok()?)
+        };
+        (days > 31).then_some(month(to)? - month(from)? + 1)
     }
 }
 
 impl RoomScreen for MetricRoom {
     fn key(&self) -> String {
-        format!("health/metric/{}", self.metric)
+        match &self.window {
+            Some((from, to)) => metric_between(&self.metric, from, to),
+            None => format!("health/metric/{}", self.metric),
+        }
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
@@ -1865,13 +1900,21 @@ impl RoomScreen for MetricRoom {
             false,
             Period::ALL
                 .iter()
-                .map(|(period, id)| blocks::option(id, &period.label(), *period == self.period))
+                .map(|(period, id)| {
+                    let chosen = self.window.is_none() && *period == self.period;
+                    blocks::option(id, &period.label(), chosen)
+                })
                 .collect(),
             "range",
         ));
 
-        let last = last_finished(&metric, &today);
-        let current = rows.iter().find(|row| row.day == today && last < today);
+        let end = self
+            .window
+            .as_ref()
+            .map_or_else(|| today.clone(), |(_, to)| to.clone().min(today.clone()));
+        let last = last_finished(&metric, &today).min(end.clone());
+        let unfinished = last_finished(&metric, &today) < today && end == today;
+        let current = rows.iter().find(|row| row.day == today && unfinished);
         let so_far = current.map(|row| row.value);
         let mut includes_store = current.is_some_and(|row| row.from_store);
         let mut bars = Vec::new();
@@ -1883,13 +1926,16 @@ impl RoomScreen for MetricRoom {
             at: at as f64,
             label: label.chars().next().map(String::from).unwrap_or_default(),
         };
-        if let Some(months) = self.period.months() {
-            let first = month_first(&today, months - 1).unwrap_or_else(|| today.clone());
+        let window_from = self.window.as_ref().map(|(from, _)| from.clone());
+        if let Some(months) = self.months() {
+            let first = month_first(&end, months - 1)
+                .max(window_from)
+                .unwrap_or_else(|| end.clone());
             for back in (0..months).rev() {
-                let Some(from) = month_first(&today, back) else {
+                let Some(from) = month_first(&end, back).map(|from| from.max(first.clone())) else {
                     continue;
                 };
-                let to = month_first(&today, back - 1)
+                let to = month_first(&end, back - 1)
                     .map(|next| shift_day(&next, -1))
                     .filter(|end| end.as_str() < last.as_str())
                     .unwrap_or_else(|| last.clone());
@@ -1929,15 +1975,32 @@ impl RoomScreen for MetricRoom {
             }
             ticks = (0..months)
                 .map(|at| {
-                    let month = month_first(&today, months - 1 - at).unwrap_or_default();
+                    let month = month_first(&end, months - 1 - at).unwrap_or_default();
                     tick(at, &month_short_of(&month))
                 })
                 .collect();
-            caption = crate::kit::civil::months(EN, &first, &today);
+            caption = crate::kit::civil::months(EN, &first, &end);
         } else {
-            let span = if self.period == Period::Month { 30 } else { 7 };
-            let first = shift_day(&today, -(span - 1));
-            ticks = if self.period == Period::Month {
+            let first = window_from.unwrap_or_else(|| {
+                let days = if self.period == Period::Month { 30 } else { 7 };
+                shift_day(&end, 1 - days)
+            });
+            let span = crate::kit::civil::epoch_day_of(&end)
+                .zip(crate::kit::civil::epoch_day_of(&first))
+                .map_or(1, |(end, first)| end - first + 1);
+            let older = if self.window.is_some() {
+                match metric_days(b, &owner, &metric, &first, &end) {
+                    Ok(rows) => Some(rows),
+                    Err(refused) => {
+                        return frame
+                            .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                            .build();
+                    }
+                }
+            } else {
+                None
+            };
+            ticks = if span > 7 {
                 vec![tick(0, ""), tick(span - 1, "")]
             } else {
                 (0..span)
@@ -1947,7 +2010,8 @@ impl RoomScreen for MetricRoom {
                     })
                     .collect()
             };
-            for row in rows.iter().filter(|row| row.day >= first) {
+            let shown = older.as_deref().unwrap_or(&rows);
+            for row in shown.iter().filter(|row| row.day >= first) {
                 includes_store |= row.from_store;
                 let day = &row.day;
                 if *day <= last {
@@ -1965,7 +2029,7 @@ impl RoomScreen for MetricRoom {
                     when: crate::kit::civil::short(EN, day, &today),
                 });
             }
-            caption = crate::kit::civil::days(EN, &first, &today, &today);
+            caption = crate::kit::civil::days(EN, &first, &end, &today);
         }
 
         let mut content = vec![range_choice];
@@ -2098,7 +2162,7 @@ impl RoomScreen for MetricRoom {
             compact: false,
         }));
 
-        let by_month = self.period.months().is_some();
+        let by_month = self.months().is_some();
         let mut facts = Vec::new();
         if let Some(bar) = best {
             let label = match (lower_better, by_month) {
@@ -2160,6 +2224,7 @@ impl RoomScreen for MetricRoom {
             ("range", Input::Option(value)) => {
                 if let Some((period, _)) = Period::ALL.iter().find(|(_, id)| id == value) {
                     self.period = *period;
+                    self.window = None;
                 }
                 self.readout_point_id.clear();
             }

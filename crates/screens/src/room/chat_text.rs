@@ -3,44 +3,6 @@ use crate::kit::rich_text::{self, Address, LinkTarget};
 use crate::strings::{Locale, chat as words};
 use centraid_api_proto::core_v1 as wire;
 
-fn cells(line: &str) -> Option<Vec<String>> {
-    let inner = line.trim().strip_prefix('|')?.strip_suffix('|')?;
-    let parts: Vec<_> = inner.split('|').map(|s| s.trim().to_owned()).collect();
-    (2..=12).contains(&parts.len()).then_some(parts)
-}
-
-fn table(lines: &[&str]) -> Option<wire::RoomChatPart> {
-    let header = cells(lines.first()?)?;
-    let separator = cells(lines.get(1)?)?;
-    if header.len() != separator.len()
-        || !separator.iter().all(|s| {
-            let rule = s.trim_matches(':');
-            rule.len() >= 3 && rule.bytes().all(|b| b == b'-')
-        })
-    {
-        return None;
-    }
-    let count = header.len();
-    let right_columns = separator
-        .iter()
-        .enumerate()
-        .filter(|(_, rule)| rule.ends_with(':'))
-        .filter_map(|(column, _)| u32::try_from(column).ok())
-        .collect();
-    let mut rows = vec![wire::RoomChatRow { cells: header }];
-    for line in &lines[2..] {
-        let Some(cells) = cells(line).filter(|v| v.len() == count) else {
-            break;
-        };
-        rows.push(wire::RoomChatRow { cells });
-    }
-    Some(wire::RoomChatPart {
-        rows,
-        right_columns,
-        ..Default::default()
-    })
-}
-
 /// An answer's links are the model's words, and open nothing.
 struct Said;
 
@@ -94,16 +56,10 @@ pub(super) fn parts(
                 }),
                 ..Default::default()
             });
-        } else if let Some(block) = table(&lines[i..]) {
-            i += block.rows.len() + 1;
-            out.push(block);
         } else {
             let start = i;
             i += 1;
-            while i < lines.len()
-                && !lines[i].trim_start().starts_with("```")
-                && table(&lines[i..]).is_none()
-            {
+            while i < lines.len() && !lines[i].trim_start().starts_with("```") {
                 i += 1;
             }
             let said = lines[start..i].join("\n");
@@ -122,22 +78,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn markdown_keeps_code_literal_and_tables_rectangular() {
+    fn markdown_keeps_code_literal() {
         let mut snippets = Vec::new();
         let blocks = parts(
             &mut Sel::default(),
             "a",
-            "# Plan\n| Week | Cost |\n| --- | ---: |\n| 1 | 25 |\n```rs\n  **raw**\n```\nNext",
+            "# Plan\n```rs\n  **raw**\n```\nNext",
             &mut snippets,
         );
-        assert_eq!(blocks.len(), 4);
-        assert_eq!(blocks[1].rows[1].cells, ["1", "25"]);
-        assert_eq!(blocks[1].right_columns, [1]);
+        assert_eq!(blocks.len(), 3);
         assert_eq!(snippets, ["  **raw**"]);
         assert_eq!(
-            blocks[2].copy_code.as_ref().map(|copy| copy.icon.as_str()),
+            blocks[1].copy_code.as_ref().map(|copy| copy.icon.as_str()),
             Some("Copy")
         );
-        assert_eq!(blocks[3].prose[0].spans[0].text, "Next");
+        assert_eq!(blocks[2].prose[0].spans[0].text, "Next");
     }
 }

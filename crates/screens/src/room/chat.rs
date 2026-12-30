@@ -39,6 +39,9 @@ pub fn registry() -> Registry {
         .exact(REMOVE_MODEL, || Box::new(RemoveModelConfirm::default()))
         .exact(DELETE_ALL, || Box::new(DeleteAllConfirm::default()))
         .with(Box::new(|key| {
+            if let Some(asked) = key.strip_prefix(super::chat_change::DETAIL) {
+                return super::chat_change::detail_sheet(asked);
+            }
             if let Some(id) = key
                 .strip_prefix(THREADS_FROM)
                 .filter(|id| !id.is_empty() && !id.contains('/'))
@@ -80,7 +83,7 @@ pub fn registry() -> Registry {
         }))
 }
 
-fn entity_route(kind: &str, id: &str) -> Option<String> {
+pub(super) fn entity_route(kind: &str, id: &str) -> Option<String> {
     let route = super::home::route_for_entity(kind, id);
     (route != super::shell::HOME).then_some(route)
 }
@@ -188,88 +191,7 @@ pub(super) fn open_event(door: &dyn Door, id: &str) -> Outcome {
     }
 }
 
-fn card_detail(b: &mut Build<'_>, kind: &str, id: &str) -> Option<String> {
-    use centraid_domain::apps::{calendar, reminders};
-    let args = Args::new().text("id", id);
-    Some(match kind {
-        "task" => b
-            .run(&reminders::BY_ID, &args)
-            .ok()
-            .and_then(|page| page.rows.into_iter().next())
-            .filter(|task| task.status == "open")
-            .map(|task| {
-                let (day, time) = super::reminders::due_parts(
-                    b.door,
-                    task.due.as_deref(),
-                    task.due_timing.as_deref(),
-                );
-                let day = day.unwrap_or_default();
-                day_and_time(b.door, &day, &clock(b.door, &time))
-            })
-            .unwrap_or_default(),
-        "event" => {
-            let event = b
-                .run(&calendar::BY_ID, &args)
-                .ok()?
-                .rows
-                .into_iter()
-                .next()?;
-            if !event_visible(b.door, &event) {
-                return None;
-            }
-            let when = event_when(b.door, &event);
-            match event.location.filter(|place| !place.trim().is_empty()) {
-                Some(place) => format!("{when} · {place}"),
-                None => when,
-            }
-        }
-        _ => String::new(),
-    })
-}
-
-fn clock(door: &dyn Door, hhmm: &str) -> String {
-    if hhmm.is_empty() {
-        String::new()
-    } else {
-        door.time_at(hhmm)
-    }
-}
-
-fn day_and_time(door: &dyn Door, day: &str, time: &str) -> String {
-    if day.is_empty() {
-        return String::new();
-    }
-    let day = crate::kit::civil::short(EN, day, &door.today());
-    if time.is_empty() {
-        return day;
-    }
-    fill(
-        &crate::strings::shared::version_when(EN),
-        &[("day", &day), ("time", time)],
-    )
-}
-
-fn event_when(door: &dyn Door, event: &centraid_domain::apps::calendar::EventDetail) -> String {
-    let local = |value: &str| {
-        super::calendar::local_wall(door, value, &event.timing).unwrap_or_else(|| value.to_owned())
-    };
-    let start = local(&event.starts);
-    let day = start.get(..10).unwrap_or_default();
-    if event.timing == "all-day" {
-        return day_and_time(door, day, "");
-    }
-    let at = |wall: &str| clock(door, wall.get(11..16).unwrap_or_default());
-    let mut time = at(&start);
-    if let Some(end) = event.ends.as_deref().map(local)
-        && end.get(..10) == Some(day)
-        && !time.is_empty()
-    {
-        time = format!("{time}–{}", at(&end));
-    }
-    day_and_time(door, day, &time)
-}
-
-/// A vault item an answer named, as a card in its app's colour.
+/// A photo or document a question attached, or a Locker item.
 pub(super) fn chat_item(
     b: &mut Build<'_>,
     id: &str,
@@ -278,30 +200,14 @@ pub(super) fn chat_item(
     kind: &str,
     entity_id: &str,
 ) -> wire::RoomChatItem {
-    let Some(detail) = card_detail(b, kind, entity_id) else {
-        return wire::RoomChatItem {
-            title: words::event_unavailable(EN),
-            gone: true,
-            ..Default::default()
-        };
-    };
     let (app_key, app_label) = app_of_kind(kind);
-    let handler = if kind == "event" {
-        Some(Handler::Tag(format!("chat:event:{entity_id}")))
-    } else {
-        entity_route(kind, entity_id).map(Handler::Open)
-    };
     wire::RoomChatItem {
         title: title.to_owned(),
-        meta: if detail.is_empty() {
-            meta.to_owned()
-        } else {
-            detail
-        },
+        meta: meta.to_owned(),
         app_key: app_key.to_owned(),
         app_label,
-        selector_id: handler
-            .map(|handler| b.sel.on(id.to_owned(), handler))
+        selector_id: entity_route(kind, entity_id)
+            .map(|route| b.sel.on(id.to_owned(), Handler::Open(route)))
             .unwrap_or_default(),
         ..wire::RoomChatItem::default()
     }
@@ -410,7 +316,7 @@ struct ChatRootRoom {
 impl RoomScreen for ChatRootRoom {
     fn invalidate_reads(&mut self) {
         self.assist.thread_title = None;
-        self.assist.forget_starters();
+        self.assist.forget_reads();
     }
 
     fn key(&self) -> String {
@@ -426,7 +332,7 @@ impl RoomScreen for ChatRootRoom {
                 &[("question", &question)],
             )));
         }
-        self.assist.stored_texts.clear();
+        self.assist.begin(b.door);
         blocks_out.push(thread_block(&mut self.assist, b, Vec::new(), false, None));
 
         // Saved supplies the title and the pin. A rename from the chats list invalidates it.
@@ -471,6 +377,11 @@ impl RoomScreen for ChatRootRoom {
             .unwrap_or_default()
     }
 
+    fn on_answer(&mut self, door: &dyn Door, answer: &str) {
+        let thread = self.assist.thread_id.clone();
+        self.assist.on_answer(door, thread.as_deref(), answer);
+    }
+
     fn on_assist(&mut self, e: &mut Event<'_>, event: &wire::AssistEvent) -> Option<Outcome> {
         self.assist.on_assist(e, event)
     }
@@ -498,6 +409,7 @@ fn thread_block(
         &mut b.ui.fields,
         &mut messages,
         vault_replaceable,
+        b.door,
     );
     let empty = messages.is_empty();
     let setup = assist.setup(&mut b.sel, b.door);
@@ -1086,7 +998,6 @@ impl ChatHistory {
         b.read(&reads::MESSAGES.decl);
         b.read(&reads::MESSAGE_CARDS.decl);
         b.read(&reads::MESSAGE_ATTACHMENTS.decl);
-        b.read(&reads::MESSAGE_APPS.decl);
         b.read(&reads::MESSAGE_STEPS.decl);
         while self.pages < wanted && (self.pages == 0 || self.earlier) {
             let end = self.messages.front().map_or(before, |m| m.ordinal);
@@ -1141,7 +1052,7 @@ struct ThreadDetailRoom {
 impl RoomScreen for ThreadDetailRoom {
     fn invalidate_reads(&mut self) {
         self.history = ChatHistory::default();
-        self.assist.forget_starters();
+        self.assist.forget_reads();
     }
 
     fn key(&self) -> String {
@@ -1212,7 +1123,7 @@ impl RoomScreen for ThreadDetailRoom {
         }
 
         let live = self.assist.has_live();
-        self.assist.stored_texts.clear();
+        self.assist.begin(b.door);
         self.reveal_targets.clear();
         let mut thread_messages = Vec::new();
         let mut last_question: Option<(&reads::MessageRow, &chat_stored::Parts)> = None;
@@ -1227,11 +1138,15 @@ impl RoomScreen for ThreadDetailRoom {
                 for (n, each) in exchange.rows.iter().enumerate() {
                     let mut message = chat_stored::message(
                         b,
-                        Some(&mut chat_stored::Reveal {
-                            shown: &self.revealed,
-                            targets: &mut self.reveal_targets,
-                        }),
-                        &mut self.assist.stored_texts,
+                        &mut chat_stored::Drawing {
+                            texts: &mut self.assist.stored_texts,
+                            replies: &mut self.assist.replies,
+                            feet: &mut self.assist.feet,
+                            reveal: Some(&mut chat_stored::Reveal {
+                                shown: &self.revealed,
+                                targets: &mut self.reveal_targets,
+                            }),
+                        },
                         each,
                         &exchange.parts,
                     );
@@ -1254,11 +1169,15 @@ impl RoomScreen for ThreadDetailRoom {
             }
             thread_messages.push(chat_stored::message(
                 b,
-                Some(&mut chat_stored::Reveal {
-                    shown: &self.revealed,
-                    targets: &mut self.reveal_targets,
-                }),
-                &mut self.assist.stored_texts,
+                &mut chat_stored::Drawing {
+                    texts: &mut self.assist.stored_texts,
+                    replies: &mut self.assist.replies,
+                    feet: &mut self.assist.feet,
+                    reveal: Some(&mut chat_stored::Reveal {
+                        shown: &self.revealed,
+                        targets: &mut self.reveal_targets,
+                    }),
+                },
                 row,
                 &self.history.parts,
             ));
@@ -1455,11 +1374,19 @@ impl RoomScreen for ThreadDetailRoom {
             .assist
             .handle_event(e, Some(&id), last.as_deref(), tag, input)
             .unwrap_or_default();
+        if std::mem::take(&mut self.assist.rewrote) {
+            self.invalidate_reads();
+        }
         if !self.assist.has_live() && self.assist.hidden_vault == 0 && !self.assist.editing_vault()
         {
             self.vault_shown = None;
         }
         outcome
+    }
+
+    fn on_answer(&mut self, door: &dyn Door, answer: &str) {
+        let id = self.id.clone();
+        self.assist.on_answer(door, Some(&id), answer);
     }
 
     fn on_assist(&mut self, e: &mut Event<'_>, event: &wire::AssistEvent) -> Option<Outcome> {

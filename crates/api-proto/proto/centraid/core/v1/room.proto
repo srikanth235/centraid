@@ -828,15 +828,13 @@ message RoomChatThread {
   RoomChatSetup setup = 3;
   // "A newer model is ready": an offer drawn above the composer while the chat still answers.
   RoomChatBanner banner = 4;
-  reserved 5, 8;
-  reserved "intro", "searching";
   // The pill that scrolls back to the newest message while the member reads above it ("Latest").
-  string latest_label = 6;
-  RoomAction earlier = 7;
+  string latest_label = 5;
+  RoomAction earlier = 6;
   // Set only on an empty chat.
-  RoomChatGreeting greeting = 9;
+  RoomChatGreeting greeting = 7;
   // At most four, only on an empty chat with an empty draft.
-  repeated RoomChatStarter starters = 10;
+  repeated RoomChatStarter starters = 8;
 }
 
 message RoomChatGreeting {
@@ -856,46 +854,107 @@ message RoomChatMessage {
   string key = 1;
   // The member's own words (a bubble); else the assistant's answer.
   bool mine = 2;
+  // What Copy, Share and Read aloud take, and a question's words.
   string text = 3;
-  // "Stopped", "Proposed", "The document was cut short".
+  // "Stopped", "The document was cut short".
   repeated RoomChip chips = 4;
+  // What a question attached, a page a guide opens, or a Locker item.
   repeated RoomChatItem items = 5;
-  // The answer is still arriving: `text` grows with each room the core pushes.
+  // The answer is still arriving: `parts` grows with each room the core pushes.
   bool streaming = 6;
-  reserved 7, 10, 15, 16, 17;
-  reserved "activity", "notice", "activity_steps", "activity_label", "highlight";
-  // The row under the latest finished answer: Copy, Try again.
-  repeated RoomAction actions = 8;
-  // A write the answer proposed or made, as a card.
-  RoomChatChange change = 9;
-  // Deterministic follow-up choices, rendered after the result cards in this message.
-  repeated RoomAction reply_chips = 11;
-  repeated RoomChatPart parts = 12;
-  string read_aloud_label = 13;
-  string stop_reading_label = 14;
-  // The apps the answer read, or what it is doing now.
-  RoomChatWork work = 18;
+  RoomChatReply reply = 7;
+  // A write that waits for the member's tap, under what `reply.lead` asks.
+  RoomChatChange change = 8;
+  // The model's own words.
+  repeated RoomChatPart parts = 9;
+  // "Looking in Money…", until the answer is here.
+  string looking = 10;
   // The long-press menu's core-handled entries: Copy, Edit on the last question, Try again on the last answer.
-  repeated RoomAction menu = 19;
+  repeated RoomAction menu = 11;
   // How the answer ended when it did not finish.
-  RoomChatEnded ended = 20;
+  RoomChatEnded ended = 12;
   // On a question that has earlier versions.
-  RoomChatVersions versions = 21;
+  RoomChatVersions versions = 13;
   // The question being edited, drawn as a field in place.
-  RoomChatEdit edit = 22;
+  RoomChatEdit edit = 14;
   // The shell inserts Select text, Read aloud and Share into `menu` natively, with these words.
-  string select_text_label = 23;
-  string share_label = 24;
+  string select_text_label = 15;
+  string share_label = 16;
+  string read_aloud_label = 17;
+  string stop_reading_label = 18;
   // After the question being edited.
-  bool dimmed = 25;
+  bool dimmed = 19;
 }
 
-// "Looking in Money…" while running; "Looked in Calendar and People" once finished. A tap shows
-// `steps` inline; with none there is no chevron.
-message RoomChatWork {
+// AN ANSWER: a sentence first, then at most one thing under it, then at most three buttons
+// (`ChatSleep`, `ChatItems`, `ChatWhich`).
+message RoomChatReply {
+  // The names of the member's things in it are links. Absent under the model's own words.
+  RoomRichLine lead = 1;
+  // The person the sentence is about, before it.
+  RoomInitials face = 2;
+  // One of these.
+  RoomChatGraph graph = 3;
+  repeated RoomRow rows = 4;
+  RoomChatPhotos photos = 5;
+  repeated RoomChatFace faces = 6;
+  // Under `rows`: "Show more", then "Add something".
+  RoomAction more = 7;
+  RoomAction add = 8;
+  // The line that opens the page the answer is from. Without a selector it only says where it looked.
+  RoomChatSource source = 9;
+  // `primary`: it narrows the answer now, and a tap takes that back.
+  repeated RoomAction buttons = 10;
+  // "A general answer, not from your things. It can be wrong."
+  string note = 11;
+}
+
+message RoomChatSource {
+  string app_key = 1;
+  string text = 2;
+  string selector_id = 3;
+}
+
+// Bars on one of the widgets' grounds. The screen reader hears `figure`, `caption` and `a11y_label`,
+// never one stop for each bar.
+message RoomChatGraph {
+  // A ground of `design/tokens.toml`: "night", "rose", "navy".
+  string ground = 1;
+  string figure = 2;
+  string caption = 3;
+  repeated RoomChatBar bars = 4;
+  // Of the tallest bar, in thousandths; 0 draws no line.
+  uint32 average_milli = 5;
+  // Disabled at the newest.
+  RoomAction earlier = 6;
+  RoomAction later = 7;
+  // Week, Month, Year; `primary` is the one in view.
+  repeated RoomAction spans = 8;
+  string a11y_label = 9;
+}
+
+message RoomChatBar {
   string label = 1;
-  bool running = 2;
-  repeated string steps = 3;
+  // Of the tallest bar, in thousandths.
+  uint32 height_milli = 2;
+  // Nothing was measured: a stub, never a zero.
+  bool absent = 3;
+  // The bar the sentence is about.
+  bool bright = 4;
+}
+
+// The first is drawn large. `more` ("18 more") lies over the last one.
+message RoomChatPhotos {
+  repeated RoomPhotoTile tiles = 1;
+  RoomAction more = 2;
+}
+
+message RoomChatFace {
+  string selector_id = 1;
+  RoomInitials initials = 2;
+  string name = 3;
+  // What tells the two apart: "Colleague".
+  string detail = 4;
 }
 
 message RoomChatEnded {
@@ -924,71 +983,47 @@ message RoomChatPart {
   repeated RoomRichLine prose = 1;
   string code = 2;
   RoomAction copy_code = 3;
-  repeated RoomChatRow rows = 4;
-  // The table's columns drawn right-aligned (its separator row ends in a colon).
-  repeated uint32 right_columns = 5;
 }
 
-message RoomChatRow {
-  repeated string cells = 1;
-}
-
-enum RoomChatChangeState {
-  ROOM_CHAT_CHANGE_STATE_UNSPECIFIED = 0;
-  // Waiting for the member's tap: nothing is written.
-  ROOM_CHAT_CHANGE_STATE_PROPOSED = 1;
-  ROOM_CHAT_CHANGE_STATE_DONE = 2;
-  ROOM_CHAT_CHANGE_STATE_UNDONE = 3;
-  // The tap wrote nothing: the rows moved, or an item is gone.
-  ROOM_CHAT_CHANGE_STATE_NOT_DONE = 4;
-  ROOM_CHAT_CHANGE_STATE_DISMISSED = 5;
-  // Waiting for one or more required or ambiguous fields before Confirm enables.
-  ROOM_CHAT_CHANGE_STATE_NEEDS_INPUT = 6;
-}
-
-// One editable or missing field pill on an interactive Proposal Card.
-message RoomChatChangeField {
-  string key = 1;
-  string label = 2;
-  string value = 3;
-  bool missing = 4;
-  bool ambiguous = 5;
-  string question = 6;
-  RoomAction action = 7;
-  repeated RoomAction choices = 8;
-}
-
-// A CHANGE CARD (`ChatCards`, `ChatCardsMore`): one write the chat proposed, and how it ended.
+// A WRITE THAT WAITS FOR A TAP (`ChatCards`, `ChatCardsMore`): what it will do. Once it is settled the
+// message's `reply` says how it ended.
 message RoomChatChange {
-  RoomChatChangeState state = 1;
-  // "Proposed change", "Done", "Done: 2 changes", "Not done", "Undone".
-  string heading = 2;
-  repeated RoomChatChangeStep steps = 3;
-  // While proposed: the primary ("Add"), "Edit" when the full form exists, then "Not now".
-  repeated RoomAction actions = 4;
-  // "That changed since. Ask again.", "This item is gone."
-  string note = 5;
-  // The write deletes, cancels or cannot be taken back: the confirm is the destructive control.
-  bool destructive = 6;
-  string remaining = 7;
-  // Interactive field pills rendered on the unified Proposal Card.
-  repeated RoomChatChangeField fields = 8;
-  reserved 9;
-  reserved "open_editor";
+  repeated RoomChatChangeRow rows = 1;
+  // "And 4 more changes".
+  string remaining = 2;
+  repeated RoomChatChangeField fields = 3;
+  // Disabled while a detail is missing or every row is left out; `destructive` when it cannot be
+  // taken back.
+  RoomAction confirm = 4;
+  // The cross.
+  RoomAction dismiss = 5;
 }
 
-message RoomChatChangeStep {
+message RoomChatChangeRow {
   string title = 1;
-  // "Reminders · today, 10:45", "Reminders · done".
-  string meta = 2;
-  string app_key = 3;
-  string app_label = 4;
-  // Takes this step back; absent when it cannot be ("This can no longer be undone…" is then `note`).
-  RoomAction undo = 5;
-  string note = 6;
-  string changes = 7;
-  // Once settled, the line the step becomes ("Reminder added", "Moved to Friday", "Not saved", "Undone").
-  string receipt = 8;
+  RoomMark mark = 2;
+  // "Sun" and "Thu": what moves, as it was and as it will be.
+  string before = 3;
+  string after = 4;
+  // What else the change writes on it, a line for each.
+  repeated string details = 5;
+  // A tap leaves the row out, or puts it back; empty when it cannot be left out.
+  string selector_id = 6;
+  bool left_out = 7;
+  string a11y_label = 8;
+}
+
+// A detail of the change as a key: "Add a time", "Errands".
+message RoomChatChangeField {
+  string label = 1;
+  // What it says before the value to a screen reader ("List").
+  string a11y_label = 2;
+  string icon = 3;
+  // Nothing is chosen yet and the change needs it.
+  bool missing = 4;
+  // Opens a sheet; empty when `menu` opens, or when it is only shown.
+  string selector_id = 5;
+  RoomMenu menu = 6;
 }
 
 enum RoomChatPhase {

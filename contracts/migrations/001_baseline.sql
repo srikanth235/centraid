@@ -1826,7 +1826,7 @@ CREATE TRIGGER message_outcome_settles_once BEFORE UPDATE OF outcome ON message
 CREATE TABLE message_part (
   thread_id BLOB NOT NULL CHECK (length(thread_id) = 16),
   ordinal   INTEGER NOT NULL,
-  part      TEXT NOT NULL CHECK (part IN ('card', 'attachment', 'app', 'step')),
+  part      TEXT NOT NULL CHECK (part IN ('card', 'attachment', 'step')),
   position  REAL NOT NULL CHECK (position >= 0),
   entity_id BLOB REFERENCES entity(id) ON DELETE SET NULL CHECK (entity_id IS NULL OR length(entity_id) = 16),
   form      TEXT CHECK (form IN ('photo', 'document', 'image')),
@@ -1836,9 +1836,8 @@ CREATE TABLE message_part (
   PRIMARY KEY (thread_id, ordinal, position, part),
   FOREIGN KEY (thread_id, ordinal) REFERENCES message(thread_id, ordinal) ON DELETE CASCADE,
   CHECK ((part = 'attachment') = (form IS NOT NULL)),
-  CHECK (qualifier IS NULL OR part IN ('card', 'app', 'step')),
-  CHECK (part NOT IN ('app', 'step') OR qualifier IS NOT NULL),
-  CHECK (part <> 'app' OR entity_id IS NULL),
+  CHECK (qualifier IS NULL OR part IN ('card', 'step')),
+  CHECK (part <> 'step' OR qualifier IS NOT NULL),
   CHECK ((form IS 'image') = (thumb IS NOT NULL)),
   CHECK ((form IS 'image') = (label IS NOT NULL)),
   CHECK (form IS NOT 'image' OR entity_id IS NULL)

@@ -341,6 +341,20 @@ impl<'a> Build<'a> {
         self.reads.record(read);
     }
 
+    /// Run `with`, and give what it read, for [`Self::again`].
+    pub(super) fn noting<T>(&mut self, with: impl FnOnce(&mut Self) -> T) -> (T, ReadContext) {
+        let before = std::mem::take(&mut self.reads);
+        let out = with(self);
+        let noted = std::mem::replace(&mut self.reads, before);
+        self.reads.add(&noted);
+        (out, noted)
+    }
+
+    /// The room still shows what an earlier build read.
+    pub(super) fn again(&mut self, noted: &ReadContext) {
+        self.reads.add(noted);
+    }
+
     pub fn reader(&mut self) -> Result<&centraid_domain::read::Reader, super::door::Refused> {
         if self.reader.is_none() {
             match self.door.reader() {

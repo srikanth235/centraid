@@ -428,7 +428,8 @@ fn money_activity_filters_apply_before_the_posted_date_page() {
                 .text("category_id", &category)
                 .int("pending_only", 1)
                 .int("uncategorized_only", 0)
-                .int("transfers_only", 0),
+                .int("transfers_only", 0)
+                .text("title", ""),
         )
         .expect("pending category page");
     assert_eq!(categorized.rows.len(), 1);
@@ -446,7 +447,8 @@ fn money_activity_filters_apply_before_the_posted_date_page() {
                 .text("category_id", "")
                 .int("pending_only", 1)
                 .int("uncategorized_only", 1)
-                .int("transfers_only", 0),
+                .int("transfers_only", 0)
+                .text("title", ""),
         )
         .expect("pending uncategorized page");
     assert_eq!(uncat.rows.len(), 1);

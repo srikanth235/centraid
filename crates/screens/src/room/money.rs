@@ -124,7 +124,7 @@ mod entry;
 mod goal;
 mod loan;
 mod repeat;
-mod report;
+pub(super) mod report;
 mod transfer;
 
 use super::money_metrics::Plans;
@@ -1384,7 +1384,8 @@ impl RoomScreen for ActivityRoom {
             .text("category_id", self.category_filter.as_deref().unwrap_or(""))
             .int("pending_only", if pending_only { 1 } else { 0 })
             .int("uncategorized_only", if uncategorized_only { 1 } else { 0 })
-            .int("transfers_only", if transfers_only { 1 } else { 0 });
+            .int("transfers_only", if transfers_only { 1 } else { 0 })
+            .text("title", "");
         let activity = if self
             .account_filter
             .as_deref()
@@ -2131,7 +2132,8 @@ fn cashflow_months(
                 .text("category_id", "")
                 .int("pending_only", 0)
                 .int("uncategorized_only", 0)
-                .int("transfers_only", 0),
+                .int("transfers_only", 0)
+                .text("title", ""),
         )?;
         for line in lines
             .into_iter()
@@ -7192,7 +7194,8 @@ impl StatementDays {
                 .text("category_id", "")
                 .int("pending_only", 0)
                 .int("uncategorized_only", 0)
-                .int("transfers_only", 0),
+                .int("transfers_only", 0)
+                .text("title", ""),
         )
         .map_err(|refused| refused.0)?
         .iter()

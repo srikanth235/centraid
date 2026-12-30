@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 
 pub use cannot::Cannot;
 pub use graph::{Bar, Graph, Ground, Span};
+pub(super) use say::opening;
 pub use say::{Context, Days};
 
 use crate::words;
@@ -177,6 +178,8 @@ pub enum Page {
     },
     Spending {
         category: Option<String>,
+        title: Option<String>,
+        currency: String,
         days: Days,
     },
     App(String),
@@ -380,6 +383,8 @@ fn spending(
             told.measured.source,
             Page::Spending {
                 category: only.map(str::to_owned),
+                title: title.map(str::to_owned),
+                currency: told.currency,
                 days: days.clone(),
             },
         )),
@@ -389,6 +394,10 @@ fn spending(
 }
 
 pub(super) use cannot::shape;
+
+pub(super) fn amount(minor: i64, currency: &str) -> String {
+    say::money(minor, currency)
+}
 
 pub(super) fn cannot_words(cx: &Context, what: Cannot, metric: Option<&str>) -> String {
     cannot::told(cx, what, metric).words()

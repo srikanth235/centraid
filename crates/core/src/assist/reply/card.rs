@@ -188,7 +188,7 @@ fn empty(name: &str) -> String {
     .to_owned()
 }
 
-fn label(name: &str) -> String {
+pub(super) fn label(name: &str) -> String {
     match name {
         "due" | "starts" | "posted_on" | "day" | "date" | "scheduled_on" => {
             words::reply_label_day()

@@ -304,29 +304,20 @@ pub const VERSION_GROUP: Read<i64> = read(
     |row| row.get("head"),
 );
 
-/// The apps an answer read, in the order it read them, over a range of messages.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MessageApp {
-    pub ordinal: i64,
-    pub app: String,
-}
-
-/// One write a confirmed change made, with the item's name as it is now.
+/// One write a confirmed change made, and the item it was made to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageStep {
     pub ordinal: i64,
     pub verb: String,
+    pub entity_id: Option<String>,
     pub entity_kind: Option<String>,
-    pub entity_title: Option<String>,
-    pub entity_deleted_at: Option<String>,
 }
 
 pub const MESSAGE_STEPS: Read<MessageStep> = read(
     ReadDecl {
         name: "chat.message_steps",
         shape: Shape::BoundedChild,
-        sql: "SELECT s.ordinal, s.qualifier AS verb, e.kind AS entity_kind, \
-                     e.title AS entity_title, e.deleted_at AS entity_deleted_at \
+        sql: "SELECT s.ordinal, s.qualifier AS verb, s.entity_id, e.kind AS entity_kind \
               FROM message_part s LEFT JOIN entity e ON e.id = s.entity_id \
               WHERE s.thread_id = :thread_id AND s.part = 'step' \
                 AND s.ordinal >= :first AND s.ordinal < :before \
@@ -345,35 +336,8 @@ pub const MESSAGE_STEPS: Read<MessageStep> = read(
         Ok(MessageStep {
             ordinal: row.get("ordinal")?,
             verb: row.get("verb")?,
+            entity_id: opt_id(row, "entity_id")?,
             entity_kind: row.get("entity_kind")?,
-            entity_title: row.get("entity_title")?,
-            entity_deleted_at: opt_instant(row, "entity_deleted_at")?,
-        })
-    },
-);
-
-pub const MESSAGE_APPS: Read<MessageApp> = read(
-    ReadDecl {
-        name: "chat.message_apps",
-        shape: Shape::BoundedChild,
-        sql: "SELECT ordinal, qualifier AS app FROM message_part \
-              WHERE thread_id = :thread_id AND part = 'app' \
-                AND ordinal >= :first AND ordinal < :before \
-              ORDER BY ordinal, position LIMIT 201",
-        params: &[
-            param("thread_id", ParamTy::Id),
-            param("first", ParamTy::Int),
-            param("before", ParamTy::Int),
-        ],
-        reads: &["message_part"],
-        across: &[],
-        bound: 200,
-        cursor: &[],
-    },
-    |row| {
-        Ok(MessageApp {
-            ordinal: row.get("ordinal")?,
-            app: row.get("app")?,
         })
     },
 );
@@ -495,7 +459,6 @@ pub const READS: &[ReadDecl] = &[
     EXCHANGE.decl,
     VERSIONS.decl,
     VERSION_GROUP.decl,
-    MESSAGE_APPS.decl,
     MESSAGE_STEPS.decl,
     PROPOSAL_TURN.decl,
     MESSAGE_CARDS.decl,
