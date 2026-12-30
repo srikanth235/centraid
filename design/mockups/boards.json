@@ -456,7 +456,7 @@
           ]
         },
         {
-          "title": "Photos, editing (target)",
+          "title": "Photos, editing",
           "boards": [
             {"name": "PhotoEditAdjust", "title": "5 · Adjust brightness and colour"},
             {"name": "PhotoEditAuto", "title": "5 · Auto-fix, held to compare"},
