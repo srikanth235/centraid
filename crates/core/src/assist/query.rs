@@ -1,7 +1,6 @@
 //! Executes a public chat predicate and its continuations in the same vault read transaction.
 use centraid_assist::ground::{CeixHit, ScreenFocus};
 use centraid_assist::state::EntityHandle;
-use centraid_vault::rusqlite::OptionalExtension;
 use std::collections::{BTreeMap, BTreeSet};
 
 use centraid_assist::ir::{Handle, QueryCall, SlotValue};
@@ -82,9 +81,9 @@ impl Predicate {
 use serde::{Deserialize, Serialize};
 
 #[derive(Default, Serialize, Deserialize)]
-struct Predicate {
+pub(super) struct Predicate {
     kind: String,
-    fields: Vec<Filter>,
+    pub(super) fields: Vec<Filter>,
     omitted: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     only: Option<Vec<String>>,
@@ -92,9 +91,9 @@ struct Predicate {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Filter {
-    name: String,
-    value: String,
+pub(super) struct Filter {
+    pub(super) name: String,
+    pub(super) value: String,
     zone: String,
 }
 
@@ -121,7 +120,7 @@ fn selected<'a>(state: &'a SessionState, handle: &Handle) -> Result<&'a WorkingS
         .ok_or_else(|| "That result set has expired.".to_owned())
 }
 
-fn read_predicate(set: &WorkingSet) -> Result<Predicate, String> {
+pub(super) fn read_predicate(set: &WorkingSet) -> Result<Predicate, String> {
     let result: Predicate = serde_json::from_str(&set.predicate)
         .map_err(|_| "That saved search has expired. Run the search again.")?;
     if result.kind != set.kind {
@@ -223,14 +222,13 @@ pub(super) fn run(
     q: &QueryCall,
     state: &SessionState,
     tz: &str,
-    twelve: bool,
     now_ms: i64,
 ) -> Result<QueryResult, String> {
     if !conn.is_autocommit() {
-        return query_rows(conn, q, state, tz, twelve, now_ms);
+        return query_rows(conn, q, state, tz, now_ms);
     }
     let transaction = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-    let result = query_rows(&transaction, q, state, tz, twelve, now_ms)?;
+    let result = query_rows(&transaction, q, state, tz, now_ms)?;
     transaction.commit().map_err(|e| e.to_string())?;
     Ok(result)
 }
@@ -404,7 +402,6 @@ fn query_rows(
     q: &QueryCall,
     state: &SessionState,
     tz: &str,
-    twelve: bool,
     now_ms: i64,
 ) -> Result<QueryResult, String> {
     let (pred, base) = prepare(q, state, tz)?;
@@ -431,8 +428,7 @@ fn query_rows(
         let summary = run_aggregate(conn, &matched, op, field_name, total, &window(tz, now_ms))?;
         let mut current = base.cloned().unwrap_or(set);
         current.total_count = total;
-        let said = super::said::Said::new(tz, twelve, now_ms);
-        let (cards, has_more, next_page_count) = if op == "count" && total > 0 {
+        let (cards, has_more) = if op == "count" && total > 0 {
             fetch_page_cards(
                 conn,
                 &matched,
@@ -443,16 +439,14 @@ fn query_rows(
                     back: false,
                     limit: CARD_CAP,
                 },
-                said.as_ref(),
             )?
         } else {
-            (vec![], false, None)
+            (vec![], false)
         };
         return Ok(QueryResult {
             working_set: current,
             cards,
             has_more,
-            next_page_count,
             summary: Some(summary),
         });
     }
@@ -497,8 +491,7 @@ fn query_rows(
         }
         None => None,
     };
-    let said = super::said::Said::new(tz, twelve, now_ms);
-    let (cards, has_more, next_page_count) = fetch_page_cards(
+    let (cards, has_more) = fetch_page_cards(
         conn,
         &matched,
         kind,
@@ -508,13 +501,11 @@ fn query_rows(
             back,
             limit,
         },
-        said.as_ref(),
     )?;
     Ok(QueryResult {
         working_set: set,
         cards,
         has_more,
-        next_page_count,
         summary: None,
     })
 }
@@ -531,8 +522,7 @@ fn fetch_page_cards(
     kind: &ChatKind,
     set: &mut WorkingSet,
     slice: PageSlice<'_>,
-    said: Option<&super::said::Said>,
-) -> Result<(Vec<Card>, bool, Option<usize>), String> {
+) -> Result<(Vec<Card>, bool), String> {
     let PageSlice { after, back, limit } = slice;
     if set.entity_ids.is_empty()
         && let Some(ids) = matched.ids(WORKING_SET_ID_CAP)
@@ -553,7 +543,7 @@ fn fetch_page_cards(
             } else {
                 compile::Sort::NewestFirst
             },
-            limit + CARD_CAP,
+            limit + 1,
         )
         .map_err(|e| e.0)?;
     let mut stmt = conn.prepare_cached(&page.sql).map_err(|e| e.to_string())?;
@@ -567,10 +557,6 @@ fn fetch_page_cards(
             };
             let title: String = row.get(2)?;
             let fact = facts_of(kind, row.get(3)?);
-            let words = said
-                .as_ref()
-                .map(|said| said.of(kind.id, &fact))
-                .unwrap_or_default();
             let id_str = if compile::key_is_id(kind) {
                 centraid_vault::id::format_id_bytes(&id).unwrap_or_default()
             } else {
@@ -581,16 +567,13 @@ fn fetch_page_cards(
                     stamp,
                     key: hex::encode(&id),
                 },
-                card: Card::new(kind.app, kind.id, id_str, title)
-                    .subtitle(fact)
-                    .said(words),
+                card: Card::new(kind.app, kind.id, id_str, title).subtitle(fact),
             })
         })
         .map_err(|e| e.to_string())?;
     let mut hits = rows
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
-    let next_page_count = (!back).then_some(hits.len().saturating_sub(limit));
     let extra = hits.len() > limit;
     hits.truncate(limit);
     if back {
@@ -607,7 +590,7 @@ fn fetch_page_cards(
     }
     let has_more = if back { !hits.is_empty() } else { extra };
     let cards = hits.into_iter().map(|h| h.card).collect();
-    Ok((cards, has_more, next_page_count))
+    Ok((cards, has_more))
 }
 
 fn facts_of(kind: &ChatKind, stored: Option<String>) -> String {
@@ -630,23 +613,6 @@ fn row_key(kind: &ChatKind, id: &str) -> Result<Vec<u8>, String> {
     } else {
         Ok(id.as_bytes().to_vec())
     }
-}
-
-pub(super) fn trusted_card(
-    conn: &Connection,
-    name: &str,
-    id: &str,
-) -> Result<Option<Card>, String> {
-    let key = row_key(catalog(name)?, id)?;
-    let (kind, card) = compile::card(name, key).map_err(|e| e.0)?;
-    conn.prepare_cached(&card.sql)
-        .map_err(|e| e.to_string())?
-        .query_row(params_from_iter(values(&card.binds)), |r| {
-            Ok(Card::new(kind.app, kind.id, id, r.get::<_, String>(0)?)
-                .subtitle(facts_of(kind, r.get(1)?)))
-        })
-        .optional()
-        .map_err(|e| e.to_string())
 }
 
 pub(super) fn trusted_entity(conn: &Connection, id: &str) -> Result<Option<EntityHandle>, String> {
@@ -941,40 +907,6 @@ fn contains_whole_phrase(haystack_lower: &str, needle_lower: &str) -> bool {
     false
 }
 
-pub(super) fn grounded_cards(
-    conn: &Connection,
-    context: &Handle,
-    state: &SessionState,
-    tz: &str,
-    twelve: bool,
-) -> Result<Vec<Card>, String> {
-    match context {
-        Handle::Set(h) => {
-            let source = selected(state, context)?;
-            let q = QueryCall {
-                kind: source.kind.clone(),
-                within: Some(Handle::Set(h.clone())),
-                exclude: vec![],
-                filters: BTreeMap::new(),
-                page: None,
-                aggregate: None,
-            };
-            Ok(run(conn, &q, state, tz, twelve, 0)?.cards)
-        }
-        Handle::Entity(h) => {
-            let ent = state
-                .salience_ring
-                .iter()
-                .find(|e| e.handle == *h && !e.deleted)
-                .ok_or("That item is no longer here.")?;
-            trusted_card(conn, &ent.kind, &ent.entity_id)?
-                .map(|c| vec![c])
-                .ok_or_else(|| "That item is no longer here.".into())
-        }
-        _ => Err("Choose an item or a search result.".into()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use centraid_assist::ir::{ActCall, QueryCall, SlotValue};
@@ -1211,16 +1143,14 @@ mod tests {
             let preview = door.dry_run_savepoint(&call, "UTC").unwrap();
             door.commit_pending(&preview.proposal, "UTC").unwrap();
         }
-        let ask =
-            |query: QueryCall, state: &SessionState| {
-                handle
-                    .with_vault(|vault| {
-                        Ok(vault
-                            .read(|conn| Ok(super::run(conn, &query, state, "UTC", false, NOW)))?)
-                    })
-                    .unwrap()
-                    .unwrap()
-            };
+        let ask = |query: QueryCall, state: &SessionState| {
+            handle
+                .with_vault(|vault| {
+                    Ok(vault.read(|conn| Ok(super::run(conn, &query, state, "UTC", NOW)))?)
+                })
+                .unwrap()
+                .unwrap()
+        };
         let mut state = SessionState::default();
         let first = ask(
             QueryCall {
@@ -1239,8 +1169,6 @@ mod tests {
             },
             &state,
         );
-        let said: Vec<_> = first.cards.iter().map(|c| c.said.as_str()).collect();
-        assert_eq!(said[..2], ["due today at 10:00", "due yesterday"]);
         let mut titles: Vec<_> = first.cards.iter().map(|c| c.title.clone()).collect();
         let total = first.working_set.total_count;
         let set = state.register_working_set(first.working_set);

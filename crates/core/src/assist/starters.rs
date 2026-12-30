@@ -30,7 +30,7 @@ pub struct Starter {
     pub app: String,
 }
 
-fn app_name(app: &str) -> &'static str {
+pub(super) fn app_name(app: &str) -> &'static str {
     match app {
         "reminders" => words::starter_app_reminders(),
         "calendar" => words::starter_app_calendar(),

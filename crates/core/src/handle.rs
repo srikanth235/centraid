@@ -2336,7 +2336,6 @@ impl HandleState {
             self.events(),
             self.owner(),
             crate::phone::Plane::of(&self.path),
-            self.hour_cycle_12(),
         )
     }
 
