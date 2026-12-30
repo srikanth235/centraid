@@ -509,6 +509,14 @@ fn the_original_can_be_seen_without_holding_the_photo() {
 }
 
 #[test]
+fn a_photo_with_no_title_is_still_named_aloud() {
+    let named = |editor: &Editor| editor.stage().photo.expect("a photo").alt;
+    assert_eq!(named(&Editor::new("editor-titled")), "Lake");
+    let bare = Editor::of("editor-bare", |_| json!({ "width": 4000, "height": 3000 }));
+    assert_eq!(named(&bare), "Photo");
+}
+
+#[test]
 fn what_the_phone_measured_wins_over_what_was_written_down() {
     let mut editor = Editor::of("editor-measured", |_| json!({ "title": "Lake" }));
     editor.choose("edit/ratio", "square");

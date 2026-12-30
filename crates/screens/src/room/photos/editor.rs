@@ -346,7 +346,7 @@ impl PhotoEditor {
             selector_id: blocks::canvas(&mut b.sel, STAGE, "stage"),
             photo: Some(wire::RoomThumb {
                 r#ref: photo.id.clone(),
-                alt: photo.title.clone(),
+                alt: called(photo),
                 hue_key: "photos".to_owned(),
                 ..Default::default()
             }),
@@ -774,16 +774,17 @@ impl RoomScreen for PhotoEditor {
     }
 }
 
+fn called(photo: &reads::PhotoDetail) -> String {
+    match photo.title.trim() {
+        "" if photo.form == "video" => library::kind_video(EN),
+        "" => library::kind_photo(EN),
+        title => title.to_owned(),
+    }
+}
+
 fn made_name(photo: &reads::PhotoDetail, copy_frames: bool) -> String {
     let video = photo.form == "video";
-    let stem = photo.title.trim();
-    let stem = if !stem.is_empty() {
-        stem.to_owned()
-    } else if video {
-        library::kind_video(EN)
-    } else {
-        library::kind_photo(EN)
-    };
+    let stem = called(photo);
     let end = match (video, copy_frames, photo.media_type.as_str()) {
         (false, ..) => "jpg",
         (true, true, "video/quicktime") => "mov",
