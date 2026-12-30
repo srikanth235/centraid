@@ -1,5 +1,3 @@
-SELECT 'state',NULL,NULL,writes,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM vault WHERE id=1
-UNION ALL
 SELECT 'item',e.id,e.title,e.kind,n.sort_title,substr(n.body,1,600),
  coalesce(g.by_day,(SELECT date FROM person_date WHERE person_id=e.id AND kind='birthday' ORDER BY position,id LIMIT 1)),
  CASE WHEN :amounts THEN a.currency END,
@@ -29,10 +27,10 @@ SELECT * FROM (
  AND e.deleted_at IS NULL LIMIT 64
 )
 UNION ALL
-SELECT 'water',NULL,NULL,coalesce(sum(r.value),0),count(*),NULL,NULL,NULL,NULL,NULL,NULL
+SELECT 'water',NULL,NULL,coalesce(sum(r.value) FILTER (WHERE e.deleted_at IS NULL),0),count(*),count(e.deleted_at),NULL,NULL,NULL,NULL,NULL
 FROM reading r INDEXED BY water_by_day CROSS JOIN entity e ON e.id=r.id
 WHERE :water AND r.person_id=(SELECT self_id FROM vault WHERE id=1)
-AND r.metric='water_ml' AND r.water_day=:day AND e.deleted_at IS NULL
+AND r.metric='water_ml' AND r.water_day=:day
 UNION ALL
 SELECT * FROM (
  SELECT 'medicine',e.id,e.title,e.edit_version,p.starts_on,p.rule,p.times,

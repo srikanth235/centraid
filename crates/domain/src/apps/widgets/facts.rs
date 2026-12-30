@@ -99,13 +99,21 @@ pub(super) struct Contact {
     pub note: Option<i64>,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Water {
+    pub ml: f64,
+    /// Every entry of the day, the deleted ones too: it only grows, so a glass added after an Undo
+    /// is a new one.
+    pub entries: i64,
+    pub deleted: i64,
+}
+
 #[derive(Debug)]
 pub(super) enum Fact {
-    Writes(i64),
     Item(Item),
     Look(Look),
     Dated(Event, bool),
-    Water(f64, i64),
+    Water(Water),
     Medicine(Medicine),
     Birthday(String, String, String, Option<String>),
     Payment(Payment),
@@ -159,7 +167,6 @@ fn fact(r: &rusqlite::Row<'_>) -> rusqlite::Result<Fact> {
     let id = || get_id(r, 1);
     let title = || r.get::<_, String>(2);
     Ok(match tag.as_str() {
-        "state" => Fact::Writes(r.get(3)?),
         "item" => Fact::Item(Item {
             id: id()?,
             title: title()?,
@@ -182,7 +189,11 @@ fn fact(r: &rusqlite::Row<'_>) -> rusqlite::Result<Fact> {
             place: r.get(8)?,
         }),
         "dated" => Fact::Dated(event(r)?, r.get(8)?),
-        "water" => Fact::Water(r.get(3)?, r.get(4)?),
+        "water" => Fact::Water(Water {
+            ml: r.get(3)?,
+            entries: r.get(4)?,
+            deleted: r.get(5)?,
+        }),
         "medicine" => Fact::Medicine(Medicine {
             id: id()?,
             name: title()?,

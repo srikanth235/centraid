@@ -105,30 +105,16 @@ struct Targets {
 }
 
 impl Targets {
-    fn token(&mut self, id: &str, rev: i64, version: i64, target: &Target) -> String {
+    fn token(&mut self, id: &str, rev: i64, target: &Target) -> String {
         if self.owner.is_empty() {
             return String::new();
         }
-        let version = if matches!(target, Target::Glass(..)) {
-            version
-        } else {
-            0
-        };
-        let token = stable_id(&format!(
-            "widget/{}/{id}/{rev}/{version}/{target:?}",
-            self.owner
-        ));
+        let token = stable_id(&format!("widget/{}/{id}/{rev}/{target:?}", self.owner));
         self.by_token
             .insert(token.clone(), (id.to_owned(), target.clone()));
         token
     }
-    fn button(
-        &mut self,
-        id: &str,
-        rev: i64,
-        version: i64,
-        action: &Action,
-    ) -> wire::MemberWidgetButton {
+    fn button(&mut self, id: &str, rev: i64, action: &Action) -> wire::MemberWidgetButton {
         wire::MemberWidgetButton {
             opens_app: matches!(
                 action.target,
@@ -137,11 +123,11 @@ impl Targets {
             text: action.text.to_owned(),
             icon: action.icon.to_owned(),
             spoken: action.spoken.clone(),
-            token: self.token(id, rev, version, &action.target),
+            token: self.token(id, rev, &action.target),
         }
     }
 
-    fn row(&mut self, id: &str, rev: i64, version: i64, row: &Row) -> wire::MemberWidgetRow {
+    fn row(&mut self, id: &str, rev: i64, row: &Row) -> wire::MemberWidgetRow {
         wire::MemberWidgetRow {
             text: row.text.clone(),
             detail: row.detail.clone(),
@@ -152,17 +138,13 @@ impl Targets {
             open_token: row
                 .open
                 .as_ref()
-                .map(|open| self.token(id, rev, version, open))
+                .map(|open| self.token(id, rev, open))
                 .unwrap_or_default(),
-            button: row
-                .button
-                .as_ref()
-                .map(|a| self.button(id, rev, version, a)),
+            button: row.button.as_ref().map(|a| self.button(id, rev, a)),
         }
     }
 
     fn card(&mut self, id: &str, rev: i64, from: i64, view: &Widget) -> wire::MemberWidgetCard {
-        let version = view.version;
         wire::MemberWidgetCard {
             id: id.to_owned(),
             size: size(view.size).into(),
@@ -203,18 +185,11 @@ impl Targets {
                 .collect(),
             doses: view.doses.iter().map(dose).collect(),
             ribbon: view.ribbon.as_ref().map(ribbon),
-            rows: view
-                .rows
-                .iter()
-                .map(|row| self.row(id, rev, version, row))
-                .collect(),
+            rows: view.rows.iter().map(|row| self.row(id, rev, row)).collect(),
             more: view.more.clone(),
             spoken: view.spoken.clone(),
-            open_token: self.token(id, rev, version, &view.open),
-            button: view
-                .button
-                .as_ref()
-                .map(|a| self.button(id, rev, version, a)),
+            open_token: self.token(id, rev, &view.open),
+            button: view.button.as_ref().map(|a| self.button(id, rev, a)),
             refresh_at_ms: view.refresh.clone(),
             from_ms: from,
         }

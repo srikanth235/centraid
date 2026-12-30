@@ -4,7 +4,7 @@ use super::{
         Action, Bar, Dose, DoseState, Drawing, Picture, Row, Target, Tone, Widget, clipped, face,
         number, sentence,
     },
-    facts::{Contact, Fact, Item, Look as Seen, Place},
+    facts::{Contact, Fact, Item, Look as Seen, Place, Water},
     schedule::{self, Appointment, Birthday, Times, short_date, weekday},
 };
 use crate::{
@@ -609,33 +609,37 @@ impl<'f> Pen<'f, '_> {
         self.view.spoken = format!("Open {name}");
     }
 
-    pub fn litres(&self) -> Option<(f64, i64)> {
+    pub fn drunk(&self) -> Option<Water> {
         self.facts.iter().find_map(|fact| match fact {
-            Fact::Water(ml, count) => Some((*ml, *count)),
+            Fact::Water(water) => Some(*water),
             _ => None,
         })
     }
 
-    pub fn glass(&self, count: i64) -> Action {
+    pub fn glass(&self, entries: i64) -> Action {
         Action {
             text: "Glass",
             icon: "Plus",
             spoken: "Add a glass of water".into(),
-            target: Target::Glass(self.times.day.clone(), count),
+            target: Target::Glass(self.times.day.clone(), entries),
         }
     }
 
     fn water(&mut self, part: &Part) {
         self.paint("water");
         self.opens(Source::Water, "");
-        let (ml, count) = self.litres().unwrap_or_default();
+        let Water {
+            ml,
+            entries,
+            deleted,
+        } = self.drunk().unwrap_or_default();
         self.view.drawing = Drawing::Level;
         self.view.label = "Water".into();
         self.view.answer = format!("{} L", ml / 1000.0);
         self.view.percent = percent(ml.min(FULL_ML) * FULL_PERCENT / 100.0, FULL_ML);
-        self.view.button = part.button.then(|| self.glass(count));
+        self.view.button = part.button.then(|| self.glass(entries));
         self.view.spoken = format!("Water today, {} litres", ml / 1000.0);
-        self.view.empty = count == 0;
+        self.view.empty = entries == deleted;
     }
 
     pub fn doses(&mut self) -> Vec<DoseAt<'f>> {
@@ -1202,14 +1206,7 @@ pub(super) fn draw(facts: &[Fact], clock: &super::Clock<'_>, saved: &Saved) -> W
         return Widget::missing(saved);
     };
     let recipe = &saved.recipe;
-    let mut view = Widget::blank(recipe.size);
-    view.version = facts
-        .iter()
-        .find_map(|fact| match fact {
-            Fact::Writes(writes) => Some(*writes),
-            _ => None,
-        })
-        .unwrap_or_default();
+    let view = Widget::blank(recipe.size);
     let mut pen = Pen {
         facts,
         times,
@@ -1220,10 +1217,7 @@ pub(super) fn draw(facts: &[Fact], clock: &super::Clock<'_>, saved: &Saved) -> W
     match recipe.layout {
         Layout::Single => {
             for part in &recipe.parts {
-                pen.view = Widget {
-                    version: pen.view.version,
-                    ..Widget::blank(recipe.size)
-                };
+                pen.view = Widget::blank(recipe.size);
                 pen.single(part);
                 if !pen.view.empty {
                     break;

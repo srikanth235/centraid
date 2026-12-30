@@ -649,6 +649,26 @@ fn a_mix_puts_every_part_on_one_row_and_keeps_one_button() {
 }
 
 #[test]
+fn a_birthday_shows_once_when_two_widgets_ask_for_it() {
+    let w = World::new("widget-twice");
+    let ana = w.made("person.add", json!({"title":"Ana Díaz"}));
+    w.ok(
+        "person.add_date",
+        json!({"id":ana,"kind":"birthday","date":"1991-06-17"}),
+    );
+    let week = Saved::preview("This week".into(), widgets::week());
+    let clock = utc("10:00");
+    let alone = drawn(&w, &clock, &week);
+    assert_eq!(alone.rows.len(), 1, "{alone:?}");
+    let both = [one(Source::Birthdays, None), week];
+    let reader = w.reader();
+    let together = widgets::render(&reader, &clock, &both).unwrap();
+    assert_eq!(together[1], alone);
+    let ready = widgets::ready(&reader, &clock).unwrap();
+    assert_eq!(ready.last().unwrap().1, alone);
+}
+
+#[test]
 fn week_hides_unselected_calendars_and_skips_past_events() {
     let w = World::new("widget-week");
     let zone = FireZone::named("America/New_York").unwrap();

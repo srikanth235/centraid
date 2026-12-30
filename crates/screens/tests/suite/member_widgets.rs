@@ -512,6 +512,25 @@ fn the_page_shows_what_the_vault_can_fill_and_leaves_out_the_rest() {
 }
 
 #[test]
+fn show_more_brings_a_whole_page_of_saved_widgets() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path(), "widget-pages");
+    for n in 0..30 {
+        create(&h, &format!("Glass {n}"), json!({"source":"water"}));
+    }
+    let mut page = open(&h, "settings/widgets");
+    for (own, more) in [(12, true), (24, true), (30, false)] {
+        let shown = cards(&page);
+        let saved = shown.iter().filter(|(id, _)| id.starts_with("widget/"));
+        assert_eq!(saved.count(), own);
+        assert_eq!(rendered(&page).contains("yours/more"), more);
+        if more {
+            page = last(send(&h, &page, press("yours/more")));
+        }
+    }
+}
+
+#[test]
 fn an_unmounted_ui_can_deliver_a_button_and_removal_retires_it() {
     let dir = tempfile::tempdir().unwrap();
     let h = phone(dir.path(), "closed-widget");
@@ -689,7 +708,7 @@ fn the_picker_pages_past_trash_and_an_overfull_placement_keeps_the_last_set() {
         create(
             &h,
             &format!("Glass {n}"),
-            json!({"source":"water","style":"number","button":"glass"}),
+            json!({"source":"water","button":true}),
         );
     }
     let saved = active(&h);
@@ -703,17 +722,16 @@ fn the_picker_pages_past_trash_and_an_overfull_placement_keeps_the_last_set() {
         );
     }
     let choices = |after| request(&h, Operation::ChoicesAfter(after)).choices.unwrap();
-    let first = choices(String::new());
-    assert!(first.items.is_empty());
-    assert!(!first.next.is_empty());
-    let second = choices(first.next);
+    let mut page = choices(String::new());
+    assert!(page.items.is_empty());
+    let mut offered = Vec::new();
+    while !page.next.is_empty() {
+        page = choices(page.next);
+        offered.extend(page.items.iter().map(|row| row.id.clone()));
+    }
     let ids: Vec<_> = kept.iter().map(|saved| saved.id.as_str()).collect();
     assert_eq!(ids.len(), 33);
-    assert_eq!(
-        second.items.iter().map(|row| &row.id).collect::<Vec<_>>(),
-        ids
-    );
-    assert!(second.next.is_empty());
+    assert_eq!(offered, ids);
     let mut slots = ids[..32].to_vec();
     slots.push(ids[0]);
     let placed = place(&h, &slots);
@@ -721,7 +739,9 @@ fn the_picker_pages_past_trash_and_an_overfull_placement_keeps_the_last_set() {
     let too_many = wire::MemberWidgetRequest {
         owner_vault_id: h.device_vault_id(),
         time_zone: "UTC".into(),
+        platform: "ios".into(),
         operation: Some(Operation::Replace(wire::MemberWidgetPlacements {
+            ahead: false,
             ids: ids.iter().copied().map(String::from).collect(),
         })),
     };
@@ -733,11 +753,45 @@ fn the_picker_pages_past_trash_and_an_overfull_placement_keeps_the_last_set() {
     assert!(h.call(&query).is_err());
     let refreshed = request(&h, Operation::Refresh(true)).snapshot.unwrap();
     assert_eq!(refreshed.cards, placed);
-    let button = placed[0].lines[0].button.as_ref().unwrap();
+    let button = placed[0].button.as_ref().unwrap();
     assert!(!tap(&h, ids[1], &button.token).committed);
     assert!(place(&h, &[]).is_empty());
     assert!(!tap(&h, ids[0], &button.token).committed);
     assert_eq!(totals(&h).water_entries, 0);
+}
+
+#[test]
+fn only_water_changes_the_glass_button_and_a_glass_after_an_undo_is_new() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path(), "widget-steady");
+    let id = create(&h, "Water", json!({"source":"water","button":true}));
+    let drawn = place(&h, &[&id]);
+    command(&h, "task.add", json!({"title":"Elsewhere"}), "elsewhere");
+    assert_eq!(place(&h, &[&id]), drawn);
+    let first = &drawn[0].button.as_ref().unwrap().token;
+    let poured = tap(&h, &id, first);
+    assert!(poured.committed);
+
+    let entry = h
+        .with_vault(|vault| {
+            Ok(vault.read(|db| {
+                Ok(db.query_row(
+                    "SELECT id FROM reading WHERE metric='water_ml'",
+                    [],
+                    |row| row.get::<_, Vec<u8>>(0),
+                )?)
+            })?)
+        })
+        .unwrap();
+    let entry = centraid_vault::id::format_id_bytes(&entry).unwrap();
+    command(&h, "entity.trash", json!({"ids":[entry]}), "undo");
+    let after = place(&h, &[&id]);
+    assert_eq!(after[0].answer, "0 L");
+    let again = &after[0].button.as_ref().unwrap().token;
+    assert_ne!(again, first);
+    let poured = tap(&h, &id, again);
+    assert!(poured.committed);
+    assert_eq!(poured.snapshot.unwrap().cards[0].answer, "0.25 L");
 }
 
 #[test]
@@ -746,18 +800,14 @@ fn a_glass_left_on_yesterdays_card_does_not_write_today() {
     let dir = tempfile::tempdir().unwrap();
     let now = clock();
     let h = phone_at(dir.path(), "widget-midnight", now.clone());
-    let id = create(
-        &h,
-        "Water",
-        json!({"source":"water","style":"number","button":"glass"}),
-    );
+    let id = create(&h, "Water", json!({"source":"water","button":true}));
     let cards = place(&h, &[&id]);
-    let yesterday = &cards[0].lines[0].button.as_ref().unwrap().token;
+    let yesterday = &cards[0].button.as_ref().unwrap().token;
     now.advance_ms(86_400_000);
     let stale = tap(&h, &id, yesterday);
     assert!(!stale.committed);
     let cards = stale.snapshot.unwrap().cards;
-    let today = &cards[0].lines[0].button.as_ref().unwrap().token;
+    let today = &cards[0].button.as_ref().unwrap().token;
     assert!(tap(&h, &id, today).committed);
     assert!(!tap(&h, &id, today).committed);
     assert_eq!(totals(&h).water_entries, 1);

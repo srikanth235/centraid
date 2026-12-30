@@ -287,7 +287,7 @@ impl RoomScreen for Yours {
     }
     fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
         if tag == "more" {
-            self.loaded = self.loaded.saturating_add(1);
+            self.loaded = self.loaded.saturating_add(widgets::SAVED.decl.bound);
         }
         Outcome::default()
     }

@@ -10,6 +10,7 @@ use centraid_vault::commands::{
     money_repeat::payment_days,
     widget::{Part, Size, Source},
 };
+use std::collections::BTreeSet;
 
 const MORNING_ENDS: u32 = 12;
 const EVENING_STARTS: u32 = 18;
@@ -105,6 +106,7 @@ impl Pen<'_, '_> {
 
     /// Birthdays within `days`, the nearest first: the day, the words, the person and their face.
     fn birthdays(&self, days: i64) -> Vec<(String, Row)> {
+        let mut seen = BTreeSet::new();
         let mut rows = self
             .facts
             .iter()
@@ -113,7 +115,7 @@ impl Pen<'_, '_> {
                     return None;
                 };
                 let next = self.times.birthday(date)?;
-                (next.days < days).then(|| {
+                (next.days < days && seen.insert(id)).then(|| {
                     let when = self.times.when(&next.day);
                     let mut row =
                         Row::new(&turning(name, &next), &when, "Gift").open(Source::Person, id);
@@ -162,10 +164,10 @@ impl Pen<'_, '_> {
 
     fn glass_row(&self, button: bool) -> Option<Row> {
         let part = self.part(Source::Water)?;
-        let (ml, count) = self.litres()?;
-        let mut row =
-            Row::new(&format!("{} L", ml / 1000.0), "Water today", "Glass").open(Source::Water, "");
-        row.button = (button && part.button).then(|| self.glass(count));
+        let water = self.drunk()?;
+        let mut row = Row::new(&format!("{} L", water.ml / 1000.0), "Water today", "Glass")
+            .open(Source::Water, "");
+        row.button = (button && part.button).then(|| self.glass(water.entries));
         Some(row)
     }
 
@@ -665,11 +667,16 @@ impl Pen<'_, '_> {
                     .collect()
             }
             Source::Water => {
-                let (ml, count) = self.litres().unwrap_or_default();
-                action = Some(self.glass(count));
-                row("Water", &format!("{} L", ml / 1000.0), Source::Water, "")
-                    .into_iter()
-                    .collect()
+                let water = self.drunk().unwrap_or_default();
+                action = Some(self.glass(water.entries));
+                row(
+                    "Water",
+                    &format!("{} L", water.ml / 1000.0),
+                    Source::Water,
+                    "",
+                )
+                .into_iter()
+                .collect()
             }
             Source::Spending => self
                 .spent()

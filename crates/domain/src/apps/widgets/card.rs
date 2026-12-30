@@ -153,7 +153,6 @@ pub struct Widget {
     pub open: Target,
     pub spoken: String,
     pub refresh: Vec<i64>,
-    pub version: i64,
     /// Nothing to show: the page of ready widgets leaves it out.
     pub empty: bool,
 }
@@ -185,7 +184,6 @@ impl Widget {
             open: Target::Choose,
             spoken: String::new(),
             refresh: Vec::new(),
-            version: 0,
             empty: false,
         }
     }
@@ -197,7 +195,6 @@ impl Widget {
             label: "Your widget".into(),
             answer: "Deleted. Choose another".into(),
             spoken: "This widget was deleted. Choose another.".into(),
-            version: self.version,
             refresh,
             empty: true,
             ..Self::blank(self.size)

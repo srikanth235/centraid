@@ -410,7 +410,13 @@ pub fn ready(reader: &Reader, clock: &Clock<'_>) -> Result<Vec<(Recipe, Widget)>
     ]
     .into_iter()
     .flatten()
-    .map(|recipe| Saved::preview(String::new(), recipe))
+    .map(|recipe| {
+        let title = match recipe.layout {
+            Layout::Week => "This week",
+            _ => "",
+        };
+        Saved::preview(title.into(), recipe)
+    })
     .collect::<Vec<_>>();
     let views = render(reader, clock, &saved)?;
     Ok(saved
