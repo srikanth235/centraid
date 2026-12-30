@@ -95,14 +95,7 @@ class ChatModelTest {
             read_aloud_label = "Read aloud",
             stop_reading_label = "Stop reading",
         )
-        val labels = chatMenu(message, canRead = true, reading = false).map {
-            when (it) {
-                is ChatMenuEntry.Core -> it.action.label
-                is ChatMenuEntry.SelectText -> it.label
-                is ChatMenuEntry.ReadAloud -> it.label
-                is ChatMenuEntry.Share -> it.label
-            }
-        }
+        val labels = chatMenu(message, canRead = true, reading = false).map { it.label }
         assertEquals(listOf("Copy", "Select text", "Read aloud", "Try again", "Share"), labels)
         assertTrue(chatMenu(message, canRead = false, reading = false).none { it is ChatMenuEntry.ReadAloud })
         assertEquals(

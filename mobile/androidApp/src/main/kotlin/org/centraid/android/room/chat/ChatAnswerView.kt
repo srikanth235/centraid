@@ -36,8 +36,6 @@ import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -146,7 +144,7 @@ internal fun ChatStatus(chips: List<RoomChip>) {
                 val color = if (chip.tone == RoomTone.ROOM_TONE_WARNING) StateColor.Red.text else Surface.meta
                 Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     CentraidIcon(iconKey = chip.icon, tint = color, size = 14.dp)
-                    Text(chip.label, color = color, fontSize = 14.sp)
+                    ChatText(chip.label, KitType.Subtitle, color)
                 }
             }
         }
@@ -180,10 +178,8 @@ private fun ChatItemRow(item: RoomChatItem, onTap: (String) -> Unit) {
         ) {
             if (item.app_key.isEmpty()) Box(Modifier.size(32.dp).kitCard(RoundedCornerShape(9.dp))) else AppMark(item.app_key, size = 32.dp)
             Column(Modifier.weight(1f)) {
-                Text(item.title, color = if (item.gone) Surface.meta else Surface.ink, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold)
-                if (item.meta.isNotEmpty()) {
-                    Text(item.meta, color = Surface.meta, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
+                ChatText(item.title, KitType.Action, if (item.gone) Surface.meta else Surface.ink)
+                if (item.meta.isNotEmpty()) ChatText(item.meta, KitType.Meta, Surface.meta)
             }
             if (item.selector_id.isNotEmpty()) CentraidIcon(LocalLayoutDirection.current.navigationChevron(back = false), tint = Surface.meta, size = 16.dp)
         }

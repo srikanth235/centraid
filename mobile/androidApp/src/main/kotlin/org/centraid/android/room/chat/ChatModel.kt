@@ -75,10 +75,16 @@ internal fun chatPhotoRefs(message: RoomChatMessage): List<String> = buildList {
 }
 
 internal sealed interface ChatMenuEntry {
-    data class Core(val action: RoomAction) : ChatMenuEntry
-    data class SelectText(val label: String) : ChatMenuEntry
-    data class ReadAloud(val label: String, val reading: Boolean) : ChatMenuEntry
-    data class Share(val label: String) : ChatMenuEntry
+    val label: String
+
+    data class Core(val action: RoomAction) : ChatMenuEntry {
+        override val label: String get() = action.label
+    }
+    data class SelectText(override val label: String) : ChatMenuEntry
+    data class ReadAloud(override val label: String, val reading: Boolean) : ChatMenuEntry
+    data class Share(override val label: String) : ChatMenuEntry
+
+    val enabled: Boolean get() = (this as? Core)?.action?.enabled ?: true
 }
 
 /**
