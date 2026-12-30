@@ -2330,13 +2330,19 @@ reach = "manual: in a list menu tap Add as widget"
 reach = "manual: save a widget or open its placement instructions in Settings, Widgets"
 
 [WidgetSmall]
-reach = "manual: place small widgets made from a list, goal, person, water, note and album"
+reach = "manual (target): place each ready widget from Settings, Widgets on the phone’s Home Screen"
 
-[WidgetMorning]
-reach = "manual: in Settings, Widgets choose Morning or edit the saved Morning widget"
+[WidgetMyDay]
+reach = "manual (target): place My day on the phone’s Home Screen and look at 07:10, 10:40 and 20:40"
+
+[WidgetParts]
+reach = "manual (target): in Settings, Widgets tap My day"
 
 [WidgetsYours]
 reach = "manual: in Settings tap Widgets"
 
 [WidgetHome]
-reach = "manual: on the phone’s Home Screen place Morning, a reminder list and water"
+reach = "manual (target): on the phone’s Home Screen place Next up, a list, water, a birthday and On this day"
+
+[WidgetAnyHome]
+reach = "manual (target): place a countdown, then change its color, the phone’s icons, text size and language"

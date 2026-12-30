@@ -204,7 +204,7 @@
             {"name": "CalendarDrag", "title": "1 · Move an event by dragging"},
             {"name": "CalendarThree", "title": "1 · Three days side by side"},
             {"name": "CalendarViewThree", "title": "1 · The view menu, with 3 days"},
-            {"name": "EventMenuCopy", "title": "12 · An event’s menu, with Duplicate"},
+            {"name": "EventMenuCopy", "title": "12 · An event’s menu, with Duplicate and Add as widget"},
             {"name": "EventCopy", "title": "12 · Duplicate an event, pick its day"},
             {"name": "EventAlerts", "title": "12 · As many alerts as you need, any time ahead"},
             {"name": "CalendarAlertDefault", "title": "9 · An alert on every new event"},
@@ -656,12 +656,14 @@
           "title": "Widgets you make",
           "boards": [
             {"name": "WidgetMenu", "title": "1 · Add a list as a widget, from its menu"},
-            {"name": "WidgetNew", "title": "1 · Choose its size and see it"},
+            {"name": "WidgetNew", "title": "1 · Make it yours: size, color and what it shows"},
             {"name": "WidgetPlace", "title": "1 · Put it on the Home Screen, on iPhone"},
-            {"name": "WidgetSmall", "title": "2 · What a small one looks like, for each thing"},
-            {"name": "WidgetMorning", "title": "3 · The Morning widget: choose and order its parts"},
-            {"name": "WidgetsYours", "title": "4 · Your widgets, in Settings"},
-            {"name": "WidgetHome", "title": "5 · On the Home Screen: Morning, a list and water"}
+            {"name": "WidgetSmall", "title": "2 · One widget, one answer: the whole set"},
+            {"name": "WidgetMyDay", "title": "3 · My day through the day"},
+            {"name": "WidgetParts", "title": "3 · My day: choose and order its parts"},
+            {"name": "WidgetsYours", "title": "4 · Choose a widget, in Settings"},
+            {"name": "WidgetHome", "title": "5 · On the Home Screen"},
+            {"name": "WidgetAnyHome", "title": "5 · The same widget in every setting"}
           ]
         },
         {
