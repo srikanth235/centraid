@@ -1639,6 +1639,45 @@ reach = "manual: needs a mock-model run or a staged chat state, not a launch"
 [ChatAnswer]
 reach = "manual: needs a mock-model run or a staged chat state, not a launch"
 
+[ChatSleep]
+reach = "manual: (target) needs a mock-model run or a staged chat state, not a launch"
+
+[ChatSleepMonth]
+reach = "manual: (target) needs a mock-model run or a staged chat state, not a launch"
+
+[ChatSteps]
+reach = "manual: (target) needs a mock-model run or a staged chat state, not a launch"
+
+[ChatSpending]
+reach = "manual: (target) needs a mock-model run or a staged chat state, not a launch"
+
+[ChatSpendingCategory]
+reach = "manual: (target) needs a mock-model run or a staged chat state, not a launch"
+
+[ChatItems]
+reach = "manual: (target) needs a mock-model run or a staged chat state, not a launch"
+
+[ChatPhotos]
+reach = "manual: (target) needs a mock-model run or a staged chat state, not a launch"
+
+[ChatWhich]
+reach = "manual: (target) needs a mock-model run or a staged chat state, not a launch"
+
+[ChatWhichPicked]
+reach = "manual: (target) needs a mock-model run or a staged chat state, not a launch"
+
+[ChatTalk]
+reach = "manual: (target) needs a mock-model run or a staged chat state, not a launch"
+
+[ChatCannot]
+reach = "manual: (target) needs a mock-model run or a staged chat state, not a launch"
+
+[ChatLooking]
+reach = "manual: (target) needs a mock-model run or a staged chat state, not a launch"
+
+[ChatCardsDone]
+reach = "manual: (target) needs a mock-model run or a staged chat state, not a launch"
+
 [ChatVersions]
 reach = "manual: needs a mock-model run or a staged chat state, not a launch"
 

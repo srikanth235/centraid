@@ -14,6 +14,18 @@ Chat helps a member act on their own vault. Inference stays on the phone. The mo
 - Health follows the phone’s permission. Chat can change a manually entered figure or workout. Refuse changes to facts stated by a health store and name the store. There is no separate Chat permission.
 - For navigation changes, check every advertised destination against the room registry. Follow a tap through the resolver and fallback. Verify the promised destination and any owner check. Make unavailable actions explicit. Check the [model and evaluation policy](model.md) when tools, data or assets change.
 
+## What is a reply?
+
+The owner’s rules of 2026-12-30 (#1301), drawn on the Chat boards:
+
+- **The answer comes first**, in one or two short sentences. Below it stands at most one thing: a graph, a list, photos, a change to confirm or a choice. Then at most three buttons.
+- **Rust writes every sentence about the member’s own things** from values it read. The model’s words appear only in open conversation and about a file the member attached, with the line that says they can be wrong. Found items are shown, never described by the model.
+- State facts only. No praise, advice or guess. Never fill in a time the member did not say.
+- The command and what came back choose the kind of reply, never the member’s words. One small table is the exception: questions that no command can answer yet.
+- A button works without the model and changes the same answer in place. Only a typed question adds a message.
+- A list holds the live rows of its app. A graph keeps the dates it was asked for, so an old chat never moves. Its figures come from the reads the app’s own page uses, so both always say the same number.
+- Say which of three things happened: nothing was found and where it looked, the question cannot be answered yet, or it was not understood. Offer buttons that work.
+
 ## Locker
 
 Never ask for a secret in Chat. Stored secrets stay out of model input, results, training and transcripts. Arbitrary member input may reach the local model. Recognized text requests receive a guide. Direct the member to [Locker](../product/rulings/locker.md) to add or change a secret. Check [current guide routing](../../../scripts/skill-evals/review.md) before promising a shortcut. A protected card already present can offer a local Reveal after an owner check. Clear the value on departure or relock.
