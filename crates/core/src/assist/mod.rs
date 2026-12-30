@@ -984,7 +984,7 @@ fn run_turn(handle: &Handle, asked: &wire::AssistSendRequest, running: &Running)
                 ),
                 TurnEvent::Pending(proposal) => {
                     let wire_pending =
-                        door::proposal_to_wire(&proposal, locked(&door.pending).as_ref());
+                        card_of(handle, &tz, &proposal, locked(&door.pending).as_ref());
                     *locked(&slot.last_pending_wire) = Some(wire_pending.clone());
                     emit(
                         handle,
@@ -1017,7 +1017,12 @@ fn run_turn(handle: &Handle, asked: &wire::AssistSendRequest, running: &Running)
             let wire_pending = pending.as_ref().map(|prop| {
                 let door_cached = locked(&door.pending);
                 let slot_cached = locked(&slot.last_pending_wire);
-                door::proposal_to_wire(prop, door_cached.as_ref().or(slot_cached.as_ref()))
+                card_of(
+                    handle,
+                    &tz,
+                    prop,
+                    door_cached.as_ref().or(slot_cached.as_ref()),
+                )
             });
             let parked = wire_pending.is_some();
             let checkpoint = answered_state.to_checkpoint();
@@ -1170,15 +1175,35 @@ fn answer_of(
     }
 }
 
+fn card_of(
+    handle: &Handle,
+    tz: &str,
+    proposal: &centraid_assist::state::Proposal,
+    cached: Option<&wire::AssistPending>,
+) -> wire::AssistPending {
+    let mut pending = door::proposal_to_wire(proposal, cached);
+    pending.fields = said(handle, tz, |conn, cx| {
+        Some(reply::card::fields(&mut reply::On(conn), cx, proposal))
+    })
+    .unwrap_or_default();
+    pending
+}
+
 fn said<T>(
     handle: &Handle,
     tz: &str,
     with: impl FnOnce(&centraid_vault::rusqlite::Connection, &reply::Context) -> Option<T>,
 ) -> Option<T> {
     let twelve = handle.hour_cycle_12();
+    let imperial = handle
+        .device()
+        .ok()
+        .and_then(|device| device.get("settings.units").ok()?)
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .is_some_and(|units| units["value"] == "imperial");
     handle
         .with_vault(|vault| {
-            let cx = reply::Context::new(tz, vault.clock().now_ms(), twelve, false);
+            let cx = reply::Context::new(tz, vault.clock().now_ms(), twelve, imperial);
             Ok(vault.read(|conn| Ok(cx.as_ref().and_then(|cx| with(conn, cx))))?)
         })
         .ok()
@@ -1256,7 +1281,7 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
     *locked(&slot.last_chips) = chips.clone();
     let pending = pending
         .as_deref()
-        .map(|proposal| door::proposal_to_wire(proposal, locked(&door.pending).as_ref()));
+        .map(|proposal| card_of(handle, &tz, proposal, locked(&door.pending).as_ref()));
     *locked(&slot.last_pending_wire) = pending.clone();
     if let Some(verified) = &pending {
         emit(
@@ -1374,7 +1399,7 @@ fn confirm(handle: &Handle, asked: &wire::AssistConfirmRequest) -> Result<wire::
         state.proposal_choices.clear();
     }
     *locked(&slot.last_pending_wire) = None;
-    let (wire_outcome, word, line) = match committed.outcome {
+    let (wire_outcome, word, told) = match committed.outcome {
         CommitOutcome::Applied {
             line,
             committed_entities,
@@ -1410,22 +1435,24 @@ fn confirm(handle: &Handle, asked: &wire::AssistConfirmRequest) -> Result<wire::
                 })
                 .collect();
             let first = made.first().and_then(|(_, id)| id.as_deref());
-            let line = said(handle, &tz, |conn, cx| {
+            let told = said(handle, &tz, |conn, cx| {
                 Some(reply::change::did(&mut reply::On(conn), cx, &steps, first))
             })
-            .unwrap_or(line);
-            (wire::AssistSettleOutcome::Applied, Some("applied"), line)
+            .unwrap_or_else(|| reply::change::Settled::plain(line));
+            (wire::AssistSettleOutcome::Applied, Some("applied"), told)
         }
         CommitOutcome::Stale { line } => {
-            let line = said(handle, &tz, |conn, _| {
+            let told = said(handle, &tz, |conn, _| {
                 Some(reply::change::stale(&mut reply::On(conn), &proposal.calls))
             })
-            .unwrap_or(line);
-            (wire::AssistSettleOutcome::Stale, Some("stale"), line)
+            .unwrap_or_else(|| reply::change::Settled::plain(line));
+            (wire::AssistSettleOutcome::Stale, Some("stale"), told)
         }
-        CommitOutcome::Refused { line } => {
-            (wire::AssistSettleOutcome::Refused, Some("failed"), line)
-        }
+        CommitOutcome::Refused { line } => (
+            wire::AssistSettleOutcome::Refused,
+            Some("failed"),
+            reply::change::Settled::plain(line),
+        ),
     };
 
     if let Some(word) = word
@@ -1439,7 +1466,7 @@ fn confirm(handle: &Handle, asked: &wire::AssistConfirmRequest) -> Result<wire::
             &format!("thread.settle_proposal:{}:{word}", asked.pending_id),
             &store::Settling {
                 outcome: word,
-                text: &line,
+                text: &told.kept,
                 steps: if word == "applied" { &steps } else { &[] },
             },
             &locked(&slot.state).to_checkpoint(),
@@ -1450,7 +1477,7 @@ fn confirm(handle: &Handle, asked: &wire::AssistConfirmRequest) -> Result<wire::
     Ok(settled_response(
         &asked.pending_id,
         wire_outcome,
-        line,
+        told.said,
         committed.undo,
     ))
 }

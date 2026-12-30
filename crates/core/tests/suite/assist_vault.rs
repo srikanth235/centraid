@@ -369,36 +369,71 @@ fn unified_proposal_card_incomplete_pill_edit_to_ready_and_confirm() {
         .expect("incomplete proposal emits AssistPending");
     assert!(!incomplete.ready);
     assert_eq!(incomplete.op, "task.add");
-    assert!(
-        incomplete
+    let title = &incomplete.fields[0];
+    assert_eq!((title.name.as_str(), title.missing), ("0:title", true));
+    assert_eq!(title.kind(), wire::AssistFieldKind::Words);
+
+    let mut turn = 1;
+    let mut set = |field: &str, value: &str| {
+        turn += 1;
+        let tapped = s
+            .assist(wire::assist_request::Kind::ChipTap(
+                wire::AssistChipTapRequest {
+                    session_id: id,
+                    turn_id: turn,
+                    chip_id: String::new(),
+                    tz: "UTC".into(),
+                    field_name: field.into(),
+                    value: value.into(),
+                },
+            ))
+            .unwrap();
+        let Some(wire::assist_response::Kind::Sent(sent)) = tapped.kind else {
+            panic!("expected Sent");
+        };
+        answer(&sent).pending.clone().expect("the change waits")
+    };
+    let shown = |pending: &wire::AssistPending, name: &str| {
+        let field = pending
             .fields
             .iter()
-            .any(|f| f.name == "title" && f.missing)
+            .find(|field| field.name == name)
+            .unwrap_or_else(|| panic!("{name} is offered: {pending:?}"));
+        (field.display_value.clone(), field.value.clone())
+    };
+
+    let ready = set("0:title", "Water plants");
+    assert!(ready.ready);
+    assert_eq!(shown(&ready, "0:due"), ("Add a time".into(), String::new()));
+    assert_eq!(
+        shown(&ready, "0:parent_id"),
+        ("Inbox".into(), String::new())
     );
 
-    let filled = s
-        .assist(wire::assist_request::Kind::ChipTap(
-            wire::AssistChipTapRequest {
-                session_id: id,
-                turn_id: 2,
-                chip_id: String::new(),
-                tz: "UTC".into(),
-                field_name: "title".into(),
-                value: "Water plants".into(),
-            },
-        ))
-        .unwrap();
-    let Some(wire::assist_response::Kind::Sent(sent)) = filled.kind else {
-        panic!("expected Sent");
-    };
-    let ready = answer(&sent)
-        .pending
-        .as_ref()
-        .expect("ready proposal emitted after 0-ms pill edit");
-    assert!(ready.ready);
+    let list = s
+        .handle
+        .command(
+            "container.create",
+            &serde_json::json!({"kind":"task_list","title":"Errands"}),
+            "errands",
+        )
+        .unwrap()
+        .output["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let dated = set("0:due", "2030-03-05T14:00");
+    assert_eq!(shown(&dated, "0:due").1, "2030-03-05T14:00");
+    let filed = set("0:parent_id", &format!("entity:{list}"));
+    assert_eq!(shown(&filed, "0:parent_id"), ("Errands".into(), list));
+    let undated = set("0:due", "");
+    assert_eq!(
+        shown(&undated, "0:due"),
+        ("Add a time".into(), String::new())
+    );
     assert_eq!(title_count(&s, "Water plants"), 0);
 
-    confirm(&s, id, ready);
+    confirm(&s, id, &undated);
     assert_eq!(title_count(&s, "Water plants"), 1);
 }
 

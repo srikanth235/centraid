@@ -661,7 +661,7 @@ fn a_shared_name_searches_in_a_lookup_and_asks_in_a_change() {
     assert!(matches!(
         change,
         TurnOutcome::Answered { ref text, pending: Some(ref p), .. }
-            if !p.ready && text == "Which groceries did you mean?"
+            if !p.ready && text == "Which Groceries?"
     ));
 }
 

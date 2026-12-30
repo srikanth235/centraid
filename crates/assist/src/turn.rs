@@ -534,7 +534,11 @@ impl TurnEngine {
         };
 
         let slots = &mut proposal.calls[step_idx].slots;
-        if let Some((name, index)) = slot_name.strip_suffix(']').and_then(|s| s.split_once('[')) {
+        if raw_val.is_empty() {
+            slots.remove(&slot_name);
+        } else if let Some((name, index)) =
+            slot_name.strip_suffix(']').and_then(|s| s.split_once('['))
+        {
             let target = index
                 .parse::<usize>()
                 .ok()

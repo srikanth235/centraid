@@ -11,9 +11,7 @@ use centraid_api_proto::core_v1 as wire;
 use centraid_assist::ground::{CeixHit, ScreenFocus};
 use centraid_assist::ir::{ActCall, Handle, QueryCall, SlotValue};
 use centraid_assist::result::CARD_CAP;
-use centraid_assist::state::{
-    EntityHandle, Proposal, ProposalField, ProposalOption, SessionState, WorkingSet,
-};
+use centraid_assist::state::{EntityHandle, Proposal, SessionState, WorkingSet};
 use centraid_assist::turn::{CommitOutcome, QueryResult, SavepointPreview, VaultDoor};
 use centraid_vault::commands::Registry;
 use centraid_vault::{Principal, Vault};
@@ -142,26 +140,6 @@ pub(super) fn resolve_op(op: &str) -> (&'static str, String, String) {
     (app, String::new(), op.to_owned())
 }
 
-fn proposal_option_to_wire(opt: &ProposalOption) -> wire::AssistProposalOption {
-    wire::AssistProposalOption {
-        id: opt.id.clone(),
-        label: opt.label.clone(),
-        value: opt.value.clone(),
-    }
-}
-
-fn proposal_field_to_wire(field: &ProposalField) -> wire::AssistProposalField {
-    wire::AssistProposalField {
-        name: field.name.clone(),
-        label: field.label.clone(),
-        display_value: field.display_value.clone(),
-        missing: field.missing,
-        ambiguous: field.ambiguous,
-        question: field.question.clone(),
-        options: field.options.iter().map(proposal_option_to_wire).collect(),
-    }
-}
-
 fn slot_text(slots: &BTreeMap<String, SlotValue>, key: &str) -> Option<String> {
     match slots.get(key)? {
         SlotValue::Text(s) | SlotValue::Enum(s) => Some(s.clone()),
@@ -188,7 +166,6 @@ pub fn proposal_to_wire(
     } else {
         proposal.op.clone()
     };
-    let fields = proposal.fields.iter().map(proposal_field_to_wire).collect();
     let editor_route = proposal.editor_route.clone().unwrap_or_default();
 
     if let Some(c) = cached.filter(|c| c.pending_id == proposal.id) {
@@ -199,7 +176,7 @@ pub fn proposal_to_wire(
             destructive: proposal.destructive,
             more: c.more,
             ready: proposal.ready,
-            fields,
+            fields: Vec::new(),
             editor_route,
             op,
             can_leave: super::reply::change::can_leave(&proposal.calls),
@@ -242,7 +219,7 @@ pub fn proposal_to_wire(
         destructive: proposal.destructive,
         more: 0,
         ready: proposal.ready,
-        fields,
+        fields: Vec::new(),
         editor_route,
         op,
         can_leave: super::reply::change::can_leave(&proposal.calls),
@@ -816,13 +793,7 @@ impl VaultDoor for CoreDoor {
             destructive: detailed.preview.proposal.destructive,
             more: detailed.more,
             ready: detailed.preview.proposal.ready,
-            fields: detailed
-                .preview
-                .proposal
-                .fields
-                .iter()
-                .map(proposal_field_to_wire)
-                .collect(),
+            fields: Vec::new(),
             editor_route: detailed
                 .preview
                 .proposal

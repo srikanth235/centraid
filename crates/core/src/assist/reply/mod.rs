@@ -4,6 +4,7 @@
 //! so an item reads as it is now and a figure stays about the days it was asked for.
 
 mod cannot;
+pub(super) mod card;
 pub mod change;
 mod facts;
 mod graph;
