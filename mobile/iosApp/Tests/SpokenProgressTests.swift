@@ -53,6 +53,25 @@ final class SpokenProgressTests: XCTestCase {
         XCTAssertNil(AccessibilityTree.first(in: counted) { $0.accessibilityValue == "40 percent" })
     }
 
+    func testAnEditSliderSaysWhatItChangesAndItsValue() throws {
+        let slider = Centraid_Core_V1_RoomPhotoSlider.with {
+            $0.label = "Warmth"
+            $0.valueLabel = "+64"
+            $0.value = 64
+            $0.least = -100
+            $0.most = 100
+        }
+        let callbacks = RoomCallbacks(
+            tap: { _ in }, send: { _, _, _ in }, change: { _, _, _ in }, canvas: { _ in },
+            photoPaths: nil, photoTilePaths: nil, videoSource: nil, documentFile: nil, photoScope: ""
+        )
+        let window = drawn(PhotoSliderCard(slider: slider, selectorID: "edit/slider", callbacks: callbacks))
+        defer { window.isHidden = true }
+        let track = try XCTUnwrap(AccessibilityTree.element("edit/slider", in: window))
+        XCTAssertEqual(track.accessibilityLabel, "Warmth")
+        XCTAssertEqual(track.accessibilityValue, "+64")
+    }
+
     func testASetupStepIsSpokenWithItsNumber() {
         let guide = Centraid_Core_V1_SetupGuide.with {
             $0.title = "Set up your computer"

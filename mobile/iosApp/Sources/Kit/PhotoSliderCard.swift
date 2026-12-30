@@ -24,7 +24,7 @@ struct PhotoSliderCard: View {
                     .foregroundStyle(Surface.meta)
             }
             .kitType(.row)
-            track.tint(accent.fill)
+            track.tint(accent.fill).id(selectorID + slider.label)
         }
         .padding(.horizontal, 16)
         .padding(.top, 12)
