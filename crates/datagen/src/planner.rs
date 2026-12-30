@@ -740,7 +740,7 @@ const TOUCH_NOTES: &[&str] = &[
 ];
 
 const MEMOS: &[&str] = &[
-    "split dinner",
+    "team dinner",
     "client lunch",
     "office supply run",
     "birthday treat",
@@ -2331,7 +2331,7 @@ pub fn generate_split(
         });
     };
 
-    for _ in 0..rc(35, 6) {
+    for _ in 0..rc(25, 5) {
         let wi = pick_w(&mut rng);
         let t = *pick(new_tasks, &mut rng);
         let text = fill(
@@ -2352,7 +2352,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(45, 7) {
+    for _ in 0..rc(30, 6) {
         let wi = pick_w(&mut rng);
         let t = *pick(new_tasks, &mut rng);
         let (when_txt, when_ir) = if rng.gen_range(5) == 0 {
@@ -2384,7 +2384,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(95, 8) {
+    for _ in 0..rc(70, 7) {
         let wi = pick_w(&mut rng);
         let t = *pick(new_tasks, &mut rng);
         let tmpl = pick_tmpl(bank, "task_add_in_hours", split, &mut rng);
@@ -2411,7 +2411,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(35, 6) {
+    for _ in 0..rc(25, 5) {
         let wi = pick_w(&mut rng);
         let w = &worlds[wi];
         let t = *pick(new_tasks, &mut rng);
@@ -2442,7 +2442,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(30, 5) {
+    for _ in 0..rc(20, 4) {
         let wi = pick_w(&mut rng);
         let t = *pick(new_tasks, &mut rng);
         let tmpl = pick_tmpl(bank, "task_add_prio", split, &mut rng);
@@ -2470,7 +2470,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(200, 16) {
+    for _ in 0..rc(135, 13) {
         let wi = pick_w(&mut rng);
         let t = *pick(new_tasks, &mut rng);
         let (freq_phrase, rule) = *pick(REPEAT_RULES, &mut rng);
@@ -2505,7 +2505,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(85, 8) {
+    for _ in 0..rc(60, 7) {
         let wi = pick_w(&mut rng);
         let t = *pick(TRAP_TASKS, &mut rng);
         let (when_txt, when_ir) = *pick(WRITE_REL_WHENS, &mut rng);
@@ -2817,7 +2817,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(60, 7) {
+    for _ in 0..rc(40, 6) {
         let wi = pick_w(&mut rng);
         let ev = *pick(new_events, &mut rng);
         let (tm_txt, tm_ir) = *pick(TIMES, &mut rng);
@@ -2850,7 +2850,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(80, 8) {
+    for _ in 0..rc(55, 7) {
         let wi = pick_w(&mut rng);
         let w = &worlds[wi];
         let people: Vec<_> = w
@@ -2910,7 +2910,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(40, 6) {
+    for _ in 0..rc(25, 5) {
         let wi = pick_w(&mut rng);
         let ev = *pick(new_events, &mut rng);
         let (when_txt, when_ir) = if rng.gen_range(5) == 0 {
@@ -2942,7 +2942,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(80, 8) {
+    for _ in 0..rc(60, 7) {
         let wi = pick_w(&mut rng);
         let ev = *pick(new_events, &mut rng);
         let (freq_phrase, rule) = *pick(REPEAT_RULES, &mut rng);
@@ -2970,7 +2970,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(95, 9) {
+    for _ in 0..rc(70, 8) {
         let wi = pick_w(&mut rng);
         let ev = *pick(TRAP_EVENTS, &mut rng);
         let (when_txt, when_ir) = *pick(WRITE_TIMED_WHENS, &mut rng);
@@ -2997,7 +2997,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(140, 12) {
+    for _ in 0..rc(95, 10) {
         let wi = pick_w(&mut rng);
         let w = &worlds[wi];
         let ev = *pick(new_events, &mut rng);
@@ -3037,7 +3037,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(140, 12) {
+    for _ in 0..rc(95, 10) {
         let wi = pick_w(&mut rng);
         let ev = *pick(new_events, &mut rng);
         let (when_txt, when_ir) = *pick(WRITE_TIMED_WHENS, &mut rng);
@@ -3073,7 +3073,7 @@ pub fn generate_split(
         );
     }
 
-    for e_idx in 0..rc(145, 12) {
+    for e_idx in 0..rc(100, 10) {
         let wi = pick_w(&mut rng);
         let ev = *pick(new_events, &mut rng);
         let (tm_txt, tm_ir) = *pick(TIMES, &mut rng);
@@ -3106,7 +3106,7 @@ pub fn generate_split(
         );
     }
 
-    for t_idx in 0..rc(145, 12) {
+    for t_idx in 0..rc(95, 10) {
         let wi = pick_w(&mut rng);
         let t = *pick(new_tasks, &mut rng);
         let (tm_txt, tm_ir) = *pick(TIMES, &mut rng);
@@ -3735,7 +3735,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(95, 7) {
+    for _ in 0..rc(40, 5) {
         let wi = pick_w(&mut rng);
         let w = &worlds[wi];
         let people: Vec<_> = w
@@ -4713,7 +4713,7 @@ pub fn generate_split(
         );
     }
 
-    for s_idx in 0..rc(150, 11) {
+    for s_idx in 0..rc(100, 9) {
         let wi = pick_w(&mut rng);
         let w = &worlds[wi];
         let shop = *pick(
@@ -4770,7 +4770,7 @@ pub fn generate_split(
         );
     }
 
-    for s_idx in 0..rc(100, 9) {
+    for s_idx in 0..rc(65, 7) {
         let wi = pick_w(&mut rng);
         let w = &worlds[wi];
         let source = *pick(
@@ -4818,7 +4818,7 @@ pub fn generate_split(
         );
     }
 
-    for s_idx in 0..rc(140, 10) {
+    for s_idx in 0..rc(95, 8) {
         let wi = pick_w(&mut rng);
         let w = &worlds[wi];
         let acct = w.entities.account_ids[0].clone();
@@ -5633,7 +5633,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(560, 22) {
+    for _ in 0..rc(280, 18) {
         let wi = pick_w(&mut rng);
         let (cat_txt, cat_ir) = *pick(CATS, &mut rng);
         let (m_disp, m_canon) = *pick(MONTHS, &mut rng);
@@ -6849,7 +6849,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(120, 11) {
+    for _ in 0..rc(145, 12) {
         let wi = pick_w(&mut rng);
         let w = &worlds[wi];
         let alb = w.entities.album_ids[rng.gen_range(w.entities.album_ids.len())].clone();
@@ -6875,7 +6875,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(145, 11) {
+    for _ in 0..rc(170, 12) {
         let wi = pick_w(&mut rng);
         let w = &worlds[wi];
         let people: Vec<_> = w
@@ -6915,7 +6915,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(110, 10) {
+    for _ in 0..rc(135, 11) {
         let wi = pick_w(&mut rng);
         let w = &worlds[wi];
         let pl = w.entities.place_ids[rng.gen_range(w.entities.place_ids.len())].clone();
@@ -6967,7 +6967,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(140, 12) {
+    for _ in 0..rc(165, 13) {
         let wi = pick_w(&mut rng);
         let (m_disp, m_canon) = *pick(MONTHS, &mut rng);
         let text = fill(
@@ -7015,7 +7015,7 @@ pub fn generate_split(
         ("read_person_org", 2),
         ("read_person_role", 3),
     ] {
-        for _ in 0..rc(105, 9) {
+        for _ in 0..rc(125, 10) {
             let wi = pick_w(&mut rng);
             let w = &worlds[wi];
             let people: Vec<_> = w
@@ -7117,14 +7117,14 @@ pub fn generate_split(
     }
 
     for (fam, metric, agg, cnt_tr, cnt_ev) in [
-        ("read_daily_steps", "steps", "sum(value)", 130, 12),
+        ("read_daily_steps", "steps", "sum(value)", 155, 13),
         ("read_daily_sleep", "sleep_min", "avg(value)", 275, 16),
         (
             "read_daily_kcal",
             "active_energy_kcal",
             "sum(value)",
-            130,
-            12,
+            155,
+            13,
         ),
     ] {
         for _ in 0..rc(cnt_tr, cnt_ev) {
@@ -7174,7 +7174,7 @@ pub fn generate_split(
         }
     }
 
-    for _ in 0..rc(115, 11) {
+    for _ in 0..rc(135, 12) {
         let wi = pick_w(&mut rng);
         let (mut i1, mut i2) = *pick(&ev_wd_pairs, &mut rng);
         if rng.gen_range(2) == 0 {
@@ -7661,7 +7661,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(90, 7) {
+    for _ in 0..rc(110, 8) {
         let wi = pick_w(&mut rng);
         let (when_txt, when_ir) = *pick(span_whens, &mut rng);
         let text = fill(
@@ -7683,7 +7683,7 @@ pub fn generate_split(
         );
     }
 
-    for d_idx in 0..rc(220, 14) {
+    for d_idx in 0..rc(240, 15) {
         let wi = pick_w(&mut rng);
         let (m_word, m_key) = *pick(metric_words, &mut rng);
         let (when_txt, when_ir) = *pick(span_whens, &mut rng);
@@ -7716,7 +7716,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(90, 7) {
+    for _ in 0..rc(105, 8) {
         let wi = pick_w(&mut rng);
         let (when_txt, when_ir) = *pick(span_whens, &mut rng);
         let tmpl = pick_tmpl(bank, "read_daily_resting_hr", split, &mut rng);
@@ -7738,7 +7738,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(105, 8) {
+    for _ in 0..rc(120, 9) {
         let wi = pick_w(&mut rng);
         let (m_word, m_key) = *pick(metric_words, &mut rng);
         let (when_txt, when_ir) = *pick(span_whens, &mut rng);
@@ -7765,7 +7765,7 @@ pub fn generate_split(
         ("read_daily_extremum_high", "DESC"),
         ("read_daily_extremum_low", "ASC"),
     ] {
-        for _ in 0..rc(145, 12) {
+        for _ in 0..rc(155, 12) {
             let wi = pick_w(&mut rng);
             let (m_word, m_key) = *pick(metric_words, &mut rng);
             let (when_txt, when_ir) = *pick(span_whens, &mut rng);
@@ -7845,7 +7845,7 @@ pub fn generate_split(
         );
     }
 
-    for p_idx in 0..rc(155, 12) {
+    for p_idx in 0..rc(185, 13) {
         let wi = pick_w(&mut rng);
         let n_val = 2 + rng.gen_range(9);
         let tmpl = if p_idx % 5 < 3 {
@@ -7874,7 +7874,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(60, 6) {
+    for _ in 0..rc(80, 7) {
         let wi = pick_w(&mut rng);
         let w = &worlds[wi];
         let people: Vec<_> = w
@@ -7953,7 +7953,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(150, 12) {
+    for _ in 0..rc(185, 13) {
         let wi = pick_w(&mut rng);
         let (m_disp, m_canon) = *pick(MONTHS, &mut rng);
         let day_n = 1 + rng.gen_range(27);
@@ -8825,7 +8825,7 @@ pub fn generate_split(
         ("read_person_org_of", "org"),
         ("read_person_phone", "phone"),
     ] {
-        for _ in 0..rc(65, 6) {
+        for _ in 0..rc(77, 7) {
             let wi = pick_w(&mut rng);
             let w = &worlds[wi];
             let people: Vec<_> = w
@@ -10497,7 +10497,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(340, 18) {
+    for _ in 0..rc(160, 12) {
         let wi = pick_w(&mut rng);
         let w = &worlds[wi];
         let shop = *pick(
@@ -10552,7 +10552,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(850, 45) {
+    for _ in 0..rc(520, 30) {
         let wi = pick_w(&mut rng);
         let w = &worlds[wi];
         let topic = pick(&w.spec.chat_distractor_topics, &mut rng);
@@ -11812,6 +11812,1038 @@ pub fn generate_split(
         });
     };
 
+    for _ in 0..rc(95, 8) {
+        let wi = pick_w(&mut rng);
+        let w = &worlds[wi];
+        let acct = w.entities.account_ids[rng.gen_range(w.entities.account_ids.len())].clone();
+        let tmpl = pick_tmpl(bank, "account_edit_on_budget", split, &mut rng);
+        let low = tmpl.to_ascii_lowercase();
+        let off_budget = [
+            "off-budget",
+            "off my budget",
+            "exclude",
+            "skip ",
+            "leave ",
+            "stop ",
+            "taking ",
+            "take ",
+            "shouldn't count",
+            "ignore ",
+            "outside ",
+            "remove ",
+        ]
+        .iter()
+        .any(|k| low.contains(k));
+        let text = fill(tmpl, &[("acct", acct.title.as_str())]);
+        push_s(
+            &mut candidates,
+            &mut rng,
+            Slice::S4,
+            wi,
+            text,
+            TargetSpec::Do {
+                op: "account.edit",
+                args: vec![
+                    ArgSpec::EntityRef {
+                        field: "id",
+                        kind: "account",
+                        item: acct.clone(),
+                        fallback_name: Some(acct.title),
+                    },
+                    ArgSpec::Raw(
+                        "on_budget",
+                        if off_budget { "false" } else { "true" }.to_owned(),
+                    ),
+                ],
+            },
+            "account_edit_on_budget",
+        );
+    }
+
+    for _ in 0..rc(180, 14) {
+        let wi = pick_w(&mut rng);
+        let text = pick_tmpl(bank, "chat_trivia_offline_boundary", split, &mut rng).to_owned();
+        push_rep(
+            &mut candidates,
+            &mut rng,
+            Slice::S8,
+            wi,
+            text,
+            TargetSpec::Fixed("CHAT()".to_owned()),
+            false,
+            "chat_trivia_offline_boundary",
+        );
+    }
+
+    for _ in 0..rc(110, 9) {
+        let wi = pick_w(&mut rng);
+        let w = &worlds[wi];
+        let shop = *pick(
+            &[
+                w.spec.cafe_name.as_str(),
+                w.spec.grocery_shop.as_str(),
+                w.spec.freq_shop.as_str(),
+                w.spec.pharmacy_shop.as_str(),
+                w.spec.fuel_shop.as_str(),
+            ],
+            &mut rng,
+        );
+        let text = fill(
+            pick_tmpl(bank, "clarify_money_missing_amount", split, &mut rng),
+            &[("shop", shop)],
+        );
+        push_s(
+            &mut candidates,
+            &mut rng,
+            Slice::S8,
+            wi,
+            text,
+            TargetSpec::Fixed("CLARIFY()".to_owned()),
+            "clarify_money_missing_amount",
+        );
+    }
+
+    for _ in 0..rc(110, 9) {
+        let wi = pick_w(&mut rng);
+        let w = &worlds[wi];
+        let base_val = if w.spec.currency == "INR" {
+            150 + rng.gen_range(2200)
+        } else {
+            10 + rng.gen_range(140)
+        };
+        let (raw_amt, _) = amt_text(&w.spec.currency_sym, base_val, &mut rng);
+        let text = fill(
+            pick_tmpl(bank, "clarify_money_missing_target", split, &mut rng),
+            &[("amt", raw_amt.as_str())],
+        );
+        push_s(
+            &mut candidates,
+            &mut rng,
+            Slice::S8,
+            wi,
+            text,
+            TargetSpec::Fixed("CLARIFY()".to_owned()),
+            "clarify_money_missing_target",
+        );
+    }
+
+    for _ in 0..rc(120, 10) {
+        let wi = pick_w(&mut rng);
+        let text = pick_tmpl(bank, "clarify_money_unsupported", split, &mut rng).to_owned();
+        push_rep(
+            &mut candidates,
+            &mut rng,
+            Slice::S8,
+            wi,
+            text,
+            TargetSpec::Fixed("CLARIFY()".to_owned()),
+            false,
+            "clarify_money_unsupported",
+        );
+    }
+
+    for _ in 0..rc(70, 6) {
+        let wi = pick_w(&mut rng);
+        let w = &worlds[wi];
+        if w.entities.split_txns.is_empty() {
+            continue;
+        }
+        let sp = w.entities.split_txns[rng.gen_range(w.entities.split_txns.len())].clone();
+        let amt1_s = format!("{}{}", w.spec.currency_sym, sp.amt1);
+        let amt2_s = format!("{}{}", w.spec.currency_sym, sp.amt2);
+        let text = fill(
+            pick_tmpl(bank, "contrast_txn_split_vs_add_split", split, &mut rng),
+            &[
+                ("shop", &sp.item.title),
+                ("amt1", &amt1_s),
+                ("cat1", &sp.cat1_title),
+                ("amt2", &amt2_s),
+                ("cat2", &sp.cat2_title),
+            ],
+        );
+        let parts_str = format!(
+            "{}: {}, {}: {}",
+            sp.cat1_title, sp.amt1, sp.cat2_title, sp.amt2
+        );
+        push_s(
+            &mut candidates,
+            &mut rng,
+            Slice::S4,
+            wi,
+            text,
+            TargetSpec::Do {
+                op: "transaction.split",
+                args: vec![
+                    ArgSpec::EntityRef {
+                        field: "id",
+                        kind: "transaction",
+                        item: sp.item.clone(),
+                        fallback_name: Some(sp.item.title),
+                    },
+                    ArgSpec::Raw("parts", sq(&parts_str)),
+                ],
+            },
+            "contrast_txn_split_vs_add_split",
+        );
+    }
+
+    for _ in 0..rc(70, 6) {
+        let wi = pick_w(&mut rng);
+        let w = &worlds[wi];
+        let shop = *pick(
+            &[
+                w.spec.cafe_name.as_str(),
+                w.spec.grocery_shop.as_str(),
+                w.spec.freq_shop.as_str(),
+                w.spec.pharmacy_shop.as_str(),
+            ],
+            &mut rng,
+        );
+        let base_val = if w.spec.currency == "INR" {
+            180 + rng.gen_range(1600)
+        } else {
+            12 + rng.gen_range(95)
+        };
+        let (raw_amt, clean_amt) = amt_text(&w.spec.currency_sym, base_val, &mut rng);
+        let text = fill(
+            pick_tmpl(bank, "contrast_txn_split_vs_add_new", split, &mut rng),
+            &[("shop", shop), ("amt", raw_amt.as_str())],
+        );
+        push_s(
+            &mut candidates,
+            &mut rng,
+            Slice::S4,
+            wi,
+            text,
+            TargetSpec::Do {
+                op: "transaction.add",
+                args: vec![
+                    ArgSpec::Raw("title", sq(shop)),
+                    ArgSpec::Raw("amount", sq(&clean_amt)),
+                ],
+            },
+            "contrast_txn_split_vs_add_new",
+        );
+    }
+
+    for _ in 0..rc(55, 5) {
+        let wi = pick_w(&mut rng);
+        let w = &worlds[wi];
+        let events: Vec<_> = w
+            .spec
+            .events
+            .iter()
+            .filter(|e| !e.trashed && !e.cancelled)
+            .collect();
+        if events.is_empty() {
+            continue;
+        }
+        let ev = events[rng.gen_range(events.len())];
+        let Some(ev_item) = w.entities.by_key.get(&ev.key).cloned() else {
+            continue;
+        };
+        let (when_txt, when_ir) = *pick(WRITE_TIMED_WHENS, &mut rng);
+        let (tm_txt, tm_ir) = *pick(TIMES, &mut rng);
+        let t = *pick(new_tasks, &mut rng);
+        let text = fill(
+            pick_tmpl(bank, "multi_event_edit_task_add", split, &mut rng),
+            &[
+                ("ev", ev.title.as_str()),
+                ("when", when_txt),
+                ("time", tm_txt),
+                ("t", t),
+            ],
+        );
+        push_s(
+            &mut candidates,
+            &mut rng,
+            Slice::S4,
+            wi,
+            text,
+            TargetSpec::MultiDo(vec![
+                StepSpec {
+                    op: "event.edit",
+                    args: vec![
+                        ArgSpec::EntityRef {
+                            field: "id",
+                            kind: "event",
+                            item: ev_item,
+                            fallback_name: Some(ev.title.clone()),
+                        },
+                        ArgSpec::Raw("starts", format!("at('{when_ir} {tm_ir}')")),
+                    ],
+                },
+                StepSpec {
+                    op: "task.add",
+                    args: vec![ArgSpec::Raw("title", sq(t))],
+                },
+            ]),
+            "multi_event_edit_task_add",
+        );
+    }
+
+    for _ in 0..rc(55, 5) {
+        let wi = pick_w(&mut rng);
+        let w = &worlds[wi];
+        let tasks: Vec<_> = w
+            .spec
+            .tasks
+            .iter()
+            .filter(|t| !t.done && !t.trashed)
+            .collect();
+        let lists: Vec<_> = w
+            .spec
+            .notes
+            .iter()
+            .filter(|n| !n.trashed && !n.checklist_items.is_empty())
+            .collect();
+        if tasks.is_empty() || lists.is_empty() {
+            continue;
+        }
+        let tk = tasks[rng.gen_range(tasks.len())];
+        let nt = lists[rng.gen_range(lists.len())];
+        let (Some(tk_item), Some(nt_item)) = (
+            w.entities.by_key.get(&tk.key).cloned(),
+            w.entities.by_key.get(&nt.key).cloned(),
+        ) else {
+            continue;
+        };
+        let new_it = *pick(NEW_ITEMS, &mut rng);
+        let text = fix_list_list(fill(
+            pick_tmpl(bank, "multi_task_complete_note_append", split, &mut rng),
+            &[
+                ("t", tk.title.as_str()),
+                ("item", new_it),
+                ("nt", nt.title.as_str()),
+            ],
+        ));
+        push_s(
+            &mut candidates,
+            &mut rng,
+            Slice::S4,
+            wi,
+            text,
+            TargetSpec::MultiDo(vec![
+                StepSpec {
+                    op: "task.complete",
+                    args: vec![ArgSpec::EntityRef {
+                        field: "id",
+                        kind: "task",
+                        item: tk_item,
+                        fallback_name: Some(tk.title.clone()),
+                    }],
+                },
+                StepSpec {
+                    op: "note.append",
+                    args: vec![
+                        ArgSpec::EntityRef {
+                            field: "id",
+                            kind: "note",
+                            item: nt_item,
+                            fallback_name: Some(nt.title.clone()),
+                        },
+                        ArgSpec::Raw("items", format!("[{}]", sq(new_it))),
+                    ],
+                },
+            ]),
+            "multi_task_complete_note_append",
+        );
+    }
+
+    for _ in 0..rc(55, 5) {
+        let wi = pick_w(&mut rng);
+        let (name, _, _) = *pick(new_people, &mut rng);
+        let ev = *pick(new_events, &mut rng);
+        let (when_txt, when_ir) = *pick(WRITE_TIMED_WHENS, &mut rng);
+        let (tm_txt, tm_ir) = *pick(TIMES, &mut rng);
+        let text = fill(
+            pick_tmpl(bank, "multi_person_add_event_propose", split, &mut rng),
+            &[
+                ("p", name),
+                ("ev", ev),
+                ("when", when_txt),
+                ("time", tm_txt),
+            ],
+        );
+        push_s(
+            &mut candidates,
+            &mut rng,
+            Slice::S4,
+            wi,
+            text,
+            TargetSpec::MultiDo(vec![
+                StepSpec {
+                    op: "person.add",
+                    args: vec![ArgSpec::Raw("title", sq(name))],
+                },
+                StepSpec {
+                    op: "event.propose",
+                    args: vec![
+                        ArgSpec::Raw("title", sq(ev)),
+                        ArgSpec::Raw("starts", format!("at('{when_ir} {tm_ir}')")),
+                    ],
+                },
+            ]),
+            "multi_person_add_event_propose",
+        );
+    }
+
+    for _ in 0..rc(55, 5) {
+        let wi = pick_w(&mut rng);
+        let w = &worlds[wi];
+        if w.entities.unique_txn_ids.is_empty() {
+            continue;
+        }
+        let tx = w.entities.unique_txn_ids[rng.gen_range(w.entities.unique_txn_ids.len())].clone();
+        let (cat_txt, cat_ir) = *pick(CATS, &mut rng);
+        let text = fill(
+            pick_tmpl(bank, "multi_txn_cat_flag_star", split, &mut rng),
+            &[("shop", tx.title.as_str()), ("cat", cat_txt)],
+        );
+        push_s(
+            &mut candidates,
+            &mut rng,
+            Slice::S4,
+            wi,
+            text,
+            TargetSpec::MultiDo(vec![
+                StepSpec {
+                    op: "transaction.categorize",
+                    args: vec![
+                        ArgSpec::EntityRef {
+                            field: "ids",
+                            kind: "transaction",
+                            item: tx.clone(),
+                            fallback_name: Some(tx.title.clone()),
+                        },
+                        ArgSpec::Raw("category_id", format!("ref({})", sq(cat_ir))),
+                    ],
+                },
+                StepSpec {
+                    op: "flag.set/starred",
+                    args: vec![ArgSpec::EntityRef {
+                        field: "id",
+                        kind: "transaction",
+                        item: tx.clone(),
+                        fallback_name: Some(tx.title),
+                    }],
+                },
+            ]),
+            "multi_txn_cat_flag_star",
+        );
+    }
+
+    for _ in 0..rc(70, 6) {
+        let wi = pick_w(&mut rng);
+        let w = &worlds[wi];
+        let acct = w.entities.account_ids[rng.gen_range(w.entities.account_ids.len())].clone();
+        let base_val = if w.spec.currency == "INR" {
+            (5 + rng.gen_range(90)) * 500
+        } else {
+            (5 + rng.gen_range(60)) * 50
+        };
+        let (raw_amt, clean_amt) = amt_text(&w.spec.currency_sym, base_val, &mut rng);
+        let (m_disp, m_canon) = *pick(MONTHS, &mut rng);
+        let day = 1 + rng.gen_range(28);
+        let (date_disp, date_ir) = month_day_surface(m_disp, m_canon, day, &mut rng);
+        let tmpl = pick_tmpl(bank, "account_set_opening", split, &mut rng);
+        let low = tmpl.to_ascii_lowercase();
+        let owed = low.contains("owed") || low.contains("owing") || low.contains("debt");
+        let text = fill(
+            tmpl,
+            &[
+                ("acct", acct.title.as_str()),
+                ("amt", raw_amt.as_str()),
+                ("date", date_disp.as_str()),
+            ],
+        );
+        let mut args = vec![
+            ArgSpec::EntityRef {
+                field: "id",
+                kind: "account",
+                item: acct.clone(),
+                fallback_name: Some(acct.title),
+            },
+            ArgSpec::Raw("amount", sq(&clean_amt)),
+        ];
+        if tmpl.contains("{date}") {
+            args.push(ArgSpec::Raw("opening_on", format!("at('{date_ir}')")));
+        }
+        if owed {
+            args.push(ArgSpec::Raw("opening_owed", "true".to_owned()));
+        }
+        push_s(
+            &mut candidates,
+            &mut rng,
+            Slice::S4,
+            wi,
+            text,
+            TargetSpec::Do {
+                op: "account.set_opening",
+                args,
+            },
+            "account.set_opening",
+        );
+    }
+
+    for _ in 0..rc(70, 6) {
+        let wi = pick_w(&mut rng);
+        let seeded_cats: Vec<(&str, &str)> = CATS
+            .iter()
+            .copied()
+            .filter(|(_, ir)| {
+                let target = ir.to_ascii_lowercase();
+                worlds[wi].spec.budgets.iter().any(|b| {
+                    let tail = b.category.rsplit([':', '.']).next().unwrap_or("");
+                    tail == target
+                })
+            })
+            .collect();
+        let (cat_txt, cat_ir) = if seeded_cats.is_empty() {
+            *pick(CATS, &mut rng)
+        } else {
+            *pick(&seeded_cats, &mut rng)
+        };
+        const SEEDED_BUDGET_MONTHS: &[(&str, &str)] = &[
+            ("January", "january"),
+            ("February", "february"),
+            ("May", "may"),
+            ("June", "june"),
+            ("November", "november"),
+            ("December", "december"),
+        ];
+        let (m_disp, m_canon) = *pick(SEEDED_BUDGET_MONTHS, &mut rng);
+        let tmpl = pick_tmpl(bank, "budget_carry_toggle", split, &mut rng);
+        let low = tmpl.to_ascii_lowercase();
+        let carry_off = [
+            "off",
+            "no rollover",
+            "disabl",
+            "stop ",
+            "clear ",
+            "deactivate",
+        ]
+        .iter()
+        .any(|k| low.contains(k));
+        let text = fill(tmpl, &[("cat", cat_txt), ("month", m_disp)]);
+        push_s(
+            &mut candidates,
+            &mut rng,
+            Slice::S4,
+            wi,
+            text,
+            TargetSpec::Do {
+                op: "budget.set_carry",
+                args: vec![
+                    ArgSpec::Raw("category_id", format!("ref({})", sq(cat_ir))),
+                    ArgSpec::Raw("month", format!("at('{m_canon}')")),
+                    ArgSpec::Raw("carry", if carry_off { "false" } else { "true" }.to_owned()),
+                ],
+            },
+            "budget.set_carry",
+        );
+        if let Some(last) = candidates.last_mut() {
+            last.anchor = Date::constant(2026, 6, 15);
+        }
+    }
+
+    for _ in 0..rc(70, 6) {
+        let wi = pick_w(&mut rng);
+        let w = &worlds[wi];
+        let acct = w.entities.account_ids[rng.gen_range(w.entities.account_ids.len())].clone();
+        let base_val = if w.spec.currency == "INR" {
+            (4 + rng.gen_range(80)) * 500
+        } else {
+            (4 + rng.gen_range(50)) * 50
+        };
+        let (raw_amt, clean_amt) = amt_text(&w.spec.currency_sym, base_val, &mut rng);
+        let (m_disp, m_canon) = *pick(MONTHS, &mut rng);
+        let day = 1 + rng.gen_range(28);
+        let (date_disp, date_ir) = month_day_surface(m_disp, m_canon, day, &mut rng);
+        let tmpl = pick_tmpl(bank, "checkpoint_record", split, &mut rng);
+        let text = fill(
+            tmpl,
+            &[
+                ("acct", acct.title.as_str()),
+                ("amt", raw_amt.as_str()),
+                ("when", date_disp.as_str()),
+            ],
+        );
+        let mut args = vec![
+            ArgSpec::EntityRef {
+                field: "account_id",
+                kind: "account",
+                item: acct.clone(),
+                fallback_name: Some(acct.title),
+            },
+            ArgSpec::Raw("amount", sq(&clean_amt)),
+        ];
+        if tmpl.contains("{when}") {
+            args.push(ArgSpec::Raw("day", format!("at('{date_ir}')")));
+        }
+        push_s(
+            &mut candidates,
+            &mut rng,
+            Slice::S4,
+            wi,
+            text,
+            TargetSpec::Do {
+                op: "checkpoint.record",
+                args,
+            },
+            "checkpoint.record",
+        );
+    }
+
+    for _ in 0..rc(70, 6) {
+        let wi = pick_w(&mut rng);
+        let w = &worlds[wi];
+        let pattern = *pick(
+            &[
+                w.spec.cafe_name.as_str(),
+                w.spec.grocery_shop.as_str(),
+                w.spec.fuel_shop.as_str(),
+                w.spec.transit_shop.as_str(),
+                w.spec.utility_shop.as_str(),
+                w.spec.pharmacy_shop.as_str(),
+            ],
+            &mut rng,
+        );
+        let (cat_txt, cat_ir) = *pick(CATS, &mut rng);
+        let acct = w.entities.account_ids[rng.gen_range(w.entities.account_ids.len())].clone();
+        let tmpl = pick_tmpl(bank, "rule_add", split, &mut rng);
+        let low = tmpl.to_ascii_lowercase().replace("{pattern}", "");
+        let match_mode = if low.contains("exact") {
+            "is"
+        } else if low.contains("regex") || low.contains("pattern") {
+            "matches"
+        } else {
+            "contains"
+        };
+        let text = fill(
+            tmpl,
+            &[
+                ("pattern", pattern),
+                ("cat", cat_txt),
+                ("acct", acct.title.as_str()),
+            ],
+        );
+        let mut args = vec![
+            ArgSpec::Raw("match", match_mode.to_owned()),
+            ArgSpec::Raw("text", sq(pattern)),
+            ArgSpec::Raw("category_id", format!("ref({})", sq(cat_ir))),
+        ];
+        if tmpl.contains("{acct}") {
+            args.push(ArgSpec::EntityRef {
+                field: "account_id",
+                kind: "account",
+                item: acct.clone(),
+                fallback_name: Some(acct.title),
+            });
+        }
+        push_s(
+            &mut candidates,
+            &mut rng,
+            Slice::S4,
+            wi,
+            text,
+            TargetSpec::Do {
+                op: "rule.add",
+                args,
+            },
+            "rule.add",
+        );
+    }
+
+    for _ in 0..rc(70, 6) {
+        let wi = pick_w(&mut rng);
+        let w = &worlds[wi];
+        if w.entities.rule_ids.is_empty() {
+            continue;
+        }
+        let rule = w.entities.rule_ids[rng.gen_range(w.entities.rule_ids.len())].clone();
+        let (cat_txt, cat_ir) = *pick(CATS, &mut rng);
+        let tmpl = pick_tmpl(bank, "rule_edit", split, &mut rng);
+        let text = fill(tmpl, &[("rule", rule.title.as_str()), ("cat", cat_txt)]);
+        let mut args = vec![ArgSpec::EntityRef {
+            field: "id",
+            kind: "rule",
+            item: rule.clone(),
+            fallback_name: Some(rule.title),
+        }];
+        if tmpl.contains("{cat}") {
+            args.push(ArgSpec::Raw("category_id", format!("ref({})", sq(cat_ir))));
+        } else {
+            let low = tmpl.to_ascii_lowercase();
+            let disable = !low.contains("back on")
+                && ["disable", "pause", "turn off", "off ", "deactivate", "mute"]
+                    .iter()
+                    .any(|k| low.contains(k));
+            args.push(ArgSpec::Raw(
+                "enabled",
+                if disable { "false" } else { "true" }.to_owned(),
+            ));
+        }
+        push_s(
+            &mut candidates,
+            &mut rng,
+            Slice::S4,
+            wi,
+            text,
+            TargetSpec::Do {
+                op: "rule.edit",
+                args,
+            },
+            "rule.edit",
+        );
+    }
+
+    for _ in 0..rc(70, 6) {
+        let wi = pick_w(&mut rng);
+        let w = &worlds[wi];
+        if w.entities.rule_ids.is_empty() {
+            continue;
+        }
+        let rule = w.entities.rule_ids[rng.gen_range(w.entities.rule_ids.len())].clone();
+        let text = fill(
+            pick_tmpl(bank, "rule_delete", split, &mut rng),
+            &[("rule", rule.title.as_str())],
+        );
+        push_s(
+            &mut candidates,
+            &mut rng,
+            Slice::S4,
+            wi,
+            text,
+            TargetSpec::Do {
+                op: "rule.delete",
+                args: vec![ArgSpec::EntityRef {
+                    field: "id",
+                    kind: "rule",
+                    item: rule.clone(),
+                    fallback_name: Some(rule.title),
+                }],
+            },
+            "rule.delete",
+        );
+    }
+
+    for _ in 0..rc(70, 6) {
+        let wi = pick_w(&mut rng);
+        let w = &worlds[wi];
+        if w.entities.linked_transfers.is_empty() {
+            continue;
+        }
+        let xfer =
+            w.entities.linked_transfers[rng.gen_range(w.entities.linked_transfers.len())].clone();
+        let text = fill(
+            pick_tmpl(bank, "txn_unlink_transfer", split, &mut rng),
+            &[("xfer", xfer.title.as_str())],
+        );
+        push_s(
+            &mut candidates,
+            &mut rng,
+            Slice::S4,
+            wi,
+            text,
+            TargetSpec::Do {
+                op: "transaction.unlink_transfer",
+                args: vec![ArgSpec::EntityRef {
+                    field: "id",
+                    kind: "transaction",
+                    item: xfer.clone(),
+                    fallback_name: Some(xfer.title),
+                }],
+            },
+            "transaction.unlink_transfer",
+        );
+    }
+
+    for _ in 0..rc(70, 6) {
+        let wi = pick_w(&mut rng);
+        let w = &worlds[wi];
+        let live_photos: Vec<(ResolvedItem, usize)> = w
+            .spec
+            .photos
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| {
+                if p.trashed {
+                    return None;
+                }
+                let aidx = p.album_idx?;
+                let item = w.entities.photo_ids.get(i)?.clone();
+                Some((item, aidx))
+            })
+            .collect();
+        if w.entities.album_ids.is_empty() || live_photos.is_empty() {
+            continue;
+        }
+        let (ph, aidx) = live_photos[rng.gen_range(live_photos.len())].clone();
+        let alb = w.entities.album_ids[aidx % w.entities.album_ids.len()].clone();
+        let text = fill(
+            pick_tmpl(bank, "album_set_cover", split, &mut rng),
+            &[("album", alb.title.as_str()), ("photo", ph.title.as_str())],
+        );
+        push_s(
+            &mut candidates,
+            &mut rng,
+            Slice::S4,
+            wi,
+            text,
+            TargetSpec::Do {
+                op: "album.set_cover",
+                args: vec![
+                    ArgSpec::EntityRef {
+                        field: "id",
+                        kind: "album",
+                        item: alb.clone(),
+                        fallback_name: Some(alb.title),
+                    },
+                    ArgSpec::EntityRef {
+                        field: "photo_id",
+                        kind: "photo",
+                        item: ph.clone(),
+                        fallback_name: Some(ph.title),
+                    },
+                ],
+            },
+            "album.set_cover",
+        );
+    }
+
+    for _ in 0..rc(70, 6) {
+        let wi = pick_w(&mut rng);
+        let w = &worlds[wi];
+        let mut trashed: Vec<(&'static str, ResolvedItem)> = Vec::new();
+        for t in w.spec.tasks.iter().filter(|t| t.trashed) {
+            if let Some(it) = w.entities.by_key.get(&t.key) {
+                trashed.push(("task", it.clone()));
+            }
+        }
+        for n in w.spec.notes.iter().filter(|n| n.trashed) {
+            if let Some(it) = w.entities.by_key.get(&n.key) {
+                trashed.push(("note", it.clone()));
+            }
+        }
+        for d in w.spec.docs.iter().filter(|d| d.trashed) {
+            if let Some(it) = w.entities.by_key.get(&d.key) {
+                trashed.push(("document", it.clone()));
+            }
+        }
+        for e in w.spec.events.iter().filter(|e| e.trashed) {
+            if let Some(it) = w.entities.by_key.get(&e.key) {
+                trashed.push(("event", it.clone()));
+            }
+        }
+        for p in w.spec.people.iter().filter(|p| p.trashed) {
+            if let Some(it) = w.entities.by_key.get(&p.key) {
+                trashed.push(("person", it.clone()));
+            }
+        }
+        for (pidx, ph) in w.spec.photos.iter().enumerate() {
+            if ph.trashed
+                && let Some(it) = w.entities.photo_ids.get(pidx)
+            {
+                trashed.push(("photo", it.clone()));
+            }
+        }
+        if trashed.is_empty() {
+            continue;
+        }
+        let (kind, item) = trashed[rng.gen_range(trashed.len())].clone();
+        let text = fill(
+            pick_tmpl(bank, "entity_purge", split, &mut rng),
+            &[("item_ref", item.title.as_str())],
+        );
+        push_s(
+            &mut candidates,
+            &mut rng,
+            Slice::S4,
+            wi,
+            text,
+            TargetSpec::Do {
+                op: "entity.purge",
+                args: vec![ArgSpec::EntityRef {
+                    field: "id",
+                    kind,
+                    item: item.clone(),
+                    fallback_name: Some(item.title),
+                }],
+            },
+            "entity.purge",
+        );
+    }
+
+    for _ in 0..rc(70, 6) {
+        let wi = pick_w(&mut rng);
+        let w = &worlds[wi];
+        let events: Vec<_> = w
+            .spec
+            .events
+            .iter()
+            .filter(|e| !e.trashed && !e.cancelled && e.guest_key.is_some())
+            .collect();
+        if events.is_empty() {
+            continue;
+        }
+        let ev = events[rng.gen_range(events.len())];
+        let Some(gkey) = ev.guest_key.as_deref() else {
+            continue;
+        };
+        let (Some(ev_item), Some(p_item)) = (
+            w.entities.by_key.get(&ev.key).cloned(),
+            w.entities.by_key.get(gkey).cloned(),
+        ) else {
+            continue;
+        };
+        let tmpl = pick_tmpl(bank, "event_respond", split, &mut rng);
+        let low = tmpl.to_ascii_lowercase();
+        let status = if low.contains("decline")
+            || low.contains("rsvp no")
+            || low.contains("can't ")
+            || low.contains("turn down")
+        {
+            "declined"
+        } else if low.contains("tentative") || low.contains("maybe") || low.contains("not sure") {
+            "tentative"
+        } else {
+            "accepted"
+        };
+        let text = fill(
+            tmpl,
+            &[("ev", ev.title.as_str()), ("p", p_item.title.as_str())],
+        );
+        let mut args = vec![
+            ArgSpec::EntityRef {
+                field: "id",
+                kind: "event",
+                item: ev_item,
+                fallback_name: Some(ev.title.clone()),
+            },
+            ArgSpec::Raw("status", status.to_owned()),
+        ];
+        if tmpl.contains("{p}") {
+            args.push(ArgSpec::EntityRef {
+                field: "person_id",
+                kind: "person",
+                item: p_item.clone(),
+                fallback_name: Some(p_item.title),
+            });
+        }
+        push_s(
+            &mut candidates,
+            &mut rng,
+            Slice::S4,
+            wi,
+            text,
+            TargetSpec::Do {
+                op: "event.respond",
+                args,
+            },
+            "event.respond",
+        );
+    }
+
+    for _ in 0..rc(70, 6) {
+        let wi = pick_w(&mut rng);
+        let w = &worlds[wi];
+        if w.entities.place_ids.len() < 2 {
+            continue;
+        }
+        let i1 = rng.gen_range(w.entities.place_ids.len());
+        let i2 =
+            (i1 + 1 + rng.gen_range(w.entities.place_ids.len() - 1)) % w.entities.place_ids.len();
+        let p_from = w.entities.place_ids[i1].clone();
+        let p_into = w.entities.place_ids[i2].clone();
+        let text = fill(
+            pick_tmpl(bank, "place_merge", split, &mut rng),
+            &[
+                ("from", p_from.title.as_str()),
+                ("into", p_into.title.as_str()),
+            ],
+        );
+        push_s(
+            &mut candidates,
+            &mut rng,
+            Slice::S4,
+            wi,
+            text,
+            TargetSpec::Do {
+                op: "place.merge",
+                args: vec![
+                    ArgSpec::EntityRef {
+                        field: "from",
+                        kind: "place",
+                        item: p_from.clone(),
+                        fallback_name: Some(p_from.title),
+                    },
+                    ArgSpec::EntityRef {
+                        field: "into",
+                        kind: "place",
+                        item: p_into.clone(),
+                        fallback_name: Some(p_into.title),
+                    },
+                ],
+            },
+            "place.merge",
+        );
+    }
+
+    for _ in 0..rc(70, 6) {
+        let wi = pick_w(&mut rng);
+        let (m_word, m_key) = *pick(metric_words, &mut rng);
+        let (when_txt, when_ir, anchor) = match rng.gen_range(4) {
+            0 => {
+                let d = 18 + rng.gen_range(13) as i8;
+                (
+                    "today".to_owned(),
+                    "today".to_owned(),
+                    Date::new(2026, 12, d).unwrap_or_else(|_| Date::constant(2026, 12, 22)),
+                )
+            }
+            1 => {
+                let d = 19 + rng.gen_range(12) as i8;
+                (
+                    "yesterday".to_owned(),
+                    "yesterday".to_owned(),
+                    Date::new(2026, 12, d).unwrap_or_else(|_| Date::constant(2026, 12, 22)),
+                )
+            }
+            2 => {
+                let day_n = 1 + rng.gen_range(20);
+                let (md_disp, md_ir) = month_day_surface("June", "june", day_n, &mut rng);
+                (md_disp, md_ir, Date::constant(2026, 6, 15))
+            }
+            _ => {
+                let day_n = 18 + rng.gen_range(14);
+                let (md_disp, md_ir) = month_day_surface("December", "december", day_n, &mut rng);
+                (md_disp, md_ir, Date::constant(2026, 12, 28))
+            }
+        };
+        let tmpl = pick_tmpl(bank, "measurement_clear", split, &mut rng);
+        let text = fill(tmpl, &[("metric", m_word), ("when", &when_txt)]);
+        let mut args = vec![ArgSpec::Raw("metric", sq(m_key))];
+        if tmpl.contains("{when}") {
+            args.push(ArgSpec::Raw("day", format!("at('{when_ir}')")));
+        }
+        push_s(
+            &mut candidates,
+            &mut rng,
+            Slice::S4,
+            wi,
+            text,
+            TargetSpec::Do {
+                op: "measurement.clear",
+                args,
+            },
+            "measurement.clear",
+        );
+        if let Some(last) = candidates.last_mut() {
+            last.anchor = anchor;
+        }
+    }
+
     let baseline_cand_end = candidates.len();
 
     let met_places: &[&str] = &[
@@ -11827,11 +12859,23 @@ pub fn generate_split(
         "at the school pickup",
     ];
 
-    for (fam, into_first, tag) in [
-        ("person_merge_from_first", false, "person_merge_from_first"),
-        ("person_merge_into_first", true, "person_merge_into_first"),
+    for (fam, into_first, tag, cnt_tr, cnt_ev) in [
+        (
+            "person_merge_from_first",
+            false,
+            "person_merge_from_first",
+            45,
+            5,
+        ),
+        (
+            "person_merge_into_first",
+            true,
+            "person_merge_into_first",
+            100,
+            9,
+        ),
     ] {
-        for _ in 0..rc(45, 5) {
+        for _ in 0..rc(cnt_tr, cnt_ev) {
             let wi = pick_w(&mut rng);
             let w = &worlds[wi];
             let people: Vec<_> = w
@@ -12236,7 +13280,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(50, 5) {
+    for _ in 0..rc(140, 12) {
         let wi = pick_w(&mut rng);
         let w = &worlds[wi];
         let tasks: Vec<_> = w
@@ -12252,10 +13296,24 @@ pub fn generate_split(
         let Some(item) = w.entities.by_key.get(&tk.key).cloned() else {
             continue;
         };
-        let prio = *pick(&["high", "medium", "low"], &mut rng);
+        let (prio_disp, prio_ir) = *pick(
+            &[
+                ("high", "high"),
+                ("urgent", "high"),
+                ("medium", "medium"),
+                ("low", "low"),
+            ],
+            &mut rng,
+        );
+        let tmpl = pick_tmpl(bank, "contrast_priority_task", split, &mut rng);
+        let prio_val = if tmpl.contains("{prio}") {
+            prio_ir
+        } else {
+            "high"
+        };
         let text = fill(
-            pick_tmpl(bank, "contrast_priority_task", split, &mut rng),
-            &[("item_ref", tk.title.as_str()), ("prio", prio)],
+            tmpl,
+            &[("item_ref", tk.title.as_str()), ("prio", prio_disp)],
         );
         push_with_ctx(
             &mut candidates,
@@ -12276,7 +13334,7 @@ pub fn generate_split(
                         item,
                         fallback_name: Some(tk.title.clone()),
                     },
-                    ArgSpec::Raw("priority", prio.to_owned()),
+                    ArgSpec::Raw("priority", prio_val.to_owned()),
                 ],
             },
             false,
@@ -12285,7 +13343,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(50, 5) {
+    for _ in 0..rc(75, 7) {
         let wi = pick_w(&mut rng);
         let w = &worlds[wi];
         let tasks: Vec<_> = w
@@ -12330,7 +13388,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(50, 5) {
+    for _ in 0..rc(110, 10) {
         let wi = pick_w(&mut rng);
         let w = &worlds[wi];
         let lists: Vec<_> = w
@@ -12434,11 +13492,78 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(55, 5) {
+    for _ in 0..rc(140, 10) {
         let wi = pick_w(&mut rng);
-        let wkind = *pick(
+        let (wkind_disp, wkind_ir, is_noun) = *pick(
             &[
-                "running", "walking", "cycling", "swimming", "hiking", "yoga",
+                ("running", "running", false),
+                ("runs", "running", true),
+                ("jogs", "running", true),
+                ("walking", "walking", false),
+                ("cycling", "cycling", false),
+                ("bike rides", "cycling", true),
+                ("swimming", "swimming", false),
+                ("swims", "swimming", true),
+                ("hiking", "hiking", false),
+                ("yoga", "yoga", false),
+            ],
+            &mut rng,
+        );
+        let (m_disp, m_canon) = *pick(MONTHS, &mut rng);
+        let (when_txt, when_ir) = *pick(
+            &[
+                ("this week", "this week"),
+                ("this month", "this month"),
+                ("last month", "last month"),
+                ("this year", "this year"),
+                ("past 30 days", "past 30 days"),
+                (m_disp, m_canon),
+            ],
+            &mut rng,
+        );
+        let tmpl = if is_noun {
+            bank.pick_matching("read_workouts_kind_count", split, &mut rng, |t| {
+                !t.contains("went ")
+                    && !t.contains("sessions")
+                    && !t.contains("workouts")
+                    && !t.contains("do {wkind}")
+                    && !t.contains("got {wkind}")
+                    && !t.contains("did {wkind}")
+                    && !t.contains("activities")
+                    && !t.contains("outings")
+                    && !t.contains("logs")
+                    && !t.contains("log ")
+            })
+            .unwrap_or_else(|| pick_tmpl(bank, "read_workouts_kind_count", split, &mut rng))
+        } else {
+            pick_tmpl(bank, "read_workouts_kind_count", split, &mut rng)
+        };
+        let text = fill(tmpl, &[("wkind", wkind_disp), ("when", when_txt)]);
+        push_s(
+            &mut candidates,
+            &mut rng,
+            Slice::S3,
+            wi,
+            text,
+            TargetSpec::Fixed(select_where(
+                "count(*)",
+                "workouts",
+                &format!("about({}) AND during('{when_ir}')", sq(wkind_ir)),
+            )),
+            "read_workouts_kind_count",
+        );
+    }
+
+    for _ in 0..rc(75, 6) {
+        let wi = pick_w(&mut rng);
+        let (ev_phrase, ev_topic) = *pick(
+            &[
+                ("running club meetings", "running club"),
+                ("group run events", "group run"),
+                ("running club sessions", "running club"),
+                ("run club meetups", "run club"),
+                ("jogging group events", "jogging group"),
+                ("track club meetings", "track club"),
             ],
             &mut rng,
         );
@@ -12455,8 +13580,8 @@ pub fn generate_split(
             &mut rng,
         );
         let text = fill(
-            pick_tmpl(bank, "read_workouts_kind_count", split, &mut rng),
-            &[("wkind", wkind), ("when", when_txt)],
+            pick_tmpl(bank, "contrast_events_running_count", split, &mut rng),
+            &[("ev_phrase", ev_phrase), ("when", when_txt)],
         );
         push_s(
             &mut candidates,
@@ -12466,10 +13591,10 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "count(*)",
-                "workouts",
-                &format!("about({}) AND during('{when_ir}')", sq(wkind)),
+                "events",
+                &format!("about({}) AND during('{when_ir}')", sq(ev_topic)),
             )),
-            "read_workouts_kind_count",
+            "contrast_events_running_count",
         );
     }
 
@@ -12784,7 +13909,7 @@ pub fn generate_split(
     }
 
     let ord_words = ["first", "second", "third", "fourth", "fifth"];
-    for _ in 0..rc(200, 12) {
+    for _ in 0..rc(140, 10) {
         let wi = pick_w(&mut rng);
         let w = &worlds[wi];
         let (prev_ask, prev_stmt, pool, op_choices): (
@@ -12983,7 +14108,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(130, 8) {
+    for _ in 0..rc(90, 6) {
         let wi = pick_w(&mut rng);
         let w = &worlds[wi];
         let (prev_ask, prev_stmt, prev_results, noun, when_txt, target_ir) = match rng.gen_range(4)
@@ -13094,9 +14219,8 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(110, 8) {
+    for _ in 0..rc(75, 6) {
         let wi = pick_w(&mut rng);
-        let w = &worlds[wi];
         let (_, cat_ir) = *pick(CATS, &mut rng);
         let (_, m_canon) = *pick(MONTHS, &mut rng);
         let (prev_ask, prev_stmt, prev_val, target_ir) = match rng.gen_range(4) {
@@ -13110,7 +14234,7 @@ pub fn generate_split(
                         sq(cat_ir)
                     ),
                 ),
-                format!("{}420", w.spec.currency_sym),
+                (150 + rng.gen_range(1650)).to_string(),
                 select_where(
                     "*",
                     "transactions",
@@ -13123,7 +14247,7 @@ pub fn generate_split(
             1 => (
                 "how many open tasks do I have".to_owned(),
                 select_where("count(*)", "tasks", "status = 'open'"),
-                "7".to_owned(),
+                (3 + rng.gen_range(15)).to_string(),
                 select_where("*", "tasks", "status = 'open'"),
             ),
             2 => (
@@ -13133,7 +14257,7 @@ pub fn generate_split(
                     "workouts",
                     &format!("about('running') AND during('{m_canon}')"),
                 ),
-                "9".to_owned(),
+                (2 + rng.gen_range(12)).to_string(),
                 select_where(
                     "*",
                     "workouts",
@@ -13150,7 +14274,7 @@ pub fn generate_split(
                         sq(cat_ir)
                     ),
                 ),
-                format!("{}38", w.spec.currency_sym),
+                (18 + rng.gen_range(122)).to_string(),
                 select_where(
                     "*",
                     "transactions",
@@ -13179,7 +14303,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(110, 8) {
+    for _ in 0..rc(75, 6) {
         let wi = pick_w(&mut rng);
         let w = &worlds[wi];
         let lists: Vec<_> = w
@@ -13244,7 +14368,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(75, 5) {
+    for _ in 0..rc(55, 4) {
         let wi = pick_w(&mut rng);
         let a = (2 + rng.gen_range(20)) * 50;
         let b = (1 + rng.gen_range(12)) * 25;
@@ -13275,10 +14399,34 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(75, 5) {
+    for _ in 0..rc(55, 4) {
         let wi = pick_w(&mut rng);
-        let base = (4 + rng.gen_range(40)) * 25;
         let pct = *pick(&[5usize, 10, 12, 15, 18, 20, 25], &mut rng);
+        let (prev_ask, prev_stmt, prev_val) = if rng.gen_range(2) == 0 {
+            let (_, cat_ir) = *pick(CATS, &mut rng);
+            let (_, m_canon) = *pick(MONTHS, &mut rng);
+            let amt = 150 + rng.gen_range(1650);
+            (
+                format!("how much did I spend on {cat_ir} in {m_canon}"),
+                select_where(
+                    "sum(amount)",
+                    "transactions",
+                    &format!(
+                        "flow = 'spending' AND about({}) AND during('{m_canon}')",
+                        sq(cat_ir)
+                    ),
+                ),
+                amt.to_string(),
+            )
+        } else {
+            let a = (2 + rng.gen_range(25)) * 25;
+            let b = (1 + rng.gen_range(15)) * 25;
+            (
+                format!("what is {a} + {b}"),
+                format!("EVAL {a} + {b}"),
+                (a + b).to_string(),
+            )
+        };
         let tmpl = pick_tmpl(bank, "mt2_eval_prev_pct", split, &mut rng);
         let low = tmpl.to_ascii_lowercase();
         let target_ir = if low.contains("off")
@@ -13311,10 +14459,10 @@ pub fn generate_split(
             Slice::S7,
             wi,
             text,
-            Some(format!("total for {base} items")),
-            Some(format!("EVAL {base} + 0")),
+            Some(prev_ask),
+            Some(prev_stmt),
             Vec::new(),
-            Some(base.to_string()),
+            Some(prev_val),
             TargetSpec::Fixed(target_ir),
             true,
             true,
@@ -13322,7 +14470,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(95, 6) {
+    for _ in 0..rc(65, 5) {
         let wi = pick_w(&mut rng);
         let (day_disp, day_ir) = *pick(REL_TIMED_WHENS, &mut rng);
         let i1 = rng.gen_range(TIMES.len());
@@ -13361,7 +14509,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(130, 8) {
+    for _ in 0..rc(90, 6) {
         let wi = pick_w(&mut rng);
         let w = &worlds[wi];
         let tmpl = pick_tmpl(bank, "mt2_pending_patch_extra", split, &mut rng);
@@ -13477,35 +14625,78 @@ pub fn generate_split(
         });
     }
 
-    for _ in 0..rc(95, 6) {
+    for _ in 0..rc(65, 5) {
         let wi = pick_w(&mut rng);
         let w = &worlds[wi];
-        let prev_results: Vec<VaultMatch> = w
-            .spec
-            .tasks
-            .iter()
-            .filter(|t| !t.done && !t.trashed)
-            .filter_map(|t| {
-                let it = w.entities.by_key.get(&t.key)?;
-                Some(VaultMatch {
-                    handle: String::new(),
-                    kind: "task".to_owned(),
-                    entity_id: it.id.clone(),
-                    title: t.title.clone(),
-                    detail: "open".to_owned(),
-                    overlap_words: Vec::new(),
+        let (prev_ask, prev_stmt, prev_results, prev_val) = if rng.gen_range(2) == 0 {
+            let results: Vec<VaultMatch> = w
+                .spec
+                .tasks
+                .iter()
+                .filter(|t| !t.done && !t.trashed)
+                .filter_map(|t| {
+                    let it = w.entities.by_key.get(&t.key)?;
+                    Some(VaultMatch {
+                        handle: String::new(),
+                        kind: "task".to_owned(),
+                        entity_id: it.id.clone(),
+                        title: t.title.clone(),
+                        detail: "open".to_owned(),
+                        overlap_words: Vec::new(),
+                    })
                 })
-            })
-            .take(1 + rng.gen_range(4))
-            .enumerate()
-            .map(|(i, mut m)| {
-                m.handle = format!("@r{}", i + 1);
-                m
-            })
-            .collect();
-        let prev_ask = "show my open tasks".to_owned();
-        let prev_stmt = select_where("*", "tasks", "status = 'open'");
-        let prev_val = (rng.gen_range(2) == 0).then(|| "145".to_owned());
+                .take(1 + rng.gen_range(4))
+                .enumerate()
+                .map(|(i, mut m)| {
+                    m.handle = format!("@r{}", i + 1);
+                    m
+                })
+                .collect();
+            (
+                "show my open tasks".to_owned(),
+                select_where("*", "tasks", "status = 'open'"),
+                results,
+                None,
+            )
+        } else {
+            let (ask, stmt, val) = match rng.gen_range(3) {
+                0 => {
+                    let (_, cat_ir) = *pick(CATS, &mut rng);
+                    let (_, m_canon) = *pick(MONTHS, &mut rng);
+                    let amt = 120 + rng.gen_range(980);
+                    (
+                        format!("how much did I spend on {cat_ir} in {m_canon}"),
+                        select_where(
+                            "sum(amount)",
+                            "transactions",
+                            &format!(
+                                "flow = 'spending' AND about({}) AND during('{m_canon}')",
+                                sq(cat_ir)
+                            ),
+                        ),
+                        amt.to_string(),
+                    )
+                }
+                1 => {
+                    let cnt = 3 + rng.gen_range(15);
+                    (
+                        "how many open tasks do I have".to_owned(),
+                        select_where("count(*)", "tasks", "status = 'open'"),
+                        cnt.to_string(),
+                    )
+                }
+                _ => {
+                    let a = (2 + rng.gen_range(25)) * 25;
+                    let b = (1 + rng.gen_range(15)) * 25;
+                    (
+                        format!("what is {a} + {b}"),
+                        format!("EVAL {a} + {b}"),
+                        (a + b).to_string(),
+                    )
+                }
+            };
+            (ask, stmt, Vec::new(), Some(val))
+        };
         let (text, target_ir) = match rng.gen_range(5) {
             0 => {
                 let topic = *pick(knowledge, &mut rng);
@@ -14317,13 +15508,13 @@ fn evaluate_candidate(
         (raw_matches, ir_full)
     };
     if is_train
-        && matches.len() >= 5
+        && matches.len() >= 4
         && !matches!(
             cand.tag,
             "twin_read" | "twin_write" | "ambiguous_payment_edit" | "ambiguous_event_cancel"
         )
         && target_ir != "CLARIFY()"
-        && rng.gen_range(100) < 32
+        && rng.gen_range(100) < 48
     {
         let mut ref_indices = BTreeSet::new();
         let ir_bytes = target_ir.as_bytes();
@@ -14349,7 +15540,7 @@ fn evaluate_candidate(
                 pos += 1;
             }
         }
-        let keep_len = (4 + rng.gen_range(5))
+        let keep_len = (*pick(&[1usize, 2, 2, 3, 3, 4, 4, 5, 5, 6], &mut rng))
             .max(ref_indices.len())
             .min(matches.len());
         if keep_len < matches.len() {

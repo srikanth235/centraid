@@ -1236,6 +1236,12 @@
 {"family": "person_merge_from_first", "group": "B2", "register": "indirect", "text": "Would it be cleaner to absorb {from} into {into}?"}
 {"family": "person_merge_from_first", "group": "B2", "register": "implicit", "text": "{from} doesn't need its own entry alongside {into}"}
 {"family": "person_merge_from_first", "group": "B2", "register": "regional", "text": "Fold that spare {from} listing into {into}, kindly."}
+{"family": "person_merge_from_first", "group": "A", "register": "plain", "text": "Merge {from} and {into}, keep {into}."}
+{"family": "person_merge_from_first", "group": "A", "register": "plain", "text": "Combine {from} and {into}, keeping {into}."}
+{"family": "person_merge_from_first", "group": "A", "register": "conversational", "text": "They are the same contact, merge {from} and {into} and hold onto {into}."}
+{"family": "person_merge_from_first", "group": "A", "register": "indirect", "text": "Could you join {from} and {into}, leaving {into} as the main card?"}
+{"family": "person_merge_from_first", "group": "B1", "register": "plain", "text": "Unify {from} with {into}, retain {into}."}
+{"family": "person_merge_from_first", "group": "B2", "register": "plain", "text": "Deduplicate {from} and {into}, save {into}."}
 {"family": "person_merge_into_first", "group": "A", "register": "terse", "text": "keep {into}, drop {from}"}
 {"family": "person_merge_into_first", "group": "A", "register": "terse", "text": "keep {into}, merge {from}"}
 {"family": "person_merge_into_first", "group": "A", "register": "terse", "text": "{into} absorbs {from}"}
@@ -1248,6 +1254,8 @@
 {"family": "person_merge_into_first", "group": "A", "register": "plain", "text": "Fold into {into} the spare entry called {from}."}
 {"family": "person_merge_into_first", "group": "A", "register": "plain", "text": "Make {into} the surviving card and collapse {from} into it."}
 {"family": "person_merge_into_first", "group": "A", "register": "plain", "text": "Use {into} as the target when merging {from}."}
+{"family": "person_merge_into_first", "group": "A", "register": "plain", "text": "Merge {into} and {from}, keep {into}."}
+{"family": "person_merge_into_first", "group": "A", "register": "plain", "text": "Combine {into} and {from}, keeping {into}."}
 {"family": "person_merge_into_first", "group": "A", "register": "conversational", "text": "I definitely want to hold onto {into}, so bring {from}'s details into it."}
 {"family": "person_merge_into_first", "group": "A", "register": "conversational", "text": "My real record is {into}, go ahead and fold the duplicate {from} into it."}
 {"family": "person_merge_into_first", "group": "A", "register": "conversational", "text": "Stick with {into} as primary, and pull {from}'s info over before removing it."}
@@ -1255,11 +1263,13 @@
 {"family": "person_merge_into_first", "group": "A", "register": "conversational", "text": "Before I text the wrong card again, keep {into} and sweep {from} into it."}
 {"family": "person_merge_into_first", "group": "A", "register": "conversational", "text": "Let {into} stay intact and merge {from} away into it."}
 {"family": "person_merge_into_first", "group": "A", "register": "conversational", "text": "Rather than keeping both, keep {into} and merge {from} inside."}
+{"family": "person_merge_into_first", "group": "A", "register": "conversational", "text": "They are the same contact, merge {into} and {from} and hold onto {into}."}
 {"family": "person_merge_into_first", "group": "A", "register": "indirect", "text": "Could {into} absorb the duplicate {from} entry?"}
 {"family": "person_merge_into_first", "group": "A", "register": "indirect", "text": "Mind keeping {into} and folding {from} into it?"}
 {"family": "person_merge_into_first", "group": "A", "register": "indirect", "text": "Any chance {into} can swallow {from}'s old card?"}
 {"family": "person_merge_into_first", "group": "A", "register": "indirect", "text": "Should we stick with {into} and pull {from} into it?"}
 {"family": "person_merge_into_first", "group": "A", "register": "indirect", "text": "How about letting {into} take over {from}'s details?"}
+{"family": "person_merge_into_first", "group": "A", "register": "indirect", "text": "Could you join {into} and {from}, leaving {into} as the main card?"}
 {"family": "person_merge_into_first", "group": "A", "register": "implicit", "text": "{into} is the one I actually use, {from} is stale"}
 {"family": "person_merge_into_first", "group": "A", "register": "implicit", "text": "{into} stays; {from} is only a leftover copy"}
 {"family": "person_merge_into_first", "group": "A", "register": "implicit", "text": "prefer {into} as the keeper over {from}"}
@@ -1268,12 +1278,14 @@
 {"family": "person_merge_into_first", "group": "A", "register": "regional", "text": "Stick with {into} on my address book and absorb {from}."}
 {"family": "person_merge_into_first", "group": "B1", "register": "terse", "text": "target {into}, pull {from}"}
 {"family": "person_merge_into_first", "group": "B1", "register": "plain", "text": "Keep {into} active and tuck {from} under it."}
+{"family": "person_merge_into_first", "group": "B1", "register": "plain", "text": "Unify {into} with {from}, retain {into}."}
 {"family": "person_merge_into_first", "group": "B1", "register": "conversational", "text": "Since {into} has the right phone already, merge the duplicate {from} into it."}
 {"family": "person_merge_into_first", "group": "B1", "register": "indirect", "text": "Would keeping {into} and collapsing {from} into it work?"}
 {"family": "person_merge_into_first", "group": "B1", "register": "implicit", "text": "{into} is current while {from} is redundant"}
 {"family": "person_merge_into_first", "group": "B1", "register": "regional", "text": "Hold onto {into} and fold {from} right in, cheers."}
 {"family": "person_merge_into_first", "group": "B2", "register": "terse", "text": "keeper {into} / dup {from}"}
 {"family": "person_merge_into_first", "group": "B2", "register": "plain", "text": "Preserve {into} and integrate {from} inside it."}
+{"family": "person_merge_into_first", "group": "B2", "register": "plain", "text": "Deduplicate {into} and {from}, save {into}."}
 {"family": "person_merge_into_first", "group": "B2", "register": "conversational", "text": "Everything important is under {into}, so bring {from} in and drop the copy."}
 {"family": "person_merge_into_first", "group": "B2", "register": "indirect", "text": "Care to save {into} and merge {from} into it?"}
 {"family": "person_merge_into_first", "group": "B2", "register": "implicit", "text": "{into} is the real profile, {from} was a typo"}

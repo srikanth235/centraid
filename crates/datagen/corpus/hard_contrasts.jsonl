@@ -616,14 +616,20 @@
 {"family": "contrast_priority_task", "group": "A", "register": "implicit", "text": "treat {item_ref} as {prio} priority"}
 {"family": "contrast_priority_task", "group": "A", "register": "regional", "text": "Set {item_ref} to {prio} priority, cheers."}
 {"family": "contrast_priority_task", "group": "A", "register": "regional", "text": "Bump {item_ref} to {prio} priority, kindly."}
+{"family": "contrast_priority_task", "group": "A", "register": "terse", "text": "flag urgent {item_ref}"}
+{"family": "contrast_priority_task", "group": "A", "register": "plain", "text": "Flag {item_ref} as urgent."}
+{"family": "contrast_priority_task", "group": "A", "register": "plain", "text": "Mark {item_ref} as important."}
+{"family": "contrast_priority_task", "group": "A", "register": "conversational", "text": "This one cannot slip today, flag {item_ref} as high priority."}
 {"family": "contrast_priority_task", "group": "B1", "register": "terse", "text": "{prio} prio for {item_ref}"}
 {"family": "contrast_priority_task", "group": "B1", "register": "plain", "text": "Mark {item_ref}'s priority as {prio}."}
+{"family": "contrast_priority_task", "group": "B1", "register": "plain", "text": "Set {item_ref} as urgent."}
 {"family": "contrast_priority_task", "group": "B1", "register": "conversational", "text": "Just tuning urgency rather than tagging, put {item_ref} on {prio} priority."}
 {"family": "contrast_priority_task", "group": "B1", "register": "indirect", "text": "Would you switch {item_ref} to {prio} priority?"}
 {"family": "contrast_priority_task", "group": "B1", "register": "implicit", "text": "priority for {item_ref} should be {prio}"}
 {"family": "contrast_priority_task", "group": "B1", "register": "regional", "text": "Make {item_ref} {prio} priority, ta."}
 {"family": "contrast_priority_task", "group": "B2", "register": "terse", "text": "rank {item_ref} {prio}"}
 {"family": "contrast_priority_task", "group": "B2", "register": "plain", "text": "Edit {item_ref} so priority is {prio}."}
+{"family": "contrast_priority_task", "group": "B2", "register": "plain", "text": "Treat {item_ref} as important priority."}
 {"family": "contrast_priority_task", "group": "B2", "register": "conversational", "text": "No stars or labels needed, simply set {item_ref} to {prio} priority."}
 {"family": "contrast_priority_task", "group": "B2", "register": "indirect", "text": "Care to adjust {item_ref} to {prio} priority?"}
 {"family": "contrast_priority_task", "group": "B2", "register": "implicit", "text": "place {item_ref} at {prio} urgency"}

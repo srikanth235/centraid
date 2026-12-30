@@ -331,7 +331,7 @@ fn word_tokens(s: &str) -> HashSet<String> {
         .collect()
 }
 
-fn is_tautological_action_gloss(op: &str, gloss: &str) -> bool {
+pub(crate) fn is_tautological_action_gloss(op: &str, gloss: &str) -> bool {
     let mut op_toks = word_tokens(op);
     if op_toks.contains("txn") {
         op_toks.insert("transaction".to_owned());

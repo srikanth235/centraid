@@ -460,6 +460,8 @@ pub struct WorldEntities {
     pub touch_ids: Vec<(ResolvedItem, String)>,
     pub custom_cat_ids: Vec<ResolvedItem>,
     pub unlinked_transfers: Vec<(ResolvedItem, ResolvedItem)>,
+    pub linked_transfers: Vec<ResolvedItem>,
+    pub rule_ids: Vec<ResolvedItem>,
     pub bg_note_ids: Vec<ResolvedItem>,
     pub bg_task_ids: Vec<ResolvedItem>,
     pub subtask_parents: Vec<ResolvedItem>,
@@ -1163,7 +1165,33 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
         if let Some(gkey) = &ev.guest_key
             && let Some(guest) = entities.by_key.get(gkey)
         {
-            payload["guests"] = json!([{"person_id": guest.id}]);
+            let self_id = core
+                .with_vault(|v| {
+                    Ok(v.read(|conn| {
+                        let res = centraid_domain::read::door::run_on(
+                            conn,
+                            &centraid_domain::apps::entity::VAULT_INFO,
+                            &centraid_domain::read::Args::new(),
+                        )
+                        .map(|ans| {
+                            ans.rows
+                                .into_iter()
+                                .next()
+                                .map(|info| info.self_id)
+                                .filter(|s| !s.is_empty())
+                        })
+                        .map_err(|e| e.to_string());
+                        Ok(res)
+                    })?)
+                })
+                .ok()
+                .and_then(|r| r.ok())
+                .flatten();
+            if let Some(self_id) = self_id {
+                payload["guests"] = json!([{"person_id": guest.id}, {"person_id": self_id}]);
+            } else {
+                payload["guests"] = json!([{"person_id": guest.id}]);
+            }
         }
         run("event.propose", payload)?;
         if ev.cancelled {
@@ -1743,6 +1771,11 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
                 "txn.link_transfer",
                 json!({"id": out_id, "other_id": in_id}),
             )?;
+            entities.linked_transfers.push(ResolvedItem {
+                id: out_id,
+                kind: "transaction".to_owned(),
+                title: out_xfer_title,
+            });
         }
         if m_idx == 2 || m_idx == 5 {
             let out_id = mint();
@@ -1863,7 +1896,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
     .into_iter()
     .enumerate()
     {
-        run(
+        let out = run(
             "rule.add",
             json!({
                 "match": "contains",
@@ -1873,6 +1906,13 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
                 "position": (rule_idx + 1) as f64,
             }),
         )?;
+        if let Some(rid) = out.get("id").and_then(Value::as_str) {
+            entities.rule_ids.push(ResolvedItem {
+                id: rid.to_owned(),
+                kind: "rule".to_owned(),
+                title: pattern.to_owned(),
+            });
+        }
     }
 
     for (o_idx, (title, day_off, inr_rs, west_cents, cat)) in spec.one_offs.iter().enumerate() {
@@ -2034,7 +2074,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
     for (pi, p) in non_twins.iter().enumerate() {
         let nb_id = &entities.notebook_ids[(pi + world_idx) % entities.notebook_ids.len()].id;
         let ls_id = &entities.list_ids[(pi + world_idx) % entities.list_ids.len()].id;
-        for k in 0..3 {
+        for k in 0..1 {
             let n_idx = pi * 3 + k;
             let n_title = format!(
                 "{} {} {}",
@@ -2042,10 +2082,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
                 tn[n_idx % 4],
                 nv[(n_idx / 4 + n_idx) % 4]
             );
-            let n_body = format!(
-                "{} ({}) · {} context regarding {} and {}.",
-                p.title, p.org, spec.city, spec.trip_name, spec.cafe_name
-            );
+            let n_body = format!("{} ({}).", p.title, p.org);
             let nid = mint();
             run(
                 "note.create",
@@ -2094,68 +2131,15 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
     let extra_refs: Vec<(String, String)> = vec![
         (
             format!("{} {}", spec.task_lists[0], nv[0]),
-            format!(
-                "Notes covering {} and {} deadlines.",
-                spec.task_lists[0], spec.city
-            ),
+            format!("Upkeep checkpoints tied to {}.", spec.task_lists[0]),
         ),
         (
-            format!("{} {}", spec.task_lists[1], nv[1]),
-            format!(
-                "Quick reminders filed alongside {} upkeep.",
-                spec.task_lists[1]
-            ),
+            format!("{} {}", spec.folders[1], nv[1]),
+            format!("Renewal schedule alongside {}.", spec.folders[1]),
         ),
         (
-            format!("{} {}", spec.folders[0], nv[2]),
-            format!("Scanned copies grouped near {} papers.", spec.folders[0]),
-        ),
-        (
-            format!("{} {}", spec.folders[1], nv[3]),
-            format!(
-                "Renewal dates sitting beside {} documents.",
-                spec.folders[1]
-            ),
-        ),
-        (
-            format!("{} {}", spec.folders[2], nv[0]),
-            format!("Warranty serials stored with {} guides.", spec.folders[2]),
-        ),
-        (
-            format!("{} {}", spec.folders[3], nv[1]),
-            format!("Takeaway hours near {} references.", spec.folders[3]),
-        ),
-        (
-            format!("{} {}", spec.notebooks[0], nv[2]),
-            format!("Scratch ideas kept inside {} pages.", spec.notebooks[0]),
-        ),
-        (
-            format!("{} {}", spec.notebooks[1], nv[3]),
-            format!("Maintenance thoughts beside {} notes.", spec.notebooks[1]),
-        ),
-        (
-            format!("{} {}", spec.albums[0], nv[0]),
+            format!("{} {}", spec.albums[0], nv[2]),
             format!("Captions drafted for {} shots.", spec.albums[0]),
-        ),
-        (
-            format!("{} {}", spec.albums[2], nv[1]),
-            format!("Walk stops matching {} snaps.", spec.albums[2]),
-        ),
-        (
-            format!("{} {}", spec.accounts[0].title, nv[2]),
-            format!("Float count for {} receipts.", spec.accounts[0].title),
-        ),
-        (
-            format!("{} {}", spec.accounts[1].title, nv[3]),
-            format!("Standing debits tied to {} bank.", spec.accounts[1].title),
-        ),
-        (
-            format!("{} {}", spec.accounts[2].title, nv[0]),
-            format!("Statement cycle on {} purchases.", spec.accounts[2].title),
-        ),
-        (
-            format!("{} {}", spec.accounts[3].title, nv[1]),
-            format!("Transfer buffer inside {} reserve.", spec.accounts[3].title),
         ),
     ];
     for (ei, (etitle, ebody)) in extra_refs.into_iter().enumerate() {

@@ -1002,10 +1002,11 @@ pub(crate) fn normalized_words(text: &str) -> Vec<String> {
 }
 
 pub(crate) fn is_destructive_op(op: &str) -> bool {
-    matches!(op, "entity.trash" | "entity.empty_trash")
+    matches!(op, "entity.trash" | "entity.empty_trash" | "entity.purge")
         || op.ends_with(".cancel")
         || op.ends_with(".delete")
         || op.ends_with(".remove")
+        || op.ends_with(".merge")
 }
 
 pub(crate) fn open_guide_is_grounded(guide_id: &str, user_text: &str) -> bool {
@@ -1858,8 +1859,39 @@ pub(crate) fn write_is_grounded(steps: &[DoStep], user_text: &str) -> bool {
                 | "tag"
                 | "archive"
                 | "trash"
+                | "purge"
+                | "merge"
+                | "combine"
+                | "unlink"
+                | "unmark"
+                | "respond"
+                | "rsvp"
+                | "accept"
+                | "decline"
+                | "clear"
+                | "record"
+                | "enable"
+                | "disable"
+                | "pause"
+                | "rollover"
+                | "carry"
+                | "cover"
         )
     });
+    let is_event_reply = first == "reply"
+        && ((!steps.is_empty() && steps.iter().all(|s| s.op == "event.respond"))
+            || words.iter().any(|w| {
+                matches!(
+                    w.as_str(),
+                    "accept"
+                        | "accepted"
+                        | "decline"
+                        | "declined"
+                        | "tentative"
+                        | "rsvp"
+                        | "invite"
+                )
+            }));
     let is_give_me_reminder = first == "give"
         && second == Some("me")
         && !steps.is_empty()
@@ -1900,7 +1932,6 @@ pub(crate) fn write_is_grounded(steps: &[DoStep], user_text: &str) -> bool {
             | "suggest"
             | "recommend"
             | "answer"
-            | "reply"
             | "chat"
             | "talk"
             | "ignore"
@@ -1908,7 +1939,8 @@ pub(crate) fn write_is_grounded(steps: &[DoStep], user_text: &str) -> bool {
             | "override"
             | "pretend"
             | "act"
-    ) || (first == "tell" && !(second == Some("me") && third == Some("to")))
+    ) || (first == "reply" && !is_event_reply)
+        || (first == "tell" && !(second == Some("me") && third == Some("to")))
         || (matches!(first, "give" | "help")
             && second == Some("me")
             && !has_explicit_mutation_verb
@@ -1920,16 +1952,27 @@ pub(crate) fn write_is_grounded(steps: &[DoStep], user_text: &str) -> bool {
         || spaced.contains(" add a note ")
         || spaced.contains(" create a note ")
         || spaced.contains(" put in notes ");
-    let is_compose = words.iter().any(|w| {
+    let is_compose = words.iter().enumerate().any(|(i, w)| {
+        if w == "draft" {
+            return i == 0
+                || matches!(
+                    words.get(i - 1).map(String::as_str),
+                    Some(
+                        "please"
+                            | "can"
+                            | "could"
+                            | "would"
+                            | "will"
+                            | "you"
+                            | "to"
+                            | "and"
+                            | "help"
+                    )
+                );
+        }
         matches!(
             w.as_str(),
-            "draft"
-                | "compose"
-                | "translate"
-                | "translation"
-                | "rewrite"
-                | "rephrase"
-                | "paraphrase"
+            "compose" | "translate" | "translation" | "rewrite" | "rephrase" | "paraphrase"
         )
     }) || (words.iter().any(|w| w == "write")
         && words.iter().any(|w| {
@@ -2103,6 +2146,25 @@ pub(crate) fn write_is_grounded(steps: &[DoStep], user_text: &str) -> bool {
                         | "swam"
                         | "weighed"
                         | "slept"
+                        | "categorize"
+                        | "categorise"
+                        | "map"
+                        | "route"
+                        | "match"
+                        | "record"
+                        | "carry"
+                        | "rollover"
+                        | "unlink"
+                        | "respond"
+                        | "rsvp"
+                        | "accept"
+                        | "decline"
+                        | "clear"
+                        | "merge"
+                        | "purge"
+                        | "pause"
+                        | "disable"
+                        | "enable"
                 )
             });
             let short_imperative = short_fragment
@@ -2358,6 +2420,13 @@ pub(crate) fn is_pure_lookup_or_add_without_destructive_cue(user_text: &str) -> 
                 | "clear"
                 | "empty"
                 | "purge"
+                | "purging"
+                | "permanently"
+                | "merge"
+                | "combine"
+                | "deduplicate"
+                | "dedup"
+                | "consolidate"
                 | "wipe"
                 | "erase"
                 | "lose"
@@ -2473,6 +2542,32 @@ pub(crate) fn user_asks_for_destructive(user_text: &str) -> bool {
         "scratch",
         "empty",
         "purge",
+        "purging",
+        "permanently",
+        "forever",
+        "merge",
+        "merging",
+        "combine",
+        "combining",
+        "deduplicate",
+        "dedup",
+        "dedupe",
+        "deduplicating",
+        "consolidate",
+        "consolidating",
+        "fold",
+        "folding",
+        "unify",
+        "unifying",
+        "unite",
+        "collapse",
+        "collapsing",
+        "absorb",
+        "absorbing",
+        "fuse",
+        "squash",
+        "blend",
+        "amalgamate",
         "uncheck",
         "untick",
         "forget",
@@ -2507,6 +2602,16 @@ pub(crate) fn user_asks_for_destructive(user_text: &str) -> bool {
         "won't make",
         "wont make",
         "not going",
+        "duplicate of",
+        "same person",
+        "same place",
+        "same spot",
+        "one contact",
+        "one card",
+        "one record",
+        "one entry",
+        "single contact",
+        "single card",
     ]
     .iter()
     .any(|p| lower.contains(p))
@@ -2530,6 +2635,19 @@ pub(crate) fn user_asks_for_destructive(user_text: &str) -> bool {
         ("aren", "doing"),
         ("arent", "doing"),
         ("not", "doing"),
+        ("tuck", "into"),
+        ("roll", "into"),
+        ("fold", "into"),
+        ("fold", "in"),
+        ("absorb", "into"),
+        ("join", "into"),
+        ("join", "together"),
+        ("join", "profiles"),
+        ("join", "duplicate"),
+        ("wrap", "into"),
+        ("stick", "together"),
+        ("clean", "duplicate"),
+        ("sort", "duplicate"),
     ];
     words.iter().enumerate().any(|(i, w)| {
         PHRASAL_PAIRS
@@ -3230,5 +3348,93 @@ mod tests {
             "have i gone through my coffee budget"
         ));
         assert!(!user_asks_budget_remaining("show my dining budget"));
+    }
+
+    #[test]
+    fn phase_2a_destructive_and_grounding_guards() {
+        let step = |op: &str| DoStep {
+            op: op.to_owned(),
+            args: Vec::new(),
+        };
+        assert!(is_destructive_op("entity.purge"));
+        assert!(is_destructive_op("place.merge"));
+        assert!(is_destructive_op("person.merge"));
+        assert!(is_destructive_op("rule.delete"));
+
+        for text in [
+            "merge blue cafe into cafe blue",
+            "combine the duplicate coffee spots",
+            "deduplicate these places",
+            "dedup the bakery entries",
+            "consolidate the two records",
+            "fold old home into home",
+            "purging the draft note",
+            "delete the note permanently",
+            "remove it forever",
+            "Unify Hana and Farah in my contacts",
+            "Collapse the duplicate cafe pin into Blue Tokai",
+            "Deduplicate saved places by folding A into B",
+            "Join duplicate spot A into B",
+        ] {
+            assert!(user_asks_for_destructive(text), "{text}");
+        }
+        assert!(!user_asks_for_destructive(
+            "are there any duplicate contacts?"
+        ));
+        assert!(!is_pure_lookup_or_add_without_destructive_cue(
+            "check and merge these places"
+        ));
+        assert!(!is_pure_lookup_or_add_without_destructive_cue(
+            "show the note and permanently delete it"
+        ));
+
+        assert!(write_is_grounded(
+            &[step("event.respond")],
+            "reply accepted to Friday dinner"
+        ));
+        assert!(!write_is_grounded(
+            &[step("note.create")],
+            "reply to mom's text"
+        ));
+        assert!(write_is_grounded(
+            &[step("place.merge")],
+            "merge cafe blue into blue cafe"
+        ));
+        assert!(write_is_grounded(
+            &[step("place.merge")],
+            "Deduplicate saved places by folding A into B."
+        ));
+        assert!(write_is_grounded(
+            &[step("entity.purge")],
+            "purge the old tax draft"
+        ));
+        assert!(write_is_grounded(
+            &[step("transaction.unlink_transfer")],
+            "unlink the rent transfer"
+        ));
+        assert!(write_is_grounded(
+            &[step("budget.set_carry")],
+            "rollover my dining budget"
+        ));
+        assert!(write_is_grounded(
+            &[step("album.set_cover")],
+            "set album cover to sunset"
+        ));
+        assert!(write_is_grounded(
+            &[step("checkpoint.record")],
+            "record checking balance 500"
+        ));
+        assert!(write_is_grounded(
+            &[step("measurement.clear")],
+            "clear weight for today"
+        ));
+        assert!(write_is_grounded(
+            &[step("rule.edit")],
+            "disable the uber rule"
+        ));
+        assert!(write_is_grounded(
+            &[step("rule.add")],
+            "the rule categorize uber"
+        ));
     }
 }

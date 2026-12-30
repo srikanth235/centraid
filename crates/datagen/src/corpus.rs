@@ -38,6 +38,10 @@ const CORPUS_SOURCES: &[(&str, &str)] = &[
         "completeness.jsonl",
         include_str!("../corpus/completeness.jsonl"),
     ),
+    (
+        "actions_pr1316.jsonl",
+        include_str!("../corpus/actions_pr1316.jsonl"),
+    ),
 ];
 
 #[derive(Debug, Clone, Deserialize)]
@@ -173,10 +177,10 @@ mod tests {
     use crate::synth::{canonical_prompt_stem, normalize};
 
     #[test]
-    fn corpus_has_348_families_and_zero_cross_group_collisions() {
+    fn corpus_has_372_families_and_zero_cross_group_collisions() {
         let b = bank();
-        assert_eq!(b.total(), 15_453);
-        assert_eq!(b.families().len(), 348);
+        assert_eq!(b.total(), 16_479);
+        assert_eq!(b.families().len(), 372);
 
         let mut exact_by_group: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
         let mut norm_by_group: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();

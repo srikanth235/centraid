@@ -1298,6 +1298,122 @@ const TRAIN_SHOP_ADJ: &[&str] = &[
 const VAL_SHOP_ADJ: &[&str] = &["Bracken", "Clover", "Wattle"];
 const TEST_SHOP_ADJ: &[&str] = &["Sandal", "Flint", "Opal"];
 
+const TRAIN_ACCT_PFX: &[&str] = &[
+    "Acre",
+    "Archway",
+    "Belfry",
+    "Bower",
+    "Canalside",
+    "Cloister",
+    "Copse",
+    "Crag",
+    "Dike",
+    "Dell",
+    "Gantry",
+    "Harborline",
+    "Holm",
+    "Isthmus",
+    "Knave",
+    "Moat",
+    "Nook",
+    "Paddock",
+    "Causey",
+    "Sluice",
+    "Tideway",
+    "Vestry",
+    "Weald",
+    "Wynd",
+];
+const VAL_ACCT_PFX: &[&str] = &["Borage", "Mellon", "Sorrel"];
+const TEST_ACCT_PFX: &[&str] = &["Nutmeg", "Sumac", "Tarragon"];
+
+const TRAIN_CONT_PFX: &[&str] = &[
+    "Avenue",
+    "Brink",
+    "Cinder",
+    "Cloverway",
+    "Conifer",
+    "Corbel",
+    "Prow",
+    "Eave",
+    "Fallow",
+    "Fen",
+    "Gale",
+    "Headland",
+    "Jamb",
+    "Keel",
+    "Parapet",
+    "Scree",
+    "Lierne",
+    "Spire",
+    "Finial",
+    "Soffit",
+    "Turret",
+    "Vane",
+    "Wicket",
+    "Yoke",
+];
+const VAL_CONT_PFX: &[&str] = &["Furlong", "Hummock", "Wold"];
+const TEST_CONT_PFX: &[&str] = &["Brae", "Skerry", "Gablet"];
+
+const TRAIN_ITEM_PFX: &[&str] = &[
+    "Amaranth",
+    "Bergamot",
+    "Buckwheat",
+    "Camellia",
+    "Caraway",
+    "Clematis",
+    "Cosmos",
+    "Endive",
+    "Foxglove",
+    "Gentian",
+    "Hawthorn",
+    "Hyssop",
+    "Larkspur",
+    "Marigold",
+    "Mimosa",
+    "Oleander",
+    "Peony",
+    "Primrose",
+    "Sagebrush",
+    "Tamarisk",
+    "Valerian",
+    "Wisteria",
+    "Zedoary",
+    "Chervil",
+];
+const VAL_ITEM_PFX: &[&str] = &["Alyssum", "Tansy", "Zinnia"];
+const TEST_ITEM_PFX: &[&str] = &["Anemone", "Lupin", "Poppy"];
+
+const TRAIN_DOC_PFX: &[&str] = &[
+    "Agate",
+    "Basalt",
+    "Bauxite",
+    "Calcite",
+    "Diorite",
+    "Dolomite",
+    "Feldspar",
+    "Gabbro",
+    "Gneiss",
+    "Gypsum",
+    "Halite",
+    "Jasperite",
+    "Kaolin",
+    "Latite",
+    "Marble",
+    "Obsidian",
+    "Perlite",
+    "Pumice",
+    "Pyrite",
+    "Rhyolite",
+    "Schist",
+    "Serpentinite",
+    "Travertine",
+    "Tuff",
+];
+const VAL_DOC_PFX: &[&str] = &["Pewter", "Tweed", "Balsa"];
+const TEST_DOC_PFX: &[&str] = &["Chert", "Mica", "Shale"];
+
 const TRAIN_NOTE_VERBS: &[&str] = &[
     "memo",
     "summary",
@@ -1739,10 +1855,28 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
         panic!("invalid procedural world index {world_idx}");
     };
 
-    let adj = match split_tag {
-        "train" => TRAIN_SHOP_ADJ[local_idx],
-        "val" => VAL_SHOP_ADJ[local_idx],
-        _ => TEST_SHOP_ADJ[local_idx],
+    let (adj, adj_acct, adj_cont, adj_item, adj_doc) = match split_tag {
+        "train" => (
+            TRAIN_SHOP_ADJ[local_idx],
+            TRAIN_ACCT_PFX[local_idx],
+            TRAIN_CONT_PFX[local_idx],
+            TRAIN_ITEM_PFX[local_idx],
+            TRAIN_DOC_PFX[local_idx],
+        ),
+        "val" => (
+            VAL_SHOP_ADJ[local_idx],
+            VAL_ACCT_PFX[local_idx],
+            VAL_CONT_PFX[local_idx],
+            VAL_ITEM_PFX[local_idx],
+            VAL_DOC_PFX[local_idx],
+        ),
+        _ => (
+            TEST_SHOP_ADJ[local_idx],
+            TEST_ACCT_PFX[local_idx],
+            TEST_CONT_PFX[local_idx],
+            TEST_ITEM_PFX[local_idx],
+            TEST_DOC_PFX[local_idx],
+        ),
     };
     let phone_prefix = match city_seed.currency {
         "INR" => "+91 98",
@@ -1894,7 +2028,7 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
     let events = vec![
         EventConfig {
             key: "ev_1".to_owned(),
-            title: format!("{} {}", adj, cap_ev),
+            title: format!("{} {}", adj_doc, cap_ev),
             starts: "2026-06-16T09:30".to_owned(),
             ends: "2026-06-16T10:00".to_owned(),
             all_day: false,
@@ -1959,7 +2093,7 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
         },
         EventConfig {
             key: "ev_cancelled".to_owned(),
-            title: format!("{adj} rooftop gathering"),
+            title: format!("{adj_doc} rooftop gathering"),
             starts: "2026-06-22T18:30".to_owned(),
             ends: "2026-06-22T20:00".to_owned(),
             all_day: false,
@@ -1972,7 +2106,7 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
         },
         EventConfig {
             key: "ev_trashed".to_owned(),
-            title: format!("Old {adj} slot"),
+            title: format!("Old {adj_doc} slot"),
             starts: "2026-05-11T11:00".to_owned(),
             ends: "2026-05-11T11:30".to_owned(),
             all_day: false,
@@ -1989,7 +2123,7 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
     let tasks = vec![
         TaskConfig {
             key: "tk_1".to_owned(),
-            title: format!("Renew {adj} transit card"),
+            title: format!("Renew {adj_item} transit card"),
             due: Some("2026-06-10T10:00".to_owned()),
             list_idx: 0,
             priority: Some(1),
@@ -2054,7 +2188,7 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
         },
         TaskConfig {
             key: "tk_undated".to_owned(),
-            title: format!("Check {adj} warranty box"),
+            title: format!("Check {adj_item} warranty box"),
             due: None,
             list_idx: 0,
             priority: Some(3),
@@ -2080,7 +2214,7 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
         },
         TaskConfig {
             key: "tk_done_2".to_owned(),
-            title: format!("Return {adj} crate"),
+            title: format!("Return {adj_item} crate"),
             due: Some("2026-06-04".to_owned()),
             list_idx: 0,
             priority: None,
@@ -2093,7 +2227,7 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
         },
         TaskConfig {
             key: "tk_trash".to_owned(),
-            title: format!("Discard old {adj} lamp"),
+            title: format!("Discard old {adj_item} lamp"),
             due: Some("2026-06-02".to_owned()),
             list_idx: 0,
             priority: None,
@@ -2276,7 +2410,7 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
     let notes = vec![
         NoteConfig {
             key: "nt_groceries".to_owned(),
-            title: format!("{adj} Market Basket"),
+            title: format!("{adj_item} Market Basket"),
             body: ck1_body,
             notebook_idx: 1,
             journal_on: None,
@@ -2300,10 +2434,10 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
         },
         NoteConfig {
             key: "nt_care".to_owned(),
-            title: format!("{adj} {}", care_titles[local_idx % care_titles.len()]),
+            title: format!("{adj_item} {}", care_titles[local_idx % care_titles.len()]),
             body: format!(
                 "Indoor fern: mist every morning, soak weekly.\nHerb pots near {}: morning sun 4 hours.\nPet dose: flea tablet on the 1st of every month.",
-                city_seed.hoods[0]
+                city_seed.hoods[4]
             ),
             notebook_idx: 1,
             journal_on: None,
@@ -2315,7 +2449,7 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
         },
         NoteConfig {
             key: "nt_gifts".to_owned(),
-            title: format!("{adj} {}", gift_titles[local_idx % gift_titles.len()]),
+            title: format!("{adj_item} {}", gift_titles[local_idx % gift_titles.len()]),
             body: format!(
                 "Keep local roast from {} and handmade pottery.",
                 city_seed.cafe
@@ -2368,7 +2502,7 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
         },
         NoteConfig {
             key: "nt_journal_3".to_owned(),
-            title: format!("{adj} {}", j3_titles[local_idx % j3_titles.len()]),
+            title: format!("{adj_item} {}", j3_titles[local_idx % j3_titles.len()]),
             body: format!("Wrapped annual tasks and visited {}.", city_seed.trip_stop),
             notebook_idx: 0,
             journal_on: Some("2025-12-28".to_owned()),
@@ -2380,7 +2514,7 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
         },
         NoteConfig {
             key: "nt_trash".to_owned(),
-            title: format!("Old {adj} draft"),
+            title: format!("Old {adj_item} draft"),
             body: "Superseded scratchpad.".to_owned(),
             notebook_idx: 2,
             journal_on: None,
@@ -2395,10 +2529,10 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
     let docs = vec![
         DocConfig {
             key: "dc_lease".to_owned(),
-            title: format!("{} Lease Agreement", city_seed.hoods[0]),
+            title: format!("{} Lease Agreement", city_seed.hoods[2]),
             body: format!(
                 "Residential Lease · {} ({})\nDeposit: two months refundable within 30 days of handover.\nNotice period: 60 days written notice before moving out.\nPets: one small pet allowed with prior approval.\nRent escalation: 4% annual cap upon renewal.",
-                city_seed.hoods[0], city_seed.city
+                city_seed.hoods[2], city_seed.city
             ),
             folder_idx: 0,
             expires_on: Some("2027-02-28".to_owned()),
@@ -2421,9 +2555,9 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
         },
         DocConfig {
             key: "dc_insurance".to_owned(),
-            title: format!("{adj} Shield Policy"),
+            title: format!("{adj_doc} Shield Policy"),
             body: format!(
-                "{adj} Protection Plan · Policy {}-90{}\nDeductible: standard tier per claim.\nWaiting period: 30 days for non-emergency cover.\nRenewal: due 15 April 2027.",
+                "{adj_doc} Protection Plan · Policy {}-90{}\nDeductible: standard tier per claim.\nWaiting period: 30 days for non-emergency cover.\nRenewal: due 15 April 2027.",
                 city_seed.id.to_ascii_uppercase(),
                 10 + local_idx
             ),
@@ -2435,9 +2569,9 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
         },
         DocConfig {
             key: "dc_manual".to_owned(),
-            title: format!("{adj} Appliance Warranty"),
+            title: format!("{adj_doc} Appliance Warranty"),
             body: format!(
-                "{adj} Home Series · 3-year parts warranty.\nClean mesh filter every 30 days.\nReset error code by holding power for 5 seconds."
+                "{adj_doc} Home Series · 3-year parts warranty.\nClean mesh filter every 30 days.\nReset error code by holding power for 5 seconds."
             ),
             folder_idx: 2,
             expires_on: None,
@@ -2447,7 +2581,7 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
         },
         DocConfig {
             key: "dc_trash".to_owned(),
-            title: format!("Expired {adj} Quote"),
+            title: format!("Expired {adj_doc} Quote"),
             body: "Old quote replaced.".to_owned(),
             folder_idx: 1,
             expires_on: None,
@@ -2515,7 +2649,7 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
             trashed: false,
         },
         PhotoConfig {
-            title: format!("Blurry {adj} doorway"),
+            title: format!("Blurry {adj_doc} doorway"),
             taken_at: "2026-02-19T18:30:00Z".to_owned(),
             place_idx: None,
             album_idx: None,
@@ -2529,7 +2663,7 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
     let accounts = [
         AccountConfig {
             title: format!(
-                "{adj} {}",
+                "{adj_acct} {}",
                 match split_tag {
                     "train" => TRAIN_ACCOUNTS[acct_base].0,
                     "val" => "Coin Pocket",
@@ -2540,17 +2674,17 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
             opening_minor: 320000,
         },
         AccountConfig {
-            title: format!("{adj} Bank"),
+            title: format!("{adj_acct} Bank"),
             kind: "checking".to_owned(),
             opening_minor: 41000000,
         },
         AccountConfig {
-            title: format!("{adj} Card"),
+            title: format!("{adj_acct} Card"),
             kind: "credit_card".to_owned(),
             opening_minor: 0,
         },
         AccountConfig {
-            title: format!("{adj} Reserve"),
+            title: format!("{adj_acct} Reserve"),
             kind: "savings".to_owned(),
             opening_minor: 79000000,
         },
@@ -2599,7 +2733,7 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
         },
         WorkoutConfig {
             kind: "strength".to_owned(),
-            title: format!("{adj} mobility core"),
+            title: format!("{adj_doc} mobility core"),
             starts: "2026-06-09T18:40:00Z".to_owned(),
             moving_s: 2600,
             distance_m: 0.0,
@@ -2633,47 +2767,53 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
         "train" => (
             [
                 format!(
-                    "{adj} {}",
+                    "{adj_cont} {}",
                     TRAIN_LIST_BASES[local_idx % TRAIN_LIST_BASES.len()]
                 ),
                 format!(
                     "{} {}",
-                    city_seed.hoods[0],
+                    city_seed.hoods[4],
                     TRAIN_LIST_BASES[(local_idx + 1) % TRAIN_LIST_BASES.len()]
                 ),
                 city_seed.trip.to_owned(),
             ],
             [
                 format!(
-                    "{adj} {}",
+                    "{adj_cont} {}",
                     TRAIN_NOTEBOOKS[local_idx % TRAIN_NOTEBOOKS.len()]
                 ),
                 format!(
-                    "{adj} {}",
+                    "{adj_cont} {}",
                     TRAIN_NOTEBOOKS[(local_idx + 3) % TRAIN_NOTEBOOKS.len()]
                 ),
                 format!(
-                    "{adj} {}",
+                    "{adj_cont} {}",
                     TRAIN_NOTEBOOKS[(local_idx + 7) % TRAIN_NOTEBOOKS.len()]
                 ),
             ],
             [
-                format!("{adj} {}", TRAIN_FOLDERS[local_idx % TRAIN_FOLDERS.len()]),
                 format!(
-                    "{adj} {}",
+                    "{adj_cont} {}",
+                    TRAIN_FOLDERS[local_idx % TRAIN_FOLDERS.len()]
+                ),
+                format!(
+                    "{adj_cont} {}",
                     TRAIN_FOLDERS[(local_idx + 3) % TRAIN_FOLDERS.len()]
                 ),
                 format!(
-                    "{adj} {}",
+                    "{adj_cont} {}",
                     TRAIN_FOLDERS[(local_idx + 6) % TRAIN_FOLDERS.len()]
                 ),
                 format!(
-                    "{adj} {}",
+                    "{adj_cont} {}",
                     TRAIN_FOLDERS[(local_idx + 9) % TRAIN_FOLDERS.len()]
                 ),
             ],
             [
-                format!("{adj} {}", TRAIN_ALBUMS[local_idx % TRAIN_ALBUMS.len()]),
+                format!(
+                    "{adj_cont} {}",
+                    TRAIN_ALBUMS[local_idx % TRAIN_ALBUMS.len()]
+                ),
                 city_seed.trip.to_owned(),
                 format!(
                     "{} {}",
@@ -2685,19 +2825,19 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
         "val" => (
             [
                 VAL_LIST_BASES[local_idx].to_owned(),
-                format!("{adj} Home"),
+                format!("{adj_cont} Home"),
                 city_seed.trip.to_owned(),
             ],
             [
                 VAL_NOTEBOOKS[local_idx * 2].to_owned(),
                 VAL_NOTEBOOKS[local_idx * 2 + 1].to_owned(),
-                format!("{adj} Field"),
+                format!("{adj_cont} Field"),
             ],
             [
                 VAL_FOLDERS[local_idx * 2].to_owned(),
                 VAL_FOLDERS[local_idx * 2 + 1].to_owned(),
-                format!("{adj} Specs"),
-                format!("{adj} Plates"),
+                format!("{adj_cont} Specs"),
+                format!("{adj_cont} Plates"),
             ],
             [
                 VAL_ALBUMS[local_idx * 2].to_owned(),
@@ -2708,19 +2848,19 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
         _ => (
             [
                 TEST_LIST_BASES[local_idx].to_owned(),
-                format!("{adj} Flat"),
+                format!("{adj_cont} Flat"),
                 city_seed.trip.to_owned(),
             ],
             [
                 TEST_NOTEBOOKS[local_idx * 2].to_owned(),
                 TEST_NOTEBOOKS[local_idx * 2 + 1].to_owned(),
-                format!("{adj} Bench"),
+                format!("{adj_cont} Bench"),
             ],
             [
                 TEST_FOLDERS[local_idx * 2].to_owned(),
                 TEST_FOLDERS[local_idx * 2 + 1].to_owned(),
-                format!("{adj} Cards"),
-                format!("{adj} Bills"),
+                format!("{adj_cont} Cards"),
+                format!("{adj_cont} Bills"),
             ],
             [
                 TEST_ALBUMS[local_idx * 2].to_owned(),
@@ -2831,7 +2971,7 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
             Some("category:shopping.general".to_owned()),
         ),
         (
-            format!("{} Dental", city_seed.hoods[0]),
+            format!("{} Dental", city_seed.hoods[3]),
             1,
             2100,
             9100,
@@ -3061,7 +3201,7 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
             "category:food.dining".to_owned(),
         ),
         (
-            format!("{} Superstore", city_seed.hoods[0]),
+            format!("{} Superstore", city_seed.hoods[4]),
             "2026-06-08".to_owned(),
             1000,
             650,
@@ -3253,17 +3393,14 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
         (
             format!(
                 "{} coffee {}",
-                city_seed.hoods[0],
+                city_seed.hoods[1],
                 coffee_suffixes[local_idx % coffee_suffixes.len()].trim()
             ),
-            format!(
-                "Balanced pour-over from {} beans; gentle citrus finish.",
-                city_seed.cafe
-            ),
+            "Balanced pour-over from washed beans; gentle citrus finish.".to_owned(),
         ),
         (
             format!(
-                "{adj} solar {}",
+                "Rooftop solar {}",
                 solar_suffixes[local_idx % solar_suffixes.len()]
             ),
             "Checked panel output log and battery reserve voltage.".to_owned(),
@@ -3278,43 +3415,34 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
         ),
         (
             format!(
-                "{adj} water {}",
+                "Under-sink water {}",
                 water_suffixes[local_idx % water_suffixes.len()]
             ),
-            format!(
-                "Swap cartridge every 12 months; receipt saved inside {}.",
-                folders[0]
-            ),
+            "Swap cartridge every 12 months; keep invoice filed.".to_owned(),
         ),
         (
             format!(
-                "{adj} sourdough {}",
+                "Rye sourdough {}",
                 bread_suffixes[local_idx % bread_suffixes.len()]
             ),
             "Equal parts rye flour and cool water in glass jar.".to_owned(),
         ),
         (
-            format!("{adj} {} log", note_titles[local_idx % note_titles.len()]),
+            format!("Garden {} log", note_titles[local_idx % note_titles.len()]),
             "Layer dry leaves twice as thick as kitchen scraps.".to_owned(),
         ),
     ];
     let organic_tasks = vec![
-        format!(
-            "{} ({adj})",
-            capitalize(task0_titles[local_idx % task0_titles.len()])
-        ),
-        format!("Replace {} filter", city_seed.hoods[1]),
-        format!("Pick up {adj} alterations"),
+        capitalize(task0_titles[local_idx % task0_titles.len()]),
+        format!("Replace {} filter", city_seed.hoods[3]),
+        "Pick up jacket alterations".to_owned(),
         format!(
             "Oil {} {}",
-            city_seed.hoods[2],
+            city_seed.hoods[4],
             patio_items[local_idx % patio_items.len()]
         ),
-        format!(
-            "{} ({adj})",
-            capitalize(task4_titles[local_idx % task4_titles.len()])
-        ),
-        format!("Restock {adj} tea tins"),
+        capitalize(task4_titles[local_idx % task4_titles.len()]),
+        "Restock loose-leaf tea tins".to_owned(),
     ];
 
     WorldConfig {
@@ -3330,7 +3458,7 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
         cafe_menu_body: format!(
             "{} · {} Menu\n\nDrinks\n{} {price_a}\n{} {price_c}\n\nPlates\n{} {price_b}\n{} {price_d}",
             city_seed.cafe,
-            city_seed.hoods[0],
+            city_seed.hoods[2],
             city_seed.menu_item,
             city_seed.menu_drink2,
             city_seed.menu_food,
@@ -3344,7 +3472,7 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
         transit_shop: city_seed.transit.to_owned(),
         utility_shop: city_seed.utility.to_owned(),
         pharmacy_shop: format!("{} Pharmacy", city_seed.hoods[1]),
-        landlord_shop: format!("Rent · {} Apt", city_seed.hoods[0]),
+        landlord_shop: format!("Rent · {} Apt", city_seed.hoods[3]),
         salary_label: format!("Payroll · {adj} Systems"),
         twin_first: city_seed.twin_first.to_owned(),
         twin_a_key,
@@ -3379,10 +3507,10 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
         ),
         ambiguous_topic_task_title: format!("Review {cap_topic} setup"),
         ambiguous_event_titles: [
-            format!("{adj} {cap_ev}"),
+            format!("{adj_doc} {cap_ev}"),
             format!("{} {}", city_seed.hoods[0], city_seed.ambig_event_word),
         ],
-        diary_event_title: format!("{adj} {diary_word}"),
+        diary_event_title: format!("{adj_doc} {diary_word}"),
         diary_event_starts: "2026-06-14T20:00".to_owned(),
         diary_event_ends: "2026-06-14T20:30".to_owned(),
         trip_day_labels: vec![
@@ -3397,9 +3525,9 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
         organic_notes,
         organic_tasks,
         extra_tasks: (
-            format!("Sort {adj} spice jars"),
+            format!("Sort {adj_item} spice jars"),
             format!(
-                "Mend {adj} {}",
+                "Mend {adj_item} {}",
                 extra1_titles[local_idx % extra1_titles.len()]
             ),
         ),

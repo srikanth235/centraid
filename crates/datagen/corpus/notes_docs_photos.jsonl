@@ -1565,14 +1565,14 @@
 {"family": "flag_star", "group": "A", "register": "terse", "text": "star {item_ref}"}
 {"family": "flag_star", "group": "A", "register": "terse", "text": "favourite {item_ref}"}
 {"family": "flag_star", "group": "A", "register": "terse", "text": "mark star {item_ref}"}
-{"family": "flag_star", "group": "A", "register": "terse", "text": "flag important {item_ref}"}
+{"family": "flag_star", "group": "A", "register": "terse", "text": "pin star {item_ref}"}
 {"family": "flag_star", "group": "A", "register": "terse", "text": "bookmark {item_ref}"}
 {"family": "flag_star", "group": "A", "register": "plain", "text": "Put a star on {item_ref}."}
 {"family": "flag_star", "group": "A", "register": "plain", "text": "Add {item_ref} to my favorites."}
 {"family": "flag_star", "group": "A", "register": "plain", "text": "Mark {item_ref} as starred."}
 {"family": "flag_star", "group": "A", "register": "plain", "text": "Highlight {item_ref} with a star."}
 {"family": "flag_star", "group": "A", "register": "plain", "text": "Favorite {item_ref} for quick access."}
-{"family": "flag_star", "group": "A", "register": "plain", "text": "Flag {item_ref} as important."}
+{"family": "flag_star", "group": "A", "register": "plain", "text": "Place a favorite star on {item_ref}."}
 {"family": "flag_star", "group": "A", "register": "plain", "text": "Stick a star next to {item_ref}."}
 {"family": "flag_star", "group": "A", "register": "plain", "text": "Save {item_ref} under my starred items."}
 {"family": "flag_star", "group": "A", "register": "conversational", "text": "I keep opening this every single week, so put a star on {item_ref}."}
@@ -1594,7 +1594,7 @@
 {"family": "flag_star", "group": "A", "register": "implicit", "text": "{item_ref} deserves to be right in my shortlist."}
 {"family": "flag_star", "group": "A", "register": "regional", "text": "Pop {item_ref} in my favourites with a star, cheers."}
 {"family": "flag_star", "group": "A", "register": "regional", "text": "Kindly mark {item_ref} as starred."}
-{"family": "flag_star", "group": "B1", "register": "terse", "text": "top mark {item_ref}"}
+{"family": "flag_star", "group": "B1", "register": "terse", "text": "fav mark {item_ref}"}
 {"family": "flag_star", "group": "B1", "register": "plain", "text": "Give {item_ref} a star flag."}
 {"family": "flag_star", "group": "B1", "register": "conversational", "text": "I refer back to {item_ref} almost daily, stick a star on it now."}
 {"family": "flag_star", "group": "B1", "register": "conversational", "text": "Let's make sure {item_ref} stays easy to spot, drop it into my starred items."}

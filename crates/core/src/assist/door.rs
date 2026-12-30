@@ -82,6 +82,8 @@ fn is_destructive_op(op: &str) -> bool {
         || op.contains("trash")
         || op.contains("cancel")
         || op.contains("settle")
+        || op.contains("purge")
+        || op.ends_with(".merge")
 }
 
 fn needs_owner_confirmation(command: &str, action_name: &str) -> bool {
@@ -103,7 +105,8 @@ fn app_for_prefix(prefix: &str) -> &'static str {
         "person" | "people" => "people",
         "note" | "notebook" | "notes" => "notes",
         "doc" | "document" | "docs" => "docs",
-        "txn" | "transaction" | "category" | "rule" | "account" | "budget" | "money" => "money",
+        "txn" | "transaction" | "category" | "rule" | "account" | "budget" | "checkpoint"
+        | "money" => "money",
         "health" | "workout" | "measurement" | "daily_figure" | "health_entry" => "health",
         "asset" | "album" | "photo" | "photos" => "photos",
         _ => "",
@@ -111,6 +114,9 @@ fn app_for_prefix(prefix: &str) -> &'static str {
 }
 
 fn paired_undo(app: &str, command: &str, entity_id: &str) -> wire::AssistUndo {
+    if matches!(command, "rule.edit" | "rule.delete") {
+        return wire::AssistUndo::default();
+    }
     let pair = centraid_domain::ACTIONS
         .iter()
         .find(|a| a.command == command)
@@ -589,6 +595,8 @@ fn step_phrase(command: &str, verb: &str, kind: &str, title: &str) -> String {
     let figure = if title.is_empty() { "a figure" } else { title };
     match command {
         "entity.empty_trash" => "empty Trash".to_owned(),
+        "entity.purge" if title.is_empty() => "permanently delete".to_owned(),
+        "entity.purge" => format!("permanently delete{quoted}"),
         "entity.trash" if title.is_empty() => "move to Trash".to_owned(),
         "touch.log" if title.is_empty() => "log a catch-up".to_owned(),
         "touch.log" => format!("log a catch-up with {title}"),
@@ -612,7 +620,8 @@ fn step_phrase(command: &str, verb: &str, kind: &str, title: &str) -> String {
         "event.respond" => format!("reply to event{quoted}"),
         "event.edit_occurrence" => format!("edit one day of event{quoted}"),
         "event.split" => format!("edit this and later days of event{quoted}"),
-        "budget.set" | "budget.set_carry" => format!("set budget{quoted}"),
+        "budget.set" => format!("set budget{quoted}"),
+        "budget.set_carry" => format!("set budget rollover{quoted}"),
         "checkpoint.record" => format!("record balance{quoted}"),
         "account.set_opening" => format!("set opening balance{quoted}"),
         "txn.link_transfer" => format!("mark as a transfer{quoted}"),
@@ -769,6 +778,39 @@ impl CoreDoor {
                 super::query::trusted_entity(outer.connection(), target_id)
                     .ok()
                     .flatten()
+                    .or_else(|| {
+                        (command == "entity.purge")
+                            .then(|| {
+                                let bytes = centraid_vault::id::try_parse_id_bytes(target_id)?;
+                                let q =
+                                    centraid_domain::chat_query::entity_kind_and_title_any_state(
+                                        bytes.to_vec(),
+                                    );
+                                let (raw_kind, title): (String, String) = outer
+                                    .connection()
+                                    .query_row(
+                                        &q.sql,
+                                        centraid_vault::rusqlite::params_from_iter(
+                                            super::query::values(&q.binds),
+                                        ),
+                                        |r| Ok((r.get(0)?, r.get(1)?)),
+                                    )
+                                    .ok()?;
+                                let kind = super::query::normalize_entity_kind(&raw_kind).or_else(
+                                    || (!raw_kind.starts_with("locker")).then_some(raw_kind),
+                                )?;
+                                Some(EntityHandle {
+                                    kind,
+                                    entity_id: target_id.to_owned(),
+                                    title,
+                                    handle: String::new(),
+                                    exact: false,
+                                    last_committed: false,
+                                    deleted: false,
+                                })
+                            })
+                            .flatten()
+                    })
             } else {
                 owner_person_of_child(outer.connection(), &command, &call.slots)
             };
@@ -910,8 +952,16 @@ impl CoreDoor {
             }
             let mut resolved_call = call.clone();
             if matches!(mode, ExecutionMode::Preview { .. }) {
-                for key in ["account_id", "posted_on"] {
-                    if !resolved_call.slots.contains_key(key)
+                for key in ["account_id", "posted_on", "opening_on", "day"] {
+                    let should_keep = match key {
+                        "opening_on" => {
+                            matches!(command.as_str(), "account.add" | "account.set_opening")
+                        }
+                        "day" => command == "checkpoint.record",
+                        _ => true,
+                    };
+                    if should_keep
+                        && !resolved_call.slots.contains_key(key)
                         && let Some(val) = input_map.get(key).and_then(Value::as_str)
                         && !val.is_empty()
                     {
@@ -941,6 +991,24 @@ impl CoreDoor {
                 }
                 ExecutionMode::Commit { .. } => None,
             };
+            let rule_before = matches!(mode, ExecutionMode::Preview { .. })
+                .then(|| {
+                    matches!(command.as_str(), "rule.edit" | "rule.delete")
+                        .then(|| {
+                            let id = input_map.get("id").and_then(Value::as_str)?;
+                            centraid_domain::read::door::run_on(
+                                outer.connection(),
+                                &centraid_domain::apps::money::RULE_BY_ID,
+                                &centraid_domain::read::Args::new().text("id", id),
+                            )
+                            .ok()?
+                            .rows
+                            .into_iter()
+                            .next()
+                        })
+                        .flatten()
+                })
+                .flatten();
             let merge_names = matches!(mode, ExecutionMode::Preview { .. })
                 .then(|| {
                     matches!(
@@ -1116,8 +1184,9 @@ impl CoreDoor {
                         pre_images,
                     );
                     let mut observed_title = String::new();
-                    let is_hard_delete_op =
-                        command == "entity.empty_trash" || merge_names.is_some();
+                    let is_hard_delete_op = command == "entity.empty_trash"
+                        || command == "entity.purge"
+                        || merge_names.is_some();
                     outer.observe_changes(vault, &mut cursor, |id, committed, writer| {
                         let before = super::changes::snapshot(committed, id)?;
                         let after = super::changes::snapshot(writer, id)?;
@@ -1202,6 +1271,165 @@ impl CoreDoor {
                     if let Some(line) = trash_preview {
                         row_changes.insert(0, line);
                     }
+                    if command == "entity.purge" {
+                        row_changes.insert(
+                            0,
+                            "Permanently deletes from Trash (cannot be undone)".to_owned(),
+                        );
+                    }
+                    if command == "checkpoint.record"
+                        && let Some(day) = input_map.get("day").and_then(Value::as_str)
+                    {
+                        let label = said
+                            .as_ref()
+                            .and_then(|s| s.when(day))
+                            .or_else(|| super::said::Said::human_iso_date(day))
+                            .unwrap_or_else(|| day.to_owned());
+                        row_changes.push(format!("Date: {label}"));
+                    }
+                    if matches!(command.as_str(), "rule.add" | "rule.edit" | "rule.delete") {
+                        let title_of = |id: &str| {
+                            super::query::trusted_entity(outer.connection(), id)
+                                .ok()
+                                .flatten()
+                                .map(|e| e.title)
+                                .filter(|s| !s.is_empty())
+                        };
+                        match command.as_str() {
+                            "rule.add" => {
+                                let mode = input_map
+                                    .get("match")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("contains");
+                                let text = input_map
+                                    .get("text")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .trim();
+                                row_changes.push(format!("Matches ({mode}): \"{text}\""));
+                                if let Some(cid) =
+                                    input_map.get("category_id").and_then(Value::as_str)
+                                    && let Some(cat) = title_of(cid)
+                                {
+                                    row_changes.push(format!("Category: {cat}"));
+                                }
+                                if let Some(dn) = input_map
+                                    .get("display_name")
+                                    .and_then(Value::as_str)
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                {
+                                    row_changes.push(format!("Display name: {dn}"));
+                                }
+                                if let Some(aid) =
+                                    input_map.get("account_id").and_then(Value::as_str)
+                                    && let Some(acct) = title_of(aid)
+                                {
+                                    row_changes.push(format!("Account: {acct}"));
+                                }
+                            }
+                            "rule.edit" => {
+                                if let Some(before) = &rule_before {
+                                    if let Some(after_m) = input_map
+                                        .get("match")
+                                        .and_then(Value::as_str)
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty() && *s != before.match_mode)
+                                    {
+                                        row_changes.push(format!(
+                                            "Match: {} → {after_m}",
+                                            before.match_mode
+                                        ));
+                                    }
+                                    if let Some(after_t) = input_map
+                                        .get("text")
+                                        .and_then(Value::as_str)
+                                        .map(str::trim)
+                                        .filter(|s| !s.is_empty() && *s != before.match_text)
+                                    {
+                                        row_changes.push(format!(
+                                            "Text: \"{}\" → \"{after_t}\"",
+                                            before.match_text
+                                        ));
+                                    }
+                                    if input_map.contains_key("category_id") {
+                                        let after_cid = input_map
+                                            .get("category_id")
+                                            .and_then(Value::as_str)
+                                            .map(str::trim)
+                                            .filter(|s| !s.is_empty());
+                                        if before.category_id.as_deref() != after_cid {
+                                            let from = before
+                                                .category_title
+                                                .as_deref()
+                                                .filter(|s| !s.is_empty())
+                                                .unwrap_or("none");
+                                            let to = after_cid
+                                                .and_then(title_of)
+                                                .unwrap_or_else(|| "none".to_owned());
+                                            row_changes.push(format!("Category: {from} → {to}"));
+                                        }
+                                    }
+                                    if input_map.contains_key("account_id") {
+                                        let after_aid = input_map
+                                            .get("account_id")
+                                            .and_then(Value::as_str)
+                                            .map(str::trim)
+                                            .filter(|s| !s.is_empty());
+                                        if before.account_id.as_deref() != after_aid {
+                                            let from = before
+                                                .account_id
+                                                .as_deref()
+                                                .and_then(title_of)
+                                                .unwrap_or_else(|| "any account".to_owned());
+                                            let to = after_aid
+                                                .and_then(title_of)
+                                                .unwrap_or_else(|| "any account".to_owned());
+                                            row_changes.push(format!("Account: {from} → {to}"));
+                                        }
+                                    }
+                                    if input_map.contains_key("display_name") {
+                                        let after_dn = input_map
+                                            .get("display_name")
+                                            .and_then(Value::as_str)
+                                            .map(str::trim)
+                                            .filter(|s| !s.is_empty());
+                                        if before.display_name.as_deref() != after_dn {
+                                            let from =
+                                                before.display_name.as_deref().unwrap_or("none");
+                                            let to = after_dn.unwrap_or("none");
+                                            row_changes
+                                                .push(format!("Display name: {from} → {to}"));
+                                        }
+                                    }
+                                    if let Some(after_en) =
+                                        input_map.get("enabled").and_then(Value::as_bool)
+                                        && before.enabled != after_en
+                                    {
+                                        row_changes.push(format!(
+                                            "Enabled: {} → {}",
+                                            if before.enabled { "on" } else { "off" },
+                                            if after_en { "on" } else { "off" }
+                                        ));
+                                    }
+                                }
+                            }
+                            "rule.delete" => {
+                                if let Some(before) = &rule_before {
+                                    row_changes.push(format!(
+                                        "Removes rule ({}): \"{}\"",
+                                        before.match_mode, before.match_text
+                                    ));
+                                    if let Some(cat) =
+                                        before.category_title.as_deref().filter(|s| !s.is_empty())
+                                    {
+                                        row_changes.push(format!("Category: {cat}"));
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
                     if let Some((from_title, into_title)) = &merge_names {
                         row_changes.insert(
                             0,
@@ -1267,6 +1495,7 @@ impl CoreDoor {
                                 | "person.edit_org"
                                 | "category.delete"
                                 | "entity.trash"
+                                | "entity.purge"
                                 | "entity.restore"
                                 | "entity.move"
                                 | "flag.set"
@@ -1287,6 +1516,47 @@ impl CoreDoor {
                     let title = metric
                         .map(super::said::Said::human_metric_title)
                         .or_else(|| merge_names.as_ref().map(|(_, into)| into.clone()))
+                        .or_else(|| {
+                            matches!(command.as_str(), "budget.set" | "budget.set_carry")
+                                .then(|| input_map.get("category_id").and_then(Value::as_str))
+                                .flatten()
+                                .and_then(|id| {
+                                    super::query::trusted_entity(outer.connection(), id)
+                                        .ok()
+                                        .flatten()
+                                })
+                                .map(|e| e.title)
+                                .filter(|s| !s.is_empty())
+                        })
+                        .or_else(|| {
+                            (command == "checkpoint.record")
+                                .then(|| input_map.get("account_id").and_then(Value::as_str))
+                                .flatten()
+                                .and_then(|id| {
+                                    super::query::trusted_entity(outer.connection(), id)
+                                        .ok()
+                                        .flatten()
+                                })
+                                .map(|e| e.title)
+                                .filter(|s| !s.is_empty())
+                        })
+                        .or_else(|| match command.as_str() {
+                            "rule.add" => input_map
+                                .get("text")
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_owned),
+                            "rule.edit" => input_map
+                                .get("text")
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_owned)
+                                .or_else(|| rule_before.as_ref().map(|r| r.match_text.clone())),
+                            "rule.delete" => rule_before.as_ref().map(|r| r.match_text.clone()),
+                            _ => None,
+                        })
                         .or_else(|| {
                             command.starts_with("touch.").then(|| {
                                 let named = people_named(outer.connection(), &input_map);
@@ -2725,14 +2995,121 @@ fn resolve_slots(
                 )));
             }
         }
-        if command == "account.add"
-            && out.contains_key("opening_minor")
-            && !out.contains_key("opening_on")
-        {
-            out.insert(
-                "opening_on".to_owned(),
-                Value::String(today_iso(tz, now_ms)?),
-            );
+        if command == "event.respond" {
+            let missing_person = out
+                .get("person_id")
+                .and_then(Value::as_str)
+                .is_none_or(|s| s.trim().is_empty());
+            let missing_address = out
+                .get("address")
+                .and_then(Value::as_str)
+                .is_none_or(|s| s.trim().is_empty());
+            if missing_person && missing_address {
+                out.remove("person_id");
+                out.remove("address");
+                let self_id = centraid_domain::read::door::run_on(
+                    conn,
+                    &centraid_domain::apps::entity::VAULT_INFO,
+                    &centraid_domain::read::Args::new(),
+                )
+                .map_err(|e| CheckError::Other(e.to_string()))?
+                .rows
+                .into_iter()
+                .next()
+                .map(|info| info.self_id)
+                .filter(|s| !s.is_empty());
+                if let Some(self_id) = self_id {
+                    let matched_addr = out
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .and_then(centraid_vault::id::try_parse_id_bytes)
+                        .zip(centraid_vault::id::try_parse_id_bytes(&self_id))
+                        .and_then(|(eid, pid)| {
+                            let q_person = centraid_domain::chat_query::event_has_guest_person(
+                                eid.to_vec(),
+                                pid.to_vec(),
+                            );
+                            let has_person: bool = conn
+                                .query_row(
+                                    &q_person.sql,
+                                    centraid_vault::rusqlite::params_from_iter(
+                                        super::query::values(&q_person.binds),
+                                    ),
+                                    |r| r.get(0),
+                                )
+                                .unwrap_or(false);
+                            if has_person {
+                                return Some(None);
+                            }
+                            let q_addr =
+                                centraid_domain::chat_query::event_guest_address_for_person(
+                                    eid.to_vec(),
+                                    pid.to_vec(),
+                                );
+                            conn.query_row(
+                                &q_addr.sql,
+                                centraid_vault::rusqlite::params_from_iter(super::query::values(
+                                    &q_addr.binds,
+                                )),
+                                |r| r.get::<_, String>(0),
+                            )
+                            .optional()
+                            .ok()
+                            .flatten()
+                            .map(Some)
+                        });
+                    match matched_addr {
+                        Some(Some(addr)) => {
+                            out.insert("address".to_owned(), Value::String(addr));
+                        }
+                        _ => {
+                            out.insert("person_id".to_owned(), Value::String(self_id));
+                        }
+                    }
+                }
+            }
+        }
+        if matches!(command, "account.add" | "account.set_opening") {
+            if let Some(day) = out
+                .get("opening_on")
+                .and_then(Value::as_str)
+                .and_then(|s| s.get(..10))
+                .map(str::to_owned)
+            {
+                out.insert("opening_on".to_owned(), Value::String(day));
+            } else {
+                let has_nonzero = out
+                    .get("opening_minor")
+                    .and_then(|v| {
+                        v.as_i64()
+                            .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+                    })
+                    .is_some_and(|n| n != 0);
+                let missing_on = out
+                    .get("opening_on")
+                    .is_none_or(|v| v.is_null() || v.as_str().is_some_and(|s| s.trim().is_empty()));
+                if has_nonzero && missing_on {
+                    out.insert(
+                        "opening_on".to_owned(),
+                        Value::String(today_iso(tz, now_ms)?),
+                    );
+                }
+            }
+        }
+        if command == "checkpoint.record" {
+            if let Some(day) = out
+                .get("day")
+                .and_then(Value::as_str)
+                .and_then(|s| s.get(..10))
+                .map(str::to_owned)
+            {
+                out.insert("day".to_owned(), Value::String(day));
+            } else if out
+                .get("day")
+                .is_none_or(|v| v.is_null() || v.as_str().is_some_and(|s| s.trim().is_empty()))
+            {
+                out.insert("day".to_owned(), Value::String(today_iso(tz, now_ms)?));
+            }
         }
         if command == "txn.add" {
             let needs_account = out
@@ -7270,5 +7647,857 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert!(state.last_scalar.is_some(), "{:?}", state.last_scalar);
+    }
+
+    #[test]
+    fn curated_twelve_money_and_rule_actions_preview_and_commit() {
+        let (_dir, handle) = open_test_core();
+        let today = jiff::Timestamp::now()
+            .to_zoned(jiff::tz::TimeZone::UTC)
+            .date();
+        let ym = format!("{:04}-{:02}", today.year(), today.month());
+        let acct_id = handle
+            .command(
+                "account.add",
+                &serde_json::json!({
+                    "title": "Main Checking",
+                    "type": "checking",
+                    "currency": "USD"
+                }),
+                "c12-acct-1",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let acct2_id = handle
+            .command(
+                "account.add",
+                &serde_json::json!({
+                    "title": "Savings",
+                    "type": "savings",
+                    "currency": "USD"
+                }),
+                "c12-acct-2",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let cat_id = handle
+            .command(
+                "category.add",
+                &serde_json::json!({ "title": "Dining Out" }),
+                "c12-cat",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        handle
+            .command(
+                "budget.set",
+                &serde_json::json!({
+                    "category_id": cat_id,
+                    "month": ym,
+                    "currency": "USD",
+                    "amount_minor": 50_000,
+                    "carry": false
+                }),
+                "c12-budget",
+            )
+            .unwrap();
+        let txn1_id = handle
+            .command(
+                "txn.add",
+                &serde_json::json!({
+                    "account_id": acct_id,
+                    "title": "Transfer out",
+                    "amount_minor": -10_000,
+                    "posted_on": today.to_string()
+                }),
+                "c12-t1",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let txn2_id = handle
+            .command(
+                "txn.add",
+                &serde_json::json!({
+                    "account_id": acct2_id,
+                    "title": "Transfer in",
+                    "amount_minor": 10_000,
+                    "posted_on": today.to_string()
+                }),
+                "c12-t2",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        handle
+            .command(
+                "txn.link_transfer",
+                &serde_json::json!({ "id": txn1_id, "other_id": txn2_id }),
+                "c12-link",
+            )
+            .unwrap();
+
+        let door = handle.assist_door();
+
+        let open_prev = door
+            .dry_run_savepoint_detailed(
+                &[ActCall {
+                    op: "account.set_opening".to_owned(),
+                    slots: BTreeMap::from([
+                        ("id".to_owned(), SlotValue::Text(acct_id.clone())),
+                        (
+                            "opening_minor".to_owned(),
+                            SlotValue::Json(serde_json::json!(250_000)),
+                        ),
+                    ]),
+                }],
+                "Asia/Kolkata",
+            )
+            .unwrap();
+        assert_eq!(
+            open_prev.steps[0].summary,
+            "set opening balance \"Main Checking\""
+        );
+        let open_commit = door
+            .commit_pending_detailed(&open_prev.preview.proposal, "Asia/Kolkata")
+            .unwrap();
+        assert!(matches!(open_commit.outcome, CommitOutcome::Applied { .. }));
+
+        let open_trunc = door
+            .dry_run_savepoint_detailed(
+                &[ActCall {
+                    op: "account.set_opening".to_owned(),
+                    slots: BTreeMap::from([
+                        ("id".to_owned(), SlotValue::Text(acct_id.clone())),
+                        (
+                            "opening_minor".to_owned(),
+                            SlotValue::Json(serde_json::json!(300_000)),
+                        ),
+                        (
+                            "opening_on".to_owned(),
+                            SlotValue::Text("2026-11-15T10:30:00Z".to_owned()),
+                        ),
+                    ]),
+                }],
+                "UTC",
+            )
+            .unwrap();
+        assert!(open_trunc.preview.proposal.ready);
+        let open_trunc_commit = door
+            .commit_pending_detailed(&open_trunc.preview.proposal, "UTC")
+            .unwrap();
+        assert!(matches!(
+            open_trunc_commit.outcome,
+            CommitOutcome::Applied { .. }
+        ));
+
+        let carry_prev = door
+            .dry_run_savepoint_detailed(
+                &[ActCall {
+                    op: "budget.set_carry".to_owned(),
+                    slots: BTreeMap::from([
+                        ("category_id".to_owned(), SlotValue::Text(cat_id.clone())),
+                        ("month".to_owned(), SlotValue::Text(ym)),
+                        ("currency".to_owned(), SlotValue::Text("USD".to_owned())),
+                        ("carry".to_owned(), SlotValue::Bool(true)),
+                    ]),
+                }],
+                "UTC",
+            )
+            .unwrap();
+        assert_eq!(
+            carry_prev.steps[0].summary,
+            "set budget rollover \"Dining Out\""
+        );
+        assert!(
+            carry_prev.steps[0].changes.contains("Rollover: off → on"),
+            "{:?}",
+            carry_prev.steps[0]
+        );
+        let carry_commit = door
+            .commit_pending_detailed(&carry_prev.preview.proposal, "UTC")
+            .unwrap();
+        assert!(matches!(
+            carry_commit.outcome,
+            CommitOutcome::Applied { .. }
+        ));
+        assert_eq!(carry_commit.undo[0].action, "history.restore_many");
+        assert!(carry_commit.complete_undo);
+
+        let cp_prev = door
+            .dry_run_savepoint_detailed(
+                &[ActCall {
+                    op: "checkpoint.record".to_owned(),
+                    slots: BTreeMap::from([
+                        ("account_id".to_owned(), SlotValue::Text(acct_id.clone())),
+                        (
+                            "balance_minor".to_owned(),
+                            SlotValue::Json(serde_json::json!(310_000)),
+                        ),
+                    ]),
+                }],
+                "Asia/Kolkata",
+            )
+            .unwrap();
+        assert_eq!(cp_prev.steps[0].summary, "record balance \"Main Checking\"");
+        assert!(
+            cp_prev.steps[0].changes.contains("Balance:"),
+            "{:?}",
+            cp_prev.steps[0]
+        );
+        assert!(
+            cp_prev.steps[0].changes.contains("Date:"),
+            "{:?}",
+            cp_prev.steps[0]
+        );
+        let cp_commit = door
+            .commit_pending_detailed(&cp_prev.preview.proposal, "Asia/Kolkata")
+            .unwrap();
+        assert!(matches!(cp_commit.outcome, CommitOutcome::Applied { .. }));
+        assert_eq!(cp_commit.undo[0].action, "history.restore_many");
+        assert!(cp_commit.complete_undo);
+
+        let cp_trunc = door
+            .dry_run_savepoint_detailed(
+                &[ActCall {
+                    op: "checkpoint.record".to_owned(),
+                    slots: BTreeMap::from([
+                        ("account_id".to_owned(), SlotValue::Text(acct_id)),
+                        (
+                            "day".to_owned(),
+                            SlotValue::Text("2026-12-20T09:00:00Z".to_owned()),
+                        ),
+                        (
+                            "balance_minor".to_owned(),
+                            SlotValue::Json(serde_json::json!(320_000)),
+                        ),
+                    ]),
+                }],
+                "UTC",
+            )
+            .unwrap();
+        let cp_trunc_commit = door
+            .commit_pending_detailed(&cp_trunc.preview.proposal, "UTC")
+            .unwrap();
+        assert!(matches!(
+            cp_trunc_commit.outcome,
+            CommitOutcome::Applied { .. }
+        ));
+
+        let rule_add_prev = door
+            .dry_run_savepoint_detailed(
+                &[ActCall {
+                    op: "rule.add".to_owned(),
+                    slots: BTreeMap::from([
+                        ("match".to_owned(), SlotValue::Text("contains".to_owned())),
+                        ("text".to_owned(), SlotValue::Text("SWIGGY".to_owned())),
+                        ("category_id".to_owned(), SlotValue::Text(cat_id)),
+                        (
+                            "display_name".to_owned(),
+                            SlotValue::Text("Swiggy".to_owned()),
+                        ),
+                    ]),
+                }],
+                "UTC",
+            )
+            .unwrap();
+        assert!(
+            rule_add_prev.steps[0].summary.contains("SWIGGY"),
+            "{:?}",
+            rule_add_prev.steps[0]
+        );
+        assert!(
+            rule_add_prev.steps[0]
+                .changes
+                .contains("Matches (contains): \"SWIGGY\""),
+            "{:?}",
+            rule_add_prev.steps[0]
+        );
+        assert!(
+            rule_add_prev.steps[0]
+                .changes
+                .contains("Category: Dining Out"),
+            "{:?}",
+            rule_add_prev.steps[0]
+        );
+        assert!(
+            rule_add_prev.steps[0]
+                .changes
+                .contains("Display name: Swiggy"),
+            "{:?}",
+            rule_add_prev.steps[0]
+        );
+        let rule_add_commit = door
+            .commit_pending_detailed(&rule_add_prev.preview.proposal, "UTC")
+            .unwrap();
+        let rule_id = match rule_add_commit.outcome {
+            CommitOutcome::Applied {
+                committed_entities, ..
+            } => committed_entities[0].entity_id.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(rule_add_commit.undo[0].action, "rule.delete");
+
+        let grounded_rules =
+            door.ground_matches("pause my swiggy rule", &SessionState::default(), "UTC");
+        assert!(
+            grounded_rules
+                .iter()
+                .any(|m| m.kind == "rule" && m.entity_id == rule_id),
+            "{grounded_rules:?}"
+        );
+        let mention_hits = door
+            .with(|vault| {
+                vault
+                    .read(|conn| {
+                        super::super::query::resolve_mentions(
+                            conn,
+                            vault,
+                            "swiggy",
+                            &["rule"],
+                            &SessionState::default(),
+                        )
+                        .map_err(|detail| {
+                            centraid_vault::VaultError::InvalidInput {
+                                name: "test".to_owned(),
+                                detail,
+                            }
+                        })
+                    })
+                    .map_err(|e| e.to_string())
+            })
+            .unwrap();
+        assert!(
+            mention_hits
+                .iter()
+                .any(|h| h.kind == "rule" && h.entity_id == rule_id),
+            "{mention_hits:?}"
+        );
+
+        let rule_edit_prev = door
+            .dry_run_savepoint_detailed(
+                &[ActCall {
+                    op: "rule.edit".to_owned(),
+                    slots: BTreeMap::from([
+                        ("id".to_owned(), SlotValue::Text(rule_id.clone())),
+                        ("enabled".to_owned(), SlotValue::Bool(false)),
+                        (
+                            "display_name".to_owned(),
+                            SlotValue::Text("Swiggy Food".to_owned()),
+                        ),
+                    ]),
+                }],
+                "UTC",
+            )
+            .unwrap();
+        assert!(
+            rule_edit_prev.steps[0].summary.contains("SWIGGY"),
+            "{:?}",
+            rule_edit_prev.steps[0]
+        );
+        assert!(
+            rule_edit_prev.steps[0]
+                .changes
+                .contains("Display name: Swiggy → Swiggy Food"),
+            "{:?}",
+            rule_edit_prev.steps[0]
+        );
+        assert!(
+            rule_edit_prev.steps[0]
+                .changes
+                .contains("Enabled: on → off"),
+            "{:?}",
+            rule_edit_prev.steps[0]
+        );
+        let rule_edit_commit = door
+            .commit_pending_detailed(&rule_edit_prev.preview.proposal, "UTC")
+            .unwrap();
+        assert!(matches!(
+            rule_edit_commit.outcome,
+            CommitOutcome::Applied { .. }
+        ));
+        assert!(rule_edit_commit.undo[0].action.is_empty());
+        assert!(!rule_edit_commit.complete_undo);
+
+        let rule_del_prev = door
+            .dry_run_savepoint_detailed(
+                &[ActCall {
+                    op: "rule.delete".to_owned(),
+                    slots: BTreeMap::from([("id".to_owned(), SlotValue::Text(rule_id))]),
+                }],
+                "UTC",
+            )
+            .unwrap();
+        assert!(rule_del_prev.preview.proposal.destructive);
+        assert!(
+            rule_del_prev.steps[0].summary.contains("SWIGGY"),
+            "{:?}",
+            rule_del_prev.steps[0]
+        );
+        assert!(
+            rule_del_prev.steps[0]
+                .changes
+                .contains("Removes rule (contains): \"SWIGGY\""),
+            "{:?}",
+            rule_del_prev.steps[0]
+        );
+        let rule_del_commit = door
+            .commit_pending_detailed(&rule_del_prev.preview.proposal, "UTC")
+            .unwrap();
+        assert!(matches!(
+            rule_del_commit.outcome,
+            CommitOutcome::Applied { .. }
+        ));
+        assert!(rule_del_commit.undo[0].action.is_empty());
+        assert!(!rule_del_commit.complete_undo);
+
+        let unlink_prev = door
+            .dry_run_savepoint_detailed(
+                &[ActCall {
+                    op: "transaction.unlink_transfer".to_owned(),
+                    slots: BTreeMap::from([("id".to_owned(), SlotValue::Text(txn1_id))]),
+                }],
+                "UTC",
+            )
+            .unwrap();
+        assert!(
+            unlink_prev.steps[0].summary.contains("unmark the transfer"),
+            "{:?}",
+            unlink_prev.steps[0]
+        );
+        let unlink_commit = door
+            .commit_pending_detailed(&unlink_prev.preview.proposal, "UTC")
+            .unwrap();
+        assert!(matches!(
+            unlink_commit.outcome,
+            CommitOutcome::Applied { .. }
+        ));
+    }
+
+    #[test]
+    fn curated_twelve_media_purge_event_place_and_health_actions_preview_and_commit() {
+        let (_dir, handle) = open_test_core();
+        let album_id = handle
+            .command(
+                "container.create",
+                &serde_json::json!({ "kind": "album", "title": "Goa Trip" }),
+                "c12-album",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let jpg_hash = "d".repeat(64);
+        handle
+            .command(
+                "blob.stage",
+                &serde_json::json!({ "hash": jpg_hash, "size": 14 }),
+                "c12-blob",
+            )
+            .unwrap();
+        let photo_id = handle
+            .command(
+                "photo.add",
+                &serde_json::json!({
+                    "title": "Beach",
+                    "blob": jpg_hash,
+                    "media_type": "image/jpeg"
+                }),
+                "c12-photo",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        handle
+            .command(
+                "edge.add",
+                &serde_json::json!({ "from": album_id, "rel": "contains", "to": photo_id }),
+                "c12-edge",
+            )
+            .unwrap();
+
+        let note_id = handle
+            .command(
+                "note.create",
+                &serde_json::json!({ "title": "Old Draft" }),
+                "c12-note",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        handle
+            .command(
+                "entity.trash",
+                &serde_json::json!({ "id": note_id }),
+                "c12-trash-note",
+            )
+            .unwrap();
+
+        let self_id = handle
+            .with_vault(|v| {
+                Ok(v.read(|conn| {
+                    centraid_domain::read::door::run_on(
+                        conn,
+                        &centraid_domain::apps::entity::VAULT_INFO,
+                        &centraid_domain::read::Args::new(),
+                    )
+                    .map(|res| res.rows[0].self_id.clone())
+                    .map_err(|e| centraid_vault::VaultError::InvalidInput {
+                        name: "test".to_owned(),
+                        detail: e.to_string(),
+                    })
+                })?)
+            })
+            .unwrap();
+        let ev1_id = handle
+            .command(
+                "event.propose",
+                &serde_json::json!({
+                    "title": "Team Lunch",
+                    "starts": "2026-12-28T12:00",
+                    "ends": "2026-12-28T13:00",
+                    "timing": "floating",
+                    "calendar_id": "calendar:default"
+                }),
+                "c12-ev1",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        handle
+            .command(
+                "event.add_guest",
+                &serde_json::json!({
+                    "id": ev1_id,
+                    "person_id": self_id,
+                    "status": "needs-action"
+                }),
+                "c12-ev1-guest",
+            )
+            .unwrap();
+
+        handle
+            .command(
+                "person.save_contact_point",
+                &serde_json::json!({
+                    "id": self_id,
+                    "kind": "email",
+                    "value": "owner@example.com"
+                }),
+                "c12-owner-email",
+            )
+            .unwrap();
+        let ev2_id = handle
+            .command(
+                "event.propose",
+                &serde_json::json!({
+                    "title": "Board Sync",
+                    "starts": "2026-12-29T15:00",
+                    "ends": "2026-12-29T16:00",
+                    "timing": "floating",
+                    "calendar_id": "calendar:default"
+                }),
+                "c12-ev2",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        handle
+            .command(
+                "event.add_guest",
+                &serde_json::json!({
+                    "id": ev2_id,
+                    "address": "owner@example.com",
+                    "status": "needs-action"
+                }),
+                "c12-ev2-guest",
+            )
+            .unwrap();
+        let ev3_id = handle
+            .command(
+                "event.propose",
+                &serde_json::json!({
+                    "title": "Uninvited",
+                    "starts": "2026-12-30T15:00",
+                    "ends": "2026-12-30T16:00",
+                    "timing": "floating",
+                    "calendar_id": "calendar:default"
+                }),
+                "c12-ev3",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let p1_id = handle
+            .command(
+                "place.add",
+                &serde_json::json!({ "title": "Blue Tokai" }),
+                "c12-p1",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let p2_id = handle
+            .command(
+                "place.add",
+                &serde_json::json!({ "title": "Blue Tokai Cafe" }),
+                "c12-p2",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        handle
+            .command(
+                "measurement.log",
+                &serde_json::json!({ "day": "2026-12-20", "metric": "steps", "value": 9000.0 }),
+                "c12-steps",
+            )
+            .unwrap();
+
+        let door = handle.assist_door();
+
+        let cover_prev = door
+            .dry_run_savepoint_detailed(
+                &[ActCall {
+                    op: "album.set_cover".to_owned(),
+                    slots: BTreeMap::from([
+                        ("id".to_owned(), SlotValue::Text(album_id)),
+                        ("photo_id".to_owned(), SlotValue::Text(photo_id)),
+                    ]),
+                }],
+                "UTC",
+            )
+            .unwrap();
+        let cover_commit = door
+            .commit_pending_detailed(&cover_prev.preview.proposal, "UTC")
+            .unwrap();
+        assert!(matches!(
+            cover_commit.outcome,
+            CommitOutcome::Applied { .. }
+        ));
+
+        let trashed_matches = door.ground_matches(
+            "permanently erase old draft",
+            &SessionState::default(),
+            "UTC",
+        );
+        assert!(
+            trashed_matches
+                .iter()
+                .any(|m| m.entity_id == note_id && m.detail == "in Trash"),
+            "{trashed_matches:?}"
+        );
+        let purge_prev = door
+            .dry_run_savepoint_detailed(
+                &[ActCall {
+                    op: "entity.purge".to_owned(),
+                    slots: BTreeMap::from([("id".to_owned(), SlotValue::Text(note_id.clone()))]),
+                }],
+                "UTC",
+            )
+            .unwrap();
+        assert!(purge_prev.preview.proposal.destructive);
+        assert_eq!(
+            purge_prev.steps[0].summary,
+            "permanently delete \"Old Draft\""
+        );
+        assert_eq!(purge_prev.steps[0].kind, "note");
+        assert!(
+            purge_prev.steps[0]
+                .changes
+                .contains("Permanently deletes from Trash (cannot be undone)"),
+            "{:?}",
+            purge_prev.steps[0]
+        );
+        let purge_commit = door
+            .commit_pending_detailed(&purge_prev.preview.proposal, "UTC")
+            .unwrap();
+        assert!(matches!(
+            purge_commit.outcome,
+            CommitOutcome::Applied { .. }
+        ));
+        let note_exists: bool = handle
+            .with_vault(|v| {
+                Ok(v.read(|conn| {
+                    let nb = centraid_vault::id::parse_id_bytes(&note_id)?;
+                    let qn = centraid_domain::chat_query::entity_exists(nb.to_vec());
+                    conn.query_row(
+                        &qn.sql,
+                        centraid_vault::rusqlite::params_from_iter(super::super::query::values(
+                            &qn.binds,
+                        )),
+                        |r| r.get(0),
+                    )
+                    .map_err(centraid_vault::VaultError::from)
+                })?)
+            })
+            .unwrap();
+        assert!(!note_exists);
+
+        let ev1_prev = door
+            .dry_run_savepoint_detailed(
+                &[ActCall {
+                    op: "event.respond".to_owned(),
+                    slots: BTreeMap::from([
+                        ("id".to_owned(), SlotValue::Text(ev1_id)),
+                        ("status".to_owned(), SlotValue::Text("accepted".to_owned())),
+                    ]),
+                }],
+                "UTC",
+            )
+            .unwrap();
+        assert_eq!(ev1_prev.steps[0].summary, "reply to event \"Team Lunch\"");
+        let ev1_commit = door
+            .commit_pending_detailed(&ev1_prev.preview.proposal, "UTC")
+            .unwrap();
+        assert!(matches!(ev1_commit.outcome, CommitOutcome::Applied { .. }));
+
+        let ev2_prev = door
+            .dry_run_savepoint_detailed(
+                &[ActCall {
+                    op: "event.respond".to_owned(),
+                    slots: BTreeMap::from([
+                        ("id".to_owned(), SlotValue::Text(ev2_id)),
+                        ("status".to_owned(), SlotValue::Text("declined".to_owned())),
+                    ]),
+                }],
+                "UTC",
+            )
+            .unwrap();
+        let ev2_commit = door
+            .commit_pending_detailed(&ev2_prev.preview.proposal, "UTC")
+            .unwrap();
+        assert!(matches!(ev2_commit.outcome, CommitOutcome::Applied { .. }));
+
+        let ev3_err = door
+            .dry_run_savepoint_detailed(
+                &[ActCall {
+                    op: "event.respond".to_owned(),
+                    slots: BTreeMap::from([
+                        ("id".to_owned(), SlotValue::Text(ev3_id)),
+                        ("status".to_owned(), SlotValue::Text("accepted".to_owned())),
+                    ]),
+                }],
+                "UTC",
+            )
+            .unwrap_err();
+        assert!(ev3_err.member_message().contains("invited"), "{ev3_err:?}");
+
+        let place_matches =
+            door.ground_matches("merge blue tokai", &SessionState::default(), "UTC");
+        assert!(
+            place_matches.iter().any(|m| m.entity_id == p1_id)
+                && place_matches.iter().any(|m| m.entity_id == p2_id),
+            "{place_matches:?}"
+        );
+        let merge_prev = door
+            .dry_run_savepoint_detailed(
+                &[ActCall {
+                    op: "place.merge".to_owned(),
+                    slots: BTreeMap::from([
+                        ("from".to_owned(), SlotValue::Text(p1_id.clone())),
+                        ("into".to_owned(), SlotValue::Text(p2_id.clone())),
+                    ]),
+                }],
+                "UTC",
+            )
+            .unwrap();
+        assert!(merge_prev.preview.proposal.destructive);
+        assert_eq!(
+            merge_prev.steps[0].summary,
+            "merge \"Blue Tokai\" into \"Blue Tokai Cafe\" (keeps Blue Tokai Cafe)"
+        );
+        assert!(
+            merge_prev.steps[0]
+                .changes
+                .contains("Keeps: Blue Tokai Cafe"),
+            "{:?}",
+            merge_prev.steps[0]
+        );
+        let merge_commit = door
+            .commit_pending_detailed(&merge_prev.preview.proposal, "UTC")
+            .unwrap();
+        assert!(matches!(
+            merge_commit.outcome,
+            CommitOutcome::Applied { .. }
+        ));
+        let (p1_exists, p2_exists): (bool, bool) = handle
+            .with_vault(|v| {
+                Ok(v.read(|conn| {
+                    let b1 = centraid_vault::id::parse_id_bytes(&p1_id)?;
+                    let b2 = centraid_vault::id::parse_id_bytes(&p2_id)?;
+                    let q1 = centraid_domain::chat_query::entity_exists(b1.to_vec());
+                    let q2 = centraid_domain::chat_query::entity_exists(b2.to_vec());
+                    let e1: bool = conn.query_row(
+                        &q1.sql,
+                        centraid_vault::rusqlite::params_from_iter(super::super::query::values(
+                            &q1.binds,
+                        )),
+                        |r| r.get(0),
+                    )?;
+                    let e2: bool = conn.query_row(
+                        &q2.sql,
+                        centraid_vault::rusqlite::params_from_iter(super::super::query::values(
+                            &q2.binds,
+                        )),
+                        |r| r.get(0),
+                    )?;
+                    Ok((e1, e2))
+                })?)
+            })
+            .unwrap();
+        assert!(!p1_exists && p2_exists);
+
+        let clear_prev = door
+            .dry_run_savepoint_detailed(
+                &[ActCall {
+                    op: "measurement.clear".to_owned(),
+                    slots: BTreeMap::from([
+                        ("metric".to_owned(), SlotValue::Text("steps".to_owned())),
+                        ("day".to_owned(), SlotValue::Text("2026-12-20".to_owned())),
+                    ]),
+                }],
+                "UTC",
+            )
+            .unwrap();
+        assert_eq!(clear_prev.steps[0].summary, "clear Steps");
+        let clear_commit = door
+            .commit_pending_detailed(&clear_prev.preview.proposal, "UTC")
+            .unwrap();
+        assert!(matches!(
+            clear_commit.outcome,
+            CommitOutcome::Applied { .. }
+        ));
+        assert_eq!(clear_commit.undo[0].action, "history.restore_many");
     }
 }

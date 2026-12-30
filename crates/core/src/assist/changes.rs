@@ -373,7 +373,26 @@ impl Auxiliary {
                         .as_i64()
                         .map_or_else(|| "empty".to_owned(), |minor| money_text(minor, currency))
                 };
-                ("Budget".to_owned(), amount(before), amount(after))
+                let mut parts = Vec::new();
+                let from = amount(before);
+                let to = amount(after);
+                if from != to {
+                    parts.push(format!("Budget: {from} → {to}"));
+                }
+                if let Some(after_carry) = after.get("carry").and_then(Value::as_bool) {
+                    let before_carry = before
+                        .get("carry")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    if before_carry != after_carry {
+                        parts.push(format!(
+                            "Rollover: {} → {}",
+                            if before_carry { "on" } else { "off" },
+                            if after_carry { "on" } else { "off" }
+                        ));
+                    }
+                }
+                return (!parts.is_empty()).then(|| parts.join("\n"));
             }
             Self::Checkpoint { account, .. } => {
                 let currency = currency_of(conn, account);

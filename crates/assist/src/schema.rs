@@ -2,7 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use centraid_domain::chat::{ChatKind, KINDS};
 
-use crate::manifest::{ActionCard, CatalogManifest, FieldCard, FieldType, GuideCard};
+use crate::manifest::{
+    ActionCard, CatalogManifest, FieldCard, FieldType, GuideCard, is_tautological_action_gloss,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColType {
@@ -445,10 +447,35 @@ fn curate_actions(base: &[ActionCard]) -> Vec<ActionCard> {
                 }
             }
         }
-        if cloned.op == "measurement.log" {
+        if matches!(cloned.op.as_str(), "measurement.log" | "measurement.clear") {
             cloned
                 .fields
                 .retain(|f| !matches!(f.name.as_str(), "id" | "person_id"));
+            if cloned.op == "measurement.clear" {
+                for f in &mut cloned.fields {
+                    if f.name == "metric" {
+                        f.required = true;
+                    }
+                }
+            }
+        }
+        if cloned.op == "rule.add" {
+            cloned.fields.retain(|f| {
+                !matches!(
+                    f.name.as_str(),
+                    "action_json" | "scope" | "enabled" | "min" | "max"
+                )
+            });
+            for f in &mut cloned.fields {
+                if f.name == "category_id" {
+                    f.required = true;
+                }
+            }
+        }
+        if cloned.op == "rule.edit" {
+            cloned
+                .fields
+                .retain(|f| !matches!(f.name.as_str(), "action_json" | "scope" | "min" | "max"));
         }
         if matches!(cloned.op.as_str(), "task.add" | "task.edit") {
             cloned
@@ -490,6 +517,35 @@ fn curate_actions(base: &[ActionCard]) -> Vec<ActionCard> {
                 if f.name == "amount_minor" {
                     f.name = "amount".to_owned();
                     f.field_type = FieldType::Money;
+                }
+            }
+        }
+        if cloned.op == "account.set_opening" {
+            for f in &mut cloned.fields {
+                if f.name == "opening_minor" {
+                    f.name = "amount".to_owned();
+                    f.field_type = FieldType::Money;
+                    f.required = true;
+                }
+            }
+        }
+        if cloned.op == "checkpoint.record" {
+            for f in &mut cloned.fields {
+                if f.name == "balance_minor" {
+                    f.name = "amount".to_owned();
+                    f.field_type = FieldType::Money;
+                    f.required = true;
+                } else if f.name == "day" {
+                    f.required = false;
+                }
+            }
+        }
+        if cloned.op == "account.add" {
+            for f in &mut cloned.fields {
+                if f.name == "opening_minor" {
+                    f.name = "opening".to_owned();
+                    f.field_type = FieldType::Money;
+                    f.required = false;
                 }
             }
         }
@@ -592,11 +648,12 @@ fn field_priority_rank(name: &str) -> u8 {
     match name {
         "id" | "device_id" | "sub_id" | "vehicle_id" | "pet_id" | "plant_id" | "book_id"
         | "category_id" | "date_id" | "point_id" | "from" | "people" => 0,
-        "into" | "person_id" | "other_id" | "photo_id" | "ids" => 1,
+        "into" | "person_id" | "account_id" | "other_id" | "photo_id" | "ids" => 1,
         "title" | "kind" | "service" | "med" | "care" | "mode" | "cycle" | "metric" | "type"
         | "name" | "label" | "match" | "scope" => 2,
-        "amount" | "amount_minor" | "opening_minor" | "value" | "cost" | "pages" | "distance_m"
-        | "moving_s" | "mileage" | "fee" | "percent" | "energy_kcal" | "climb_m" | "heart_bpm" => 3,
+        "amount" | "amount_minor" | "opening" | "opening_minor" | "value" | "cost" | "pages"
+        | "distance_m" | "moving_s" | "mileage" | "fee" | "percent" | "energy_kcal" | "climb_m"
+        | "heart_bpm" => 3,
         "starts" | "due" | "posted_on" | "day" | "month" | "on" | "given_on" | "date"
         | "taken_at" | "expires_on" | "journal_on" | "opening_on" | "ends" => 4,
         "body" | "body_text" | "items" | "text" | "shift" | "rule" | "priority" | "status"
@@ -610,18 +667,27 @@ fn is_curated_chat_action(op: &str) -> bool {
         op,
         "account.add"
             | "account.edit"
+            | "account.set_opening"
             | "budget.set"
+            | "budget.set_carry"
             | "category.add"
             | "category.delete"
+            | "checkpoint.record"
+            | "rule.add"
+            | "rule.edit"
+            | "rule.delete"
             | "transaction.add"
             | "transaction.edit"
             | "transaction.categorize"
             | "transaction.split"
             | "transaction.link_transfer"
+            | "transaction.unlink_transfer"
             | "container.create"
+            | "album.set_cover"
             | "entity.trash"
             | "entity.restore"
             | "entity.move"
+            | "entity.purge"
             | "entity.empty_trash"
             | "flag.set/starred"
             | "flag.set/archived"
@@ -633,6 +699,7 @@ fn is_curated_chat_action(op: &str) -> bool {
             | "event.add_guest"
             | "event.edit"
             | "event.cancel"
+            | "event.respond"
             | "task.add"
             | "task.edit"
             | "task.complete"
@@ -646,6 +713,7 @@ fn is_curated_chat_action(op: &str) -> bool {
             | "photo.set_place"
             | "place.add"
             | "place.edit"
+            | "place.merge"
             | "person.add"
             | "person.edit"
             | "person.add_date"
@@ -658,6 +726,7 @@ fn is_curated_chat_action(op: &str) -> bool {
             | "workout.log"
             | "workout.edit"
             | "measurement.log"
+            | "measurement.clear"
     )
 }
 
@@ -720,7 +789,7 @@ pub(crate) fn render_action(a: &ActionCard, shared: &BTreeMap<String, String>) -
             }
         })
         .collect();
-    if a.gloss.is_empty() || a.gloss.starts_with(&a.op.replace('.', " ")) {
+    if a.gloss.is_empty() || is_tautological_action_gloss(&a.op, &a.gloss) {
         format!("{}({})", a.op, slots.join(","))
     } else {
         format!("{}({}) // {}", a.op, slots.join(","), a.gloss)
@@ -798,7 +867,16 @@ mod tests {
                 .iter()
                 .any(|f| f.name == "id" || f.name == "person_id")
         );
-        assert!(schema.action("rule.add").is_none());
+        let rule_add = schema.action("rule.add").unwrap();
+        assert!(
+            rule_add
+                .fields
+                .iter()
+                .any(|f| f.name == "category_id" && f.required)
+        );
+        for stripped in ["action_json", "scope", "enabled", "min", "max"] {
+            assert!(!rule_add.fields.iter().any(|f| f.name == stripped));
+        }
         assert!(
             schema
                 .table("budgets")
@@ -913,5 +991,140 @@ mod tests {
                     .collect()
             )
         );
+    }
+
+    #[test]
+    fn curated_actions_match_phase_2a_contract() {
+        let schema = AssistSchema::compiled();
+        assert_eq!(schema.actions.len(), 65);
+        for op in [
+            "account.set_opening",
+            "budget.set_carry",
+            "checkpoint.record",
+            "rule.add",
+            "rule.edit",
+            "rule.delete",
+            "transaction.unlink_transfer",
+            "album.set_cover",
+            "entity.purge",
+            "event.respond",
+            "place.merge",
+            "measurement.clear",
+        ] {
+            assert!(schema.action(op).is_some(), "missing {op}");
+        }
+        for op in [
+            "entity.retitle",
+            "container.move",
+            "container.style",
+            "alert.snooze",
+            "reminder.add",
+            "reminder.remove",
+            "person.move",
+        ] {
+            assert!(schema.action(op).is_none(), "unexpected {op}");
+        }
+
+        let set_opening = schema.action("account.set_opening").unwrap();
+        assert!(
+            set_opening
+                .fields
+                .iter()
+                .any(|f| f.name == "amount" && f.field_type == FieldType::Money && f.required)
+        );
+        assert!(!set_opening.fields.iter().any(|f| f.name == "opening_minor"));
+
+        let checkpoint = schema.action("checkpoint.record").unwrap();
+        assert!(
+            checkpoint
+                .fields
+                .iter()
+                .any(|f| f.name == "amount" && f.field_type == FieldType::Money && f.required)
+        );
+        assert!(
+            checkpoint
+                .fields
+                .iter()
+                .any(|f| f.name == "day" && !f.required)
+        );
+        assert!(!checkpoint.fields.iter().any(|f| f.name == "balance_minor"));
+
+        let account_add = schema.action("account.add").unwrap();
+        assert!(
+            account_add
+                .fields
+                .iter()
+                .any(|f| f.name == "opening" && f.field_type == FieldType::Money && !f.required)
+        );
+        assert!(!account_add.fields.iter().any(|f| f.name == "opening_minor"));
+
+        let rule_add = schema.action("rule.add").unwrap();
+        assert_eq!(
+            rule_add
+                .fields
+                .iter()
+                .filter(|f| f.required)
+                .map(|f| f.name.as_str())
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from(["match", "text", "category_id"])
+        );
+        assert_eq!(
+            rule_add
+                .fields
+                .iter()
+                .filter(|f| !f.required)
+                .map(|f| f.name.as_str())
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from(["account_id", "display_name"])
+        );
+
+        let rule_edit = schema.action("rule.edit").unwrap();
+        assert_eq!(
+            rule_edit
+                .fields
+                .iter()
+                .filter(|f| f.required)
+                .map(|f| f.name.as_str())
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from(["id"])
+        );
+        assert_eq!(
+            rule_edit
+                .fields
+                .iter()
+                .filter(|f| !f.required)
+                .map(|f| f.name.as_str())
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from([
+                "match",
+                "text",
+                "category_id",
+                "account_id",
+                "display_name",
+                "enabled",
+            ])
+        );
+
+        let meas_clear = schema.action("measurement.clear").unwrap();
+        assert!(
+            meas_clear
+                .fields
+                .iter()
+                .any(|f| f.name == "metric" && f.required)
+        );
+        assert!(
+            meas_clear
+                .fields
+                .iter()
+                .any(|f| f.name == "day" && !f.required)
+        );
+        assert!(
+            !meas_clear
+                .fields
+                .iter()
+                .any(|f| f.name == "id" || f.name == "person_id")
+        );
+
+        assert!(!supports_bulk_subquery("entity.purge"));
     }
 }

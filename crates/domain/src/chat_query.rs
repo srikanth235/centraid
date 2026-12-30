@@ -2405,6 +2405,59 @@ pub fn entity_is_trashed(id: Vec<u8>) -> Compiled {
     }
 }
 
+pub fn entity_kind_and_title_any_state(id: Vec<u8>) -> Compiled {
+    Compiled {
+        sql: "SELECT kind, title FROM entity WHERE id = ?1 AND kind NOT LIKE 'locker%' LIMIT 1"
+            .to_owned(),
+        binds: vec![Bind::Blob(id)],
+    }
+}
+
+pub fn live_rules(limit: usize) -> Compiled {
+    Compiled {
+        sql: "SELECT r.id, r.match_text, coalesce(r.display_name, ''), coalesce(cat.title, ''), \
+                     r.match_mode, r.scope, r.enabled \
+              FROM rule r INDEXED BY rule_by_scope \
+              LEFT JOIN entity cat ON cat.id = r.category_id AND cat.deleted_at IS NULL \
+              WHERE r.scope IN ('txn', 'note', 'document', 'task', 'event', 'photo') \
+              ORDER BY r.scope DESC, r.id DESC LIMIT ?1"
+            .to_owned(),
+        binds: vec![Bind::Int(i64::try_from(limit.clamp(1, 500)).unwrap_or(200))],
+    }
+}
+
+pub fn rule_by_id(rule_id: Vec<u8>) -> Compiled {
+    Compiled {
+        sql: "SELECT r.match_text, coalesce(r.display_name, ''), coalesce(cat.title, ''), \
+                     r.match_mode, r.scope, r.enabled \
+              FROM rule r \
+              LEFT JOIN entity cat ON cat.id = r.category_id AND cat.deleted_at IS NULL \
+              WHERE r.id = ?1 LIMIT 1"
+            .to_owned(),
+        binds: vec![Bind::Blob(rule_id)],
+    }
+}
+
+pub fn event_has_guest_person(event_id: Vec<u8>, person_id: Vec<u8>) -> Compiled {
+    Compiled {
+        sql: "SELECT EXISTS(SELECT 1 FROM event_guest WHERE event_id = ?1 AND person_id = ?2)"
+            .to_owned(),
+        binds: vec![Bind::Blob(event_id), Bind::Blob(person_id)],
+    }
+}
+
+pub fn event_guest_address_for_person(event_id: Vec<u8>, person_id: Vec<u8>) -> Compiled {
+    Compiled {
+        sql: "SELECT g.address \
+              FROM contact_point cp INDEXED BY contact_point_by_person \
+              JOIN event_guest g ON g.event_id = ?1 AND g.address = cp.normalized COLLATE NOCASE \
+              WHERE cp.person_id = ?2 AND cp.kind = 'email' AND g.address IS NOT NULL \
+              LIMIT 1"
+            .to_owned(),
+        binds: vec![Bind::Blob(event_id), Bind::Blob(person_id)],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

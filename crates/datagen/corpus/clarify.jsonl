@@ -418,3 +418,129 @@
 {"family": "clarify_ambiguous_twin_write", "group": "B2", "register": "indirect", "text": "trying to jot down a call note with {twin_first} {when} at {time}"}
 {"family": "clarify_ambiguous_twin_write", "group": "B2", "register": "implicit", "text": "coffee log, {twin_first} {when} at {time}"}
 {"family": "clarify_ambiguous_twin_write", "group": "B2", "register": "regional", "text": "slot a proper review with {twin_first} {when} at {time}, cheers"}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "terse", "text": "log {shop} spend"}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "terse", "text": "add expense {shop}"}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "terse", "text": "paid {shop}"}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "terse", "text": "track {shop} bill"}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "terse", "text": "{shop} receipt"}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "plain", "text": "Log my purchase at {shop}."}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "plain", "text": "Record a new payment to {shop}."}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "plain", "text": "Add an expense for {shop} today."}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "plain", "text": "I spent money at {shop}, save it."}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "plain", "text": "Enter a charge from {shop} into my ledger."}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "plain", "text": "Put down a {shop} order for me."}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "plain", "text": "Save my {shop} bill under spending."}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "plain", "text": "Record income received from {shop}."}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "conversational", "text": "Just walked out of {shop} and want it tracked, though I skipped saying the price."}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "conversational", "text": "Forgot to mention what it cost, still go ahead and log my {shop} dinner."}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "conversational", "text": "I bought groceries at {shop} earlier, add that transaction to my card."}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "conversational", "text": "Before I misplace the slip from {shop}, enter that purchase right away."}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "conversational", "text": "Oh, put a new {shop} debit in my budget tracker for today."}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "conversational", "text": "Just picked up supplies at {shop}, log it in money so I remember."}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "conversational", "text": "Settled the tab at {shop} a minute ago, add the expense line."}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "indirect", "text": "Could you log what I paid at {shop}?"}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "indirect", "text": "Any chance you can add my {shop} purchase?"}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "indirect", "text": "Mind recording that {shop} expense?"}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "indirect", "text": "Think we should track the {shop} charge now?"}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "indirect", "text": "Would you add a debit for {shop}?"}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "implicit", "text": "bought something at {shop} just now"}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "implicit", "text": "need to log my {shop} tab"}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "implicit", "text": "fresh {shop} spend needs tracking"}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "regional", "text": "Pop my {shop} bill in the tracker, cheers."}
+{"family": "clarify_money_missing_amount", "group": "A", "register": "regional", "text": "Kindly enter my {shop} payment right now."}
+{"family": "clarify_money_missing_amount", "group": "B1", "register": "terse", "text": "new txn {shop}"}
+{"family": "clarify_money_missing_amount", "group": "B1", "register": "plain", "text": "Create a spending entry for {shop}."}
+{"family": "clarify_money_missing_amount", "group": "B1", "register": "conversational", "text": "Swung by {shop} on the way back, jot down that purchase for me."}
+{"family": "clarify_money_missing_amount", "group": "B1", "register": "indirect", "text": "Care to track what I spent at {shop}?"}
+{"family": "clarify_money_missing_amount", "group": "B1", "register": "implicit", "text": "unlogged charge at {shop}"}
+{"family": "clarify_money_missing_amount", "group": "B1", "register": "regional", "text": "Stick my {shop} order onto spending, mate."}
+{"family": "clarify_money_missing_amount", "group": "B2", "register": "terse", "text": "expense: {shop}"}
+{"family": "clarify_money_missing_amount", "group": "B2", "register": "plain", "text": "Record the bill I just paid at {shop}."}
+{"family": "clarify_money_missing_amount", "group": "B2", "register": "conversational", "text": "Just remembered grabbing coffee at {shop}, save that spend in my log."}
+{"family": "clarify_money_missing_amount", "group": "B2", "register": "indirect", "text": "Would it work to enter my {shop} receipt now?"}
+{"family": "clarify_money_missing_amount", "group": "B2", "register": "implicit", "text": "{shop} payment still missing from ledger"}
+{"family": "clarify_money_missing_amount", "group": "B2", "register": "regional", "text": "Kindly chalk up my {shop} spend, ta."}
+{"family": "clarify_money_missing_target", "group": "A", "register": "terse", "text": "split {amt}"}
+{"family": "clarify_money_missing_target", "group": "A", "register": "terse", "text": "recategorize {amt}"}
+{"family": "clarify_money_missing_target", "group": "A", "register": "terse", "text": "delete payment {amt}"}
+{"family": "clarify_money_missing_target", "group": "A", "register": "terse", "text": "link transfer {amt}"}
+{"family": "clarify_money_missing_target", "group": "A", "register": "terse", "text": "edit charge {amt}"}
+{"family": "clarify_money_missing_target", "group": "A", "register": "plain", "text": "Split that {amt} charge into two categories."}
+{"family": "clarify_money_missing_target", "group": "A", "register": "plain", "text": "Categorize my latest {amt} expense properly."}
+{"family": "clarify_money_missing_target", "group": "A", "register": "plain", "text": "Update the category on my transaction."}
+{"family": "clarify_money_missing_target", "group": "A", "register": "plain", "text": "Change the budget limit for this month."}
+{"family": "clarify_money_missing_target", "group": "A", "register": "plain", "text": "Unlink that transfer in my ledger."}
+{"family": "clarify_money_missing_target", "group": "A", "register": "plain", "text": "Move my payment to a different account."}
+{"family": "clarify_money_missing_target", "group": "A", "register": "plain", "text": "Set the opening balance to {amt}."}
+{"family": "clarify_money_missing_target", "group": "A", "register": "plain", "text": "Record a balance checkpoint of {amt}."}
+{"family": "clarify_money_missing_target", "group": "A", "register": "conversational", "text": "One charge this week needs fixing to {amt}, change the wrong entry right now."}
+{"family": "clarify_money_missing_target", "group": "A", "register": "conversational", "text": "My spending ledger has a duplicate transfer of {amt}, unlink whichever one matches."}
+{"family": "clarify_money_missing_target", "group": "A", "register": "conversational", "text": "Need to raise my monthly budget up to {amt}, update the right bucket."}
+{"family": "clarify_money_missing_target", "group": "A", "register": "conversational", "text": "That payment from yesterday should move off the card, switch the account."}
+{"family": "clarify_money_missing_target", "group": "A", "register": "conversational", "text": "Just checked my balance and it sits at {amt}, save a checkpoint for it."}
+{"family": "clarify_money_missing_target", "group": "A", "register": "conversational", "text": "One rule is misfiring on my bills, turn that rule off immediately."}
+{"family": "clarify_money_missing_target", "group": "A", "register": "conversational", "text": "Saw an uncategorized debit for {amt}, file it where it belongs."}
+{"family": "clarify_money_missing_target", "group": "A", "register": "indirect", "text": "Could you rename my account to Reserve?"}
+{"family": "clarify_money_missing_target", "group": "A", "register": "indirect", "text": "Mind splitting that {amt} receipt across buckets?"}
+{"family": "clarify_money_missing_target", "group": "A", "register": "indirect", "text": "Any chance we can pause that noisy auto-tag rule?"}
+{"family": "clarify_money_missing_target", "group": "A", "register": "indirect", "text": "Think you could set the budget target to {amt}?"}
+{"family": "clarify_money_missing_target", "group": "A", "register": "indirect", "text": "Would you mark that {amt} transfer as linked?"}
+{"family": "clarify_money_missing_target", "group": "A", "register": "implicit", "text": "wrong category on that {amt} debit"}
+{"family": "clarify_money_missing_target", "group": "A", "register": "implicit", "text": "reconcile balance to {amt}"}
+{"family": "clarify_money_missing_target", "group": "A", "register": "implicit", "text": "monthly budget should be {amt}"}
+{"family": "clarify_money_missing_target", "group": "A", "register": "regional", "text": "Fix that {amt} transaction straightaway, cheers."}
+{"family": "clarify_money_missing_target", "group": "A", "register": "regional", "text": "Kindly take that account off budget right now."}
+{"family": "clarify_money_missing_target", "group": "B1", "register": "terse", "text": "budget {amt}"}
+{"family": "clarify_money_missing_target", "group": "B1", "register": "plain", "text": "Delete the old rule in money."}
+{"family": "clarify_money_missing_target", "group": "B1", "register": "conversational", "text": "Looking at my wallet app right now, the balance really stands at {amt} — log a checkpoint."}
+{"family": "clarify_money_missing_target", "group": "B1", "register": "indirect", "text": "Care to move that {amt} payment into another category?"}
+{"family": "clarify_money_missing_target", "group": "B1", "register": "implicit", "text": "starting balance ought to read {amt}"}
+{"family": "clarify_money_missing_target", "group": "B1", "register": "regional", "text": "Unlink that {amt} transfer for us, mate."}
+{"family": "clarify_money_missing_target", "group": "B2", "register": "terse", "text": "checkpoint {amt}"}
+{"family": "clarify_money_missing_target", "group": "B2", "register": "plain", "text": "Edit the memo on that {amt} payment."}
+{"family": "clarify_money_missing_target", "group": "B2", "register": "conversational", "text": "My rollover setting feels off for this month, toggle carry on that category."}
+{"family": "clarify_money_missing_target", "group": "B2", "register": "indirect", "text": "Would you recategorize the {amt} entry?"}
+{"family": "clarify_money_missing_target", "group": "B2", "register": "implicit", "text": "need {amt} split into two parts"}
+{"family": "clarify_money_missing_target", "group": "B2", "register": "regional", "text": "Switch that account off budget, kindly."}
+{"family": "clarify_money_unsupported", "group": "A", "register": "terse", "text": "wire rent money"}
+{"family": "clarify_money_unsupported", "group": "A", "register": "terse", "text": "send UPI payment"}
+{"family": "clarify_money_unsupported", "group": "A", "register": "terse", "text": "dispute card charge"}
+{"family": "clarify_money_unsupported", "group": "A", "register": "terse", "text": "freeze debit card"}
+{"family": "clarify_money_unsupported", "group": "A", "register": "terse", "text": "buy index ETF"}
+{"family": "clarify_money_unsupported", "group": "A", "register": "plain", "text": "Pay my electricity bill directly from my bank."}
+{"family": "clarify_money_unsupported", "group": "A", "register": "plain", "text": "Send cash to my landlord right now."}
+{"family": "clarify_money_unsupported", "group": "A", "register": "plain", "text": "File a chargeback for the duplicate flight fee."}
+{"family": "clarify_money_unsupported", "group": "A", "register": "plain", "text": "Cancel my credit card permanently."}
+{"family": "clarify_money_unsupported", "group": "A", "register": "plain", "text": "Connect to my bank and pull live transactions."}
+{"family": "clarify_money_unsupported", "group": "A", "register": "plain", "text": "Check my current credit score online."}
+{"family": "clarify_money_unsupported", "group": "A", "register": "plain", "text": "Transfer funds externally to a friend."}
+{"family": "clarify_money_unsupported", "group": "A", "register": "plain", "text": "Submit my quarterly tax return automatically."}
+{"family": "clarify_money_unsupported", "group": "A", "register": "conversational", "text": "I lost my wallet at the market, go ahead and block my credit card right now."}
+{"family": "clarify_money_unsupported", "group": "A", "register": "conversational", "text": "Rather than opening my bank app, send the monthly rent straight to my landlord."}
+{"family": "clarify_money_unsupported", "group": "A", "register": "conversational", "text": "Saw an unrecognized overseas charge, call the bank and reverse it immediately."}
+{"family": "clarify_money_unsupported", "group": "A", "register": "conversational", "text": "Tired of typing receipts by hand, sync directly with my checking bank feed."}
+{"family": "clarify_money_unsupported", "group": "A", "register": "conversational", "text": "Split the cab externally by requesting money from everyone over Venmo."}
+{"family": "clarify_money_unsupported", "group": "A", "register": "conversational", "text": "Before markets close today, sell half my mutual fund units."}
+{"family": "clarify_money_unsupported", "group": "A", "register": "conversational", "text": "Ask the merchant for a refund on my delayed shoe order."}
+{"family": "clarify_money_unsupported", "group": "A", "register": "indirect", "text": "Could you push a bank wire before five?"}
+{"family": "clarify_money_unsupported", "group": "A", "register": "indirect", "text": "Any chance you can pay off my card statement?"}
+{"family": "clarify_money_unsupported", "group": "A", "register": "indirect", "text": "Mind ordering a replacement debit card?"}
+{"family": "clarify_money_unsupported", "group": "A", "register": "indirect", "text": "Think we can increase my credit card limit here?"}
+{"family": "clarify_money_unsupported", "group": "A", "register": "indirect", "text": "Would you e-file my tax refund claim?"}
+{"family": "clarify_money_unsupported", "group": "A", "register": "implicit", "text": "need my utility bill paid automatically online"}
+{"family": "clarify_money_unsupported", "group": "A", "register": "implicit", "text": "bank feed refuses to pull fresh charges"}
+{"family": "clarify_money_unsupported", "group": "A", "register": "implicit", "text": "dispute that double restaurant tip with Visa"}
+{"family": "clarify_money_unsupported", "group": "A", "register": "regional", "text": "Ping my flatmate half the broadband bill on UPI, cheers."}
+{"family": "clarify_money_unsupported", "group": "A", "register": "regional", "text": "Kindly ring the bank to raise my overdraft limit."}
+{"family": "clarify_money_unsupported", "group": "B1", "register": "terse", "text": "refund merchant order"}
+{"family": "clarify_money_unsupported", "group": "B1", "register": "plain", "text": "Initiate an outbound wire transfer to my contractor."}
+{"family": "clarify_money_unsupported", "group": "B1", "register": "conversational", "text": "I want my bank account connected directly so fresh card swipes import themselves."}
+{"family": "clarify_money_unsupported", "group": "B1", "register": "indirect", "text": "Care to settle my phone bill with the carrier?"}
+{"family": "clarify_money_unsupported", "group": "B1", "register": "implicit", "text": "need a live credit bureau score lookup"}
+{"family": "clarify_money_unsupported", "group": "B1", "register": "regional", "text": "Lock my missing bank card straightaway, mate."}
+{"family": "clarify_money_unsupported", "group": "B2", "register": "terse", "text": "sell stock shares"}
+{"family": "clarify_money_unsupported", "group": "B2", "register": "plain", "text": "Request a refund from the airline directly."}
+{"family": "clarify_money_unsupported", "group": "B2", "register": "conversational", "text": "Instead of logging it manually, send my friend her share through a bank app."}
+{"family": "clarify_money_unsupported", "group": "B2", "register": "indirect", "text": "Would you cancel my card subscription with the issuer?"}
+{"family": "clarify_money_unsupported", "group": "B2", "register": "implicit", "text": "want my live bank feed refreshed"}
+{"family": "clarify_money_unsupported", "group": "B2", "register": "regional", "text": "Kindly fetch my latest credit report."}

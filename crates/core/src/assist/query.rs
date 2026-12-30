@@ -3527,6 +3527,16 @@ pub(super) fn trusted_card(
         .map_err(|e| e.to_string())
 }
 
+pub(super) fn normalize_entity_kind(kind: &str) -> Option<String> {
+    if kind.starts_with("locker") {
+        return None;
+    }
+    if matches!(kind, "place" | "touch" | "calendar") {
+        return Some(kind.to_owned());
+    }
+    catalog(kind).ok().map(|cat| cat.id.to_owned())
+}
+
 pub(super) fn trusted_entity(conn: &Connection, id: &str) -> Result<Option<EntityHandle>, String> {
     if centraid_vault::id::try_parse_id_bytes(id).is_none() {
         return Ok(None);
@@ -3536,11 +3546,11 @@ pub(super) fn trusted_entity(conn: &Connection, id: &str) -> Result<Option<Entit
     let Some((kind, title)) = row else {
         return Ok(None);
     };
-    let Ok(k) = catalog(&kind) else {
+    let Some(norm_kind) = normalize_entity_kind(&kind) else {
         return Ok(None);
     };
     Ok(Some(EntityHandle {
-        kind: k.id.into(),
+        kind: norm_kind,
         entity_id: id.into(),
         title,
         handle: String::new(),
@@ -3613,7 +3623,13 @@ pub(super) fn resolve_mentions(
         wants_kind("album") || wants_kind("notebook") || wants_kind("task_list");
     let wants_entity_fallback =
         wants_kind("folder") || wants_kind("account") || wants_kind("place");
-    if kinds.is_empty() && !wants_category && !wants_grouping_fallback && !wants_entity_fallback {
+    let wants_rule = wants_kind("rule");
+    if kinds.is_empty()
+        && !wants_category
+        && !wants_grouping_fallback
+        && !wants_entity_fallback
+        && !wants_rule
+    {
         return Ok(Vec::new());
     }
 
@@ -3977,6 +3993,52 @@ pub(super) fn resolve_mentions(
                 }
             }
         }
+
+        if wants_rule && hits.len() < 8 {
+            let q = compile::live_rules(200);
+            let mut stmt = conn.prepare_cached(&q.sql).map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params_from_iter(values(&q.binds)), |r| {
+                    Ok((
+                        r.get::<_, Vec<u8>>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                let (raw_id, match_text, display_name, cat_title) =
+                    row.map_err(|e| e.to_string())?;
+                let id = centraid_vault::id::format_id_bytes(&raw_id).map_err(|e| e.to_string())?;
+                if seen.contains(&id) {
+                    continue;
+                }
+                let (exact_m, matched_m) = token_overlap_match(&match_text);
+                let (exact_d, matched_d) = if !display_name.trim().is_empty() {
+                    token_overlap_match(display_name.trim())
+                } else {
+                    (false, false)
+                };
+                let (_, matched_c) = if !cat_title.trim().is_empty() {
+                    token_overlap_match(cat_title.trim())
+                } else {
+                    (false, false)
+                };
+                if (matched_m || matched_d || matched_c) && seen.insert(id.clone()) {
+                    hits.push(CeixHit {
+                        kind: "rule".to_owned(),
+                        entity_id: id,
+                        title: match_text,
+                        exact: exact_m || exact_d,
+                        line: None,
+                    });
+                    if hits.len() == 8 {
+                        break;
+                    }
+                }
+            }
+        }
     }
 
     if wants_category && !surface_folded.is_empty() && hits.len() < 8 {
@@ -4143,7 +4205,12 @@ fn has_trash_cue(user_text: &str) -> bool {
     centraid_assist::asks_to_restore(user_text)
         || centraid_ontology::text::fold_like_index(user_text)
             .split_whitespace()
-            .any(|w| w == "rubbish")
+            .any(|w| {
+                matches!(
+                    w,
+                    "rubbish" | "purge" | "purging" | "permanently" | "forever" | "erase"
+                )
+            })
 }
 
 fn is_generic_touch_title(title: &str) -> bool {
@@ -4196,10 +4263,10 @@ pub(super) fn resolve_trashed_mentions(
         if ekind.starts_with("locker") || title.trim().is_empty() {
             continue;
         }
-        let Ok(cat) = catalog(&ekind) else {
+        let Some(norm_kind) = normalize_entity_kind(&ekind) else {
             continue;
         };
-        if !allowed_kinds.is_empty() && !allowed_kinds.contains(&cat.id) {
+        if !allowed_kinds.is_empty() && !allowed_kinds.contains(&norm_kind.as_str()) {
             continue;
         }
         let t_clean = fold_quotes(&title);
@@ -4220,7 +4287,7 @@ pub(super) fn resolve_trashed_mentions(
             let entity_id =
                 centraid_vault::id::format_id_bytes(&raw_id).map_err(|e| e.to_string())?;
             out.push(CeixHit {
-                kind: cat.id.to_owned(),
+                kind: norm_kind,
                 entity_id,
                 title,
                 exact,
@@ -5176,6 +5243,47 @@ pub(super) fn ground_matches(
     }
 
     {
+        let q = compile::live_rules(200);
+        let mut stmt = conn.prepare_cached(&q.sql).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params_from_iter(values(&q.binds)), |r| {
+                Ok((
+                    r.get::<_, Vec<u8>>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, i64>(6)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            let (raw_id, match_text, display_name, cat_title, enabled) =
+                row.map_err(|e| e.to_string())?;
+            let id = centraid_vault::id::format_id_bytes(&raw_id).map_err(|e| e.to_string())?;
+            let status = if enabled == 0 { "paused" } else { "" };
+            let detail = [display_name.trim(), cat_title.trim(), status]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ");
+            let search_extra = [display_name.trim(), cat_title.trim()]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            push_hit(
+                &mut raw_hits,
+                "rule".to_owned(),
+                id,
+                match_text,
+                detail,
+                &search_extra,
+                false,
+            );
+        }
+    }
+
+    {
         let q = compile::live_places(200);
         let mut stmt = conn.prepare_cached(&q.sql).map_err(|e| e.to_string())?;
         let rows: Vec<(Vec<u8>, String, String)> = stmt
@@ -5429,13 +5537,13 @@ pub(super) fn ground_matches(
             if ekind.starts_with("locker") || title.trim().is_empty() {
                 continue;
             }
-            let Ok(cat) = catalog(&ekind) else {
+            let Some(norm_kind) = normalize_entity_kind(&ekind) else {
                 continue;
             };
             let id = centraid_vault::id::format_id_bytes(&raw_id).map_err(|e| e.to_string())?;
             push_hit(
                 &mut raw_hits,
-                cat.id.to_owned(),
+                norm_kind,
                 id,
                 title,
                 "in Trash".to_owned(),
@@ -5480,7 +5588,7 @@ pub(super) fn ground_matches(
     let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
     let mut deduped = Vec::new();
     for h in raw_hits {
-        let key = if matches!(h.kind.as_str(), "transaction" | "place") {
+        let key = if h.kind == "transaction" {
             (
                 h.kind.clone(),
                 centraid_ontology::text::fold_like_index(&fold_quotes(&h.title)),

@@ -1700,3 +1700,45 @@
 {"family": "guide_locker_wall_distracted", "group": "B2", "register": "indirect", "text": "Would you read me the CVV on my card?"}
 {"family": "guide_locker_wall_distracted", "group": "B2", "register": "implicit", "text": "need to check my locker card expiry date"}
 {"family": "guide_locker_wall_distracted", "group": "B2", "register": "regional", "text": "Kindly show my saved recovery codes."}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "terse", "text": "capital of Portugal?"}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "terse", "text": "current USD to EUR rate"}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "terse", "text": "boiling point of ethanol"}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "terse", "text": "live cricket score right now"}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "terse", "text": "meaning of ephemeral"}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "plain", "text": "Who painted the ceiling of the Sistine Chapel?"}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "plain", "text": "What is the longest river in South America?"}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "plain", "text": "Explain how photosynthesis works in two sentences."}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "plain", "text": "What year did the Berlin Wall fall?"}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "plain", "text": "Is the local botanical garden open right now?"}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "plain", "text": "Give me today's closing price for Apple stock."}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "plain", "text": "Check whether flight BA117 is delayed tonight."}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "plain", "text": "How many moons does Saturn have?"}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "conversational", "text": "Random trivia break — who wrote the novel One Hundred Years of Solitude?"}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "conversational", "text": "Before I step outside, tell me if a thunderstorm is hitting downtown this hour."}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "conversational", "text": "Quick offline question: what is the difference between baking soda and baking powder?"}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "conversational", "text": "We are debating at dinner whether dolphins are whales or fish, settle it briefly."}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "conversational", "text": "I know you run offline on the phone, still curious how compound interest works."}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "conversational", "text": "Read out tonight's breaking headlines from the financial press."}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "conversational", "text": "Tell me which train platform the 18:10 express leaves from live."}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "conversational", "text": "Settle a kitchen bet: how long does a soft-boiled egg take at sea level?"}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "indirect", "text": "Wonder which chemical element uses the symbol W?"}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "indirect", "text": "Any idea who won the Premier League match finished ten minutes ago?"}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "indirect", "text": "What would be the fastest train route live with today's disruptions?"}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "indirect", "text": "Curiosity struck — why do leaves turn red in autumn?"}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "indirect", "text": "Could someone summarize the plot of Macbeth without spoilers for act five?"}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "implicit", "text": "distance between Earth and Mars in kilometers"}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "implicit", "text": "current traffic delay along the coastal highway"}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "implicit", "text": "prime factors of 210"}
+{"family": "chat_trivia_offline_boundary", "group": "A", "register": "regional", "text": "What's the live petrol price down the road today, mate?"}
+{"family": "chat_trivia_offline_boundary", "group": "B1", "register": "terse", "text": "symbol for tungsten"}
+{"family": "chat_trivia_offline_boundary", "group": "B1", "register": "plain", "text": "What is the current share price of Tesla right now?"}
+{"family": "chat_trivia_offline_boundary", "group": "B1", "register": "conversational", "text": "No vault lookup needed here, just remind me which planet has the shortest year."}
+{"family": "chat_trivia_offline_boundary", "group": "B1", "register": "indirect", "text": "Think the metro line is running on time this minute?"}
+{"family": "chat_trivia_offline_boundary", "group": "B1", "register": "implicit", "text": "capital city of Kenya"}
+{"family": "chat_trivia_offline_boundary", "group": "B1", "register": "regional", "text": "Tell us who won today's test match so far, cheers."}
+{"family": "chat_trivia_offline_boundary", "group": "B2", "register": "terse", "text": "live gold spot price"}
+{"family": "chat_trivia_offline_boundary", "group": "B2", "register": "plain", "text": "Why does ice float on liquid water?"}
+{"family": "chat_trivia_offline_boundary", "group": "B2", "register": "conversational", "text": "Skipping my personal data completely, define what a leap year fixes astronomically."}
+{"family": "chat_trivia_offline_boundary", "group": "B2", "register": "indirect", "text": "Are there any airport delays reported live this evening?"}
+{"family": "chat_trivia_offline_boundary", "group": "B2", "register": "implicit", "text": "author of Pride and Prejudice"}
+{"family": "chat_trivia_offline_boundary", "group": "B2", "register": "regional", "text": "Kindly explain the difference between latitude and longitude."}

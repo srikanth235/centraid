@@ -779,13 +779,12 @@ impl TurnEngine {
             return Ok(outcome);
         }
 
-        let saves_contact_only = matches!(
+        let exempt_from_send = matches!(
             &stmt,
-            Statement::Do(steps)
-                if !steps.is_empty() && steps.iter().all(|s| s.op == "person.save_contact_point")
+            Statement::Do(steps) if exempt_from_send_boundary(steps)
         );
         if matches!(stmt, Statement::Do(_) | Statement::Clarify)
-            && !saves_contact_only
+            && !exempt_from_send
             && !is_compose_request(user_text)
             && is_external_send_request(user_text)
         {
@@ -3439,9 +3438,7 @@ impl TurnEngine {
         guard_status: &mut Option<String>,
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> Result<TurnOutcome, ModelError> {
-        let saves_contact_only =
-            !steps.is_empty() && steps.iter().all(|s| s.op == "person.save_contact_point");
-        if !saves_contact_only
+        if !exempt_from_send_boundary(&steps)
             && !is_compose_request(user_text)
             && is_external_send_request(user_text)
         {
@@ -5679,12 +5676,23 @@ fn diff_do_choice_labels(
     }
 }
 
+fn exempt_from_send_boundary(steps: &[DoStep]) -> bool {
+    !steps.is_empty()
+        && steps
+            .iter()
+            .all(|s| matches!(s.op.as_str(), "person.save_contact_point" | "event.respond"))
+}
+
 fn special_action_words(op: &str) -> Option<&'static str> {
     Some(match op {
         "entity.trash" => "Move to Trash",
         "entity.restore" => "Restore from Trash",
         "entity.move" => "Move",
+        "entity.purge" => "Delete permanently",
         "entity.empty_trash" => "Empty Trash",
+        "transaction.unlink_transfer" => "Unlink transfer",
+        "budget.set_carry" => "Set rollover",
+        "album.set_cover" => "Set cover",
         "flag.set/starred" => "Star",
         "flag.clear/starred" => "Unstar",
         "flag.set/archived" => "Archive",
@@ -6033,58 +6041,69 @@ fn lower_do_step(
         slots.insert(k.clone(), val);
     }
 
-    if matches!(
-        step.op.as_str(),
-        "transaction.add" | "transaction.edit" | "budget.set"
-    ) && let Some(SlotValue::Text(raw_amt)) = slots.remove("amount")
+    let money_spec = match step.op.as_str() {
+        "transaction.add" | "transaction.edit" | "budget.set" => Some(("amount", "amount_minor")),
+        "account.set_opening" => Some(("amount", "opening_minor")),
+        "checkpoint.record" => Some(("amount", "balance_minor")),
+        "account.add" => Some(("opening", "opening_minor")),
+        _ => None,
+    };
+    if let Some((src_key, dst_key)) = money_spec
+        && let Some(SlotValue::Text(raw_amt)) = slots.remove(src_key)
     {
-        let explicit_code =
-            detect_explicit_currency(&raw_amt).or_else(|| detect_explicit_currency(user_text));
-        let accts = door.account_currencies();
-        if step.op == "transaction.add" && user_mentions_cash(user_text) && !accts.is_empty() {
-            let has_valid_cash = matches!(
-                slots.get("account_id"),
-                Some(SlotValue::Handle(Handle::Entity(id)))
-                    if accts.iter().any(|(aid, _, is_cash)| *is_cash && aid == id)
-            );
-            if !has_valid_cash
-                && let Some((acct_id, _, _)) = accts.iter().find(|(_, c, is_cash)| {
-                    *is_cash && explicit_code.is_none_or(|code| c.eq_ignore_ascii_case(code))
-                })
-            {
-                let prev = slots.insert(
-                    "account_id".to_owned(),
-                    SlotValue::Handle(Handle::Entity(acct_id.clone())),
+        if matches!(
+            step.op.as_str(),
+            "transaction.add" | "transaction.edit" | "budget.set"
+        ) {
+            let explicit_code =
+                detect_explicit_currency(&raw_amt).or_else(|| detect_explicit_currency(user_text));
+            let accts = door.account_currencies();
+            if step.op == "transaction.add" && user_mentions_cash(user_text) && !accts.is_empty() {
+                let has_valid_cash = matches!(
+                    slots.get("account_id"),
+                    Some(SlotValue::Handle(Handle::Entity(id)))
+                        if accts.iter().any(|(aid, _, is_cash)| *is_cash && aid == id)
                 );
-                if let Some(SlotValue::Handle(Handle::Ambiguous(amb_id))) = prev {
-                    ambiguous.retain(|g| g.handle != amb_id);
-                }
-                let miss_key = format!("{step_idx}:account_id");
-                missing.retain(|f| f != &miss_key && f != "account_id");
-            }
-        }
-        if let Some(code) = explicit_code
-            && !accts.is_empty()
-        {
-            if let Some((acct_id, _, _)) = accts
-                .iter()
-                .find(|(_, c, is_cash)| c.eq_ignore_ascii_case(code) && !is_cash)
-                .or_else(|| accts.iter().find(|(_, c, _)| c.eq_ignore_ascii_case(code)))
-            {
-                if step.op == "transaction.add" && !slots.contains_key("account_id") {
-                    slots.insert(
+                if !has_valid_cash
+                    && let Some((acct_id, _, _)) = accts.iter().find(|(_, c, is_cash)| {
+                        *is_cash && explicit_code.is_none_or(|code| c.eq_ignore_ascii_case(code))
+                    })
+                {
+                    let prev = slots.insert(
                         "account_id".to_owned(),
                         SlotValue::Handle(Handle::Entity(acct_id.clone())),
                     );
+                    if let Some(SlotValue::Handle(Handle::Ambiguous(amb_id))) = prev {
+                        ambiguous.retain(|g| g.handle != amb_id);
+                    }
+                    let miss_key = format!("{step_idx}:account_id");
+                    missing.retain(|f| f != &miss_key && f != "account_id");
                 }
-            } else {
-                let mut existing: Vec<String> = accts.iter().map(|(_, c, _)| c.clone()).collect();
-                existing.sort();
-                existing.dedup();
-                let have = existing.join("/");
-                return Err(format!(
-                    "Your Money accounts use {have}, so I can't log an amount in {code}. Convert it to {have} or add a {code} account in Money first."
-                ));
+            }
+            if let Some(code) = explicit_code
+                && !accts.is_empty()
+            {
+                if let Some((acct_id, _, _)) = accts
+                    .iter()
+                    .find(|(_, c, is_cash)| c.eq_ignore_ascii_case(code) && !is_cash)
+                    .or_else(|| accts.iter().find(|(_, c, _)| c.eq_ignore_ascii_case(code)))
+                {
+                    if step.op == "transaction.add" && !slots.contains_key("account_id") {
+                        slots.insert(
+                            "account_id".to_owned(),
+                            SlotValue::Handle(Handle::Entity(acct_id.clone())),
+                        );
+                    }
+                } else {
+                    let mut existing: Vec<String> =
+                        accts.iter().map(|(_, c, _)| c.clone()).collect();
+                    existing.sort();
+                    existing.dedup();
+                    let have = existing.join("/");
+                    return Err(format!(
+                        "Your Money accounts use {have}, so I can't log an amount in {code}. Convert it to {have} or add a {code} account in Money first."
+                    ));
+                }
             }
         }
         let Some(mut minor) = parse_human_amount_to_minor(&raw_amt) else {
@@ -6097,10 +6116,7 @@ fn lower_do_step(
         {
             minor = -minor;
         }
-        slots.insert(
-            "amount_minor".to_owned(),
-            SlotValue::Text(minor.to_string()),
-        );
+        slots.insert(dst_key.to_owned(), SlotValue::Text(minor.to_string()));
     }
 
     if matches!(step.op.as_str(), "workout.log" | "workout.edit") {
@@ -6201,7 +6217,10 @@ fn lower_do_step(
         for f in &card.fields {
             let slot_key = format!("{step_idx}:{}", f.name);
             let satisfied = slots.contains_key(&f.name)
-                || (f.name == "amount" && slots.contains_key("amount_minor"));
+                || (f.name == "amount"
+                    && (slots.contains_key("amount_minor")
+                        || slots.contains_key("opening_minor")
+                        || slots.contains_key("balance_minor")));
             if f.required && !satisfied && !missing.contains(&slot_key) {
                 missing.push(slot_key);
             }
@@ -6244,9 +6263,14 @@ fn lower_do_step(
         {
             *raw_day = short.to_owned();
         }
+    } else if op == "measurement.clear"
+        && let Some(SlotValue::Text(raw_day)) = slots.get_mut("day")
+        && let Some(short) = raw_day.get(..10)
+    {
+        *raw_day = short.to_owned();
     }
 
-    if step.op == "budget.set"
+    if matches!(step.op.as_str(), "budget.set" | "budget.set_carry")
         && let Some(SlotValue::Text(month)) = slots.get_mut("month")
         && month.len() >= 7
         && month.as_bytes()[4] == b'-'
@@ -6544,6 +6568,7 @@ fn resolve_ref_slot(
             let allowed_kinds: Vec<&str> = KINDS
                 .iter()
                 .map(|k| k.id)
+                .chain(["place", "touch", "calendar"])
                 .filter(|k| *k != "locker_item" && reference_accepts(op, field, k))
                 .collect();
             let surface_lower = surface.to_ascii_lowercase();
@@ -6648,33 +6673,45 @@ fn write_candidates(
     let surface_lower = surface.to_ascii_lowercase();
     let mut cands: Vec<EntityHandle> = Vec::new();
     let mut seen_ids = BTreeSet::new();
-    for h in door.resolve_mention(surface, allowed_kinds, state) {
-        if h.line.is_none() && fits(&h.kind) && seen_ids.insert(h.entity_id.clone()) {
-            cands.push(EntityHandle {
-                handle: format!("@h{}", cands.len() + 1),
-                kind: h.kind.clone(),
-                entity_id: h.entity_id.clone(),
-                title: h.title.clone(),
-                exact: h.exact || h.title.eq_ignore_ascii_case(surface),
-                last_committed: false,
-                deleted: false,
-            });
+    let push_hits =
+        |hits: Vec<CeixHit>, cands: &mut Vec<EntityHandle>, seen_ids: &mut BTreeSet<String>| {
+            for h in hits {
+                if h.line.is_none() && fits(&h.kind) && seen_ids.insert(h.entity_id.clone()) {
+                    let exact = h.exact || h.title.eq_ignore_ascii_case(surface);
+                    let handle = format!("@h{}", cands.len() + 1);
+                    cands.push(EntityHandle {
+                        handle,
+                        kind: h.kind,
+                        entity_id: h.entity_id,
+                        title: h.title,
+                        exact,
+                        last_committed: false,
+                        deleted: false,
+                    });
+                }
+            }
+        };
+    if op == "entity.purge" {
+        push_hits(
+            door.resolve_trashed_mention(surface, allowed_kinds),
+            &mut cands,
+            &mut seen_ids,
+        );
+        if !cands.is_empty() {
+            return cands;
         }
     }
+    push_hits(
+        door.resolve_mention(surface, allowed_kinds, state),
+        &mut cands,
+        &mut seen_ids,
+    );
     if op.ends_with(".restore") {
-        for h in door.resolve_trashed_mention(surface, allowed_kinds) {
-            if h.line.is_none() && fits(&h.kind) && seen_ids.insert(h.entity_id.clone()) {
-                cands.push(EntityHandle {
-                    handle: format!("@h{}", cands.len() + 1),
-                    kind: h.kind.clone(),
-                    entity_id: h.entity_id.clone(),
-                    title: h.title.clone(),
-                    exact: h.exact || h.title.eq_ignore_ascii_case(surface),
-                    last_committed: false,
-                    deleted: false,
-                });
-            }
-        }
+        push_hits(
+            door.resolve_trashed_mention(surface, allowed_kinds),
+            &mut cands,
+            &mut seen_ids,
+        );
     }
     for e in &state.salience_ring {
         if !e.deleted
@@ -10842,5 +10879,309 @@ mod tests {
         ] {
             assert!(!user_asks_to_append_touch_notes(no), "{no}");
         }
+    }
+
+    #[test]
+    fn phase_2a_lowering_refs_purge_and_respond_exemption() {
+        use super::*;
+
+        struct Phase2aDoor {
+            has_trashed: bool,
+        }
+        impl VaultDoor for Phase2aDoor {
+            fn dry_run_savepoint(
+                &self,
+                _calls: &[ActCall],
+                _tz: &str,
+            ) -> Result<SavepointPreview, crate::check::CheckError> {
+                unimplemented!()
+            }
+            fn commit_pending(
+                &self,
+                _proposal: &Proposal,
+                _tz: &str,
+            ) -> Result<CommitOutcome, String> {
+                unimplemented!()
+            }
+            fn execute_query(&self, _query: &ReadPlan, _tz: &str) -> Result<QueryResult, String> {
+                unimplemented!()
+            }
+            fn ground_matches(
+                &self,
+                _user_text: &str,
+                _state: &SessionState,
+                _tz: &str,
+            ) -> Vec<crate::ground::VaultMatch> {
+                Vec::new()
+            }
+            fn resolve_mention(
+                &self,
+                surface: &str,
+                allowed_kinds: &[&str],
+                _state: &SessionState,
+            ) -> Vec<CeixHit> {
+                if surface == "Cafe Blue" && allowed_kinds.contains(&"place") {
+                    return vec![CeixHit {
+                        kind: "place".to_owned(),
+                        entity_id: "pl-1".to_owned(),
+                        title: "Cafe Blue".to_owned(),
+                        exact: true,
+                        line: None,
+                    }];
+                }
+                if surface == "Old Tax" {
+                    return vec![CeixHit {
+                        kind: "note".to_owned(),
+                        entity_id: "n-live".to_owned(),
+                        title: "Old Tax".to_owned(),
+                        exact: true,
+                        line: None,
+                    }];
+                }
+                if surface == "Checking" && allowed_kinds.contains(&"account") {
+                    return vec![CeixHit {
+                        kind: "account".to_owned(),
+                        entity_id: "a-1".to_owned(),
+                        title: "Checking".to_owned(),
+                        exact: true,
+                        line: None,
+                    }];
+                }
+                Vec::new()
+            }
+            fn resolve_trashed_mention(
+                &self,
+                surface: &str,
+                _allowed_kinds: &[&str],
+            ) -> Vec<CeixHit> {
+                if self.has_trashed && surface == "Old Tax" {
+                    vec![CeixHit {
+                        kind: "note".to_owned(),
+                        entity_id: "n-trashed".to_owned(),
+                        title: "Old Tax".to_owned(),
+                        exact: true,
+                        line: None,
+                    }]
+                } else {
+                    Vec::new()
+                }
+            }
+            fn revalidate_entities(&self, _entities: &mut [EntityHandle]) {}
+            fn account_currencies(&self) -> Vec<(String, String, bool)> {
+                vec![("a-1".to_owned(), "INR".to_owned(), false)]
+            }
+        }
+
+        let now: Zoned = "2026-12-17T09:00:00+05:30[Asia/Kolkata]".parse().unwrap();
+        let door = Phase2aDoor { has_trashed: true };
+        let state = SessionState::default();
+
+        let lower = |step: &DoStep, text: &str| {
+            let mut amb = Vec::new();
+            let mut missing = Vec::new();
+            let calls = lower_do_step(
+                step,
+                0,
+                text,
+                &[],
+                None,
+                &[],
+                &now,
+                &door,
+                &state,
+                &mut amb,
+                &mut missing,
+            )
+            .unwrap();
+            (calls, amb, missing)
+        };
+
+        let (calls, _, missing) = lower(
+            &DoStep {
+                op: "account.set_opening".to_owned(),
+                args: vec![
+                    (
+                        "id".to_owned(),
+                        DoValue::Ref(RefTarget::Name("Checking".to_owned())),
+                    ),
+                    ("amount".to_owned(), DoValue::Number("1500".to_owned())),
+                ],
+            },
+            "set opening balance of checking to 1500",
+        );
+        assert!(missing.is_empty(), "{missing:?}");
+        assert_eq!(
+            calls[0].slots.get("opening_minor"),
+            Some(&SlotValue::Text("150000".to_owned()))
+        );
+        assert!(!calls[0].slots.contains_key("amount"));
+
+        let (calls, _, missing) = lower(
+            &DoStep {
+                op: "checkpoint.record".to_owned(),
+                args: vec![
+                    (
+                        "account_id".to_owned(),
+                        DoValue::Ref(RefTarget::Name("Checking".to_owned())),
+                    ),
+                    ("amount".to_owned(), DoValue::Number("250.50".to_owned())),
+                ],
+            },
+            "record checking balance 250.50",
+        );
+        assert!(missing.is_empty(), "{missing:?}");
+        assert_eq!(
+            calls[0].slots.get("balance_minor"),
+            Some(&SlotValue::Text("25050".to_owned()))
+        );
+        assert!(!calls[0].slots.contains_key("amount"));
+
+        let (calls, _, missing) = lower(
+            &DoStep {
+                op: "account.add".to_owned(),
+                args: vec![
+                    ("title".to_owned(), DoValue::Str("USD Savings".to_owned())),
+                    ("type".to_owned(), DoValue::Ident("savings".to_owned())),
+                    ("opening".to_owned(), DoValue::Number("1000".to_owned())),
+                ],
+            },
+            "add a USD savings account with $1000 opening",
+        );
+        assert!(missing.is_empty(), "{missing:?}");
+        assert_eq!(
+            calls[0].slots.get("opening_minor"),
+            Some(&SlotValue::Text("100000".to_owned()))
+        );
+        assert!(!calls[0].slots.contains_key("opening"));
+
+        let (calls, _, _) = lower(
+            &DoStep {
+                op: "budget.set_carry".to_owned(),
+                args: vec![
+                    ("month".to_owned(), DoValue::Str("2026-12-15".to_owned())),
+                    ("carry".to_owned(), DoValue::Bool(true)),
+                ],
+            },
+            "turn on rollover for December",
+        );
+        assert_eq!(
+            calls[0].slots.get("month"),
+            Some(&SlotValue::Text("2026-12".to_owned()))
+        );
+
+        let reading_metric = centraid_domain::chat_query::READING_METRICS[0];
+        let (calls, _, missing) = lower(
+            &DoStep {
+                op: "measurement.clear".to_owned(),
+                args: vec![
+                    ("metric".to_owned(), DoValue::Str(reading_metric.to_owned())),
+                    (
+                        "day".to_owned(),
+                        DoValue::Str("2026-12-17T09:00:00".to_owned()),
+                    ),
+                ],
+            },
+            "clear today's reading",
+        );
+        assert!(missing.is_empty(), "{missing:?}");
+        assert_eq!(calls[0].op, "measurement.clear");
+        assert_eq!(
+            calls[0].slots.get("day"),
+            Some(&SlotValue::Text("2026-12-17".to_owned()))
+        );
+
+        let mut amb = Vec::new();
+        let mut missing = Vec::new();
+        let resolved_place = resolve_ref_slot(
+            0,
+            "place.merge",
+            "from",
+            &RefTarget::Name("Cafe Blue".to_owned()),
+            "merge Cafe Blue into Blue Cafe",
+            &[],
+            now.date(),
+            &door,
+            &state,
+            &mut amb,
+            &mut missing,
+        );
+        assert!(missing.is_empty(), "{missing:?}");
+        assert_eq!(
+            resolved_place,
+            SlotValue::Handle(Handle::Entity("pl-1".to_owned()))
+        );
+
+        let mut amb = Vec::new();
+        let mut missing = Vec::new();
+        let resolved_trashed = resolve_ref_slot(
+            0,
+            "entity.purge",
+            "id",
+            &RefTarget::Name("Old Tax".to_owned()),
+            "purge Old Tax",
+            &[],
+            now.date(),
+            &door,
+            &state,
+            &mut amb,
+            &mut missing,
+        );
+        assert!(missing.is_empty(), "{missing:?}");
+        assert_eq!(
+            resolved_trashed,
+            SlotValue::Handle(Handle::Entity("n-trashed".to_owned()))
+        );
+
+        let live_only_door = Phase2aDoor { has_trashed: false };
+        let mut amb = Vec::new();
+        let mut missing = Vec::new();
+        let resolved_live = resolve_ref_slot(
+            0,
+            "entity.purge",
+            "id",
+            &RefTarget::Name("Old Tax".to_owned()),
+            "purge Old Tax",
+            &[],
+            now.date(),
+            &live_only_door,
+            &state,
+            &mut amb,
+            &mut missing,
+        );
+        assert!(missing.is_empty(), "{missing:?}");
+        assert_eq!(
+            resolved_live,
+            SlotValue::Handle(Handle::Entity("n-live".to_owned()))
+        );
+
+        let step = |op: &str| DoStep {
+            op: op.to_owned(),
+            args: Vec::new(),
+        };
+        assert!(is_external_send_request("reply accepted to Friday dinner"));
+        assert!(exempt_from_send_boundary(&[step("event.respond")]));
+        assert!(exempt_from_send_boundary(&[step(
+            "person.save_contact_point"
+        )]));
+        assert!(!exempt_from_send_boundary(&[step("note.create")]));
+        assert!(!exempt_from_send_boundary(&[
+            step("event.respond"),
+            step("note.create")
+        ]));
+        assert!(!exempt_from_send_boundary(&[]));
+
+        assert_eq!(
+            special_action_words("entity.purge"),
+            Some("Delete permanently")
+        );
+        assert_eq!(
+            special_action_words("transaction.unlink_transfer"),
+            Some("Unlink transfer")
+        );
+        assert_eq!(
+            special_action_words("budget.set_carry"),
+            Some("Set rollover")
+        );
+        assert_eq!(special_action_words("album.set_cover"), Some("Set cover"));
     }
 }
