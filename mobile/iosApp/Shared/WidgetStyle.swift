@@ -1,12 +1,6 @@
 import SwiftUI
 
 /// THE WIDGETS' COLOURS AND FACES, from the generated tables (#1173).
-///
-/// `Design/DesignScale.swift` names the colour sets and `Design/Theme.swift` the
-/// faces; both compile into this extension on their own (they import SwiftUI and
-/// CoreGraphics only), and `Resources/Assets.xcassets` is a resource of the
-/// extension, so `Color(name)` resolves in the extension's own bundle. `Icon.swift`
-/// is app code and is not compiled here: a widget draws no icons.
 enum WidgetPalette {
     static let page = Color(CentraidAsset.surfaceCard)
     static let ink = Color(CentraidAsset.textInk)

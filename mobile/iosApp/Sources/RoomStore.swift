@@ -142,7 +142,7 @@ final class RoomStore: ObservableObject {
     /// The front room, when it says how long ago something was.
     var agingInstance: UInt64? { presentedRoom.flatMap { $0.room.tellsTime ? $0.instance : nil } }
 
-    private func tell(_ sentence: String?) {
+    func tell(_ sentence: String?) {
         guard let sentence, !sentence.isEmpty else { return }
         noticeSeq += 1
         notice = .with {
@@ -189,6 +189,16 @@ final class RoomStore: ObservableObject {
     private var widgetSyncGeneration: UInt64 = 0
     private var started = false
     private var starting = false
+    private var widgetRoom: (owner: String, key: String)?
+
+    func openWidgetRoom(_ key: String, owner: String) async {
+        guard !key.isEmpty, Notifications.widgetOwner == owner else { return }
+        guard started else {
+            widgetRoom = (owner, key)
+            return
+        }
+        await open(key: key)
+    }
     private var pendingDeepLinks: [(url: URL, ownerVaultId: String)] = []
     private var ownerContext: LAContext?
     private var activeOwnerCheck: (effect: Centraid_Core_V1_ShellEffect, instance: UInt64)?
@@ -285,6 +295,10 @@ final class RoomStore: ObservableObject {
         await open(key: "home", tab: RustScreens.homeTab, root: true)
         started = true
         starting = false
+        if let link = widgetRoom {
+            widgetRoom = nil
+            await openWidgetRoom(link.key, owner: link.owner)
+        }
         if !backgrounded { documentText.refresh(core: core) }
         let deepLinks = pendingDeepLinks
         pendingDeepLinks.removeAll()
@@ -844,6 +858,7 @@ final class RoomStore: ObservableObject {
     func refreshWidgetSnapshots() async {
         widgetSyncGeneration &+= 1
         let generation = widgetSyncGeneration
+        WidgetSession.changed()
 
         if let raw = await deviceGet(TodayGlanceSnapshot.deviceKey),
            let data = raw.data(using: .utf8),
@@ -865,6 +880,7 @@ final class RoomStore: ObservableObject {
         widgetSyncGeneration &+= 1
         TodayGlanceWriter.clear()
         HealthGlanceWriter.clear()
+        WidgetSession.clear()
     }
 
     private func resetPhotoContent() {
@@ -884,9 +900,22 @@ final class RoomStore: ObservableObject {
         tile: Bool = false
     ) async -> [String: PhotoContentLocation] {
         let scope = photoContentScope
-        func active() -> Bool {
+        return await resolvePhotoPaths(references, accepts: accepts, picture: picture, tile: tile) {
             !Task.isCancelled && photoContentScope == scope && isActivePhotoRoom(instance)
         }
+    }
+
+    func widgetPhotos(_ ids: [String], owner: String) async -> [String: PhotoContentLocation] {
+        let scope = photoContentScope
+        return await resolvePhotoPaths(ids, accepts: Self.drawsWhole, picture: true, tile: true) {
+            !Task.isCancelled && photoContentScope == scope && Notifications.widgetOwner == owner
+        }
+    }
+
+    private func resolvePhotoPaths(
+        _ references: [String], accepts: @Sendable (String) -> Bool, picture: Bool, tile: Bool,
+        active: () -> Bool
+    ) async -> [String: PhotoContentLocation] {
         guard active() else { return [:] }
         let refs = Set(references.filter(Self.isOpaquePhotoReference)).sorted()
 

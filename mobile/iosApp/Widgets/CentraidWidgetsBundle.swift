@@ -7,6 +7,7 @@ import WidgetKit
 @main
 struct CentraidWidgetsBundle: WidgetBundle {
     var body: some Widget {
+        YourWidget()
         UpNextWidget()
         RemindersWidget()
         HealthWidget()

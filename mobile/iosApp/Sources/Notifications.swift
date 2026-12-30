@@ -146,6 +146,7 @@ enum Notifications {
     private static let ownerVaultIDKey = "owner_vault_id"
     private static let immediatesKey = "centraid.notification.immediates"
     private static let activeOwnerKey = "centraid.notification.active-vault"
+    @MainActor static var widgetOwner: String? { ownerGate.activeOwner }
     @MainActor private static let ownerGate = NotificationOwnerGate(
         activeOwner: UserDefaults.standard.string(forKey: activeOwnerKey)
     )
@@ -627,6 +628,7 @@ enum Notifications {
         defaults: UserDefaults = .standard
     ) async -> [Centraid_Core_V1_NotifyPressResult] {
         func persistOwner(_ owner: String?) {
+            if gate === ownerGate, defaults.string(forKey: activeOwnerKey) != owner { WidgetSession.clear() }
             if let owner {
                 defaults.set(owner, forKey: activeOwnerKey)
             } else {

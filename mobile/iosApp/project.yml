@@ -379,14 +379,14 @@ targets:
         # declaration that goes with it.
         ITSAppUsesNonExemptEncryption: false
 
-  # TODAY AND HEALTH WIDGETS: a WidgetKit extension, embedded in the app.
+  # Home Screen widgets share display data and intent definitions with the app.
   #
   # THE PRIVACY RULE: READ-ONLY, AND NEVER THE VAULT. The extension draws one JSON
   # file the app keeps in the App Group container (`Shared/TodayGlanceSnapshot`:
   # titles, times and counts Rust chose to disclose, finished in the member's
   # language). It does NOT link the Rust core (no `OTHER_LDFLAGS`, no `CoreBridge`),
   # does NOT depend on SwiftProtobuf, holds no keychain group and no HealthKit, and
-  # compiles none of `Sources/`. A new dependency here is a new way for a widget on a
+  # compiles only the icon renderer from Sources. A new dependency here is a new way for a widget on a
   # locked phone to reach the vault, and is the owner's call.
   #
   # ONLY THE DESIGN FILES IT NEEDS, listed by name: the words the gallery reads
@@ -407,6 +407,7 @@ targets:
         # `org.centraid.Centraid` is the app's id (`bundleIdPrefix` + target name); an
         # extension's id must extend its host's.
         PRODUCT_BUNDLE_IDENTIFIER: org.centraid.Centraid.widgets
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) CENTRAID_WIDGET"
         SWIFT_VERSION: "6.0"
         ASSETCATALOG_COMPILER_APPICON_NAME: ""
     sources:
@@ -415,8 +416,10 @@ targets:
           - Info.plist
           - CentraidWidgets.entitlements
       - path: Shared
+      - path: Sources/Icon.swift
       - path: Design
         includes:
+          - Catalog.swift
           - DesignScale.swift
           - Theme.swift
           - Words.swift

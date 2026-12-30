@@ -111,6 +111,7 @@ final class ShellModel: ObservableObject {
     /// the core and let Home enter the Rust restore entry. If the open fails again the damaged
     /// screen stays.
     func reopenForRestore() {
+        rooms?.clearWidgetSnapshots()
         let directory = Self.vaultDirectory
         var configuration = Core.Configuration(shelf: directory, devSeed: Self.devSeedHex)
         configuration.restoreDamaged = true
@@ -315,6 +316,7 @@ final class ShellModel: ObservableObject {
         }
         screens = store
         rooms = roomStore
+        WidgetSession.observe()
         ChatModelDownloader.shared.onProgress = { [weak roomStore] asset, done, total, waiting in
             roomStore?.reportDownloadProgress(fileName: asset.fileName, done: done, total: total, waiting: waiting)
         }

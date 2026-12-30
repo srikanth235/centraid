@@ -1960,7 +1960,7 @@ extension Centraid_Core_V1_Room {
         var fields = 0
         for block in ready.blocks {
             switch block.kind {
-            case .photoGrid?, .photoCircle?: return true
+            case .photoGrid?, .photoCircle?, .widgetPreview?: return true
             case .form(let form)?: fields += form.fields.count + form.repeats.count
             default: break
             }

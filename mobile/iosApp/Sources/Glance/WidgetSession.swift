@@ -1,0 +1,156 @@
+import Foundation
+import WidgetKit
+
+@MainActor
+enum WidgetSession {
+    private static var watching = false
+    private static var pending: Set<String> = []
+    private static var updating = false
+    private static var dirty = false
+    private static var generation: UInt64 = 0
+
+    static func observe() {
+        guard !watching else { return }
+        watching = true
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil, { _, _, _, _, _ in
+            Task { @MainActor in
+                WidgetSession.changed()
+            }
+        }, WidgetBook.signal as CFString, nil, .deliverImmediately)
+    }
+
+    static func clear() {
+        generation &+= 1
+        if let directory = TodayGlanceSnapshot.containerURL() {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(WidgetBook.file))
+        }
+        WidgetCenter.shared.reloadTimelines(ofKind: WidgetBook.kind)
+    }
+
+    static func changed() {
+        dirty = true
+        guard !updating else { return }
+        updating = true
+        Task {
+            while dirty {
+                dirty = false
+                if let owner = Notifications.widgetOwner, let current = ShellModel.shared.rooms,
+                   let screen = ShellModel.shared.screens {
+                    await sync(current, core: screen.notifyCore, owner: owner)
+                }
+            }
+            updating = false
+        }
+    }
+
+    private static func placement(_ owner: String) async throws -> Set<String> {
+        try await withCheckedThrowingContinuation { continuation in
+            WidgetCenter.shared.getCurrentConfigurations { result in
+                continuation.resume(with: result.map { configurations in
+                    Set(configurations.compactMap { info -> String? in
+                        guard info.kind == WidgetBook.kind,
+                              let config = info.widgetConfigurationIntent(of: ChooseMemberWidget.self),
+                              let key = config.selection(info.family), key.hasPrefix(owner + "/") else { return nil }
+                        return String(key.dropFirst(owner.count + 1))
+                    })
+                })
+            }
+        }
+    }
+
+    private static func sync(_ rooms: RoomStore, core: any ScreenCore, owner: String) async {
+        generation &+= 1
+        let revision = generation
+        func current() -> Bool {
+            revision == generation && Notifications.widgetOwner == owner && rooms === ShellModel.shared.rooms
+        }
+        do {
+            var choices: [WidgetChoice] = []
+            var cursor = ""
+            repeat {
+                let answer = try await core.widgetRequest(owner: owner, .choicesAfter(cursor))
+                guard current(), answer.hasChoices else { return }
+                choices += answer.choices.items.compactMap {
+                    guard (1...3).contains($0.size.rawValue) else { return nil }
+                    return WidgetChoice(id: owner + "/" + $0.id, title: $0.title, size: $0.size.rawValue)
+                }
+                cursor = answer.choices.next
+            } while !cursor.isEmpty
+            let ids = try await placement(owner)
+            guard current() else { return }
+            var placed = Centraid_Core_V1_MemberWidgetPlacements()
+            placed.ids = Array(ids.sorted().prefix(32))
+            let result = try await core.widgetRequest(owner: owner, .replace(placed))
+            guard current(), result.hasSnapshot, result.snapshot.ownerVaultID == owner else { return }
+            let cards = result.snapshot.cards.filter { placed.ids.contains($0.id) }
+            let photos = cards.flatMap { $0.lines.map(\.photoID) }.filter { !$0.isEmpty }
+            let thumbs = await MemberCard.thumbnails(rooms.widgetPhotos(photos, owner: owner))
+            guard current() else { return }
+            let book = WidgetBook(owner: owner, choices: choices, cards: cards.compactMap {
+                MemberCard($0, owner: owner, photos: thumbs)
+            })
+            if try publish(book) { WidgetCenter.shared.reloadTimelines(ofKind: WidgetBook.kind) }
+        } catch {
+            if current(), WidgetBook.read() != nil { clear() }
+        }
+    }
+
+    static func publish(_ book: WidgetBook, in directory: URL? = TodayGlanceSnapshot.containerURL()) throws -> Bool {
+        guard let directory else { throw CocoaError(.fileNoSuchFile) }
+        guard WidgetBook.read(in: directory) != book else { return false }
+        var url = directory.appendingPathComponent(WidgetBook.file)
+        try JSONEncoder().encode(book).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try url.setResourceValues(values)
+        return true
+    }
+
+    private static func ready(_ owner: String) async -> (any ScreenCore)? {
+        _ = ShellModel.shared
+        guard let screen = await BackgroundPasses.installed(within: BackgroundPasses.installWaitSeconds) else { return nil }
+        let core = screen.notifyCore
+        for _ in 0..<50 {
+            guard !Task.isCancelled, screen === ShellModel.shared.screens else { return nil }
+            if let read = try? await core.widgetRequest(owner: owner, .choicesAfter("")), read.hasChoices {
+                return core
+            }
+            try? await Task.sleep(for: .milliseconds(80))
+        }
+        return nil
+    }
+
+    static func press(_ selection: String, token: String) async -> Bool {
+        guard !token.isEmpty, pending.insert(token).inserted else { return true }
+        defer { pending.remove(token) }
+        if WidgetBook.read()?.card(selection)?.accepts(token, opening: false) == false { return true }
+        return await dispatch(selection, token: token, opening: false)
+    }
+
+    static func open(_ selection: String, token: String) async {
+        _ = ShellModel.shared
+        if !token.isEmpty { _ = await dispatch(selection, token: token, opening: true) }
+        else { changed() }
+    }
+
+    private static func dispatch(_ selection: String, token: String, opening: Bool) async -> Bool {
+        guard let book = WidgetBook.read(), let card = book.card(selection),
+              card.accepts(token, opening: opening), let core = await ready(book.owner),
+              let rooms = ShellModel.shared.rooms else { return false }
+        let id = String(selection.dropFirst(book.owner.count + 1))
+        guard let ids = try? await placement(book.owner), ids.contains(id), !Task.isCancelled,
+              WidgetBook.read()?.card(selection)?.accepts(token, opening: opening) == true else { return false }
+        var tap = Centraid_Core_V1_MemberWidgetTap()
+        tap.id = id
+        tap.token = token
+        guard let result = try? await core.widgetRequest(owner: book.owner, .tap(tap)),
+              result.hasSnapshot, result.snapshot.ownerVaultID == book.owner,
+              rooms === ShellModel.shared.rooms, Notifications.widgetOwner == book.owner else { return false }
+        if !result.message.isEmpty { rooms.tell(result.message) }
+        if opening && !result.openRoom.isEmpty {
+            await rooms.openWidgetRoom(result.openRoom, owner: book.owner)
+        }
+        await sync(rooms, core: core, owner: book.owner)
+        return result.committed || !result.message.isEmpty || !result.openRoom.isEmpty
+    }
+}
