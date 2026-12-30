@@ -1785,6 +1785,9 @@ CREATE TABLE message (
   refusal_domain TEXT GENERATED ALWAYS AS ('message_refusal') VIRTUAL,
   notice         TEXT,
   notice_domain  TEXT GENERATED ALWAYS AS ('message_notice') VIRTUAL,
+  -- What kind of answer this is and the days it is about, as Chat's core wrote it. The items it
+  -- names are its cards, so no word of an item is here.
+  reply          TEXT CHECK (reply IS NULL OR json_valid(reply)),
   -- A question asked again (an edit, a Try again): the ordinal of the first version's question. The
   -- first version has none, so a group of versions is named by its first question.
   revises        INTEGER CHECK (revises IS NULL OR revises >= 0),
@@ -1795,7 +1798,7 @@ CREATE TABLE message (
   CHECK ((role = 'user') = (outcome = 'sent')),
   CHECK (revises IS NULL OR (role = 'user' AND revises < ordinal)),
   CHECK ((outcome = 'refused') = (refusal IS NOT NULL)),
-  CHECK (role = 'assistant' OR notice IS NULL),
+  CHECK (role = 'assistant' OR (notice IS NULL AND reply IS NULL)),
   FOREIGN KEY (refusal, refusal_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
   FOREIGN KEY (notice, notice_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
 ) STRICT;
@@ -1842,6 +1845,14 @@ CREATE TABLE message_part (
 ) STRICT;
 CREATE INDEX message_part_by_entity ON message_part(entity_id) WHERE entity_id IS NOT NULL;
 CREATE INDEX message_part_by_thumb ON message_part(thumb) WHERE thumb IS NOT NULL;
+-- An answer is said again from its cards, so the sentence kept beside them goes with an item that is
+-- deleted forever.
+CREATE TRIGGER message_forgets_a_deleted_item AFTER UPDATE OF entity_id ON message_part
+  WHEN new.entity_id IS NULL AND old.entity_id IS NOT NULL AND new.part = 'card'
+  BEGIN
+    UPDATE message SET text = ''
+     WHERE thread_id = new.thread_id AND ordinal = new.ordinal AND reply IS NOT NULL;
+  END;
 
 -- ---------------------------------------------------------------------------------------------
 -- Locker: an app like every other (K). Its item is an entity of its own kind with the vault's

@@ -1168,6 +1168,9 @@ CREATE TABLE message (
   refusal_domain TEXT GENERATED ALWAYS AS ('message_refusal') VIRTUAL,
   notice         TEXT,
   notice_domain  TEXT GENERATED ALWAYS AS ('message_notice') VIRTUAL,
+  -- What kind of answer this is and the days it is about, as Chat's core wrote it. The items it
+  -- names are its cards, so no word of an item is here.
+  reply          TEXT CHECK (reply IS NULL OR json_valid(reply)),
   -- A question asked again (an edit, a Try again): the ordinal of the first version's question. The
   -- first version has none, so a group of versions is named by its first question.
   revises        INTEGER CHECK (revises IS NULL OR revises >= 0),
@@ -1178,7 +1181,7 @@ CREATE TABLE message (
   CHECK ((role = 'user') = (outcome = 'sent')),
   CHECK (revises IS NULL OR (role = 'user' AND revises < ordinal)),
   CHECK ((outcome = 'refused') = (refusal IS NOT NULL)),
-  CHECK (role = 'assistant' OR notice IS NULL),
+  CHECK (role = 'assistant' OR (notice IS NULL AND reply IS NULL)),
   FOREIGN KEY (refusal, refusal_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
   FOREIGN KEY (notice, notice_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
 ) STRICT;
@@ -2088,6 +2091,14 @@ CREATE TRIGGER measurement_bounds_on_update BEFORE UPDATE OF metric, manual_valu
          OR (m.max_value IS NOT NULL AND (new.manual_value > m.max_value OR new.stated_value > m.max_value)))
   )
   BEGIN SELECT RAISE(ABORT, 'a daily total is outside its metric bounds'); END;
+
+-- trigger message_forgets_a_deleted_item on message_part
+CREATE TRIGGER message_forgets_a_deleted_item AFTER UPDATE OF entity_id ON message_part
+  WHEN new.entity_id IS NULL AND old.entity_id IS NOT NULL AND new.part = 'card'
+  BEGIN
+    UPDATE message SET text = ''
+     WHERE thread_id = new.thread_id AND ordinal = new.ordinal AND reply IS NOT NULL;
+  END;
 
 -- trigger message_is_not_born_settled on message
 CREATE TRIGGER message_is_not_born_settled BEFORE INSERT ON message
