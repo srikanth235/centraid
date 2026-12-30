@@ -517,6 +517,25 @@ fn a_photo_with_no_title_is_still_named_aloud() {
 }
 
 #[test]
+fn panoramas_keep_their_shape_while_cropping_rotating_and_drawing() {
+    let mut editor = Editor::of(
+        "editor-wide",
+        |_| json!({ "title": "Sky", "width": 4000, "height": 480 }),
+    );
+    let shapes = |stage: wire::RoomPhotoCrop| (stage.aspect_milli, stage.finished_aspect_milli);
+    assert_eq!(shapes(editor.stage()), (8333, 8333));
+    editor.tap("edit/rotate");
+    assert_eq!(shapes(editor.stage()), (120, 120));
+    editor.tap("edit/tool/draw");
+    assert_eq!(shapes(editor.stage()), (120, 120));
+    editor.tap("edit/tool/crop");
+    editor.choose("edit/ratio", "square");
+    assert_eq!(shapes(editor.stage()), (120, 1000));
+    editor.tap("edit/tool/draw");
+    assert_eq!(shapes(editor.stage()), (120, 1000));
+}
+
+#[test]
 fn what_the_phone_measured_wins_over_what_was_written_down() {
     let mut editor = Editor::of("editor-measured", |_| json!({ "title": "Lake" }));
     editor.choose("edit/ratio", "square");

@@ -343,8 +343,10 @@ impl PhotoEditor {
         let (crop_x_milli, crop_y_milli, crop_w_milli, crop_h_milli) = crop.milli(original.size);
         let turned = original.size.map_or(1000, |size| {
             let (w, h) = crop.turned(size);
-            super::aspect_milli(Some(w.into()), Some(h.into()))
+            u64::from(w) * 1000 / u64::from(h)
         });
+        let finished = turned * u64::from(crop_w_milli) / u64::from(crop_h_milli.max(1));
+        let aspect = |value: u64| value.clamp(1, i32::MAX as u64) as u32;
         let mut stage = wire::RoomPhotoCrop {
             selector_id: blocks::canvas(&mut b.sel, STAGE, "stage"),
             photo: Some(wire::RoomThumb {
@@ -353,7 +355,7 @@ impl PhotoEditor {
                 hue_key: "photos".to_owned(),
                 ..Default::default()
             }),
-            aspect_milli: turned,
+            aspect_milli: aspect(turned),
             quarters: crop.quarters % 4,
             flip_horizontal: crop.flip,
             crop_x_milli,
@@ -361,7 +363,7 @@ impl PhotoEditor {
             crop_w_milli,
             crop_h_milli,
             straighten: crop.straighten,
-            finished_aspect_milli: (turned * crop_w_milli / crop_h_milli.max(1)).max(1),
+            finished_aspect_milli: aspect(finished),
             cut: film::sent(*self.plan.cut.now(), original),
             play_label: if self.video() && self.tool() != Tool::Crop && self.saving.is_none() {
                 words::trim_play(EN)
