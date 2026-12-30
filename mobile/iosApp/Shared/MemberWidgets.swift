@@ -87,23 +87,58 @@ struct MemberCard: Codable, Equatable, Sendable {
         }
     }
 
+    var start: Date { Self.date(from) }
+
+    /// When it stops being true and nothing follows it.
+    var end: Date? { refresh.last.map(Self.date) }
+
+    private static func date(_ ms: Int64) -> Date {
+        let seconds = Double(ms) / 1000
+        return Date(timeIntervalSince1970: seconds)
+    }
+
     var pictures: [Picture] { ([picture] + rows.map(\.picture)).compactMap { $0 }.filter { !$0.key.isEmpty } }
+}
+
+/// The widgets that need no choice. The core knows what each one shows by its id.
+enum ReadyWidget: String, CaseIterable {
+    case today, reminders, health
+
+    static let ids = ["health/small", "reminders/medium", "reminders/small", "today/large", "today/small"]
+    /// What Siri answers to “What’s next”.
+    static let next = "next"
+
+    var kind: String { "org.centraid.widget." + rawValue }
+
+    func id(_ family: WidgetFamily) -> String {
+        switch family {
+        case .systemMedium: rawValue + "/medium"
+        case .systemLarge: rawValue + "/large"
+        default: rawValue + "/small"
+        }
+    }
 }
 
 struct WidgetBook: Codable, Equatable, Sendable {
     static let kind = "org.centraid.widget.member"
+    static let kinds = [kind] + ReadyWidget.allCases.map(\.kind)
     static let signal = "org.centraid.widgets.changed"
     static let file = "member-widgets.json"
+    static let mostChosen = 32
     let owner: String
     let choices: [WidgetChoice]
     let cards: [MemberCard]
     var pictures: [String: Data] = [:]
 
-    static func read(in directory: URL? = TodayGlanceSnapshot.containerURL()) -> Self? {
+    static func home() -> URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.org.centraid")
+    }
+
+    static func read(in directory: URL? = home()) -> Self? {
         guard let url = directory?.appendingPathComponent(file),
               let data = try? Data(contentsOf: url),
               let book = try? JSONDecoder().decode(Self.self, from: data),
-              !book.owner.isEmpty, Set(book.cards.map(\.selection)).count <= 32,
+              !book.owner.isEmpty, Set(book.cards.map(\.selection)).count <= mostChosen + ReadyWidget.ids.count + 1,
               book.choices.allSatisfy({ $0.id.hasPrefix(book.owner + "/") }),
               book.cards.allSatisfy({ $0.selection.hasPrefix(book.owner + "/") })
         else { return nil }
@@ -120,6 +155,26 @@ struct WidgetBook: Codable, Equatable, Sendable {
 
     func card(_ selection: String) -> MemberCard? {
         ahead(selection).first
+    }
+
+    /// The sentence that is true at `now`, or nil once the cards made ahead have run out.
+    func said(_ id: String, now: Date) -> String? {
+        let cards = ahead(owner + "/" + id, now: now)
+        if let end = cards.last?.end, end <= now { return nil }
+        return cards.first?.spoken
+    }
+
+    func part(_ kind: String) -> Self {
+        let mine = cards.filter { card in
+            let id = card.selection.dropFirst(owner.count + 1)
+            let ready = ReadyWidget.allCases.first { id.hasPrefix($0.rawValue + "/") }
+            return (ready?.kind ?? Self.kind) == kind
+        }
+        let keys = Set(mine.flatMap(\.pictures).map(\.key))
+        return Self(
+            owner: owner, choices: kind == Self.kind ? choices : [], cards: mine,
+            pictures: pictures.filter { keys.contains($0.key) }
+        )
     }
 
     func pictures(of card: MemberCard) -> [String: Data] {

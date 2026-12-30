@@ -63,71 +63,106 @@ final class MemberWidgetTests: XCTestCase {
         XCTAssertTrue(book.ahead("o/b").isEmpty)
     }
 
-    func testReplacementDropsRemovedPhotosAndOtherOwnersAndRedrawsOnlyForAChange() throws {
+    private func card(
+        _ id: String = "a", owner: String = "one", spoken: String = "", refresh: [Int64] = [], from: Int64 = 0
+    ) throws -> MemberCard {
+        var source = sample(from: from)
+        source.id = id
+        source.spoken = spoken
+        source.refreshAtMs = refresh
+        return try XCTUnwrap(MemberCard(source, owner: owner))
+    }
+
+    private func folder() throws -> URL {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        return dir
+    }
+
+    func testReplacementDropsRemovedPhotosAndOtherOwnersAndRedrawsOnlyForAChange() throws {
+        let dir = try folder()
         var source = sample()
         source.drawing = .photo
         source.picture = .with { $0.photoID = "image" }
-        let card = try XCTUnwrap(MemberCard(source, owner: "one"))
+        let chosen = try XCTUnwrap(MemberCard(source, owner: "one"))
         let photos = ["image": Data([1, 2])]
-        let book = WidgetBook(owner: "one", choices: [], cards: [card], pictures: photos)
-        var redraws = 0
-        func publish(_ book: WidgetBook) throws { try WidgetSession.publish(book, in: dir) { redraws += 1 } }
-        try publish(book)
+        let today = try card("today/small", spoken: "Dentist at 15:00")
+        let health = try card("health/small", spoken: "Water")
+        func book(_ cards: [MemberCard]) -> WidgetBook { .init(owner: "one", choices: [], cards: cards, pictures: photos) }
+        var redrawn: [String] = []
+        func publish(_ book: WidgetBook) throws -> [String] {
+            redrawn = []
+            try WidgetSession.publish(book, in: dir) { redrawn.append($0) }
+            return redrawn
+        }
+        let first = book([chosen, today, health])
+        XCTAssertEqual(try publish(first), WidgetBook.kinds)
         let read = try XCTUnwrap(WidgetBook.read(in: dir))
         XCTAssertEqual(read.pictures(of: try XCTUnwrap(read.card("one/a"))), photos)
-        try publish(book)
-        try publish(book)
-        XCTAssertEqual(redraws, 1, "The same cards ask iOS for no redraw")
-        try publish(.init(owner: "one", choices: [], cards: []))
-        XCTAssertEqual(redraws, 2, "A change asks once")
+        XCTAssertEqual(try publish(first), [], "The same cards ask iOS for no redraw")
+        let later = try card("today/small", spoken: "Nothing else today")
+        XCTAssertEqual(try publish(book([chosen, later, health])), [ReadyWidget.today.kind], "Only what changed is drawn again")
+        XCTAssertEqual(try publish(book([later, health])), [WidgetBook.kind])
         XCTAssertNil(WidgetBook.read(in: dir)?.card("one/a"))
-        try publish(.init(owner: "two", choices: [], cards: [card]))
-        XCTAssertEqual(redraws, 3)
+        XCTAssertEqual(try publish(.init(owner: "two", choices: [], cards: [chosen])), WidgetBook.kinds)
         XCTAssertNil(WidgetBook.read(in: dir))
     }
 
     func testOpeningAnotherVaultOrNoneLeavesNothingOfTheFirst() async throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dir = try folder()
         let suite = "MemberWidgetTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer {
-            try? FileManager.default.removeItem(at: dir)
-            defaults.removePersistentDomain(forName: suite)
-        }
+        defer { defaults.removePersistentDomain(forName: suite) }
         let file = dir.appendingPathComponent(WidgetBook.file)
-        let card = try XCTUnwrap(MemberCard(sample(), owner: "one"))
+        let ids: [String] = ["a", ReadyWidget.next] + ReadyWidget.ids
+        let cards: [MemberCard] = try ids.map { (id: String) in try card(id, spoken: "Dentist at 15:00") }
+        func said() -> String { WhatsNextIntent.answer(from: WidgetBook.read(in: dir), now: Date()) }
         let cases: [(WidgetLaunchCore, stays: Bool)] = [
             (.init(owner: "one"), true), (.init(owner: "two"), false), (.init(owner: nil), false),
             (.init(owner: nil, refusal: .vaultNotOpen), true),
         ]
         for (core, stays) in cases {
-            try WidgetSession.publish(.init(owner: "one", choices: [], cards: [card]), in: dir) {}
-            var redraws = 0
+            try WidgetSession.publish(.init(owner: "one", choices: [], cards: cards), in: dir) { _ in }
+            XCTAssertEqual(said(), "Dentist at 15:00")
+            var redrawn: [String] = []
             _ = await Notifications.applyNotify(
                 .with { $0.kind = .launched(.init()) }, core: core, gate: NotificationOwnerGate(activeOwner: "one"),
                 backend: WidgetLaunchBackend(), defaults: defaults,
-                cards: { WidgetSession.front($0, in: dir) { redraws += 1 } }
+                cards: { WidgetSession.front($0, in: dir) { redrawn.append($0) } }
             )
             XCTAssertEqual(FileManager.default.fileExists(atPath: file.path), stays)
-            XCTAssertEqual(redraws, stays ? 0 : 1)
+            XCTAssertEqual(redrawn, stays ? [] : WidgetBook.kinds)
+            XCTAssertEqual(said(), stays ? "Dentist at 15:00" : KitWords.OPEN_DAY_PROMPT)
         }
+        WidgetSession.front(nil, in: dir) { _ in }
+        XCTAssertEqual(said(), KitWords.OPEN_DAY_PROMPT, "A vault that does not open says nothing")
+    }
+
+    func testWhatsNextSaysTheCardThatIsTrueNowAndNothingOnceTheyRunOut() throws {
+        let cards = [
+            try card(ReadyWidget.next, spoken: "Dentist at 15:00", refresh: [2_000]),
+            try card(ReadyWidget.next, spoken: "Nothing else today", refresh: [3_000], from: 2_000),
+        ]
+        let book = WidgetBook(owner: "one", choices: [], cards: cards)
+        func said(_ seconds: TimeInterval) -> String {
+            WhatsNextIntent.answer(from: book, now: Date(timeIntervalSince1970: seconds))
+        }
+        XCTAssertEqual(said(1), "Dentist at 15:00")
+        XCTAssertEqual(said(2), "Nothing else today")
+        XCTAssertEqual(said(3), KitWords.OPEN_DAY_PROMPT)
+        XCTAssertEqual(WhatsNextIntent.answer(from: nil, now: Date()), KitWords.OPEN_DAY_PROMPT)
     }
 
     func testACardThatCannotBeReadIsNotKept() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
+        let dir = try folder()
         let file = dir.appendingPathComponent(WidgetBook.file)
         try Data("{".utf8).write(to: file)
-        var redraws = 0
-        WidgetSession.front("one", in: dir) { redraws += 1 }
+        var redrawn: [String] = []
+        WidgetSession.front("one", in: dir) { redrawn.append($0) }
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
-        WidgetSession.front(nil, in: dir) { redraws += 1 }
-        XCTAssertEqual(redraws, 1)
+        WidgetSession.front(nil, in: dir) { redrawn.append($0) }
+        XCTAssertEqual(redrawn, WidgetBook.kinds)
     }
 
     func testEveryDrawingShowsInEverySizeInBothDirections() throws {

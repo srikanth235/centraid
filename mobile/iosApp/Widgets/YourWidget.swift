@@ -3,10 +3,39 @@ import WidgetKit
 
 struct MemberEntry: TimelineEntry {
     let date: Date
+    var title = KitWords.WIDGET_MEMBER
     var action = ""
     var card: MemberCard?
     var pictures: [String: Data] = [:]
     var load: String?
+}
+
+extension MemberEntry {
+    /// Every card of `id` made ahead, then a prompt once the last of them is out of date.
+    static func all(_ id: String, title: String = KitWords.WIDGET_MEMBER, in book: WidgetBook) -> [Self] {
+        let now = Date()
+        let cards = book.ahead(id, now: now)
+        let expiry = cards.last?.end
+        let over = expiry.map { $0 <= now } ?? false
+        var made: [Self] = []
+        for card in over ? [] : cards {
+            let pictures = book.pictures(of: card)
+            made.append(Self(date: max(now, card.start), title: title, card: card, pictures: pictures, load: id))
+        }
+        if made.isEmpty || expiry != nil {
+            made.append(Self(date: max(now, expiry ?? now), title: title, action: KitWords.WIDGET_REFRESH, load: id))
+        }
+        return made
+    }
+
+    static func timeline(_ made: [Self], preview: Bool) -> Timeline<Self> {
+        if !preview, made[0].card == nil {
+            CFNotificationCenterPostNotification(
+                CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(WidgetBook.signal as CFString), nil, nil, true
+            )
+        }
+        return Timeline(entries: made, policy: .never)
+    }
 }
 
 struct MemberProvider: AppIntentTimelineProvider {
@@ -20,70 +49,56 @@ struct MemberProvider: AppIntentTimelineProvider {
     }
 
     func timeline(for configuration: ChooseMemberWidget, in context: Context) async -> Timeline<MemberEntry> {
-        let made = entries(configuration, context.family)
-        if !context.isPreview, made[0].card == nil {
-            CFNotificationCenterPostNotification(
-                CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(WidgetBook.signal as CFString), nil, nil, true
-            )
-        }
-        return Timeline(entries: made, policy: .never)
+        MemberEntry.timeline(entries(configuration, context.family), preview: context.isPreview)
     }
 
-    /// Every card made ahead, then a prompt once the last of them is out of date.
     private func entries(_ config: ChooseMemberWidget, _ family: WidgetFamily) -> [MemberEntry] {
-        let now = Date()
         guard let key = config.selection(family) else {
-            return [MemberEntry(date: now, action: KitWords.WIDGET_CHOOSE)]
+            return [MemberEntry(date: Date(), action: KitWords.WIDGET_CHOOSE)]
         }
         guard let book = WidgetBook.read() else {
-            return [MemberEntry(date: now, action: KitWords.WIDGET_OPEN)]
+            return [MemberEntry(date: Date(), action: KitWords.WIDGET_OPEN)]
         }
         guard book.choices.contains(where: { $0.id == key }) else {
-            return [MemberEntry(date: now, action: KitWords.WIDGET_CHOOSE_ANOTHER)]
+            return [MemberEntry(date: Date(), action: KitWords.WIDGET_CHOOSE_ANOTHER)]
         }
-        let cards = book.ahead(key, now: now)
-        let expiry = cards.last?.refresh.last.map { Date(timeIntervalSince1970: Double($0) / 1000) }
-        var made: [MemberEntry] = []
-        if expiry.map({ $0 > now }) ?? true {
-            made = cards.map { card in
-                MemberEntry(
-                    date: max(now, Date(timeIntervalSince1970: Double(card.from) / 1000)), card: card,
-                    pictures: book.pictures(of: card), load: key
-                )
-            }
-        }
-        if made.isEmpty || expiry != nil {
-            made.append(MemberEntry(date: max(now, expiry ?? now), action: KitWords.WIDGET_REFRESH, load: key))
-        }
-        return made
+        return MemberEntry.all(key, in: book)
     }
 }
 
 struct YourWidget: Widget {
     var body: some WidgetConfiguration {
-        AppIntentConfiguration(kind: WidgetBook.kind, intent: ChooseMemberWidget.self, provider: MemberProvider()) { entry in
-            Group {
-                if let card = entry.card {
-                    MemberCardView(card: card, pictures: entry.pictures)
-                } else if let key = entry.load {
-                    Button(intent: LoadMemberWidget(key)) { prompt(entry.action) }.buttonStyle(.plain)
-                } else {
-                    Button(intent: OpenMemberWidget("", "")) { prompt(entry.action) }.buttonStyle(.plain)
-                }
-            }
-            .containerBackground(for: .widget) { WidgetTileGround(card: entry.card) }
+        AppIntentConfiguration(kind: WidgetBook.kind, intent: ChooseMemberWidget.self, provider: MemberProvider()) {
+            WidgetTile(entry: $0)
         }
         .configurationDisplayName(KitWords.WIDGET_MEMBER)
         .description(KitWords.WIDGET_MEMBER_DESCRIPTION)
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
         .contentMarginsDisabled()
     }
+}
 
-    private func prompt(_ action: String) -> some View {
+struct WidgetTile: View {
+    let entry: MemberEntry
+
+    var body: some View {
+        Group {
+            if let card = entry.card {
+                MemberCardView(card: card, pictures: entry.pictures)
+            } else if let key = entry.load {
+                Button(intent: LoadMemberWidget(key)) { prompt }.buttonStyle(.plain)
+            } else {
+                Button(intent: OpenMemberWidget("", "")) { prompt }.buttonStyle(.plain)
+            }
+        }
+        .containerBackground(for: .widget) { WidgetTileGround(card: entry.card) }
+    }
+
+    private var prompt: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(KitWords.WIDGET_MEMBER).font(WidgetType.prompt).foregroundStyle(WidgetPalette.body)
+            Text(entry.title).font(WidgetType.prompt).foregroundStyle(WidgetPalette.body)
             Spacer(minLength: 0)
-            Text(action).font(WidgetType.answer).tracking(-0.4).foregroundStyle(WidgetPalette.ink)
+            Text(entry.action).font(WidgetType.answer).tracking(-0.4).foregroundStyle(WidgetPalette.ink)
                 .minimumScaleFactor(0.7)
         }
         .multilineTextAlignment(.leading)

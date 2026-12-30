@@ -637,7 +637,7 @@ final class ScreenStore: ObservableObject {
                 pendingVault = request
                 vaultIssue = issue
                 #if os(iOS)
-                if !issue.partial { WidgetSession.unopened() }
+                if !issue.partial { WidgetSession.clear() }
                 #endif
             } else {
                 answer(request, done)

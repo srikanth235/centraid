@@ -632,10 +632,6 @@ enum Notifications {
         cards: (String?) -> Void = { _ in }
     ) async -> [Centraid_Core_V1_NotifyPressResult] {
         func persistOwner(_ owner: String?) {
-            if gate === ownerGate, defaults.string(forKey: activeOwnerKey) != owner {
-                TodayGlanceWriter.clear()
-                HealthGlanceWriter.clear()
-            }
             cards(owner)
             if let owner {
                 defaults.set(owner, forKey: activeOwnerKey)

@@ -2540,19 +2540,8 @@ final class RoomStoreTests: XCTestCase {
         }
     }
 
-    func testGlanceSnapshotURLIsForwardedRawToCore() async throws {
-        let json = """
-        {"v":1,"owner_vault_id":"vault-a","title":"Today","day":"2026-11-26","summary":"1 event","lines":[{"text":"Dentist","url":"centraid://open/event/ev1","kind":"event"}],"refresh_after_ms":1795651200000,"stale_sentence":"Open Centraid to refresh"}
-        """
-        let snapshot = try XCTUnwrap(TodayGlanceSnapshot.decode(Data(json.utf8)))
-        XCTAssertEqual(snapshot.title, "Today")
-        XCTAssertEqual(snapshot.lines.count, 1)
-        XCTAssertEqual(snapshot.lines[0].text, "Dentist")
-        XCTAssertEqual(snapshot.ownerVaultId, "vault-a")
-        XCTAssertEqual(snapshot.staleSentence, "Open Centraid to refresh")
-        XCTAssertTrue(snapshot.isStale(now: Date(timeIntervalSince1970: 1_795_651_200)))
-
-        let url = try XCTUnwrap(URL(string: snapshot.lines[0].url))
+    func testAnItemLinkIsForwardedRawToCore() async throws {
+        let url = try XCTUnwrap(URL(string: "centraid://open/event/ev1"))
         let core = RoomEffectTestCore()
         let store = RoomStore(core: core)
         var requests = core.requests.makeAsyncIterator()
@@ -2575,8 +2564,6 @@ final class RoomStoreTests: XCTestCase {
         XCTAssertEqual(openedDeepLink, url.absoluteString)
         XCTAssertEqual(openedOwner, "vault-a")
         store.stop()
-
-        XCTAssertNil(TodayGlanceSnapshot.decode(Data(#"{"v":2,"title":"Today","day":"2026-11-26","summary":"","lines":[]}"#.utf8)))
     }
 
     func testWidgetOwnerURLBindingRequiresOneNonemptyOwnerParameter() throws {

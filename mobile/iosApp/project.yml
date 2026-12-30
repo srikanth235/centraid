@@ -395,15 +395,15 @@ targets:
   # Home Screen widgets share display data and intent definitions with the app.
   #
   # THE PRIVACY RULE: READ-ONLY, AND NEVER THE VAULT. The extension draws one JSON
-  # file the app keeps in the App Group container (`Shared/TodayGlanceSnapshot`:
-  # titles, times and counts Rust chose to disclose, finished in the member's
+  # file the app keeps in the App Group container (`WidgetBook` in `Shared/MemberWidgets`:
+  # cards Rust chose to disclose, finished in the member's
   # language). It does NOT link the Rust core (no `OTHER_LDFLAGS`, no `CoreBridge`),
   # does NOT depend on SwiftProtobuf, holds no keychain group and no HealthKit, and
   # compiles only the icon renderer from Sources. A new dependency here is a new way for a widget on a
   # locked phone to reach the vault, and is the owner's call.
   #
   # ONLY THE DESIGN FILES IT NEEDS, listed by name: the words the gallery reads
-  # before any code runs (`GlanceWords`), the colour-set names (`DesignScale`) and
+  # before any code runs (`Words`), the colour-set names (`DesignScale`) and
   # the faces (`Theme`, which imports SwiftUI alone).
   # `Resources/Assets.xcassets` is a resource here too, so `Color(name)` resolves in
   # the extension's own bundle, and the faces are copied in and declared in

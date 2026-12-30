@@ -187,7 +187,6 @@ final class RoomStore: ObservableObject {
     private var locationRequests: [UInt64: CurrentLocationRequest] = [:]
     private var changeTask: Task<Void, Never>?
     private let documentText = DocumentTextIndex()
-    private var widgetSyncGeneration: UInt64 = 0
     private var started = false
     private var starting = false
     private var widgetRoom: (owner: String, key: String)?
@@ -288,11 +287,10 @@ final class RoomStore: ObservableObject {
                     await self?.observeStoreAccess()
                 }
                 if change.table == "shelf" || change.table == "vault", let self {
-                    if change.table == "vault" { self.clearGlances() }
                     await Notifications.launch(core: self.core)
-                    await self.refreshWidgetSnapshots()
+                    WidgetSession.changed()
                 } else if change.table == "widget.snapshots" {
-                    await self?.refreshWidgetSnapshots()
+                    WidgetSession.changed()
                 }
             }
         }
@@ -881,38 +879,6 @@ final class RoomStore: ObservableObject {
               answer.found
         else { return nil }
         return answer.value
-    }
-
-    func refreshWidgetSnapshots() async {
-        widgetSyncGeneration &+= 1
-        let generation = widgetSyncGeneration
-        WidgetSession.changed()
-
-        if let raw = await deviceGet(TodayGlanceSnapshot.deviceKey),
-           let data = raw.data(using: .utf8),
-           TodayGlanceSnapshot.decode(data) != nil,
-           generation == widgetSyncGeneration {
-            try? TodayGlanceWriter.keep(data)
-        }
-        guard generation == widgetSyncGeneration else { return }
-
-        if let raw = await deviceGet(HealthGlanceSnapshot.deviceKey),
-           let data = raw.data(using: .utf8),
-           HealthGlanceSnapshot.decode(data) != nil,
-           generation == widgetSyncGeneration {
-            try? HealthGlanceWriter.keep(document: data)
-        }
-    }
-
-    func clearWidgetSnapshots() {
-        clearGlances()
-        WidgetSession.clear()
-    }
-
-    private func clearGlances() {
-        widgetSyncGeneration &+= 1
-        TodayGlanceWriter.clear()
-        HealthGlanceWriter.clear()
     }
 
     private func resetPhotoContent() {

@@ -19,27 +19,20 @@ enum WidgetSession {
         }, WidgetBook.signal as CFString, nil, .deliverImmediately)
     }
 
+    /// Nothing saved from a vault stays on the Home Screen or with Siri when it is removed or does not open.
     static func clear() { front(nil) }
 
-    /// The vault did not open: nothing saved from it stays on the Home Screen as if it were current.
-    static func unopened() {
-        TodayGlanceWriter.clear()
-        HealthGlanceWriter.clear()
-        clear()
-    }
-
     /// The vault in front is `owner`'s now, or there is none: the saved cards of any other vault go.
-    static func front(
-        _ owner: String?, in directory: URL? = TodayGlanceSnapshot.containerURL(),
-        reload: () -> Void = { WidgetCenter.shared.reloadTimelines(ofKind: WidgetBook.kind) }
-    ) {
+    static func front(_ owner: String?, in directory: URL? = WidgetBook.home(), redraw: (String) -> Void = redraw) {
         guard let file = directory?.appendingPathComponent(WidgetBook.file),
               FileManager.default.fileExists(atPath: file.path) else { return }
         if let owner, WidgetBook.read(in: directory)?.owner == owner { return }
         generation &+= 1
         try? FileManager.default.removeItem(at: file)
-        reload()
+        WidgetBook.kinds.forEach(redraw)
     }
+
+    nonisolated static func redraw(_ kind: String) { WidgetCenter.shared.reloadTimelines(ofKind: kind) }
 
     @discardableResult
     static func changed() -> Task<Void, Never> {
@@ -64,6 +57,9 @@ enum WidgetSession {
             WidgetCenter.shared.getCurrentConfigurations { result in
                 continuation.resume(with: result.map { configurations in
                     Set(configurations.compactMap { info -> String? in
+                        if let ready = ReadyWidget.allCases.first(where: { $0.kind == info.kind }) {
+                            return ready.id(info.family)
+                        }
                         guard info.kind == WidgetBook.kind,
                               let config = info.widgetConfigurationIntent(of: ChooseMemberWidget.self),
                               let key = config.selection(info.family), key.hasPrefix(owner + "/") else { return nil }
@@ -93,10 +89,10 @@ enum WidgetSession {
                 }
                 cursor = answer.choices.next
             } while !cursor.isEmpty
-            let ids = try await placement(owner)
+            let chosen = try await placement(owner).subtracting(ReadyWidget.ids)
             guard current() else { return }
             var placed = Centraid_Core_V1_MemberWidgetPlacements()
-            placed.ids = Array(ids.sorted().prefix(32))
+            placed.ids = ReadyWidget.ids + [ReadyWidget.next] + chosen.sorted().prefix(WidgetBook.mostChosen)
             placed.ahead = true
             let result = try await core.widgetRequest(owner: owner, .replace(placed))
             guard current() else { return }
@@ -117,17 +113,17 @@ enum WidgetSession {
     }
 
     static func publish(
-        _ book: WidgetBook, in directory: URL? = TodayGlanceSnapshot.containerURL(),
-        reload: () -> Void = { WidgetCenter.shared.reloadTimelines(ofKind: WidgetBook.kind) }
+        _ book: WidgetBook, in directory: URL? = WidgetBook.home(), redraw: (String) -> Void = redraw
     ) throws {
         guard let directory else { throw CocoaError(.fileNoSuchFile) }
-        guard WidgetBook.read(in: directory) != book else { return }
+        let old = WidgetBook.read(in: directory)
+        guard old != book else { return }
         var url = directory.appendingPathComponent(WidgetBook.file)
         try JSONEncoder().encode(book).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try url.setResourceValues(values)
-        reload()
+        WidgetBook.kinds.filter { old?.part($0) != book.part($0) }.forEach(redraw)
     }
 
     private static func ready(_ owner: String) async -> (any ScreenCore)? {

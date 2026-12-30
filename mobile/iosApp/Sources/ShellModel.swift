@@ -111,7 +111,7 @@ final class ShellModel: ObservableObject {
     /// the core and let Home enter the Rust restore entry. If the open fails again the damaged
     /// screen stays.
     func reopenForRestore() {
-        rooms?.clearWidgetSnapshots()
+        WidgetSession.clear()
         let directory = Self.vaultDirectory
         var configuration = Self.configuration(directory)
         configuration.restoreDamaged = true
@@ -159,14 +159,14 @@ final class ShellModel: ObservableObject {
             } catch Core.Failure.vaultDamaged {
                 NSLog("centraid: the vault is damaged")
                 await MainActor.run {
-                    WidgetSession.unopened()
+                    WidgetSession.clear()
                     ShellModel.shared.vaultDamaged = true
                 }
             } catch {
                 NotificationStartupTrace.mark(.coreOpenCompleted, succeeded: false)
                 NSLog("centraid: the core did not open: %@", String(describing: error))
                 await MainActor.run {
-                    WidgetSession.unopened()
+                    WidgetSession.clear()
                     ShellModel.shared.vaultUnopened = true
                 }
             }
@@ -327,9 +327,7 @@ final class ShellModel: ObservableObject {
             }
         }
         store.onClosed = { [weak self] instances in self?.rustClosed(instances) }
-        store.onNotificationsChanged = { [weak roomStore] in
-            Task { await roomStore?.refreshWidgetSnapshots() }
-        }
+        store.onNotificationsChanged = { WidgetSession.changed() }
         roomStore.onOpenScreenRoute = { [weak self] route in self?.open(route) }
         roomStore.onAppearanceChanged = { [weak self] scheme in
             LastAppearance.scheme = scheme
@@ -362,7 +360,7 @@ final class ShellModel: ObservableObject {
             queuedFacts = []
             for fact in queued { store.report(fact) }
             await Notifications.launch(core: core)
-            await roomStore.refreshWidgetSnapshots()
+            WidgetSession.changed()
             await Notifications.drain(store)
         }
     }
@@ -536,7 +534,7 @@ final class ShellModel: ObservableObject {
             Task { [weak self] in
                 guard let self, let screens = self.screens else { return }
                 await Notifications.launch(core: screens.notifyCore)
-                await self.rooms?.refreshWidgetSnapshots()
+                WidgetSession.changed()
             }
         }
     }
