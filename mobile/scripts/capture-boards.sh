@@ -13,6 +13,7 @@
 # `<outdir>/scores.tsv` holds board, mean, worst band, its y in pt, status; worst mean first. A board
 # is left unscored, with its reason as the status, when it never settled, the core refused its room
 # key (`key-refused`), its `{kind:title}` item is not in the vault, or its board image is missing.
+# An event is a selector to tap, or `say:<words>`, which asks Chat a question and waits for the answer.
 # A room key may hold `{kind:title}`: the id of the vault item of that kind and title, read from the
 # staged vault with sqlite3.
 #
