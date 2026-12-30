@@ -1323,17 +1323,6 @@ pub fn key_row(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
     }))
 }
 
-/// A page's tools as tabs at its foot; the `primary` one is open.
-#[must_use]
-pub fn tabs(label: &str, actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
-    block(B::Actions(wire::RoomActions {
-        actions,
-        tabs: true,
-        a11y_label: label.to_owned(),
-        ..wire::RoomActions::default()
-    }))
-}
-
 /// Round glyph buttons with the label beneath; the `primary` one is filled.
 #[must_use]
 pub fn round_actions(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {

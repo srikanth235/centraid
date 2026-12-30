@@ -696,10 +696,13 @@ message RoomPhotoMark {
     RoomPhotoStroke stroke = 4;
     RoomPhotoWords words = 5;
   }
-  // Drawn with handles.
+  // Drawn with a corner to resize it by where it can be, and with `remove` at its other corner.
   bool selected = 6;
   // "Red pen line".
   string a11y_label = 7;
+  // Chooses the mark, for a screen reader and a keyboard. Set on the draw stage only.
+  string selector_id = 8;
+  RoomAction remove = 9;
 }
 
 // Round ends and round joins. One point is a dot.
@@ -717,8 +720,8 @@ message RoomPhotoWords {
   sint32 y = 3;
   // The height of the face.
   uint32 size = 4;
-  // Drawn dimmed while `text` is empty; never saved.
-  string placeholder = 5;
+  // The words are being typed: the field stands where they are drawn, in their size and colour.
+  RoomField entry = 5;
 }
 
 // One slider in a card: the label, the value and a track. A drag sends `RoomPhotoSlid`.
@@ -1123,10 +1126,6 @@ message RoomActions {
   bool keys = 5;
   // Things to pick from: round chips as wide as their words, wrapping onto further lines, the chosen one (`primary`) filled.
   bool wrap = 6;
-  // The page's tools as tabs pinned at its foot, each glyph over its word, the open one `primary`.
-  bool tabs = 7;
-  // What a screen reader calls the group ("Edit tools").
-  string a11y_label = 8;
 }
 
 message RoomAction {

@@ -380,12 +380,10 @@ impl PhotoEditor {
         }
         if self.tool() == Tool::Draw {
             stage.stage = wire::RoomPhotoStage::Draw as i32;
-            stage.hint = self.draw.hint();
+            let drawing = self.plan.drawing.now();
+            stage.hint = self.draw.hint(drawing);
             stage.colours = Some(self.plan.colours());
-            stage.drawing = Some(
-                self.draw
-                    .stage(self.plan.drawing.now(), &self.placing(crop)),
-            );
+            stage.drawing = Some(self.draw.stage(b, drawing, &self.placing(crop)));
             return blocks::photo_crop(stage);
         }
         stage.stage = wire::RoomPhotoStage::Finished as i32;
@@ -495,7 +493,7 @@ impl PhotoEditor {
     }
 
     /// The open tool's own steps, and the whole plan's Reset where the tool draws none.
-    fn history(&self, sel: &mut Sel) -> wire::RoomBlock {
+    fn bar(&self, sel: &mut Sel) -> wire::RoomFloatBar {
         let (can_undo, can_redo) = match self.tool() {
             Tool::Trim => able(&self.plan.cut),
             Tool::Crop => able(&self.plan.crop),
@@ -519,11 +517,22 @@ impl PhotoEditor {
             Handler::Tag("redo".to_owned()),
         );
         redo.enabled = can_redo;
+        if self.tool() == Tool::Draw
+            && let Some(bar) = self.draw.bar(sel, self.plan.drawing.now(), &undo)
+        {
+            return bar;
+        }
         let mut keys = vec![undo, redo];
         if self.tool() != Tool::Crop {
             keys.push(self.reset(sel));
         }
-        blocks::toolbar(keys)
+        if self.tool() == Tool::Draw {
+            keys.extend(self.draw.add(sel));
+        }
+        wire::RoomFloatBar {
+            keys,
+            ..Default::default()
+        }
     }
 
     fn promise(&self) -> String {
@@ -538,23 +547,6 @@ impl PhotoEditor {
         } else {
             words::edit_saves_photo(EN)
         }
-    }
-
-    fn tabs(&self, sel: &mut Sel) -> wire::RoomBlock {
-        let tabs = Tool::of(self.video())
-            .into_iter()
-            .map(|tool| wire::RoomAction {
-                primary: tool == self.tool(),
-                ..blocks::action(
-                    sel,
-                    &format!("edit/tool/{}", tool.id()),
-                    &tool.name(),
-                    tool.icon(),
-                    Handler::Tag(format!("tool:{}", tool.id())),
-                )
-            })
-            .collect();
-        blocks::tabs(&words::edit_tools(EN), tabs)
     }
 
     fn step(&mut self, back: bool) {
@@ -641,16 +633,31 @@ impl RoomScreen for PhotoEditor {
                 .ready(content)
                 .build();
         }
-        content.push(self.history(&mut b.sel));
         content.extend(match self.tool() {
             Tool::Trim => film::blocks(&mut b.sel, *self.plan.cut.now(), &original),
             Tool::Crop => self.crop_blocks(b),
             Tool::Adjust => self.looks.adjust(&mut b.sel, &self.plan, !self.video()),
             Tool::Filters => self.looks.filters(&mut b.sel, &self.plan, &photo),
-            Tool::Draw => self.draw.blocks(b, self.plan.drawing.now()),
+            Tool::Draw => self.draw.blocks(&mut b.sel, self.plan.drawing.now()),
         });
         content.push(blocks::footer(&self.promise()));
-        content.push(self.tabs(&mut b.sel));
+        let bar = self.bar(&mut b.sel);
+        let tools = Tool::of(self.video());
+        let ids = tools.map(|tool| format!("edit/tool/{}", tool.id()));
+        let tools = tools
+            .into_iter()
+            .zip(&ids)
+            .map(|(tool, id)| {
+                (
+                    id.as_str(),
+                    tool.icon(),
+                    tool.name(),
+                    tool == self.tool(),
+                    true,
+                    Handler::Tag(format!("tool:{}", tool.id())),
+                )
+            })
+            .collect();
         self.read = Some(photo);
 
         let mut built = room(wire::RoomKind::Editor, &self.key())
@@ -664,6 +671,8 @@ impl RoomScreen for PhotoEditor {
                 &shared::kit_save(EN),
                 Handler::Tag("save".to_owned()),
             )
+            .tool_bar(&mut b.sel, tools)
+            .float_bar(bar)
             .ready(content)
             .build();
         if let Some(header) = built.header.as_mut() {

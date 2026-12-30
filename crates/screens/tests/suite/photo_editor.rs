@@ -152,8 +152,14 @@ impl Editor {
                 _ => None,
             })
             .flatten()
+            .chain(self.bar().keys)
             .find(|action| action.selector_id == selector)
             .unwrap_or_else(|| panic!("no {selector}: {}", self.text()))
+    }
+
+    fn bar(&self) -> wire::RoomFloatBar {
+        let room = self.shown.room.as_ref().expect("a room");
+        room.float_bar.clone().unwrap_or_default()
     }
 
     fn can_save(&self) -> bool {
@@ -589,12 +595,19 @@ mod draw {
                 .unwrap_or_default()
         }
 
+        fn chosen(&self) -> String {
+            let marks = self.marks().into_iter();
+            let chosen: Vec<_> = marks.filter(|mark| mark.selected).collect();
+            assert_eq!(chosen.len(), 1);
+            chosen[0].a11y_label.clone()
+        }
+
         fn say(&mut self, words: &str) {
             let field = self
-                .blocks()
+                .marks()
                 .into_iter()
-                .find_map(|block| match block {
-                    wire::room_block::Kind::Form(form) => Some(form.fields[0].clone()),
+                .find_map(|mark| match mark.kind {
+                    Some(Mark::Words(words)) => words.entry,
                     _ => None,
                 })
                 .expect("a field for the words");
@@ -670,11 +683,14 @@ mod draw {
     fn everything_can_be_done_without_a_finger_on_the_photo() {
         let mut editor = Editor::drawing("draw-keys");
         editor.tap("edit/draw/add");
-        assert!(editor.text().contains("Chosen: Red pen line"));
+        assert_eq!(editor.chosen(), "Red pen line");
         editor.tap("edit/draw/text");
         editor.tap("edit/draw/add");
-        assert!(editor.text().contains("Chosen: Red text, still empty"));
+        assert_eq!(editor.chosen(), "Red text, still empty");
         editor.say("Harbour");
+        let done = editor.bar().keys;
+        assert_eq!(done.len(), 1, "typing leaves one key: {done:?}");
+        editor.tap(&done[0].selector_id);
         editor.choose("edit/draw/ink", "blue");
         let before = words(&editor.marks()[1]).clone();
         for key in ["left", "up", "up", "bigger"] {
@@ -685,17 +701,22 @@ mod draw {
         assert!(after.size > before.size);
         editor.tap("edit/draw/smaller");
         assert_eq!(words(&editor.marks()[1]).size, before.size);
-        assert!(editor.text().contains("Chosen: Blue text, “Harbour”"));
+        assert_eq!(editor.chosen(), "Blue text, “Harbour”");
 
-        editor.tap("edit/draw/next");
-        assert!(editor.text().contains("Chosen: Red pen line"));
+        let line = editor.marks()[0].selector_id.clone();
+        editor.tap(&line);
+        assert_eq!(editor.chosen(), "Red pen line");
         editor.tap("edit/draw/right");
         assert_eq!(stroke(&editor.marks()[0]).points, [3700, 5000, 6700, 5000]);
-        editor.tap("edit/draw/remove");
+        let remove = editor.marks()[0].remove.clone().expect("a remove key");
+        assert_eq!(remove.label, "Remove Red pen line");
+        editor.tap(&remove.selector_id);
         assert_eq!(editor.marks().len(), 1);
         editor.tap("edit/undo");
         assert_eq!(editor.marks().len(), 2);
-        editor.tap("edit/draw/next");
+        let words_key = editor.marks()[1].selector_id.clone();
+        editor.tap(&words_key);
+        editor.tap(&words_key);
         editor.say("Harbour at dusk");
         assert_eq!(words(&editor.marks()[1]).text, "Harbour at dusk");
     }
@@ -729,7 +750,9 @@ mod draw {
         assert!(editor.marks().is_empty(), "adding and typing is one step");
         editor.tap("edit/redo");
         assert_eq!(words(&editor.marks()[0]).text, "First sun");
-        editor.drawn(Drawn::Tap(at(&id, 5000, 5000)));
+        for _ in ["to choose it", "to type in it"] {
+            editor.drawn(Drawn::Tap(at(&id, 5000, 5000)));
+        }
         editor.say("Last sun");
         assert_eq!(editor.marks().len(), 1);
         assert_eq!(words(&editor.marks()[0]).text, "Last sun");
@@ -743,8 +766,10 @@ mod draw {
         assert_eq!(editor.marks().len(), 1);
         assert!(!editor.can_save());
         editor.drawn(Drawn::Tap(at("", 1000, 1000)));
-        assert_eq!(editor.marks().len(), 1, "the empty ones made room");
-        editor.tap("edit/draw/pen");
+        assert!(editor.marks().is_empty(), "a tap beside them lets them go");
+        editor.drawn(Drawn::Tap(at("", 1000, 1000)));
+        assert_eq!(editor.marks().len(), 1);
+        editor.tap("edit/draw/done");
         assert!(editor.marks().is_empty());
         assert!(!editor.action("edit/undo").enabled);
         editor.tap("edit/draw/text");
@@ -851,17 +876,9 @@ mod video {
         }
 
         fn tabs(&self) -> Vec<String> {
-            self.blocks()
-                .into_iter()
-                .find_map(|block| match block {
-                    wire::room_block::Kind::Actions(actions) if actions.tabs => Some(actions),
-                    _ => None,
-                })
-                .expect("the tools")
-                .actions
-                .into_iter()
-                .map(|action| action.label)
-                .collect()
+            let room = self.shown.room.as_ref().expect("a room");
+            let tools = room.action_bar.clone().expect("the tools");
+            tools.keys.into_iter().map(|key| key.label).collect()
         }
 
         fn progress(&self) -> Option<wire::RoomProgress> {

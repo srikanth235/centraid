@@ -1147,10 +1147,8 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 depth,
                 "actions",
                 &[
-                    ("", q(&pills.a11y_label)),
                     ("stacked", set(pills.stacked)),
                     ("toolbar", set(pills.toolbar)),
-                    ("tabs", set(pills.tabs)),
                 ],
             );
             for action in &pills.actions {

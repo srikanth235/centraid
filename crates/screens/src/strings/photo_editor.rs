@@ -1,6 +1,5 @@
 catalog! {
     plain editor_title = ("Edit photo", "Edit photo");
-    plain edit_tools = ("Edit tools", "Edit tools");
     plain edit_crop = ("Crop", "Crop");
     plain edit_adjust = ("Adjust", "Adjust");
     plain edit_filters = ("Filters", "Filters");
@@ -55,13 +54,13 @@ catalog! {
     plain draw_white = ("White", "White");
     plain draw_black = ("Black", "Black");
     plain draw_hint_line = ("Drag on the photo to draw", "Drag on the photo to draw");
-    plain draw_hint_text = ("Tap the photo to add text, drag it to move it", "Tap the photo to add text, drag it to move it");
+    plain draw_hint_text = ("Tap the photo to add text", "Tap the photo to add text");
     plain draw_hint_eraser = ("Drag over what to remove", "Drag over what to remove");
     plain draw_full = ("The drawing is full. Erase something to add more.", "The drawing is full. Erase something to add more.");
     plain draw_add_line = ("Add a line", "Add a line");
     plain draw_add_text = ("Add text", "Add text");
-    plain draw_choose = ("Choose the next mark", "Choose the next mark");
-    plain draw_chosen = ("Chosen: {mark}", "Chosen: {mark}");
+    plain draw_hint_chosen = ("Drag to move it, tap beside it when done", "Drag to move it, tap beside it when done");
+    plain draw_hint_words = ("Drag to move it, tap it to change the words", "Drag to move it, tap it to change the words");
     plain draw_text_placeholder = ("Your text", "Your text");
     plain draw_left = ("Move left", "Move left");
     plain draw_right = ("Move right", "Move right");
@@ -69,7 +68,7 @@ catalog! {
     plain draw_down = ("Move down", "Move down");
     plain draw_smaller = ("Smaller", "Smaller");
     plain draw_bigger = ("Bigger", "Bigger");
-    plain draw_remove = ("Remove", "Remove");
+    plain draw_remove = ("Remove {mark}", "Remove {mark}");
     plain draw_mark_pen = ("{colour} pen line", "{colour} pen line");
     plain draw_mark_marker = ("{colour} marker line", "{colour} marker line");
     plain draw_mark_text = ("{colour} text, “{text}”", "{colour} text, “{text}”");

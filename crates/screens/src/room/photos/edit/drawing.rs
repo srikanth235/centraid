@@ -402,7 +402,7 @@ impl Mark {
                     x: units(x),
                     y: units(y),
                     size: length(*size),
-                    placeholder: words::draw_text_placeholder(EN),
+                    entry: None,
                 })
             }
         };
@@ -416,6 +416,7 @@ impl Mark {
             selected,
             a11y_label: self.name(),
             kind: Some(kind),
+            ..Default::default()
         }
     }
 }
@@ -564,22 +565,8 @@ impl Drawing {
             })
     }
 
-    pub fn name(&self, id: u32) -> Option<String> {
-        self.marks.iter().find(|mark| mark.id == id).map(Mark::name)
-    }
-
     pub fn remove(&mut self, id: u32) {
         self.marks.retain(|mark| mark.id != id);
-    }
-
-    /// The mark drawn before this one, and the newest after the oldest.
-    pub fn before(&self, id: Option<u32>) -> Option<u32> {
-        let at = id.and_then(|id| self.marks.iter().position(|mark| mark.id == id));
-        match at {
-            Some(at) if at > 0 => self.marks.get(at - 1),
-            _ => self.marks.last(),
-        }
-        .map(|mark| mark.id)
     }
 
     /// What the phone draws; `saving` leaves out the words nobody wrote and every handle.
@@ -774,23 +761,5 @@ mod tests {
         drawing.grow(id, 1.5);
         let sent = drawing.sent(&placing, None, true);
         assert_eq!(stroke(&sent.marks[0]).points, [4500, 4000, 7500, 4000]);
-    }
-
-    #[test]
-    fn choosing_the_next_mark_walks_back_and_starts_over() {
-        let placing = whole();
-        let mut drawing = Drawing::default();
-        let ids: Vec<u32> = (0..3)
-            .map(|at| {
-                drawing
-                    .words(Ink::Red, (0.1 * f64::from(at), 0.5), &placing)
-                    .expect("room")
-            })
-            .collect();
-        let first = drawing.before(None);
-        assert_eq!(first, Some(ids[2]));
-        assert_eq!(drawing.before(first), Some(ids[1]));
-        assert_eq!(drawing.before(Some(ids[0])), Some(ids[2]));
-        assert_eq!(Drawing::default().before(None), None);
     }
 }
