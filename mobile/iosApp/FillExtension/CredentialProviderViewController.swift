@@ -192,6 +192,11 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         cancel(.userCanceled)
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        pages.appeared()
+    }
+
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         pages.leave()

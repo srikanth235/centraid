@@ -14,6 +14,8 @@ import SwiftUI
     private let finish: (Centraid_Core_V1_ShellFillAnswer.OneOf_Answer) -> Void
     private var checking: LAContext?
     private var idle: Task<Void, Never>?
+    private var inFront = false
+    private var asked: (effect: Centraid_Core_V1_ShellEffect, reason: String)?
 
     init(finish: @escaping (Centraid_Core_V1_ShellFillAnswer.OneOf_Answer) -> Void) {
         core = LockerFillStore.folder.flatMap(FillCore.init(folder:))
@@ -34,6 +36,14 @@ import SwiftUI
         take(core?.room(.open(open)))
     }
 
+    /// iOS refuses an owner check asked before the page is in front.
+    func appeared() {
+        inFront = true
+        guard let asked else { return }
+        self.asked = nil
+        Task { await checkOwner(asked.effect, reason: asked.reason) }
+    }
+
     func tap(_ selector: String, field: String = "", seq: UInt64 = 0) {
         var tap = Centraid_Core_V1_RoomTap()
         tap.selectorID = selector
@@ -52,6 +62,8 @@ import SwiftUI
 
     /// The member went elsewhere: the core forgets the ask, the key and the password.
     func leave() {
+        inFront = false
+        asked = nil
         checking?.invalidate()
         checking = nil
         idle?.cancel()
@@ -91,8 +103,11 @@ import SwiftUI
     private func perform(_ effect: Centraid_Core_V1_ShellEffect) {
         switch effect.kind {
         case .ownerCheck(let check)? where check.cancel:
+            asked = nil
             checking?.invalidate()
             checking = nil
+        case .ownerCheck(let check)? where !inFront:
+            asked = (effect, check.reason)
         case .ownerCheck(let check)?:
             Task { await self.checkOwner(effect, reason: check.reason) }
         case .fillAnswer(let answer)?:
