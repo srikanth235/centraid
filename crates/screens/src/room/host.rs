@@ -1482,11 +1482,6 @@ impl RoomHost for RoomRuntime {
             Vec::new()
         };
         let mut shown = match &request.kind {
-            Some(K::MemberWidgets(request)) => {
-                let mut response = response(ctx, Vec::new(), Vec::new());
-                response.member_widgets = Some(ctx.member_widgets(request)?);
-                return Ok(response);
-            }
             Some(K::Open(open)) => {
                 if !open.platform.is_empty() {
                     open.platform.clone_into(
@@ -1597,7 +1592,7 @@ impl RoomHost for RoomRuntime {
                     _ => Vec::new(),
                 }
             }
-            None => {
+            Some(K::MemberWidgets(_)) | None => {
                 return Err(CoreError::InvalidRequest {
                     detail: "a room request names open or send".to_owned(),
                 });

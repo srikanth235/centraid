@@ -75,6 +75,11 @@ impl Targets {
         if self.owner.is_empty() {
             return String::new();
         }
+        let version = if matches!(target, Target::Glass(..)) {
+            version
+        } else {
+            0
+        };
         let token = stable_id(&format!(
             "widget/{}/{id}/{rev}/{version}/{target:?}",
             self.owner
@@ -368,10 +373,44 @@ impl HandleState {
                 })?
             })
         };
+        if let Operation::ChoicesAfter(after) = operation {
+            let mut args = Args::new();
+            if !after.is_empty() {
+                args = args.after(after);
+            }
+            let page = self.with_vault(|vault| {
+                if vault.self_id()?.is_none() {
+                    store.delete_core_owned(KEY)?;
+                    return Err(CoreError::Unpaired);
+                }
+                vault
+                    .read(|db| Ok(run_on(db, &widgets::SAVED, &args)))?
+                    .map_err(|_| invalid("Choose a fresh page of widgets."))
+            })?;
+            let items = page
+                .rows
+                .into_iter()
+                .filter(|saved| !saved.deleted && saved.recipe.valid())
+                .map(|saved| wire::MemberWidgetChoice {
+                    title: widgets::display_title(&saved),
+                    id: saved.id,
+                    size: size(saved.recipe.size).into(),
+                })
+                .collect();
+            return Ok(wire::MemberWidgetResult {
+                choices: Some(wire::MemberWidgetChoices {
+                    items,
+                    next: page.next.unwrap_or_default(),
+                }),
+                ..Default::default()
+            });
+        }
         let mut batch = read(match operation {
             Operation::Replace(p) => Some(p),
             Operation::Refresh(true) | Operation::Tap(_) => None,
-            Operation::Refresh(false) => return Err(invalid("Choose a widget action.")),
+            Operation::ChoicesAfter(_) | Operation::Refresh(false) => {
+                return Err(invalid("Choose a widget action."));
+            }
         })?;
         let mut answer = wire::MemberWidgetResult::default();
         if let Operation::Tap(tap) = operation {

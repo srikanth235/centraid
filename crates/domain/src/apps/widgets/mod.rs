@@ -297,7 +297,7 @@ pub const READS: &[ReadDecl] = &[SAVED.decl, PLACED.decl, CHOICES.decl, FEED.dec
 
 mod draw;
 mod schedule;
-pub use draw::{Action, Line, Target, Widget};
+pub use draw::{Action, Line, Target, Widget, display_title};
 
 pub struct Clock<'a> {
     pub now: i64,

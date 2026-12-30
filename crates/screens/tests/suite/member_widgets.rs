@@ -50,8 +50,8 @@ fn create(h: &Handle, title: &str, part: Value) -> String {
         .to_owned()
 }
 
-fn count(h: &Handle, sql: &str) -> i64 {
-    h.with_vault(|v| Ok(v.read(|db| Ok(db.query_row(sql, [], |r| r.get(0))?))?))
+fn totals(h: &Handle) -> centraid_vault::testdoor::WidgetTotals {
+    h.with_vault(|v| Ok(centraid_vault::testdoor::widget_totals(v)?))
         .unwrap()
 }
 
@@ -72,18 +72,11 @@ fn glass_is_once_even_when_delivered_again_after_restart() {
     assert!(result.committed, "{result:?}");
     assert!(result.snapshot.unwrap().cards[0].spoken.contains("0.25"));
     assert!(!tap(&h, &id, &button.token).committed);
-    assert_eq!(
-        count(&h, "SELECT count(*) FROM reading WHERE metric='water_ml'"),
-        1
-    );
+    assert_eq!(totals(&h).water_entries, 1);
     drop(h);
     let h = super::promise_support::bare_phone(dir.path(), "widget-reopen");
-    centraid_screens::attach(&h);
     assert!(!tap(&h, &id, &button.token).committed);
-    assert_eq!(
-        count(&h, "SELECT count(*) FROM reading WHERE metric='water_ml'"),
-        1
-    );
+    assert_eq!(totals(&h).water_entries, 1);
     assert!(place(&h, &[]).is_empty());
     assert!(h.device().unwrap().get("widget.member").unwrap().is_none());
     assert!(
@@ -117,6 +110,12 @@ fn tick_replaces_the_row_and_quick_add_opens_the_right_list() {
         json!({"source":"list","item_id":list,"style":"list","button":"add","order":"name"}),
     );
     let cards = place(&h, &[&id]);
+    command(
+        &h,
+        "note.create",
+        json!({"title":"Unrelated","body":"Away"}),
+        "note",
+    );
     let quick = tap(&h, &id, &cards[0].button.as_ref().unwrap().token);
     assert_eq!(quick.open_room, format!("reminders/list/{list}/new"));
     assert!(!quick.committed);
@@ -127,10 +126,7 @@ fn tick_replaces_the_row_and_quick_add_opens_the_right_list() {
     assert!(!snapshot.cards[0].spoken.contains("Buy apples"));
     assert!(snapshot.cards[0].spoken.contains("Pick up bread"));
     assert!(!tap(&h, &id, button).committed);
-    assert_eq!(
-        count(&h, "SELECT count(*) FROM task WHERE status='open'"),
-        2
-    );
+    assert_eq!(totals(&h).open_reminders, 2);
     command(&h, "entity.trash", json!({"id":list}), "trash");
     let gone = request(&h, Operation::Refresh(true)).snapshot.unwrap();
     assert!(!gone.cards[0].spoken.contains("Get tea"));
@@ -175,7 +171,7 @@ fn taken_marks_one_named_dose_and_a_forged_or_stale_token_cannot_act() {
     assert!(result.committed, "{result:?}");
     assert!(result.snapshot.unwrap().cards[0].spoken.contains("Second"));
     assert!(!tap(&h, &id, token).committed);
-    assert_eq!(count(&h, "SELECT count(*) FROM medicine_dose"), 1);
+    assert_eq!(totals(&h).recorded_doses, 1);
 }
 
 #[test]
@@ -187,30 +183,19 @@ fn failed_write_returns_the_original_row_and_the_button_can_retry() {
         "Water",
         json!({"source":"water","style":"number","button":"glass"}),
     );
-    let fail = |sql: &str| {
-        h.with_vault(|v| {
-            v.commit(|tx| {
-                tx.connection().execute_batch(sql)?;
-                Ok(())
-            })?;
-            Ok(())
-        })
-        .unwrap()
+    let fail = |block| {
+        h.with_vault(|v| Ok(centraid_vault::testdoor::interrupt_water_log(v, block)?))
+            .unwrap()
     };
-    fail(
-        "CREATE TEMP TRIGGER refuse_drink BEFORE INSERT ON reading BEGIN SELECT RAISE(ABORT,'Full'); END;",
-    );
+    fail(true);
     let cards = place(&h, &[&id]);
     let token = &cards[0].lines[0].button.as_ref().unwrap().token;
     let answer = tap(&h, &id, token);
     assert!(!answer.committed);
     assert!(!answer.message.is_empty());
     assert_eq!(answer.snapshot.unwrap().cards[0].spoken, cards[0].spoken);
-    assert_eq!(
-        count(&h, "SELECT count(*) FROM reading WHERE metric='water_ml'"),
-        0
-    );
-    fail("DROP TRIGGER refuse_drink;");
+    assert_eq!(totals(&h).water_entries, 0);
+    fail(false);
     let fresh = place(&h, &[&id]);
     assert!(tap(&h, &id, &fresh[0].lines[0].button.as_ref().unwrap().token).committed);
 }
@@ -412,4 +397,55 @@ fn custom_starts_empty_picks_a_list_and_saves_a_live_recipe() {
     ));
     send(&h, &named, press("form/save"));
     assert_eq!(active(&h)[0].recipe.parts[0].item_id.as_deref(), Some(id));
+}
+
+#[test]
+fn an_unmounted_ui_can_deliver_a_button_and_removal_retires_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path(), "closed-widget");
+    let id = create(
+        &h,
+        "Water",
+        json!({"source":"water","style":"number","button":"glass"}),
+    );
+    let cards = place(&h, &[&id]);
+    let token = &cards[0].lines[0].button.as_ref().unwrap().token;
+    drop(h);
+    let h = super::promise_support::bare_phone(dir.path(), "cold-widget");
+    let first = tap(&h, &id, token);
+    assert!(first.committed);
+    let new = first.snapshot.unwrap().cards.remove(0);
+    assert!(place(&h, &[]).is_empty());
+    assert!(h.device().unwrap().get("widget.member").unwrap().is_none());
+    assert!(!tap(&h, &id, &new.lines[0].button.as_ref().unwrap().token).committed);
+    assert_eq!(totals(&h).water_entries, 1);
+}
+
+#[test]
+fn system_picker_lists_only_live_recipe_names_without_installing_or_rendering_any() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path(), "configuration");
+    let water = create(
+        &h,
+        "My glass",
+        json!({"source":"water","style":"number","button":"glass"}),
+    );
+    let gone = create(&h, "Removed", json!({"source":"events","style":"row"}));
+    command(&h, "entity.trash", json!({"id":gone}), "trash");
+    let page = request(&h, Operation::ChoicesAfter(String::new()));
+    assert!(page.snapshot.is_none());
+    let choices = page.choices.unwrap();
+    assert!(choices.next.is_empty());
+    assert_eq!(choices.items.len(), 1);
+    assert_eq!(choices.items[0].id, water);
+    assert_eq!(choices.items[0].title, "My glass");
+    assert_eq!(choices.items[0].size(), wire::MemberWidgetSize::Small);
+    assert!(h.device().unwrap().get("widget.member").unwrap().is_none());
+    assert!(
+        request(&h, Operation::Refresh(true))
+            .snapshot
+            .unwrap()
+            .cards
+            .is_empty()
+    );
 }

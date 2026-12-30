@@ -149,6 +149,20 @@ fn safe_name(name: &str, fallback: &str, visible: bool) -> String {
     }
 }
 
+#[must_use]
+pub fn display_title(saved: &Saved) -> String {
+    safe_name(
+        &saved.title,
+        "Widget",
+        saved.recipe.show_amounts
+            || !saved
+                .recipe
+                .parts
+                .iter()
+                .any(|p| matches!(p.source, Source::Goal | Source::Payments)),
+    )
+}
+
 struct Drawing<'a> {
     facts: &'a [Fact],
     times: Times<'a>,
@@ -547,15 +561,7 @@ pub(super) fn draw(facts: &[Fact], clock: &Clock<'_>, saved: &Saved) -> Widget {
     };
     let mut view = Widget::missing(saved);
     let recipe = &saved.recipe;
-    view.title = safe_name(
-        &saved.title,
-        "Widget",
-        recipe.show_amounts
-            || !recipe
-                .parts
-                .iter()
-                .any(|p| matches!(p.source, Source::Goal | Source::Payments)),
-    );
+    view.title = display_title(saved);
     view.subtitle = String::new();
     view.version = *writes;
     view.open = if recipe.layout == Layout::Single {

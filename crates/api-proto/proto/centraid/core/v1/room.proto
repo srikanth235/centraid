@@ -3564,7 +3564,19 @@ message MemberWidgetRequest {
     MemberWidgetPlacements replace = 3;
     MemberWidgetTap tap = 4;
     bool refresh = 5;
+    string choices_after = 6;
   }
+}
+
+message MemberWidgetChoice {
+  string id = 1;
+  string title = 2;
+  MemberWidgetSize size = 3;
+}
+
+message MemberWidgetChoices {
+  repeated MemberWidgetChoice items = 1;
+  string next = 2;
 }
 
 message MemberWidgetSnapshot {
@@ -3577,6 +3589,7 @@ message MemberWidgetResult {
   string open_room = 2;
   string message = 3;
   bool committed = 4;
+  MemberWidgetChoices choices = 5;
 }
 
 message PinMemberWidget {
