@@ -20,24 +20,29 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import centraid.core.v1.RoomAction
 import org.centraid.android.kit.CentraidIcon
 import org.centraid.android.kit.KitGeometry
-import org.centraid.android.kit.KitText
 import org.centraid.android.kit.KitType
 import org.centraid.android.kit.StateColor
 import org.centraid.android.kit.Surface
 import org.centraid.android.kit.appAccent
 import org.centraid.android.kit.filledClickable
 import org.centraid.android.kit.grown
+import org.centraid.android.kit.kitTextStyle
 import org.centraid.android.kit.rememberInsetPress
 
 internal val CHAT_TARGET: Dp = 48.dp
@@ -68,6 +73,18 @@ internal fun ChatGlyphKey(
             CentraidIcon(iconKey = icon, tint = tint, size = glyph)
         }
     }
+}
+
+/** Read in the direction of its own words, at the side the layout starts from: "7 h 12" is never "h 12 7". */
+@Composable
+internal fun TextStyle.asWritten(): TextStyle = copy(
+    textDirection = TextDirection.Content,
+    textAlign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left,
+)
+
+@Composable
+internal fun ChatText(text: String, rung: KitType, color: Color, modifier: Modifier = Modifier) {
+    Text(text, style = kitTextStyle(rung).asWritten(), color = color, modifier = modifier)
 }
 
 /** Stands [height] tall among its neighbours and still takes a touch 48 dp tall. */
@@ -110,7 +127,7 @@ private fun ChatButton(button: RoomAction, onTap: (String) -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (!button.primary) icon()
-        KitText(button.label, KitType.Action, ink, Modifier.weight(1f, fill = false))
+        ChatText(button.label, KitType.Action, ink, Modifier.weight(1f, fill = false))
         if (button.primary) icon()
     }
 }

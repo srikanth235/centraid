@@ -86,7 +86,7 @@ private fun ChatRowKey(action: RoomAction, onTap: (String) -> Unit) {
         Box(Modifier.width(32.dp.grown()), contentAlignment = Alignment.Center) {
             if (action.icon.isNotEmpty()) CentraidIcon(action.icon, tint = Surface.body, size = 20.dp.grown())
         }
-        KitText(action.label, KitType.Row, Surface.body, Modifier.weight(1f))
+        ChatText(action.label, KitType.Row, Surface.body, Modifier.weight(1f))
     }
 }
 
@@ -149,7 +149,7 @@ private fun ChatMorePhotos(more: RoomAction, onTap: (String) -> Unit, modifier: 
         Box(
             Modifier.heightIn(min = 28.dp).clip(CircleShape).background(Surface.ink).padding(horizontal = 10.dp),
             contentAlignment = Alignment.Center,
-        ) { Text(more.label, style = kitTextStyle(KitType.Subtitle).copy(fontWeight = FontWeight.SemiBold), color = Surface.page) }
+        ) { Text(more.label, style = kitTextStyle(KitType.Subtitle).copy(fontWeight = FontWeight.SemiBold).asWritten(), color = Surface.page) }
     }
 }
 

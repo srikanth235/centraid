@@ -120,7 +120,7 @@ private fun ChatPartView(part: ChatPart, message: RoomChatMessage, env: ChatEnv,
         ChatPart.STATUS -> ChatStatus(message.chips)
         ChatPart.ITEMS -> ChatItems(message.items, env.onTap)
         ChatPart.CHANGE -> message.change?.let { ChatChangeCard(it, env.onTap) }
-        ChatPart.GRAPH -> Unit
+        ChatPart.GRAPH -> reply?.graph?.let { ChatGraphCard(it, env.onTap) }
         ChatPart.ROWS -> reply?.let { ChatRows(it, env.onTap) }
         ChatPart.MORE -> reply?.takeIf { it.rows.isEmpty() }?.let { ChatRows(it, env.onTap) }
         ChatPart.ADD -> reply?.takeIf { it.rows.isEmpty() && it.more == null }?.let { ChatRows(it, env.onTap) }
@@ -151,7 +151,7 @@ private fun ChatQuestion(message: RoomChatMessage, env: ChatEnv, menu: ChatMenuS
         Box {
             Text(
                 message.text,
-                style = kitTextStyle(KitType.Row).copy(lineHeight = 22.sp),
+                style = kitTextStyle(KitType.Row).copy(lineHeight = 22.sp).asWritten(),
                 color = Surface.ink,
                 modifier = Modifier
                     .widthIn(max = limit)
