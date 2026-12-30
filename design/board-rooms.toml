@@ -1,6 +1,6 @@
 # Board to launch state. One table per light board in design/mockups/boards.json.
 # snapshot: a file in crates/screens/tests/rooms that draws the board; room: the room key, where {kind:title} is the id of the vault item of that kind and title,
-# looked up in the seeded vault at launch; events: control ids sent in order after the room opens, or shell:more and shell:filter for the controls the shell draws itself;
+# looked up in the seeded vault at launch; events: control ids sent in order after the room opens, say:<words> to ask Chat a question, or shell:more and shell:filter for the controls the shell draws itself;
 # world: demo or empty; reach: "launch", or "manual: why" when a launch cannot reach it. Read by mobile/scripts/capture-boards.sh.
 
 [DesignRules]
@@ -1589,7 +1589,11 @@ reach = "manual: needs a mock-model run or a staged chat state, not a launch"
 reach = "manual: needs a mock-model run or a staged chat state, not a launch"
 
 [ChatCards]
-reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+room = "chat"
+events = ["say:Remind me to pay rent", "live/1/a/confirm", "say:Remind me to bring Ana a card"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [ChatMessageActions]
 reach = "manual: needs a mock-model run or a staged chat state, not a launch"
@@ -1625,58 +1629,110 @@ reach = "manual: needs a mock-model run or a staged chat state, not a launch"
 reach = "manual: needs a mock-model run or a staged chat state, not a launch"
 
 [ChatCardsMore]
-reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+room = "chat"
+events = ["say:What is due?", "say:Move them to tomorrow"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [ChatReveal]
 reach = "manual: needs a mock-model run or a staged chat state, not a launch"
 
 [ChatFoundNothing]
-reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+room = "chat"
+events = ["say:When did I last see the plumber?"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [ChatTooLong]
 reach = "manual: needs a mock-model run or a staged chat state, not a launch"
 
 [ChatAnswer]
-reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+room = "chat"
+events = ["say:When is lunch with Ana?"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [ChatSleep]
-reach = "manual: (target) needs a mock-model run or a staged chat state, not a launch"
+room = "chat"
+events = ["say:How did I sleep?"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [ChatSleepMonth]
-reach = "manual: (target) needs a mock-model run or a staged chat state, not a launch"
+room = "chat"
+events = ["say:How did I sleep?", "live/1/a/span/month"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [ChatSteps]
-reach = "manual: (target) needs a mock-model run or a staged chat state, not a launch"
+room = "chat"
+events = ["say:How many steps this week?"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [ChatSpending]
-reach = "manual: (target) needs a mock-model run or a staged chat state, not a launch"
+room = "chat"
+events = ["say:How much did I spend in November?"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [ChatSpendingCategory]
-reach = "manual: (target) needs a mock-model run or a staged chat state, not a launch"
+room = "chat"
+events = ["say:How much did I spend in November?", "live/1/a/button/0"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [ChatItems]
-reach = "manual: (target) needs a mock-model run or a staged chat state, not a launch"
+room = "chat"
+events = ["say:What is due today?"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [ChatPhotos]
-reach = "manual: (target) needs a mock-model run or a staged chat state, not a launch"
+room = "chat"
+events = ["say:Show me my photos"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [ChatWhich]
-reach = "manual: (target) needs a mock-model run or a staged chat state, not a launch"
+reach = "manual: needs two people of one name, which the demo vault does not hold"
 
 [ChatWhichPicked]
-reach = "manual: (target) needs a mock-model run or a staged chat state, not a launch"
+reach = "manual: needs two people of one name, which the demo vault does not hold"
 
 [ChatTalk]
-reach = "manual: (target) needs a mock-model run or a staged chat state, not a launch"
+room = "chat"
+events = ["say:What can I cook with rice and lemons?"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [ChatCannot]
-reach = "manual: (target) needs a mock-model run or a staged chat state, not a launch"
+room = "chat"
+events = ["say:Did I spend more than last month?"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [ChatLooking]
-reach = "manual: (target) needs a mock-model run or a staged chat state, not a launch"
+reach = "manual: needs a slow mock model, and is gone once the answer is here"
 
 [ChatCardsDone]
-reach = "manual: (target) needs a mock-model run or a staged chat state, not a launch"
+room = "chat"
+events = ["say:What is due?", "say:Move them to tomorrow", "live/2/a/confirm"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [ChatVersions]
 reach = "manual: needs a mock-model run or a staged chat state, not a launch"
@@ -1691,7 +1747,11 @@ platforms = ["ios", "android"]
 reach = "launch"
 
 [ChatNotUnderstood]
-reach = "manual: needs a mock-model run or a staged chat state, not a launch"
+room = "chat"
+events = ["say:What is the weather like?"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [NotifyRefusedRow]
 reach = "manual: needs a staged state (an edit, a trashed item, a menu the shell draws), not a launch"

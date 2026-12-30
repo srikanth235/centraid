@@ -348,6 +348,32 @@ final class RoomStore: ObservableObject {
         for await pending in DevShell.shared.$pending.values where pending == nil { break }
     }
 
+    private var chatThread: Centraid_Core_V1_RoomChatThread? {
+        for block in presentedRoom?.room.ready.blocks ?? [] {
+            if case .chatThread(let thread)? = block.kind { return thread }
+        }
+        return nil
+    }
+
+    /// `say:What is due?` asks Chat a question and waits for the whole answer.
+    private func say(_ question: String) async {
+        guard let instance = presentedRoom?.instance, let composer = chatThread?.composer else { return }
+        let seq = composer.draft.acceptedSeq + 1
+        var typed = Centraid_Core_V1_RoomChange()
+        typed.selectorID = composer.textSelectorID
+        typed.seq = seq
+        typed.text = question
+        await sendRoomRequest(Self.roomSend(instance: instance, event: .change(typed)), instance: instance)
+        var tap = Centraid_Core_V1_RoomTap()
+        tap.selectorID = composer.sendSelectorID
+        tap.fieldSelectorID = composer.textSelectorID
+        tap.seq = seq + 1
+        await sendRoomRequest(Self.roomSend(instance: instance, event: .tap(tap)), instance: instance)
+        while let thread = chatThread, thread.composer.streaming || thread.messages.last?.mine != false {
+            await withCheckedContinuation { stateWaiters.append($0) }
+        }
+    }
+
     private func launchDevRoom(key: String, events: [String]) async {
         if key != "home" { await open(key: key) }
         await settled()
@@ -357,6 +383,10 @@ final class RoomStore: ObservableObject {
         for id in events {
             if id.hasPrefix("shell:") {
                 await postShellEvent(id)
+                continue
+            }
+            if id.hasPrefix("say:") {
+                await say(String(id.dropFirst(4)))
                 continue
             }
             guard let target = presentedRoom else { break }

@@ -89,50 +89,43 @@ final class ChatShellTests: XCTestCase {
         XCTAssertFalse(cases.isEmpty)
         for fixture in cases {
             let fields = fixture.fields
-            var message = Centraid_Core_V1_RoomChatMessage()
-            message.mine = fields.contains("mine")
-            message.streaming = fields.contains("streaming")
-            if fields.contains("text") { message.text = "Lunch" }
-            if fields.contains("work") { message.work = .init() }
-            if fields.contains("edit") { message.edit = .init() }
-            if fields.contains("versions") { message.versions = .init() }
-            if fields.contains("chips") { message.chips = [.with { $0.label = "Truncated" }] }
-            if fields.contains("items") { message.items = [.init()] }
-            if fields.contains("change") { message.change = .with { $0.state = .proposed } }
-            if fields.contains("unspecified") { message.change = .init() }
-            if fields.contains("dismissed") { message.change = .with { $0.state = .dismissed } }
-            if fields.contains("done") {
-                message.change = .with {
-                    $0.state = .done
-                    $0.steps = [.with { $0.receipt = fields.contains("receipt") ? "Saved" : "" }]
-                }
-            }
-            if fields.contains("replyChips") { message.replyChips = [.init()] }
-            if fields.contains("ended") { message.ended = .init() }
-            if fields.contains("actions") { message.actions = [.init()] }
+            let message = Self.message(with: fields)
             XCTAssertEqual(ChatMessageParts.of(message).map(\.rawValue), fixture.parts, String(describing: fields))
         }
     }
 
-    func testAnAnswerDrawsItsPartsInOrderAndOnlyThoseItHas() {
-        XCTAssertEqual(ChatMessageParts.of(answer { _ in }), [.answer])
+    private static func message(with fields: Set<String>) -> Centraid_Core_V1_RoomChatMessage {
+        var message = Centraid_Core_V1_RoomChatMessage()
+        message.mine = fields.contains("mine")
+        message.streaming = fields.contains("streaming")
+        if fields.contains("looking") { message.looking = "Looking in Money…" }
+        if fields.contains("parts") { message.parts = [.init()] }
+        if fields.contains("edit") { message.edit = .init() }
+        if fields.contains("versions") { message.versions = .init() }
+        if fields.contains("chips") { message.chips = [.with { $0.label = "Cut short" }] }
+        if fields.contains("items") { message.items = [.init()] }
+        if fields.contains("change") { message.change = .init() }
+        if fields.contains("ended") { message.ended = .init() }
+        var reply = Centraid_Core_V1_RoomChatReply()
+        if fields.contains("lead") { reply.lead = .init() }
+        if fields.contains("graph") { reply.graph = .init() }
+        if fields.contains("rows") { reply.rows = [.init()] }
+        if fields.contains("photos") { reply.photos = .init() }
+        if fields.contains("faces") { reply.faces = [.init()] }
+        if fields.contains("more") { reply.more = .init() }
+        if fields.contains("add") { reply.add = .init() }
+        if fields.contains("source") { reply.source = .init() }
+        if fields.contains("note") { reply.note = "A general answer." }
+        if fields.contains("buttons") { reply.buttons = [.init()] }
+        if reply != .init() { message.reply = reply }
+        return message
+    }
 
-        let full = answer {
-            $0.work = .with { $0.label = "Looked in Calendar" }
-            $0.items = [Centraid_Core_V1_RoomChatItem()]
-            $0.replyChips = [.with { $0.selectorID = "chip/1" }]
-            $0.ended = .with { $0.label = "Stopped" }
-            $0.actions = [.with { $0.selectorID = "copy" }]
-        }
-        XCTAssertEqual(ChatMessageParts.of(full), [.work, .answer, .sources, .replyChips, .ended, .actions])
-
-        let streaming = answer {
-            $0.work = .with { $0.label = "Looking in Money…"; $0.running = true }
-            $0.text = ""
-            $0.streaming = true
-            $0.actions = [.with { $0.selectorID = "copy" }]
-        }
-        XCTAssertEqual(ChatMessageParts.of(streaming), [.work])
+    func testTheFirstPhotoIsLargeAndNoneLeavesAHole() {
+        let expected: [ChatPhotoLayout] = [
+            .one, .halves(rows: 1), .large(under: 0), .halves(rows: 2), .large(under: 2), .large(under: 3), .large(under: 3),
+        ]
+        XCTAssertEqual((1...7).map(ChatPhotoLayout.of), expected)
     }
 
     func testAQuestionDrawsABubbleOrTheFieldItIsEditedIn() {
@@ -147,27 +140,6 @@ final class ChatShellTests: XCTestCase {
             $0.edit = .with { $0.textSelectorID = "field/edit" }
         }
         XCTAssertEqual(ChatMessageParts.of(editing), [.editField])
-    }
-
-    func testAChangeIsACardWhileWaitingAndReceiptsOnceSettled() {
-        func change(_ state: Centraid_Core_V1_RoomChatChangeState, receipt: String = "") -> Centraid_Core_V1_RoomChatChange {
-            .with {
-                $0.state = state
-                $0.steps = [.with { $0.receipt = receipt }]
-            }
-        }
-        XCTAssertEqual(ChatChangeDraw.of(change(.proposed)), .card)
-        XCTAssertEqual(ChatChangeDraw.of(change(.needsInput)), .card)
-        XCTAssertEqual(ChatChangeDraw.of(change(.done, receipt: "Reminder added")), .receipts)
-        XCTAssertEqual(ChatChangeDraw.of(change(.undone, receipt: "Undone")), .receipts)
-        XCTAssertEqual(ChatChangeDraw.of(change(.done)), .nothing)
-        XCTAssertEqual(ChatChangeDraw.of(change(.dismissed, receipt: "Not saved")), .nothing)
-
-        let settled = answer {
-            $0.text = ""
-            $0.change = change(.done, receipt: "Reminder added")
-        }
-        XCTAssertEqual(ChatMessageParts.of(settled), [.change])
     }
 
     func testTheLongPressMenuReadsCopySelectReadAloudThenEditOrTryAgainThenShare() {

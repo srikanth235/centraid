@@ -40,8 +40,7 @@ struct RoomChatThreadBlock: View {
     private var onTap: (String) -> Void { callbacks.tap }
 
     private var pending: Bool {
-        guard let last = thread.messages.last, last.hasChange else { return false }
-        return last.change.state == .proposed || last.change.state == .needsInput
+        thread.messages.last?.hasChange == true
     }
 
     private var environment: ChatMessageEnvironment {
@@ -128,7 +127,7 @@ struct RoomChatThreadBlock: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if thread.hasEarlier {
-                    ChatReplyChips(choices: [thread.earlier], onTap: onTap)
+                    ChatButtons(buttons: [thread.earlier], onTap: onTap)
                 }
                 ForEach(thread.messages[..<tailStart], id: \.key) { message in
                     ChatMessageView(message: message, env: environment).equatable().id(message.key)

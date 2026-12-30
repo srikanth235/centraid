@@ -4,17 +4,26 @@ enum ChatMessagePart: String, Hashable {
     case question
     case editField
     case versions
-    case work
-    case answer
-    case status
-    case sources
+    case looking
+    case talk
+    case lead
+    case graph
+    case rows
+    case photos
+    case faces
+    case more
+    case add
+    case source
     case change
-    case replyChips
+    case items
+    case status
+    case note
+    case buttons
     case ended
-    case actions
 }
 
 enum ChatMessageParts {
+    /// `contracts/screens/chat-parts.json`: both phones draw these parts in this order.
     static func of(_ message: Centraid_Core_V1_RoomChatMessage) -> [ChatMessagePart] {
         if message.mine {
             var parts: [ChatMessagePart] = [message.hasEdit ? .editField : .question]
@@ -22,33 +31,44 @@ enum ChatMessageParts {
             return parts
         }
         var parts: [ChatMessagePart] = []
-        if message.hasWork { parts.append(.work) }
-        if !message.text.isEmpty || !message.parts.isEmpty || (message.streaming && !message.hasWork) {
-            parts.append(.answer)
-        }
+        if !message.looking.isEmpty { parts.append(.looking) }
+        if !message.parts.isEmpty { parts.append(.talk) }
+        parts += answer(message.reply)
+        if message.hasChange { parts.append(.change) }
+        if !message.items.isEmpty { parts.append(.items) }
         if !message.chips.isEmpty { parts.append(.status) }
-        if !message.items.isEmpty { parts.append(.sources) }
-        if message.hasChange, ChatChangeDraw.of(message.change) != .nothing { parts.append(.change) }
-        if !message.replyChips.isEmpty { parts.append(.replyChips) }
+        if !message.reply.note.isEmpty { parts.append(.note) }
+        if !message.reply.buttons.isEmpty { parts.append(.buttons) }
         if message.hasEnded { parts.append(.ended) }
-        if !message.actions.isEmpty, !message.streaming { parts.append(.actions) }
+        return parts
+    }
+
+    private static func answer(_ reply: Centraid_Core_V1_RoomChatReply) -> [ChatMessagePart] {
+        var parts: [ChatMessagePart] = []
+        if reply.hasLead { parts.append(.lead) }
+        if reply.hasGraph { parts.append(.graph) }
+        if !reply.rows.isEmpty { parts.append(.rows) }
+        if reply.hasPhotos { parts.append(.photos) }
+        if !reply.faces.isEmpty { parts.append(.faces) }
+        if reply.hasMore { parts.append(.more) }
+        if reply.hasAdd { parts.append(.add) }
+        if reply.hasSource { parts.append(.source) }
         return parts
     }
 }
 
-enum ChatChangeDraw: Equatable {
-    case card
-    case receipts
-    case nothing
+/// How many pictures stand in each row of an answer: the first is drawn large, with two beside it.
+enum ChatPhotoLayout: Equatable {
+    case one
+    case halves(rows: Int)
+    case large(under: Int)
 
-    static func of(_ change: Centraid_Core_V1_RoomChatChange) -> ChatChangeDraw {
-        switch change.state {
-        case .proposed, .needsInput:
-            return .card
-        case .done, .undone, .notDone:
-            return change.steps.contains { !$0.receipt.isEmpty } ? .receipts : .nothing
-        case .dismissed, .unspecified, .UNRECOGNIZED:
-            return .nothing
+    static func of(_ count: Int) -> ChatPhotoLayout {
+        switch count {
+        case ...1: .one
+        case 2: .halves(rows: 1)
+        case 4: .halves(rows: 2)
+        default: .large(under: min(count, 6) - 3)
         }
     }
 }

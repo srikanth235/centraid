@@ -1,226 +1,276 @@
 import SwiftUI
 
-/// A write the chat proposed or made: a card to confirm while it waits, one receipt line once it is settled.
+/// A WRITE THAT WAITS FOR A TAP (`ChatCards`, `ChatCardsMore`): one thing with its details as keys, or
+/// several that can each be left out, and one main button.
 struct ChatChangeView: View {
     let change: Centraid_Core_V1_RoomChatChange
     let onTap: (String) -> Void
 
     var body: some View {
-        switch ChatChangeDraw.of(change) {
-        case .card: ChatProposalCard(change: change, onTap: onTap)
-        case .receipts: ChatReceipts(change: change, onTap: onTap)
-        case .nothing: EmptyView()
-        }
-    }
-}
-
-private struct ChatReceipts: View {
-    let change: Centraid_Core_V1_RoomChatChange
-    let onTap: (String) -> Void
-
-    private var steps: [Centraid_Core_V1_RoomChatChangeStep] { change.steps.filter { !$0.receipt.isEmpty } }
-
-    var body: some View {
-        if steps.count == 1 {
-            line(steps[0])
+        if change.rows.count == 1 {
+            single(change.rows[0])
         } else {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(change.heading).kitScaledFont(13).foregroundStyle(Surface.meta)
-                ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
-                    if index > 0 { Rectangle().fill(Surface.line).frame(height: CentraidGeometry.hairline) }
-                    line(step)
-                }
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Surface.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Surface.border, lineWidth: 1))
+            several
         }
     }
 
-    private func line(_ step: Centraid_Core_V1_RoomChatChangeStep) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .top, spacing: 8) {
-                glyph.padding(.top, 1).accessibilityHidden(true)
-                Text("\(Text(verbatim: step.receipt).fontWeight(.semibold).foregroundColor(Surface.ink)) \(Text(verbatim: step.title).foregroundColor(Surface.meta))")
-                    .kitScaledFont(15)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if step.hasUndo {
-                    Button { onTap(step.undo.selectorID) } label: {
-                        Text(step.undo.label)
-                            .kitScaledFont(15, weight: .semibold)
-                            .foregroundStyle(Surface.ink)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .padding(.vertical, -13)
+    private func single(_ row: Centraid_Core_V1_RoomChatChangeRow) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 12) {
+                if row.hasMark { ChatChangeMark(mark: row.mark) }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(row.title)
+                        .kitScaledFont(19, weight: .semibold)
+                        .foregroundStyle(Surface.ink)
+                    ChatMoves(row: row)
+                    ForEach(row.details, id: \.self) { detail in
+                        Text(detail).kitScaledFont(14).foregroundStyle(Surface.meta)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!step.undo.enabled)
-                    .accessibilityIdentifier(step.undo.selectorID)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(row.a11YLabel)
+                if change.hasDismiss { ChatDismissKey(action: change.dismiss, onTap: onTap) }
             }
-            if !step.note.isEmpty {
-                Text(step.note)
-                    .kitScaledFont(13)
-                    .foregroundStyle(StateColor.red.text)
-                    .padding(.leading, 26)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var glyph: some View {
-        switch change.state {
-        case .done:
-            Circle().fill(StateColor.green.fill)
-                .frame(width: 18, height: 18)
-                .overlay(CentraidIconView(iconKey: "Check", tint: AppAccent("").onFill, size: 11))
-        case .undone:
-            CentraidIconView(iconKey: "Reset", tint: Surface.meta, size: 18)
-        default:
-            CentraidIconView(iconKey: "AlertCircle", tint: StateColor.red.text, size: 18)
-        }
-    }
-}
-
-private struct ChatProposalCard: View {
-    let change: Centraid_Core_V1_RoomChatChange
-    let onTap: (String) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(change.heading).kitScaledFont(13).foregroundStyle(Surface.meta)
-            ForEach(Array(change.steps.enumerated()), id: \.offset) { _, step in
-                stepRow(step).padding(.top, 10)
-            }
-            if !asked.isEmpty { fieldsSection.padding(.top, 10) }
-            if !change.remaining.isEmpty {
-                Text(change.remaining).kitType(.meta).foregroundStyle(Surface.meta).padding(.top, 8)
-            }
-            if !change.note.isEmpty {
-                Text(change.note).kitScaledFont(13).foregroundStyle(Surface.meta).padding(.top, 10)
-            }
-            if !change.actions.isEmpty { actions.padding(.top, 14) }
+            ending
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Surface.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Surface.border, lineWidth: 1))
+        .chatCard(radius: 20)
     }
 
-    private var actions: some View {
-        HStack(spacing: 8) {
-            ForEach(Array(change.actions.enumerated()), id: \.offset) { index, action in
-                let primary = index == 0
-                let quiet = !primary && index == change.actions.count - 1
-                Button { onTap(action.selectorID) } label: {
-                    Text(action.label)
-                        .kitScaledFont(15, weight: quiet ? .medium : .semibold)
-                        .foregroundStyle(primary ? primaryText(action) : quiet ? Surface.meta : Surface.ink)
-                        .padding(.horizontal, quiet ? 8 : 12)
-                        .frame(maxWidth: quiet ? nil : .infinity, minHeight: 44)
-                        .background(Capsule().fill(primary ? primaryFill(action) : Color.clear))
-                        .overlay(Capsule().stroke(primary || quiet ? Color.clear : Surface.border, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .disabled(!action.enabled)
-                .accessibilityIdentifier(action.selectorID)
+    private var several: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(change.rows.enumerated()), id: \.offset) { index, row in
+                if index > 0 { KitHairline(inset: 14) }
+                ChatChangeRowView(row: row, onTap: onTap)
             }
+            KitHairline(inset: 0)
+            VStack(alignment: .leading, spacing: 12) { ending }.padding(12)
         }
-    }
-
-    private func primaryFill(_ action: Centraid_Core_V1_RoomAction) -> Color {
-        if !action.enabled { return Surface.border }
-        return change.destructive || action.destructive ? StateColor.red.fill : AppAccent("").fill
-    }
-
-    private func primaryText(_ action: Centraid_Core_V1_RoomAction) -> Color {
-        action.enabled ? AppAccent("").onFill : Surface.meta
-    }
-
-    private func stepRow(_ step: Centraid_Core_V1_RoomChatChangeStep) -> some View {
-        HStack(spacing: 12) {
-            Circle().strokeBorder(Surface.meta, lineWidth: 1.6)
-                .frame(width: 22, height: 22)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(step.title).kitScaledFont(16, weight: .semibold).foregroundStyle(Surface.ink)
-                if !step.meta.isEmpty {
-                    Text(step.meta).kitScaledFont(13).foregroundStyle(Surface.meta)
-                }
-                if !step.changes.isEmpty {
-                    Text(step.changes).kitScaledFont(14).foregroundStyle(Surface.ink)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    /// The fields that need the member: missing, ambiguous, with a question or a way to change them.
-    private var asked: [Centraid_Core_V1_RoomChatChangeField] {
-        change.fields.filter { $0.missing || $0.ambiguous || $0.hasAction || !$0.question.isEmpty || !$0.choices.isEmpty }
-    }
-
-    private var fieldsSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            KitWrapLayout(spacing: 6, lineSpacing: 6) {
-                ForEach(Array(asked.enumerated()), id: \.offset) { _, field in fieldPill(field) }
-            }
-            ForEach(Array(asked.enumerated()), id: \.offset) { _, field in
-                if !field.question.isEmpty || !field.choices.isEmpty {
-                    let attention = field.missing || field.ambiguous
-                    VStack(alignment: .leading, spacing: 6) {
-                        if !field.question.isEmpty {
-                            Text(field.question)
-                                .kitScaledFont(13)
-                                .foregroundStyle(attention ? StateColor.amber.text : Surface.meta)
-                        }
-                        if !field.choices.isEmpty {
-                            KitWrapLayout(spacing: 6, lineSpacing: 6) {
-                                ForEach(field.choices, id: \.selectorID) { choice in
-                                    Button { onTap(choice.selectorID) } label: {
-                                        Text(choice.label)
-                                            .kitScaledFont(13, weight: .semibold)
-                                            .foregroundStyle(Surface.ink)
-                                            .padding(.horizontal, 12)
-                                            .frame(minHeight: 44)
-                                            .background(Capsule().stroke(Surface.border, lineWidth: 1))
-                                    }
-                                    .buttonStyle(.plain)
-                                    .disabled(!choice.enabled)
-                                    .accessibilityIdentifier(choice.selectorID)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        .chatCard()
     }
 
     @ViewBuilder
-    private func fieldPill(_ field: Centraid_Core_V1_RoomChatChangeField) -> some View {
-        let attention = field.missing || field.ambiguous
-        let text = if !field.label.isEmpty && !field.value.isEmpty {
-            "\(field.label): \(field.value)"
-        } else if !field.label.isEmpty {
-            field.label
-        } else {
-            field.value
+    private var ending: some View {
+        if !change.remaining.isEmpty {
+            Text(change.remaining).kitScaledFont(14).foregroundStyle(Surface.meta)
         }
-        let pill = Text(text)
-            .kitScaledFont(13, weight: attention ? .semibold : .regular)
-            .foregroundStyle(attention ? StateColor.amber.text : Surface.ink)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(attention ? StateColor.amber.tint : Surface.fill, in: Capsule())
-            .overlay(Capsule().stroke(attention ? StateColor.amber.fill : Surface.line, lineWidth: 1))
-        if field.hasAction {
-            Button { onTap(field.action.selectorID) } label: { pill.frame(minHeight: 44) }
+        if !change.fields.isEmpty {
+            KitWrapLayout(spacing: 8, lineSpacing: 8, constrainToWidth: true) {
+                ForEach(Array(change.fields.enumerated()), id: \.offset) { _, field in
+                    ChatFieldKey(field: field, onTap: onTap)
+                }
+            }
+        }
+        if change.hasConfirm { confirm(change.confirm) }
+    }
+
+    private func confirm(_ action: Centraid_Core_V1_RoomAction) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 25, style: .continuous)
+        return Button { onTap(action.selectorID) } label: {
+            Text(action.label)
+                .kitScaledFont(16, weight: .semibold)
+                .foregroundStyle(action.enabled ? AppAccent.shell.onFill : Surface.meta)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .background(fill(action), in: shape)
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .disabled(!action.enabled)
+        .accessibilityIdentifier(action.selectorID)
+    }
+
+    private func fill(_ action: Centraid_Core_V1_RoomAction) -> Color {
+        guard action.enabled else { return Surface.border }
+        return action.destructive ? StateColor.red.fill : AppAccent.shell.fill
+    }
+}
+
+/// "Not now", as a cross: in the card of one change, beside the sentence over several.
+struct ChatDismissKey: View {
+    let action: Centraid_Core_V1_RoomAction
+    let onTap: (String) -> Void
+
+    var body: some View {
+        Button { onTap(action.selectorID) } label: {
+            CentraidIconView(iconKey: action.icon, tint: Surface.body, size: 18)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!action.enabled)
+        .padding(.vertical, -8)
+        .padding(.trailing, -10)
+        .accessibilityLabel(action.label)
+        .accessibilityIdentifier(action.selectorID)
+    }
+}
+
+/// The mark its app draws, which cannot be ticked before the change is made.
+private struct ChatChangeMark: View {
+    let mark: Centraid_Core_V1_RoomMark
+
+    var body: some View {
+        RoomMarkView(mark: mark, onTap: { _ in })
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .padding(.horizontal, isCheck ? KitCheckBox.columnInset : 0)
+    }
+
+    private var isCheck: Bool {
+        if case .check? = mark.kind { return true }
+        return false
+    }
+}
+
+/// "Sun → Thu".
+private struct ChatMoves: View {
+    let row: Centraid_Core_V1_RoomChatChangeRow
+
+    var body: some View {
+        if !row.before.isEmpty || !row.after.isEmpty {
+            HStack(spacing: 5) {
+                if !row.before.isEmpty {
+                    Text(row.before).kitScaledFont(14).foregroundStyle(Surface.meta)
+                }
+                if !row.before.isEmpty, !row.after.isEmpty {
+                    CentraidIconView(iconKey: "ArrowRight", tint: Surface.meta, size: 13, grows: true)
+                        .flipsForRightToLeftLayoutDirection(true)
+                }
+                if !row.after.isEmpty {
+                    Text(row.after)
+                        .kitScaledFont(14, weight: .semibold)
+                        .foregroundStyle(row.leftOut ? Surface.meta : Surface.ink)
+                }
+            }
+        }
+    }
+}
+
+private struct ChatChangeRowView: View {
+    let row: Centraid_Core_V1_RoomChatChangeRow
+    let onTap: (String) -> Void
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        if row.selectorID.isEmpty {
+            content.accessibilityElement(children: .ignore).accessibilityLabel(row.a11YLabel)
+        } else {
+            Button { onTap(row.selectorID) } label: { content }
+                .buttonStyle(KitRowPress())
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(row.a11YLabel)
+                .accessibilityAddTraits(row.leftOut ? .isButton : [.isButton, .isSelected])
+                .accessibilityIdentifier(row.selectorID)
+                .accessibilityAction { onTap(row.selectorID) }
+        }
+    }
+
+    private var content: some View {
+        let stacked = typeSize.isAccessibilitySize
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return HStack(spacing: 12) {
+            lead
+            layout {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.title)
+                        .kitScaledFont(16)
+                        .foregroundStyle(row.leftOut ? Surface.meta : Surface.ink)
+                    ForEach(row.details, id: \.self) { detail in
+                        Text(detail).kitScaledFont(13).foregroundStyle(Surface.meta)
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                ChatMoves(row: row)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .frame(minHeight: ChatCard.row)
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private var lead: some View {
+        if !row.selectorID.isEmpty {
+            ChatKeepMark(on: !row.leftOut)
+        } else if row.hasMark {
+            ChatChangeMark(mark: row.mark)
+        }
+    }
+}
+
+private struct ChatKeepMark: View {
+    let on: Bool
+
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
+
+    var body: some View {
+        let side = 22 * min(max(scale, 1), 1.75)
+        ZStack {
+            if on {
+                Circle().fill(Surface.ink)
+                CentraidIconView(iconKey: "Check", tint: Surface.page, size: side * 0.6, strokeWidth: 2.6)
+            } else {
+                Circle().strokeBorder(Surface.stroke, lineWidth: 2)
+            }
+        }
+        .frame(width: side, height: side)
+    }
+}
+
+/// A detail as a key: it opens a menu, or the small sheet the core draws.
+private struct ChatFieldKey: View {
+    let field: Centraid_Core_V1_RoomChatChangeField
+    let onTap: (String) -> Void
+
+    var body: some View {
+        if field.hasMenu {
+            RoomMenuKey(menu: field.menu, onTap: onTap) { face(opens: true) }
+                .accessibilityLabel(spoken)
+                .accessibilityIdentifier(field.menu.selectorID)
+        } else if !field.selectorID.isEmpty {
+            Button { onTap(field.selectorID) } label: { face(opens: true) }
                 .buttonStyle(.plain)
-                .disabled(!field.action.enabled)
-                .accessibilityIdentifier(field.action.selectorID)
+                .accessibilityLabel(spoken)
+                .accessibilityIdentifier(field.selectorID)
         } else {
-            pill
+            face(opens: false)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spoken)
         }
+    }
+
+    private var spoken: String {
+        field.a11YLabel.isEmpty || field.a11YLabel == field.label ? field.label : "\(field.a11YLabel), \(field.label)"
+    }
+
+    private func face(opens: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        return HStack(spacing: 7) {
+            if !field.icon.isEmpty {
+                CentraidIconView(iconKey: field.icon, tint: Surface.body, size: 16, grows: true)
+            }
+            Text(field.label)
+                .kitScaledFont(15, weight: .semibold)
+                .foregroundStyle(field.missing ? StateColor.amber.text : Surface.ink)
+                .multilineTextAlignment(.leading)
+            if opens {
+                CentraidIconView(iconKey: "ChevronDown", tint: Surface.meta, size: 13, grows: true)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 4)
+        .frame(minHeight: CentraidGeometry.targetMinCoarse)
+        .background(field.missing ? StateColor.amber.tint : Surface.page, in: shape)
+        .contentShape(shape)
     }
 }

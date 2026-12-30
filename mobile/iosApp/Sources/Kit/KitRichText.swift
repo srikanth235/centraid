@@ -131,6 +131,7 @@ struct KitRichText: View {
     let lines: [Centraid_Core_V1_RoomRichLine]
     var places: ProsePlaces?
     var small = false
+    var face = KitRichFace.row
     let onTap: (String) -> Void
 
     @Environment(\.colorScheme) private var scheme
@@ -167,12 +168,12 @@ struct KitRichText: View {
         case .bullet, .numbered:
             HStack(alignment: .firstTextBaseline, spacing: NoteListMetrics.gap) {
                 if line.kind == .numbered {
-                    Text(line.marker).kitType(.row).foregroundStyle(Surface.meta)
+                    Text(line.marker).modifier(RichBodyType(face: face)).foregroundStyle(Surface.meta)
                 } else {
                     let rise = markRise
                     NoteListMark(depth: Int(line.depth)).alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + rise }
                 }
-                words(line, index).kitType(.row).foregroundStyle(Surface.ink)
+                words(line, index).modifier(RichBodyType(face: face)).foregroundStyle(Surface.ink)
             }
             .padding(.leading, CGFloat(line.depth) * NoteListMetrics.step)
         case .check:
@@ -180,7 +181,7 @@ struct KitRichText: View {
         case .quote:
             HStack(spacing: 10) {
                 Rectangle().fill(Surface.line).frame(width: 3)
-                words(line, index).kitType(.row).foregroundStyle(Surface.body)
+                words(line, index).modifier(RichBodyType(face: face)).foregroundStyle(Surface.body)
             }
             .fixedSize(horizontal: false, vertical: true)
         case .blank:
@@ -192,7 +193,11 @@ struct KitRichText: View {
         case .picture:
             KitRichPicture(picture: line.picture, onTap: onTap)
         default:
-            words(line, index).kitType(small ? .meta : .row).foregroundStyle(small ? Surface.meta : Surface.ink)
+            if small {
+                words(line, index).kitType(.meta).foregroundStyle(Surface.meta)
+            } else {
+                words(line, index).modifier(RichBodyType(face: face)).foregroundStyle(Surface.ink)
+            }
         }
     }
 
@@ -242,7 +247,7 @@ struct KitRichText: View {
     private func words(_ line: Centraid_Core_V1_RoomRichLine, _ index: Int, strong: Bool = false) -> some View {
         placed(
             KitRichWords(
-                spans: line.spans, strong: strong, spokenLabel: line.kind == .check ? "" : line.a11YLabel, onTap: onTap
+                spans: line.spans, strong: strong, face: face, spokenLabel: line.kind == .check ? "" : line.a11YLabel, onTap: onTap
             ), index
         )
     }
@@ -373,14 +378,31 @@ struct KitRichText: View {
     }
 }
 
+private struct RichBodyType: ViewModifier {
+    let face: KitRichFace
+
+    func body(content: Content) -> some View {
+        if face == .talk {
+            content.kitScaledFont(KitRichFace.talkSize).lineSpacing(4)
+        } else {
+            content.kitType(.row)
+        }
+    }
+}
+
 enum KitRichFace: Equatable {
+    static let talkSize: CGFloat = 18
+
     case row
+    /// The model's own words in Chat, a step larger than a page's.
+    case talk
     case cell(heading: Bool)
 
     var semibold: Font {
         let name = centraidTypeFaces["sans"]?[600] ?? "InstrumentSans-SemiBold"
         return switch self {
         case .row: .custom(name, size: CentraidScale.rowSize, relativeTo: .body)
+        case .talk: .custom(name, size: Self.talkSize, relativeTo: .body)
         case .cell: .custom(name, size: NoteTableType.size, relativeTo: .subheadline)
         }
     }
@@ -388,8 +410,15 @@ enum KitRichFace: Equatable {
     func type(_ scheme: ColorScheme, _ typeSize: DynamicTypeSize) -> CentraidResolvedType {
         switch self {
         case .row: Theme.resolve("kitRow", scheme, typeSize)
+        case .talk: Self.talk(typeSize)
         case .cell(let heading): NoteTableType.resolve(heading: heading, typeSize)
         }
+    }
+
+    private static func talk(_ typeSize: DynamicTypeSize) -> CentraidResolvedType {
+        let traits = UITraitCollection(preferredContentSizeCategory: min(typeSize, Theme.textSizeCap).contentSizeCategory)
+        let font = UIFontMetrics(forTextStyle: .body).scaledFont(for: UIFont.centraid(talkSize), compatibleWith: traits)
+        return CentraidResolvedType(font: font, lineHeight: font.lineHeight + 4)
     }
 }
 
