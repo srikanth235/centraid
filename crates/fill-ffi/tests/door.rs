@@ -87,10 +87,26 @@ fn a_folder_with_no_copy_opens_and_its_page_asks_for_the_app() {
     };
     assert_eq!(page.shown.len(), 1);
     assert!(page.effects.is_empty());
+    assert!(page.member_widgets.is_none());
     assert!(format!("{page:?}").contains("Open Centraid"));
     assert_eq!(std::fs::read_dir(folder.path()).expect("reads").count(), 0);
 
-    for refused in [open("locker"), open("settings/locker-fill"), open("")] {
+    let widgets = Call::Room(wire::RoomRequest {
+        kind: Some(wire::room_request::Kind::MemberWidgets(
+            wire::MemberWidgetRequest {
+                operation: Some(wire::member_widget_request::Operation::ChoicesAfter(
+                    String::new(),
+                )),
+                ..Default::default()
+            },
+        )),
+    });
+    for refused in [
+        open("locker"),
+        open("settings/locker-fill"),
+        open(""),
+        widgets,
+    ] {
         assert!(matches!(said(host, refused), Answered::NotDone(_)));
     }
     let browsers = Ask::Browsers(wire::LockerFillBrowsers::default());

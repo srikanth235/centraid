@@ -202,6 +202,7 @@ impl Held {
             effects,
             secure_epoch: 0,
             locks_in_ms: door.desk.closes_in_ms(),
+            member_widgets: None,
         })
     }
 }
