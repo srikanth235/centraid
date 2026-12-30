@@ -19,7 +19,12 @@ fn sheet(handle: &Handle) -> (wire::RoomShown, wire::RoomShown) {
     (form, sheet)
 }
 
+/// What was made, without the places its line may end.
 fn made(shown: &wire::RoomShown) -> String {
+    drawn(shown).replace('\u{200B}', "")
+}
+
+fn drawn(shown: &wire::RoomShown) -> String {
     let Some(wire::room::State::Ready(ready)) = &shown.room.as_ref().expect("room").state else {
         panic!("not ready");
     };
@@ -31,6 +36,16 @@ fn made(shown: &wire::RoomShown) -> String {
             _ => None,
         })
         .expect("what was made")
+}
+
+fn can_be_used(shown: &wire::RoomShown) -> bool {
+    let Some(wire::room::State::Ready(ready)) = &shown.room.as_ref().expect("room").state else {
+        return false;
+    };
+    ready.blocks.iter().any(|block| {
+        matches!(&block.kind, Some(Kind::Form(form))
+            if matches!(&form.save, Some(wire::room_form::Save::Explicit(save)) if save.save_enabled))
+    })
 }
 
 fn slider(shown: &wire::RoomShown, selector: &str) -> wire::RoomSlider {
@@ -47,6 +62,7 @@ fn each_kind_is_drawn_to_its_own_settings() {
     let (_, sheet) = sheet(&handle);
     assert_eq!(labels(&sheet), ["Length", "Symbols"]);
     assert_eq!(made(&sheet).chars().count(), 20);
+    assert!(can_be_used(&sheet));
 
     let words = first(change_option(
         &handle,
@@ -68,6 +84,7 @@ fn each_kind_is_drawn_to_its_own_settings() {
     assert_eq!((count.value, count.least, count.most), (4, 3, 7));
     assert_eq!(made(&words).split('-').count(), 5);
     assert!(made(&words).ends_with(|last: char| last.is_ascii_digit()));
+    assert_eq!(drawn(&words).split("-\u{200B}").count(), 5);
     let six = first(change_integer(&handle, sheet.instance, "field/count", 1, 6));
     assert_eq!(slider(&six, "field/count").value, 6);
     assert_eq!(made(&six).split('-').count(), 7);

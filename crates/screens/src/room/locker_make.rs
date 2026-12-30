@@ -82,12 +82,21 @@ impl Make {
         };
     }
 
-    /// A PIN is read digit by digit.
+    /// A PIN is read digit by digit, and a line of words ends between two of them.
     fn drawn(&self) -> Zeroizing<String> {
-        if self.kind != Kind::Pin {
+        if self.kind == Kind::Password {
             return self.made.clone();
         }
         let mut apart = Zeroizing::new(String::with_capacity(self.made.len() * 2));
+        if self.kind == Kind::Words {
+            for each in self.made.chars() {
+                apart.push(each);
+                if each == self.words.between && each != ' ' {
+                    apart.push('\u{200B}');
+                }
+            }
+            return apart;
+        }
         for digit in self.made.chars() {
             if !apart.is_empty() {
                 apart.push(' ');
@@ -217,7 +226,7 @@ impl RoomScreen for Make {
             "Refresh",
             Handler::Tag("again".to_owned()),
         );
-        let save = Save::Explicit(form::explicit(
+        let save = Save::Explicit(form::done(
             &mut b.sel,
             Explicit {
                 save_label: &words::make_use(EN),
