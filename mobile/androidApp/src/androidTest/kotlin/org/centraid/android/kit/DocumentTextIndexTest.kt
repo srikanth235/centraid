@@ -34,7 +34,7 @@ class DocumentTextIndexTest {
             file.outputStream().use { assertTrue(picture.compress(Bitmap.CompressFormat.PNG, 100, it)) }
             val words = requireNotNull(extractDocumentText(context, scan))
             assertTrue(words, words.contains("orchard", ignoreCase = true))
-            PdfDocument().use { pdf ->
+            PdfDocument().let { pdf ->
                 repeat(3) { index ->
                     val page = pdf.startPage(PdfDocument.PageInfo.Builder(920, 640, index + 1).create())
                     if (index == 0) page.canvas.drawText("Pelican lighthouse", 32f, 180f, ink)
@@ -42,6 +42,7 @@ class DocumentTextIndexTest {
                     pdf.finishPage(page)
                 }
                 file.outputStream().use { pdf.writeTo(it) }
+                pdf.close()
             }
             val original = file.readBytes()
             val task = scan.copy(pdf = true)
