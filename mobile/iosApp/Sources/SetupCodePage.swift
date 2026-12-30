@@ -38,6 +38,24 @@ struct SetupCodePage: View {
         }
         .padding(.top, 8)
         .padding(.bottom, 16)
+        .backgroundPreferenceValue(SetupCodeAim.self) { aim in
+            GeometryReader { page in
+                if let aim {
+                    shade(page.size, around: page[aim])
+                }
+            }
+            .ignoresSafeArea()
+        }
+    }
+
+    /// What is around the square is dark enough to read white words on: a code is most often on a bright screen.
+    private func shade(_ size: CGSize, around square: CGRect) -> some View {
+        Path { path in
+            path.addRect(CGRect(origin: .zero, size: size))
+            path.addRoundedRect(in: square, cornerSize: CGSize(width: 18, height: 18))
+        }
+        .fill(Color.black.opacity(0.6), style: FillStyle(eoFill: true))
+        .accessibilityHidden(true)
     }
 
     private func aim(side: CGFloat) -> some View {
@@ -46,6 +64,7 @@ struct SetupCodePage: View {
                 SetupCodeCorners()
                     .stroke(Color.white, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                     .frame(width: side, height: side)
+                    .anchorPreference(key: SetupCodeAim.self, value: .bounds) { $0 }
                     .accessibilityHidden(true)
             }
             sentence
@@ -67,12 +86,14 @@ struct SetupCodePage: View {
 
     private var choices: some View {
         VStack(spacing: 10) {
-            Button(action: onPicture) {
-                choice(words.pictureLabel)
-                    .foregroundStyle(Surface.ink)
-                    .background(Surface.card, in: Capsule())
+            if !words.pictureLabel.isEmpty {
+                Button(action: onPicture) {
+                    choice(words.pictureLabel)
+                        .foregroundStyle(Surface.ink)
+                        .background(Surface.card, in: Capsule())
+                }
+                .accessibilityIdentifier("setup-scan/picture")
             }
-            .accessibilityIdentifier("setup-scan/picture")
             Button(action: onType) {
                 choice(words.typeLabel)
                     .foregroundStyle(Color.white)
@@ -105,6 +126,14 @@ struct SetupCodePage: View {
         .buttonStyle(.plain)
         .accessibilityLabel(label)
         .accessibilityIdentifier(id)
+    }
+}
+
+private struct SetupCodeAim: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = value ?? nextValue()
     }
 }
 

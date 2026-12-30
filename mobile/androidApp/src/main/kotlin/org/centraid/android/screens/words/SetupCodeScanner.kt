@@ -26,11 +26,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -60,12 +67,16 @@ internal fun SetupCodeScanner(
 ) {
     var hasLight by remember { mutableStateOf(false) }
     var lit by remember { mutableStateOf(false) }
+    var aim by remember { mutableStateOf(Rect.Zero) }
     Dialog(
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         Box(Modifier.fillMaxSize().background(Color.Black).testTag("setup-scan")) {
-            if (camera) CameraPreview(onRead, light = lit, onHasLight = { hasLight = it })
+            if (camera) {
+                CameraPreview(onRead, light = lit, onHasLight = { hasLight = it })
+                Shade(aim)
+            }
             Column(Modifier.fillMaxSize().safeDrawingPadding().padding(vertical = 8.dp)) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
                     RoundKey("X", words.close_label, "setup-scan/close", onPress = onClose)
@@ -79,7 +90,14 @@ internal fun SetupCodeScanner(
                     verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    if (camera) Corners(Modifier.padding(bottom = 26.dp).size(260.dp))
+                    if (camera) {
+                        Corners(
+                            Modifier
+                                .padding(bottom = 26.dp)
+                                .size(260.dp)
+                                .onGloballyPositioned { aim = it.boundsInRoot() },
+                        )
+                    }
                     KitText(
                         words.title,
                         KitType.Section,
@@ -93,7 +111,15 @@ internal fun SetupCodeScanner(
                     Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Choice(words.picture_label, Surface.ink, "setup-scan/picture", Modifier.background(Surface.card), onPicture)
+                    if (words.picture_label.isNotEmpty()) {
+                        Choice(
+                            words.picture_label,
+                            Surface.ink,
+                            "setup-scan/picture",
+                            Modifier.background(Surface.card),
+                            onPicture,
+                        )
+                    }
                     Choice(
                         words.type_label,
                         Color.White,
@@ -140,6 +166,15 @@ private fun Choice(label: String, ink: Color, tag: String, look: Modifier, onPre
         contentAlignment = Alignment.Center,
     ) {
         KitText(label, KitType.Key, ink, textAlign = TextAlign.Center)
+    }
+}
+
+/** What is around the square is dark enough to read white words on: a code is most often on a bright screen. */
+@Composable
+private fun Shade(aim: Rect) {
+    Canvas(Modifier.fillMaxSize().clearAndSetSemantics { }) {
+        val hole = Path().apply { addRoundRect(RoundRect(aim, CornerRadius(18.dp.toPx()))) }
+        clipPath(hole, ClipOp.Difference) { drawRect(Color.Black.copy(alpha = 0.6f)) }
     }
 }
 

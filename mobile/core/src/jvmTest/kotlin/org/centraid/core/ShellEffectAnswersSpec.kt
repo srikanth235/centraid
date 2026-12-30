@@ -12,6 +12,7 @@ import centraid.core.v1.ShellPreviewClosed
 import centraid.core.v1.ShellPreviewFile
 import centraid.core.v1.ShellScanCode
 import centraid.core.v1.ShellScanned
+import centraid.core.v1.ShellShowSealedFile
 import centraid.core.v1.ShellStoreRead
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
@@ -33,6 +34,15 @@ class ShellEffectAnswersSpec : StringSpec({
         ShellEffectAnswers.roomResult(direct, result).effect_result shouldBe result
         shouldThrow<IllegalArgumentException> {
             ShellEffectAnswers.roomResult(direct.copy(preview_file = ShellPreviewFile()), result)
+        }
+    }
+
+    "a sealed file closes and leads nowhere else" {
+        val sealed = ShellEffect(effect_id = 16, show_sealed_file = ShellShowSealedFile())
+        val closed = ShellEffectResult(effect_id = 16, preview_closed = ShellPreviewClosed())
+        ShellEffectAnswers.roomResult(sealed, closed).effect_result shouldBe closed
+        shouldThrow<IllegalArgumentException> {
+            ShellEffectAnswers.roomResult(sealed, closed.copy(preview_closed = ShellPreviewClosed(open_details = true)))
         }
     }
 
