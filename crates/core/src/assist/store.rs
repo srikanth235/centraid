@@ -9,11 +9,11 @@ use std::io::Cursor;
 
 use base64::Engine as _;
 use centraid_api_proto::core_v1 as wire;
-use centraid_assist::result::Card;
 use centraid_assist::state::{RecentTurn, SessionState, TurnContextCheckpoint};
 use centraid_vault::commands::CommandStatus;
 
 use super::attach::{ImageData, ResolvedAttachments};
+use super::reply::{Item, Reply};
 use crate::handle::HandleState as Handle;
 
 /// Long edge of a stored camera-roll thumbnail in pixels.
@@ -36,7 +36,9 @@ pub struct Said {
     pub text: String,
     pub refusal: Option<&'static str>,
     pub notice: Option<&'static str>,
-    pub cards: Vec<Card>,
+    /// What kind of answer it is; the model's words and a change's have none to say again.
+    pub reply: Option<Reply>,
+    pub items: Vec<Item>,
     /// The apps the answer read, in the order it read them.
     pub apps: Vec<String>,
 }
@@ -56,7 +58,6 @@ pub struct Turned<'a> {
     pub thread: Option<&'a str>,
     /// The turn asks the last question again: it is saved as a new version of it.
     pub revise_last: bool,
-    pub append_to: Option<i64>,
     pub scope: Option<&'a str>,
     pub question: &'a str,
     pub attachments: &'a [AttachmentRef],
@@ -192,9 +193,9 @@ fn stored_code(qualifier: &str) -> Option<String> {
     closed.then(|| qualifier.to_owned())
 }
 
-fn card_json(card: &Card) -> serde_json::Value {
-    let mut out = serde_json::json!({ "entity_id": card.id });
-    if let Some(code) = stored_code(&card.qualifier) {
+fn card_json(item: &Item) -> serde_json::Value {
+    let mut out = serde_json::json!({ "entity_id": item.id });
+    if let Some(code) = stored_code(&item.qualifier) {
         out["qualifier"] = serde_json::json!(code);
     }
     out
@@ -204,9 +205,12 @@ fn command_input(turned: &Turned<'_>, thread: Option<&str>) -> serde_json::Value
     let mut answer = serde_json::json!({
         "outcome": turned.said.outcome,
         "text": turned.said.text,
-        "cards": turned.said.cards.iter().map(card_json).collect::<Vec<_>>(),
+        "cards": turned.said.items.iter().map(card_json).collect::<Vec<_>>(),
         "apps": turned.said.apps,
     });
+    if let Some(reply) = &turned.said.reply {
+        answer["reply"] = serde_json::to_value(reply).unwrap_or_default();
+    }
     if let Some(word) = turned.said.refusal {
         answer["refusal"] = serde_json::json!(word);
     }
@@ -220,9 +224,6 @@ fn command_input(turned: &Turned<'_>, thread: Option<&str>) -> serde_json::Value
     let mut input = serde_json::json!({ "turn": { "question": question, "answer": answer } });
     if let Some(thread) = thread {
         input["thread_id"] = serde_json::json!(thread);
-        if let Some(ordinal) = turned.append_to {
-            input["append_to"] = ordinal.into();
-        }
         if turned.revise_last {
             input["revise_last"] = true.into();
         }
@@ -295,9 +296,6 @@ fn run_save(
 pub fn save(handle: &Handle, turned: &Turned<'_>) -> Option<Saved> {
     if let Some(saved) = run_save(handle, turned, turned.thread, turned.key) {
         return Some(saved);
-    }
-    if turned.append_to.is_some() {
-        return None;
     }
     turned.thread.and_then(|thread| {
         if handle
@@ -471,7 +469,6 @@ mod tests {
                 key: "test-checkpoint-save-1",
                 thread: None,
                 revise_last: false,
-                append_to: None,
                 scope: Some("reminders"),
                 question: "What is due?",
                 attachments: &[],

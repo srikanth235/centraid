@@ -66,6 +66,7 @@ fn confirm(s: &Sample, session_id: u64, pending: &wire::AssistPending) -> wire::
         wire::assist_request::Kind::Confirm(wire::AssistConfirmRequest {
             session_id,
             pending_id: pending.pending_id.clone(),
+            left_out: Vec::new(),
         }),
     );
     assert_eq!(
@@ -87,6 +88,12 @@ fn title_count(s: &Sample, title: &str) -> i64 {
             Ok(v.read(|conn| Ok(centraid_vault::testdoor::live_entities_titled(conn, title)))?)
         })
         .unwrap()
+}
+
+fn today() -> String {
+    use centraid_vault::clock::Clock as _;
+    let now = centraid_vault::clock::format_iso_ms(centraid_vault::clock::SystemClock.now_ms());
+    now[..10].to_owned()
 }
 
 #[test]
@@ -182,14 +189,9 @@ fn filtered_keyset_survives_insertion_and_scopes_exclusions() {
     let first = s.send(id, 1, "Show the Orchard notes");
     let thread_id = first.thread_id.clone();
     let first = answer(&first);
-    assert_eq!(first.cards.len(), 6);
-    let previous = first
-        .cards
-        .iter()
-        .map(|c| c.id.clone())
-        .collect::<std::collections::BTreeSet<_>>();
-    let chip = &first.chips[0];
-    assert_eq!(chip.label, "Show 2 more results");
+    assert_eq!(first.text, "Eight notes about Orchard.");
+    assert_eq!(first.cards.len(), 8);
+    assert!(first.chips.is_empty());
     s.handle
         .command(
             "note.create",
@@ -197,42 +199,23 @@ fn filtered_keyset_survives_insertion_and_scopes_exclusions() {
             "after-page",
         )
         .unwrap();
-    let tapped = s
-        .assist(wire::assist_request::Kind::ChipTap(
-            wire::AssistChipTapRequest {
-                session_id: id,
-                turn_id: 2,
-                chip_id: chip.id.clone(),
-                tz: "UTC".into(),
-                field_name: String::new(),
-                value: String::new(),
-            },
-        ))
-        .unwrap();
-    let Some(wire::assist_response::Kind::Sent(next)) = tapped.kind else {
-        panic!("next page")
-    };
-    let next = answer(&next);
-    assert_eq!(next.cards.len(), 2);
-    assert!(next.chips.is_empty());
     let saved = s
         .handle
         .with_vault(|v| Ok(v.chat_thread(&thread_id)?.unwrap()))
         .unwrap();
-    assert_eq!(saved.messages.last().unwrap().cards.len(), 8);
-    assert_eq!(saved.messages.len(), 2);
-    assert!(next.cards.iter().all(|c| c.title.starts_with("Orchard")
-        && !previous.contains(&c.id)
-        && c.title != "Orchard newest"));
+    let kept = saved.messages.last().unwrap();
+    assert_eq!(kept.cards.len(), 8);
+    assert_eq!(kept.text, first.text);
+    assert!(kept.reply.as_deref().unwrap().contains(r#""kind":"items""#));
     let narrowed = s.send(id, 3, "From those notes, exclude the first result");
     assert!(
         !answer(&narrowed)
             .cards
             .iter()
-            .any(|c| c.id == next.cards[0].id)
+            .any(|c| c.id == first.cards[0].id)
     );
     let count = s.send(id, 4, "How many notes are left in that filtered set?");
-    assert!(answer(&count).text.contains("8 notes"), "{count:?}");
+    assert_eq!(answer(&count).text, "Eight notes about Orchard.");
     assert_eq!(m.prompts.lock().unwrap().len(), 3);
 }
 
@@ -279,17 +262,13 @@ fn totals_and_means_keep_account_currencies_separate() {
             );
             assert!(answer(&result).text.contains(&formatted), "{result:?}");
         }
-        assert!(!answer(&result).found_nothing);
     }
 }
 
 #[test]
 fn a_money_total_that_names_no_date_is_for_this_month_and_says_so() {
     let s = common::chat::sample();
-    let today = centraid_vault::clock::format_iso_ms({
-        use centraid_vault::clock::Clock as _;
-        centraid_vault::clock::SystemClock.now_ms()
-    });
+    let today = today();
     let account = s
         .handle
         .command(
@@ -299,7 +278,7 @@ fn a_money_total_that_names_no_date_is_for_this_month_and_says_so() {
         )
         .unwrap();
     let id = &account.output["id"];
-    for (day, amount) in [(&today[..10], 500), ("2026-03-02", 300)] {
+    for (day, amount) in [(today.as_str(), 500), ("2026-03-02", 300)] {
         let row = s
             .handle
             .command(
@@ -331,19 +310,14 @@ fn health_reads_like_any_other_app() {
     s.handle
         .command(
             "measurement.log",
-            &serde_json::json!({"day":"2026-12-01","metric":"steps","value":1234}),
+            &serde_json::json!({"day":today(),"metric":"steps","value":1234}),
             "health-seed",
         )
         .unwrap();
     install(&s, &["find(daily_figure)"]);
     let id = s.start("");
     let shown = s.send(id, 1, "Show my daily Health figures");
-    assert!(
-        answer(&shown)
-            .cards
-            .iter()
-            .any(|c| c.subtitle.contains("1234"))
-    );
+    assert_eq!(answer(&shown).text, "1,234 steps so far today.");
 }
 
 #[test]
@@ -365,10 +339,13 @@ fn true_count_exceeds_cached_id_limit_and_history_is_recorded_once() {
         1,
         "Find all notes containing Compass. Remember PineMarker.",
     );
-    assert_eq!(answer(&first).cards.len(), 6);
+    assert_eq!(
+        answer(&first).cards.len(),
+        centraid_core::assist::reply::ITEMS
+    );
     let count = s.send(id, 2, "Count that same set of notes");
     assert!(
-        answer(&count).text.contains("more than 1000 notes"),
+        answer(&count).text.starts_with("More than 1,000 notes"),
         "{count:?}"
     );
     assert_eq!(
@@ -485,7 +462,11 @@ fn composable_bulk_do_find_calc_find_chat_find_and_open_locker_wall() {
     assert!(answer(&total).text.contains("$30.00"), "{total:?}");
 
     let chatted = s.send(id, 3, "Summarize my Coffee receipts");
-    assert_eq!(answer(&chatted).text, "A short answer.");
+    assert_eq!(
+        answer(&chatted).text,
+        "Two payments for Coffee on Monday 2 March."
+    );
+    assert_eq!(answer(&chatted).cards.len(), 2);
 
     let locker = s.send(id, 4, "Show my passwords");
     let locker_ans = answer(&locker);
@@ -547,6 +528,7 @@ fn stale_cancelled_and_replayed_chat_actions_only_affect_confirmed_reminders() {
             Kind::Confirm(wire::AssistConfirmRequest {
                 session_id,
                 pending_id: pending.pending_id.clone(),
+                left_out: Vec::new(),
             }),
         )
         .outcome

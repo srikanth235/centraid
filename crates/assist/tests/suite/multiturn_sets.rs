@@ -8,7 +8,7 @@ use centraid_assist::model::{
     CancelFlag, GenerateOutput, GenerateRequest, KvCartridgeKey, LoraMode, Model, ModelError,
     VisionInput,
 };
-use centraid_assist::result::{Card, ChipKind};
+use centraid_assist::result::{Card, Ran, Reduced};
 use centraid_assist::state::{
     EntityHandle, MAX_CHECKPOINT_BYTES, Proposal, SessionState, TurnContextCheckpoint, WorkingSet,
 };
@@ -162,7 +162,6 @@ impl VaultDoor for StubDoor {
         let ids: Vec<[u8; 16]> = (0..120u8).map(|b| [b; 16]).collect();
         Ok(QueryResult {
             summary: None,
-            next_page_count: None,
             working_set: WorkingSet {
                 handle: "@s1".to_owned(),
                 kind: "task".to_owned(),
@@ -177,21 +176,6 @@ impl VaultDoor for StubDoor {
         })
     }
 
-    fn grounded_cards(
-        &self,
-        handle: &Handle,
-        state: &SessionState,
-        _tz: &str,
-    ) -> Result<Vec<Card>, String> {
-        let Handle::Set(h) = handle else {
-            return Err("unknown fixture context".to_owned());
-        };
-        let set = state.working_set(h).ok_or("missing fixture set")?;
-        let mut card = Card::new("money", set.kind.clone(), "expense-1", "Pharmacy");
-        card.subtitle = "$42.50".to_owned();
-        Ok(vec![card])
-    }
-
     fn revalidate_entities(&self, entities: &mut [EntityHandle]) {
         let deleted = self.deleted_ids.lock().unwrap();
         for ent in entities {
@@ -203,7 +187,7 @@ impl VaultDoor for StubDoor {
 }
 
 #[test]
-fn working_set_pagination_zero_ms_chip_within_exclude_and_calc() {
+fn a_read_keeps_its_whole_set_for_within_exclude_and_calc() {
     let catalog = CatalogManifest::compiled();
     let engine = TurnEngine::new(catalog.clone());
     let model = ScriptedModel::new(vec![
@@ -229,44 +213,23 @@ fn working_set_pagination_zero_ms_chip_within_exclude_and_calc() {
         )
         .expect("turn 1");
     let TurnOutcome::Answered {
-        text, cards, chips, ..
+        text,
+        ran: Ran::Read {
+            set, reduced: None, ..
+        },
+        chips,
+        ..
     } = out1
     else {
-        panic!("expected answered");
+        panic!("expected a read");
     };
-    assert_eq!(cards.len(), 6);
-    assert!(
-        text.contains("Task #0"),
-        "expected data-rich summary: {text}"
-    );
+    assert!(text.is_empty() && chips.is_empty(), "{text}");
+    assert_eq!(set.entity_ids.len(), 120);
     assert_eq!(state.working_sets[0].total_count, 120);
     assert_eq!(state.salience_ring[0].title, "Task #0");
-    let show_more = chips
-        .iter()
-        .find(|c| c.kind == ChipKind::ShowMore)
-        .expect("Show more chip")
-        .clone();
-    assert_eq!(show_more.label, "Show 6 more results");
-
     let rendered_state = state.render_session_state();
     assert!(rendered_state.contains("@s1=task[120,paged]"));
     assert!(rendered_state.len() < 400);
-
-    let calls_before = model.call_count();
-    let page2 = engine.handle_chip_tap(&show_more, &door, &mut state, "UTC", &mut |_| {});
-    assert_eq!(
-        model.call_count(),
-        calls_before,
-        "Show more must not invoke LLM"
-    );
-    let TurnOutcome::Answered {
-        cards: p2_cards, ..
-    } = page2
-    else {
-        panic!("expected page 2");
-    };
-    assert_eq!(p2_cards[0].title, "Task #6");
-    assert_eq!(state.salience_ring[0].title, "Task #6");
 
     engine
         .run_turn(
@@ -298,13 +261,13 @@ fn working_set_pagination_zero_ms_chip_within_exclude_and_calc() {
             &mut |_| {},
         )
         .expect("turn 3");
-    let TurnOutcome::Answered {
-        text: calc_text, ..
-    } = out3
-    else {
-        panic!("expected calc answer");
-    };
-    assert!(calc_text.contains("sum") && calc_text.contains("amount"));
+    assert!(matches!(
+        out3,
+        TurnOutcome::Answered {
+            ran: Ran::Read { reduced: Some(Reduced { ref op, ref field }), .. },
+            ..
+        } if op == "sum" && field == "amount"
+    ));
     let q3 = door.last_query.lock().unwrap().clone().expect("q3");
     assert_eq!(q3.kind, "aggregate");
     assert_eq!(q3.aggregate.as_deref(), Some("sum"));
@@ -495,7 +458,6 @@ fn chat_context_prior_money_handle_lists_d0_and_turn_100_o1_invariance() {
         assert!(req.kv_cartridge.is_some());
     }
     assert_ne!(router.kv_cartridge, stock.kv_cartridge);
-    assert!(stock.dynamic_prompt.contains("Pharmacy"));
     assert!(stock.dynamic_prompt.contains("$42.50"));
     assert!(stock.dynamic_prompt.contains("Fixture total"));
     assert_eq!(state.recent_turns.len(), 1);
@@ -880,7 +842,7 @@ fn low_confidence_routing_uses_the_distinct_grounded_alternative() {
 }
 
 #[test]
-fn run_chat_splits_open_vs_grounded_prompts_and_uses_native_chatml_history() {
+fn only_open_talk_reaches_the_model_twice_and_it_carries_the_native_history() {
     let engine = TurnEngine::compiled();
     let model = ScriptedModel::new(vec![
         "chat()",
@@ -923,34 +885,28 @@ fn run_chat_splits_open_vs_grounded_prompts_and_uses_native_chatml_history() {
             &mut |_| {},
         )
         .unwrap();
-    assert!(matches!(grounded, TurnOutcome::Answered { .. }));
+    let TurnOutcome::Answered {
+        ran: Ran::Read { set, .. },
+        ..
+    } = grounded
+    else {
+        panic!("what was found is shown, never described: {grounded:?}");
+    };
+    assert_eq!(set.kind, "task");
 
     let reqs = model.requests.lock().unwrap();
-    assert_eq!(reqs.len(), 4);
+    assert_eq!(reqs.len(), 3);
 
     let open_chat_req = &reqs[1];
     assert_eq!(open_chat_req.lora_mode, LoraMode::Off);
-    assert!(
-        open_chat_req
-            .static_prefix
-            .contains("never invent real-time weather")
-    );
+    assert!(open_chat_req.static_prefix.contains("never invent weather"));
     assert!(
         !open_chat_req
             .static_prefix
-            .contains("using only the supplied vault records")
+            .contains("using only the supplied image or text")
     );
     assert!(!open_chat_req.dynamic_prompt.contains("SESSION_STATE:"));
     assert!(open_chat_req.dynamic_prompt.starts_with(
         "<|im_start|>user\nRemember to buy Ada a birthday card today<|im_end|>\n<|im_start|>assistant\nSaved to reminders.<|im_end|>\n<|im_start|>user\nGive me one simple tip"
     ));
-
-    let grounded_chat_req = &reqs[3];
-    assert_eq!(grounded_chat_req.lora_mode, LoraMode::Off);
-    assert!(
-        grounded_chat_req
-            .static_prefix
-            .contains("using only the supplied vault records or image")
-    );
-    assert!(!grounded_chat_req.dynamic_prompt.contains("SESSION_STATE:"));
 }

@@ -1,0 +1,331 @@
+use std::collections::BTreeSet;
+
+use centraid_api_proto::core_v1 as wire;
+use centraid_assist::ir::{ActCall, Handle, SlotValue};
+use centraid_domain::apps::cards;
+
+use super::lists::noun;
+use super::say::{self, Context};
+use super::{Reads, facts};
+use crate::words::{self, fill};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Act {
+    Add,
+    Complete,
+    Move,
+    Edit,
+    Trash,
+    Delete,
+    Remove,
+    Cancel,
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    act: Act,
+    kind: String,
+    to: Option<String>,
+}
+
+fn act_of(verb: &str, moves: bool) -> Act {
+    match verb {
+        "add" | "create" => Act::Add,
+        "complete" => Act::Complete,
+        "reschedule" => Act::Move,
+        "edit" | "update" if moves => Act::Move,
+        "edit" | "update" | "rename" | "retitle" => Act::Edit,
+        "trash" => Act::Trash,
+        "delete" => Act::Delete,
+        "remove" => Act::Remove,
+        "cancel" => Act::Cancel,
+        _ => Act::Other,
+    }
+}
+
+const DATES: [&str; 2] = ["due", "starts"];
+
+#[must_use]
+pub fn moved(changes: &str) -> Vec<(&str, &str, &str)> {
+    changes
+        .lines()
+        .filter_map(|line| {
+            let (name, values) = line.split_once(": ")?;
+            let (from, to) = values.split_once(" → ")?;
+            Some((name, from, to))
+        })
+        .collect()
+}
+
+impl Step {
+    #[must_use]
+    pub fn of(step: &wire::AssistPendingStep) -> Self {
+        let seen: BTreeSet<&str> = moved(&step.changes)
+            .into_iter()
+            .map(|(name, ..)| name)
+            .filter(|name| !BOOKKEEPING.contains(name))
+            .collect();
+        let moves = seen.iter().any(|name| DATES.contains(name))
+            && seen
+                .iter()
+                .all(|name| DATES.contains(name) || matches!(*name, "due timing" | "ends"));
+        Self {
+            act: act_of(&step.verb, moves),
+            kind: step.kind.clone(),
+            to: (!step.when.is_empty()).then(|| step.when.clone()),
+        }
+    }
+
+    pub(in crate::assist) fn made(call: &ActCall, verb: &str, kind: &str) -> Self {
+        let to = DATES.iter().find_map(|name| match call.slots.get(*name) {
+            Some(SlotValue::Text(day) | SlotValue::Handle(Handle::Date(day))) => Some(day.clone()),
+            _ => None,
+        });
+        let moves = to.is_some()
+            && call.slots.keys().all(|name| {
+                DATES.contains(&name.as_str())
+                    || matches!(name.as_str(), "id" | "due_timing" | "timing" | "ends")
+            });
+        Self {
+            act: act_of(verb, moves),
+            kind: kind.to_owned(),
+            to,
+        }
+    }
+}
+
+pub const BOOKKEEPING: [&str; 12] = [
+    "archived",
+    "position",
+    "starred",
+    "deleted",
+    "deleted at",
+    "created at",
+    "updated at",
+    "edit version",
+    "rev",
+    "revision",
+    "sort",
+    "order",
+];
+
+fn shared(steps: &[Step]) -> (Act, &str, Option<&str>) {
+    let Some(first) = steps.first() else {
+        return (Act::Other, "", None);
+    };
+    let act = if steps.iter().all(|step| step.act == first.act) {
+        first.act
+    } else {
+        Act::Other
+    };
+    let kind = if steps.iter().all(|step| step.kind == first.kind) {
+        first.kind.as_str()
+    } else {
+        ""
+    };
+    let to = first
+        .to
+        .as_deref()
+        .filter(|to| steps.iter().all(|step| step.to.as_deref() == Some(to)));
+    match (act, to) {
+        (Act::Move, None) => (Act::Edit, kind, None),
+        _ => (act, kind, to),
+    }
+}
+
+fn day_of(cx: &Context, at: &str) -> String {
+    let wall = cx.wall(at).unwrap_or_else(|| at.to_owned());
+    let day = wall.get(..10).unwrap_or(&wall);
+    let named = cx.near_or_weekday(day);
+    match cx.clock(&wall) {
+        Some(time) => fill(words::reply_at_time(), &[("day", &named), ("time", &time)]),
+        None => named,
+    }
+}
+
+#[must_use]
+pub fn asks(cx: &Context, steps: &[Step], total: usize, can_leave: bool) -> String {
+    let (act, kind, to) = shared(steps);
+    let to = to.map(|to| day_of(cx, to)).unwrap_or_default();
+    if total == 1 {
+        let template = match act {
+            Act::Add => words::reply_ask_add(),
+            Act::Complete => words::reply_ask_complete(),
+            Act::Move => words::reply_ask_move(),
+            Act::Edit => words::reply_ask_edit(),
+            Act::Trash => words::reply_ask_trash(),
+            Act::Delete => words::reply_ask_delete(),
+            Act::Remove => words::reply_ask_remove(),
+            Act::Cancel => words::reply_ask_cancel(),
+            Act::Other => words::reply_ask_other(),
+        };
+        return fill(template, &[("thing", noun(kind, 1)), ("day", &to)]);
+    }
+    let template = match act {
+        Act::Add => words::reply_these_add(),
+        Act::Complete => words::reply_these_complete(),
+        Act::Move => words::reply_these_move(),
+        Act::Trash => words::reply_these_trash(),
+        Act::Delete => words::reply_these_delete(),
+        Act::Remove => words::reply_these_remove(),
+        Act::Cancel => words::reply_these_cancel(),
+        Act::Edit | Act::Other => words::reply_these_edit(),
+    };
+    let said = fill(template, &[("n", &say::count(total as u64)), ("day", &to)]);
+    if can_leave {
+        format!("{said} {}", words::reply_untick())
+    } else {
+        said
+    }
+}
+
+#[must_use]
+pub fn button(steps: &[Step], total: usize) -> String {
+    let (act, kind, _) = shared(steps);
+    let (one, many) = match act {
+        Act::Add => (words::reply_do_add(), words::reply_do_add_n()),
+        Act::Complete => (words::reply_do_complete(), words::reply_do_complete_n()),
+        Act::Move => (words::reply_do_move(), words::reply_do_move_n()),
+        Act::Trash => (words::reply_do_trash(), words::reply_do_trash_n()),
+        Act::Delete => (words::reply_do_delete(), words::reply_do_delete_n()),
+        Act::Remove => (words::reply_do_remove(), words::reply_do_remove_n()),
+        Act::Cancel => (words::reply_do_cancel(), words::reply_do_cancel_n()),
+        Act::Edit | Act::Other => (words::reply_do_edit(), words::reply_do_edit_n()),
+    };
+    fill(
+        if steps.len() > 1 { many } else { one },
+        &[("n", &total.to_string()), ("thing", noun(kind, 1))],
+    )
+}
+
+pub(in crate::assist) fn did(
+    reads: &mut impl Reads,
+    cx: &Context,
+    steps: &[Step],
+    first: Option<&str>,
+) -> String {
+    let (act, kind, to) = shared(steps);
+    let day = to.map(|to| day_of(cx, to)).unwrap_or_default();
+    let n = say::count(steps.len() as u64);
+    if steps.len() != 1 {
+        let template = match act {
+            Act::Add => words::reply_did_add_n(),
+            Act::Complete => words::reply_did_complete_n(),
+            Act::Move => words::reply_did_move_n(),
+            Act::Edit => words::reply_did_edit_n(),
+            Act::Trash => words::reply_did_trash_n(),
+            Act::Delete => words::reply_did_delete_n(),
+            Act::Remove => words::reply_did_remove_n(),
+            Act::Cancel => words::reply_did_cancel_n(),
+            Act::Other => words::reply_did_n(),
+        };
+        return fill(
+            template,
+            &[
+                ("n", &n),
+                ("things", noun(kind, steps.len() as u64)),
+                ("day", &day),
+            ],
+        );
+    }
+    if act == Act::Add && kind == "task" {
+        let list = first
+            .and_then(|id| {
+                reads
+                    .rows(&cards::TASKS, &cards::args(&[id.to_owned()]))
+                    .into_iter()
+                    .next()
+            })
+            .and_then(|card| card.row.parent_id)
+            .and_then(|list| facts::name_of(reads, &list));
+        return match (list, to) {
+            (Some(list), Some(_)) => fill(
+                words::reply_did_add_to_for(),
+                &[("list", &list), ("day", &day)],
+            ),
+            (Some(list), None) => fill(words::reply_did_add_to(), &[("list", &list)]),
+            (None, Some(_)) => fill(words::reply_did_add_for(), &[("day", &day)]),
+            (None, None) => fill(
+                words::reply_did_add(),
+                &[("thing", &say::opening(noun(kind, 1)))],
+            ),
+        };
+    }
+    let template = match act {
+        Act::Add => words::reply_did_add(),
+        Act::Complete => words::reply_did_complete(),
+        Act::Move => words::reply_did_move(),
+        Act::Edit => words::reply_did_edit(),
+        Act::Trash => words::reply_did_trash(),
+        Act::Delete => words::reply_did_delete(),
+        Act::Remove => words::reply_did_remove(),
+        Act::Cancel => words::reply_did_cancel(),
+        Act::Other => words::reply_did_other(),
+    };
+    fill(
+        template,
+        &[("thing", &say::opening(noun(kind, 1))), ("day", &day)],
+    )
+}
+
+pub(in crate::assist) fn stale(reads: &mut impl Reads, calls: &[ActCall]) -> String {
+    let title = match calls {
+        [only] => target(only).and_then(|id| facts::name_of(reads, id)),
+        _ => None,
+    };
+    match title {
+        Some(title) => fill(words::reply_stale(), &[("title", &title)]),
+        None => words::reply_stale_n().to_owned(),
+    }
+}
+
+pub(in crate::assist) fn without(
+    proposal: &mut centraid_assist::state::Proposal,
+    left_out: &[u32],
+) -> bool {
+    if left_out.is_empty() {
+        return true;
+    }
+    if !can_leave(&proposal.calls) {
+        return false;
+    }
+    let left: BTreeSet<usize> = left_out
+        .iter()
+        .filter_map(|at| usize::try_from(*at).ok())
+        .collect();
+    let mut at = 0;
+    let mut gone = BTreeSet::new();
+    proposal.calls.retain(|call| {
+        let keep = !left.contains(&at);
+        at += 1;
+        if !keep && let Some(id) = target(call) {
+            gone.insert(id.to_owned());
+        }
+        keep
+    });
+    proposal.pre_images.retain(|id, _| !gone.contains(id));
+    !proposal.calls.is_empty()
+}
+
+fn target(call: &ActCall) -> Option<&str> {
+    match call.slots.get("id")? {
+        SlotValue::Text(id) | SlotValue::Handle(Handle::Entity(id)) => Some(id),
+        SlotValue::Json(serde_json::Value::String(id)) => Some(id),
+        _ => None,
+    }
+}
+
+pub(in crate::assist) fn can_leave(calls: &[ActCall]) -> bool {
+    let targets: BTreeSet<&str> = calls.iter().filter_map(target).collect();
+    calls.len() > 1
+        && targets.len() == calls.len()
+        && !calls
+            .iter()
+            .flat_map(|call| call.slots.values())
+            .any(|slot| {
+                matches!(slot, SlotValue::Handle(Handle::ChainRef(_)))
+                    || matches!(slot, SlotValue::HandleList(list)
+                    if list.iter().any(|one| matches!(one, Handle::ChainRef(_))))
+            })
+}

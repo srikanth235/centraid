@@ -10,7 +10,7 @@ pub mod files;
 #[cfg(debug_assertions)]
 pub mod mock;
 mod query;
-mod said;
+pub mod reply;
 pub mod starters;
 pub mod store;
 
@@ -23,7 +23,7 @@ use centraid_api_proto::core_v1 as wire;
 use centraid_assist::host::ModelHost;
 use centraid_assist::ir::SlotValue;
 use centraid_assist::model::{BundlePaths, CancelFlag, EngineHandle, ModelError};
-use centraid_assist::result::{Card, Chip, ChipKind, Guide};
+use centraid_assist::result::{Chip, ChipKind, Guide, Ran};
 use centraid_assist::state::SessionState;
 use centraid_assist::suggest::suggest_in;
 use centraid_assist::turn::{CommitOutcome, TurnEngine, TurnEvent, TurnOutcome};
@@ -289,22 +289,17 @@ impl Handle {
 // Wire conversions
 // ---------------------------------------------------------------------------
 
-fn card_to_wire(card: &Card) -> wire::AssistCard {
+fn item_to_wire(item: &reply::Item) -> wire::AssistCard {
     wire::AssistCard {
-        app: card.app.clone(),
-        entity: card.entity.clone(),
-        id: card.id.clone(),
-        qualifier: card.qualifier.clone(),
-        title: card.title.clone(),
-        subtitle: card.subtitle.clone(),
-        meta: card.meta.clone(),
+        entity: item.kind.clone(),
+        id: item.id.clone(),
+        qualifier: item.qualifier.clone(),
     }
 }
 
 fn chip_to_wire(chip: &Chip) -> wire::AssistChip {
     let kind = match chip.kind {
         ChipKind::ResolveSlot => wire::AssistChipKind::ResolveSlot,
-        ChipKind::ShowMore => wire::AssistChipKind::ShowMore,
         ChipKind::OpenRoute => wire::AssistChipKind::OpenRoute,
     };
     wire::AssistChip {
@@ -939,71 +934,82 @@ fn run_turn(handle: &Handle, asked: &wire::AssistSendRequest, running: &Running)
     let vision = resolved_attachments.vision_input();
     let ocr_lines = &resolved_attachments.ocr_lines;
 
-    let mut read_ran = false;
     let mut read_apps: Vec<String> = Vec::new();
-    let outcome = engine.run_turn(
-        model.as_ref(),
-        &door,
-        prompt_state,
-        &text,
-        ocr_lines,
-        vision,
-        &tz,
-        running.cancel.clone(),
-        &mut |event| match event {
-            TurnEvent::Activity { app, op } => {
-                read_ran = true;
-                if !centraid_domain::catalogue::ACTIONS
-                    .iter()
-                    .any(|action| action.name() == op)
-                    && centraid_vault::roster::is_app(&app)
-                    && !read_apps.contains(&app)
-                {
-                    read_apps.push(app.clone());
+    let shape = asked
+        .attachments
+        .is_empty()
+        .then(|| reply::shape(&text))
+        .flatten();
+    let outcome = if shape.is_some() {
+        prompt_state.record_turn(&text, "");
+        Ok(TurnOutcome::Answered {
+            text: String::new(),
+            ran: Ran::Told,
+            chips: Vec::new(),
+            guide: None,
+            pending: None,
+        })
+    } else {
+        engine.run_turn(
+            model.as_ref(),
+            &door,
+            prompt_state,
+            &text,
+            ocr_lines,
+            vision,
+            &tz,
+            running.cancel.clone(),
+            &mut |event| match event {
+                TurnEvent::Activity { app, op } => {
+                    if !centraid_domain::catalogue::ACTIONS
+                        .iter()
+                        .any(|action| action.name() == op)
+                        && centraid_vault::roster::is_app(&app)
+                        && !read_apps.contains(&app)
+                    {
+                        read_apps.push(app.clone());
+                    }
+                    emit(
+                        handle,
+                        session_id,
+                        turn_id,
+                        wire::assist_event::Kind::Activity(wire::AssistActivity { app, tool: op }),
+                    );
                 }
-                emit(
+                TurnEvent::Token(piece) => emit(
                     handle,
                     session_id,
                     turn_id,
-                    wire::assist_event::Kind::Activity(wire::AssistActivity { app, tool: op }),
-                );
-            }
-            TurnEvent::Cards(cards) => emit(
-                handle,
-                session_id,
-                turn_id,
-                wire::assist_event::Kind::Cards(wire::AssistCards {
-                    cards: cards.iter().map(card_to_wire).collect(),
-                }),
-            ),
-            TurnEvent::Token(piece) => emit(
-                handle,
-                session_id,
-                turn_id,
-                wire::assist_event::Kind::Token(wire::AssistToken { text: piece }),
-            ),
-            TurnEvent::Pending(proposal) => {
-                let wire_pending =
-                    door::proposal_to_wire(&proposal, locked(&door.pending).as_ref());
-                *locked(&slot.last_pending_wire) = Some(wire_pending.clone());
-                emit(
-                    handle,
-                    session_id,
-                    turn_id,
-                    wire::assist_event::Kind::Pending(wire_pending),
-                );
-            }
-        },
-    );
+                    wire::assist_event::Kind::Token(wire::AssistToken { text: piece }),
+                ),
+                TurnEvent::Pending(proposal) => {
+                    let wire_pending =
+                        door::proposal_to_wire(&proposal, locked(&door.pending).as_ref());
+                    *locked(&slot.last_pending_wire) = Some(wire_pending.clone());
+                    emit(
+                        handle,
+                        session_id,
+                        turn_id,
+                        wire::assist_event::Kind::Pending(wire_pending),
+                    );
+                }
+            },
+        )
+    };
 
     match outcome {
         Ok(TurnOutcome::Answered {
-            text: reply_text,
-            cards,
+            text: engine_text,
+            ran,
             chips,
             guide,
             pending,
         }) => {
+            let answered = answer_of(handle, &tz, &text, engine_text, &ran, shape, &read_apps);
+            branch
+                .as_mut()
+                .unwrap_or(&mut state)
+                .replace_recent_reply(&answered.text);
             let answered_state = branch.as_ref().unwrap_or(&state);
             let pending = pending
                 .map(|p| *p)
@@ -1020,10 +1026,11 @@ fn run_turn(handle: &Handle, asked: &wire::AssistSendRequest, running: &Running)
             let thread = locked(&slot.thread).clone();
             let said = store::Said {
                 outcome: if parked { "proposed" } else { "answered" },
-                text: reply_text.clone(),
+                text: answered.text.clone(),
                 refusal: None,
                 notice: None,
-                cards: cards.clone(),
+                reply: answered.reply.clone(),
+                items: answered.items.clone(),
                 apps: read_apps.clone(),
             };
             let saved = store::save(
@@ -1032,7 +1039,6 @@ fn run_turn(handle: &Handle, asked: &wire::AssistSendRequest, running: &Running)
                     key: &format!("thread.save_turn:{session_id}:{turn_id}"),
                     thread: thread.as_deref(),
                     revise_last: branch.is_some(),
-                    append_to: None,
                     scope: scope.as_deref(),
                     question: text.trim(),
                     attachments: &refs,
@@ -1055,27 +1061,23 @@ fn run_turn(handle: &Handle, asked: &wire::AssistSendRequest, running: &Running)
             *locked(&slot.last_attachments) = refs;
             slot.last_saved.store(saved.is_some(), Ordering::SeqCst);
             if let Some(s) = &saved {
-                bind_saved_proposal(&mut state, s, &reply_text);
+                bind_saved_proposal(&mut state, s, &answered.text);
                 slot.last_ordinal
                     .store(s.assistant_ordinal, Ordering::SeqCst);
                 *locked(&slot.thread) = Some(s.thread_id.clone());
             }
-            let found_nothing = read_ran
-                && cards.is_empty()
-                && !parked
-                && guide.is_none()
-                && state
-                    .working_sets
-                    .last()
-                    .is_some_and(|s| s.total_count == 0);
             let wire_answer = wire::AssistAnswer {
-                text: reply_text,
-                cards: cards.iter().map(card_to_wire).collect(),
+                text: answered.text,
+                cards: answered.items.iter().map(item_to_wire).collect(),
                 notices: Vec::new(),
                 pending: wire_pending,
                 chips: chips.iter().map(chip_to_wire).collect(),
                 guide: guide.as_ref().map(guide_to_wire),
-                found_nothing,
+                reply: answered
+                    .reply
+                    .as_ref()
+                    .map(reply::Reply::write)
+                    .unwrap_or_default(),
             };
             Ok(Reply {
                 outcome: wire::assist_sent::Outcome::Answered(Box::new(wire_answer)),
@@ -1107,6 +1109,82 @@ fn run_turn(handle: &Handle, asked: &wire::AssistSendRequest, running: &Running)
     }
 }
 
+struct Answered {
+    text: String,
+    reply: Option<reply::Reply>,
+    items: Vec<reply::Item>,
+}
+
+fn answer_of(
+    handle: &Handle,
+    tz: &str,
+    question: &str,
+    text: String,
+    ran: &Ran,
+    shape: Option<(reply::Cannot, Option<&'static str>)>,
+    apps: &[String],
+) -> Answered {
+    let plain = |text: String, reply: Option<reply::Reply>| Answered {
+        text,
+        reply,
+        items: Vec::new(),
+    };
+    if let Some((what, metric)) = shape {
+        let reply = reply::Reply::Cannot {
+            what,
+            metric: metric.map(str::to_owned),
+        };
+        let text = said(handle, tz, |_, cx| {
+            Some(reply::cannot_words(cx, what, metric))
+        });
+        return plain(text.unwrap_or_default(), Some(reply));
+    }
+    match ran {
+        Ran::Told => plain(text, None),
+        Ran::Talked { attached: true } => plain(text, Some(reply::Reply::Attached)),
+        Ran::Talked { attached: false } => plain(text, Some(reply::Reply::Talk)),
+        Ran::Read {
+            set,
+            reduced,
+            shared_name,
+        } => said(handle, tz, |conn, cx| {
+            let (reply, items) = reply::plan::plan(
+                conn,
+                cx,
+                &reply::plan::Read {
+                    question,
+                    set,
+                    reduced: reduced.as_ref(),
+                    shared_name: shared_name.as_deref(),
+                    summary: &text,
+                    apps,
+                },
+            )?;
+            Some(Answered {
+                text: reply::sentence(conn, cx, &reply, &items),
+                reply: Some(reply),
+                items,
+            })
+        })
+        .unwrap_or_else(|| plain(text, None)),
+    }
+}
+
+fn said<T>(
+    handle: &Handle,
+    tz: &str,
+    with: impl FnOnce(&centraid_vault::rusqlite::Connection, &reply::Context) -> Option<T>,
+) -> Option<T> {
+    let twelve = handle.hour_cycle_12();
+    handle
+        .with_vault(|vault| {
+            let cx = reply::Context::new(tz, vault.clock().now_ms(), twelve, false);
+            Ok(vault.read(|conn| Ok(cx.as_ref().and_then(|cx| with(conn, cx))))?)
+        })
+        .ok()
+        .flatten()
+}
+
 /// 0-ms Rust execution of `AssistChipTapRequest` (Proposal pill edits or quick-tap chips) without
 /// touching the LLM.
 fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire::AssistResponse> {
@@ -1131,7 +1209,7 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
     let door = handle.assist_door().with_working_sets(&state.working_sets);
 
     let is_field_edit = !asked.field_name.is_empty();
-    let (outcome, tap_key, is_show_more) = if is_field_edit {
+    let (outcome, tap_key) = if is_field_edit {
         let outcome = TurnEngine::compiled().apply_proposal_field(
             &asked.field_name,
             &asked.value,
@@ -1143,7 +1221,6 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
         (
             outcome,
             format!("field:{}:{}", asked.field_name, asked.chip_id),
-            false,
         )
     } else {
         let chip = locked(&slot.last_chips)
@@ -1153,19 +1230,15 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
             .ok_or_else(|| invalid(format!("unknown chip `{}`", asked.chip_id)))?;
         let outcome =
             TurnEngine::compiled().handle_chip_tap(&chip, &door, &mut state, &tz, &mut |_| {});
-        (
-            outcome,
-            format!("chip:{}", chip.id),
-            chip.kind == ChipKind::ShowMore,
-        )
+        (outcome, format!("chip:{}", chip.id))
     };
 
     let TurnOutcome::Answered {
         text,
-        cards,
         chips,
         guide,
         pending,
+        ..
     } = outcome
     else {
         let TurnOutcome::Refused { detail, .. } = outcome else {
@@ -1208,16 +1281,14 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
             text: text.clone(),
             refusal: None,
             notice: None,
-            cards: cards.clone(),
-            apps: Vec::new(),
+            ..store::Said::default()
         };
         let saved = store::save(
             handle,
             &store::Turned {
                 key: &format!("thread.save_turn:{session_id}:{turn_id}:{tap_key}"),
                 thread: Some(&thread),
-                revise_last: !is_show_more,
-                append_to: is_show_more.then(|| slot.last_ordinal.load(Ordering::SeqCst)),
+                revise_last: true,
                 scope: state.scope_app.as_deref(),
                 question: &turn.user,
                 attachments: &refs,
@@ -1234,20 +1305,8 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
         }
         slot.last_saved.store(saved.is_some(), Ordering::SeqCst);
     }
-    let cards = cards.iter().map(card_to_wire).collect::<Vec<_>>();
-    if !cards.is_empty() {
-        emit(
-            handle,
-            session_id,
-            turn_id,
-            wire::assist_event::Kind::Cards(wire::AssistCards {
-                cards: cards.clone(),
-            }),
-        );
-    }
     let wire_answer = wire::AssistAnswer {
         text,
-        cards,
         pending,
         chips: chips.iter().map(chip_to_wire).collect(),
         guide: guide.as_ref().map(guide_to_wire),
@@ -1284,7 +1343,7 @@ fn confirm(handle: &Handle, asked: &wire::AssistConfirmRequest) -> Result<wire::
         };
         (prop, state.working_sets.clone())
     };
-    let Some(proposal) = proposal else {
+    let Some(mut proposal) = proposal else {
         return Ok(settled_response(
             &asked.pending_id,
             wire::AssistSettleOutcome::NothingWaiting,
@@ -1299,6 +1358,9 @@ fn confirm(handle: &Handle, asked: &wire::AssistConfirmRequest) -> Result<wire::
             "This change still needs details before applying.".to_owned(),
             Vec::new(),
         ));
+    }
+    if !reply::change::without(&mut proposal, &asked.left_out) {
+        return Err(invalid("those steps cannot be left out"));
     }
     let tz = locked(&slot.last_tz).clone();
     let door = handle.assist_door().with_working_sets(&working_sets);
@@ -1335,9 +1397,32 @@ fn confirm(handle: &Handle, asked: &wire::AssistConfirmRequest) -> Result<wire::
                     .collect::<Vec<_>>()
                     .join(", ")
             });
+            drop(state);
+            let made = settled_steps(&proposal, &committed.undo);
+            let steps: Vec<_> = proposal
+                .calls
+                .iter()
+                .zip(&made)
+                .map(|(call, (verb, _))| {
+                    let (_, _, command) = door::resolve_op(&call.op);
+                    let kind = command.split('.').next().unwrap_or_default();
+                    reply::change::Step::made(call, verb, kind)
+                })
+                .collect();
+            let first = made.first().and_then(|(_, id)| id.as_deref());
+            let line = said(handle, &tz, |conn, cx| {
+                Some(reply::change::did(&mut reply::On(conn), cx, &steps, first))
+            })
+            .unwrap_or(line);
             (wire::AssistSettleOutcome::Applied, Some("applied"), line)
         }
-        CommitOutcome::Stale { line } => (wire::AssistSettleOutcome::Stale, Some("stale"), line),
+        CommitOutcome::Stale { line } => {
+            let line = said(handle, &tz, |conn, _| {
+                Some(reply::change::stale(&mut reply::On(conn), &proposal.calls))
+            })
+            .unwrap_or(line);
+            (wire::AssistSettleOutcome::Stale, Some("stale"), line)
+        }
         CommitOutcome::Refused { line } => {
             (wire::AssistSettleOutcome::Refused, Some("failed"), line)
         }
@@ -1459,9 +1544,8 @@ fn dismiss(handle: &Handle, asked: &wire::AssistDismissRequest) -> Result<wire::
 
 #[cfg(test)]
 mod tests {
-    use centraid_assist::ir::{ActCall, QueryCall};
+    use centraid_assist::ir::ActCall;
     use centraid_assist::state::{Proposal, ProposalField, ProposalOption};
-    use centraid_assist::turn::VaultDoor as _;
     use std::time::Duration;
 
     use super::*;
@@ -1636,19 +1720,8 @@ mod tests {
     }
 
     #[test]
-    fn chip_tap_executes_zero_ms_show_more_pagination_and_proposal_pill_resolution() {
+    fn a_change_with_a_missing_detail_waits_until_a_tap_fills_it() {
         let (_dir, handle) = open_test_core();
-        let door = handle.assist_door();
-
-        for i in 1..=8 {
-            let add = vec![ActCall {
-                op: "task.add".to_owned(),
-                slots: BTreeMap::from([("title".to_owned(), SlotValue::Text(format!("Task {i}")))]),
-            }];
-            let preview = door.dry_run_savepoint(&add, "UTC").unwrap();
-            door.commit_pending(&preview.proposal, "UTC").unwrap();
-        }
-
         let started = answer(
             &handle,
             &wire::AssistRequest {
@@ -1662,70 +1735,6 @@ mod tests {
             Some(wire::assist_response::Kind::Started(s)) => s.session_id,
             other => panic!("unexpected: {other:?}"),
         };
-
-        let page0 = door
-            .execute_query(
-                &QueryCall {
-                    kind: "task".to_owned(),
-                    within: None,
-                    exclude: Vec::new(),
-                    filters: BTreeMap::new(),
-                    aggregate: None,
-                    page: Some(0),
-                },
-                "UTC",
-            )
-            .unwrap();
-        assert_eq!(page0.cards.len(), 6);
-        assert!(page0.has_more);
-        let set_handle = "@s1".to_owned();
-
-        let chip_id = {
-            let slot = handle.assist.slot(session_id).unwrap();
-            assert_eq!(
-                locked(&slot.state).register_working_set(page0.working_set),
-                set_handle
-            );
-            let chip_id = {
-                let state = locked(&slot.state);
-                let set = state
-                    .working_set(&set_handle)
-                    .expect("the working set is registered");
-                centraid_assist::turn::page_chip_id(set)
-            };
-            locked(&slot.last_chips).push(Chip {
-                id: chip_id.clone(),
-                label: "Show more".to_owned(),
-                kind: ChipKind::ShowMore,
-                payload: set_handle,
-            });
-            chip_id
-        };
-
-        let tapped = answer(
-            &handle,
-            &wire::AssistRequest {
-                kind: Some(wire::assist_request::Kind::ChipTap(
-                    wire::AssistChipTapRequest {
-                        session_id,
-                        turn_id: 1,
-                        chip_id: chip_id.clone(),
-                        tz: "UTC".to_owned(),
-                        field_name: String::new(),
-                        value: String::new(),
-                    },
-                )),
-            },
-        )
-        .expect("show more succeeds");
-        let Some(wire::assist_response::Kind::Sent(sent)) = tapped.kind else {
-            panic!("expected Sent");
-        };
-        let Some(wire::assist_sent::Outcome::Answered(ans)) = sent.outcome.clone() else {
-            panic!("expected Answered, got {:?}", sent.outcome);
-        };
-        assert_eq!(ans.cards.len(), 2, "remaining 2 tasks returned on page 1");
-        assert!(ans.chips.is_empty(), "no further pages");
 
         {
             let slot = handle.assist.slot(session_id).unwrap();
@@ -1766,6 +1775,7 @@ mod tests {
                     wire::AssistConfirmRequest {
                         session_id,
                         pending_id: "proposal-1".to_owned(),
+                        left_out: Vec::new(),
                     },
                 )),
             },
@@ -1814,6 +1824,7 @@ mod tests {
                     wire::AssistConfirmRequest {
                         session_id,
                         pending_id: pending.pending_id,
+                        left_out: Vec::new(),
                     },
                 )),
             },
