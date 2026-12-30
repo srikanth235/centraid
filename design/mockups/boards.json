@@ -226,18 +226,23 @@
           ]
         },
         {
-          "title": "Locker, filling and files (target)",
+          "title": "Locker, words, codes and files",
+          "boards": [
+            {"name": "LockerScanCode", "title": "3 · Scan the QR code for one-time codes"},
+            {"name": "LockerPhrase", "title": "3 · Generate words that are easy to type"},
+            {"name": "LockerPin", "title": "3 · Generate a PIN"},
+            {"name": "LockerFiles", "title": "2 · Files kept inside an item"}
+          ]
+        },
+        {
+          "title": "Locker, filling in other apps (target)",
           "boards": [
             {"name": "LockerFill", "title": "6 · Fill a password in another app"},
             {"name": "LockerFillPick", "title": "6 · Choose the login, after the owner check"},
             {"name": "LockerFillSave", "title": "6 · Save a new login, offered by Android"},
             {"name": "LockerFillOn", "title": "6 · Turn on filling in other apps"},
             {"name": "LockerPasskeyNew", "title": "7 · Create a passkey"},
-            {"name": "LockerPasskeyUse", "title": "7 · Sign in with a passkey"},
-            {"name": "LockerScanCode", "title": "3 · Scan the QR code for one-time codes"},
-            {"name": "LockerPhrase", "title": "3 · Generate words that are easy to type"},
-            {"name": "LockerPin", "title": "3 · Generate a PIN"},
-            {"name": "LockerFiles", "title": "2 · Files kept inside an item"}
+            {"name": "LockerPasskeyUse", "title": "7 · Sign in with a passkey"}
           ]
         },
         {
@@ -602,6 +607,7 @@
           "title": "Android: Locker, People, Docs, Money, Notes, Photos, Chat, recovery key",
           "boards": [
             {"name": "AndroidLocker", "title": "1 · Locker on Android"},
+            {"name": "AndroidLockerFill", "title": "1 · Fill a password on Android"},
             {"name": "AndroidPeople", "title": "2 · People on Android"},
             {"name": "AndroidCalendar", "title": "2 · Calendar day on Android"},
             {"name": "AndroidDocs", "title": "3 · Docs on Android"},

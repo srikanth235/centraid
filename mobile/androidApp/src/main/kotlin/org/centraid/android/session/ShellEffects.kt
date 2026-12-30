@@ -827,6 +827,8 @@ private fun appDetailsIntent(packageName: String) =
 internal fun settingsIntent(system: String, packageName: String): Intent = when {
     system == "location_services" -> Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
     system == "screen_lock" -> Intent(Settings.ACTION_SECURITY_SETTINGS)
+    system == "autofill" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ->
+        Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE, Uri.fromParts("package", packageName, null))
     system == "exact_alarms" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
         Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.fromParts("package", packageName, null))
     system == "notifications" ->

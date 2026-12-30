@@ -187,12 +187,7 @@ internal fun HostScreenEffects(
 
         override suspend fun performShell(effect: ShellEffect): ShellEffectResult = withContext(Dispatchers.Main) {
             when {
-                effect.owner_check != null -> {
-                    val requested = effect.owner_check!!
-                    val check = ownerCheckRequest(requested)
-                    val checked = OwnerPrompt.check(context, check)
-                    shellOwnerAnswer(requested.cancel, checked, noPasscode = OwnerPrompt.noScreenLock(context))
-                }
+                effect.owner_check != null -> checkOwner(context, effect.owner_check!!)
                 effect.preview_file != null -> previewDoor.show(effect.preview_file!!)
                 effect.show_sealed_file != null -> previewDoor.show(context, effect.show_sealed_file!!)
                 effect.save_file != null -> saveRoomFile(context, effect.save_file!!, asks.save.ask(effect.save_file!!.name))
@@ -339,6 +334,13 @@ internal class ScreenshotShieldLease {
         heldWindow = null
     }
 }
+
+internal suspend fun checkOwner(context: Context, asked: centraid.core.v1.ShellOwnerCheck): ShellEffectResult =
+    shellOwnerAnswer(
+        asked.cancel,
+        OwnerPrompt.check(context, ownerCheckRequest(asked)),
+        noPasscode = OwnerPrompt.noScreenLock(context),
+    )
 
 internal fun ownerCheckRequest(effect: centraid.core.v1.ShellOwnerCheck): OwnerCheck = OwnerCheck(
     ask = !effect.cancel,

@@ -311,6 +311,12 @@ fn the_keyboard_and_the_wall_name_no_item() {
         ..Default::default()
     });
     assert_eq!(phone.ask(passkey.clone()).suggestion, Some(suggestion));
+    let no_site = Ask::Offered(wire::LockerFillOffered {
+        place: at("localhost"),
+        passkey: true,
+        ..Default::default()
+    });
+    assert!(phone.ask(no_site).suggestion.is_none());
 
     let mut page = phone.page(fill_at(HERE, false));
     let wall = page.says();
@@ -721,11 +727,13 @@ fn the_page_that_turns_filling_on_says_how_and_when_it_is_and_keeps_its_switches
     let back = foreground(&phone.handle);
     let page = turned_on(&phone, &back, G::Granted);
     assert!(page.contains("Fill from Locker") && !page.contains("Come back here"));
+    assert!(!page.contains("Chrome"));
     assert!(page.contains("Passkeys"));
 
     let android = opened("android");
     let page = turned_on(&phone, &android, G::Refused);
     assert!(page.contains("2. Choose Centraid") && !page.contains("AutoFill"));
+    assert!(page.contains("Chrome has a switch of its own"));
     let page = turned_on(&phone, &foreground(&phone.handle), G::Limited);
     assert!(page.contains("One-time codes") && !page.contains("Passkeys"));
     let page = turned_on(&phone, &foreground(&phone.handle), G::Unavailable);

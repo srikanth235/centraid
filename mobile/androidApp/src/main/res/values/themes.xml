@@ -22,6 +22,13 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 
+    <!-- Locker's page over another app: only its sheet is drawn, and the app stays in sight behind it. -->
+    <style name="Theme.Centraid.Over" parent="Theme.Centraid">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
+
     <!--
       THE LAUNCH THEME (#1273): the window the system draws while the process starts, the assembled
       mark on the page colour. `MainActivity` swaps to `Theme.Centraid` before it draws anything.

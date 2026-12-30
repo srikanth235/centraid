@@ -112,6 +112,15 @@ internal class RoomClient internal constructor(
     @Volatile var followPassAccepted: ((FollowRequest) -> Unit)? = null
     private val roomEffectDispatcher = RoomShellEffectPerformer(::performShellEffect)
 
+    /** A second client of the same core, drawing one tab: what the core says of the rest goes to the app's own. */
+    private var only: Pair<String, (RoomShown) -> Unit>? = null
+
+    fun showsOnly(tab: String, others: (RoomShown) -> Unit) {
+        only = tab to others
+    }
+
+    fun hear(shown: RoomShown) = applyShown(shown)
+
     val tabs: StateFlow<Map<String, RoomShown>> = byTab.asStateFlow()
     val underSheets: StateFlow<Map<String, RoomShown>> = underByTab.asStateFlow()
     val activeTab: StateFlow<String> = selectedTab.asStateFlow()
@@ -585,7 +594,9 @@ internal class RoomClient internal constructor(
                 val shownEpoch = it.shown.filter { shown -> shown.room?.secure == true }.maxOfOrNull { shown -> shown.secure_epoch } ?: 0L
                 minimumSecureEpoch = maxOf(minimumSecureEpoch, it.secure_epoch, shownEpoch)
             }
-            room?.shown.orEmpty().forEach(::applyShown)
+            room?.shown.orEmpty().forEach { shown ->
+                only?.takeIf { it.first != shown.tab }?.second?.invoke(shown) ?: applyShown(shown)
+            }
             val effects = room?.effects.orEmpty().filterNot { effect ->
                 staleRoomResponse && isSecureEffect(effect)
             }.filterNot { effect ->

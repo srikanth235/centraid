@@ -7,6 +7,7 @@ use centraid_core::locker_fill::{
     ALLOWED_KEY, About, Allowed, Boxes, Desk, Filled, Keep, Kept, Login, Made, Place, ROOM,
     Refusal, View,
 };
+use centraid_vault::commands::locker::addresses::passkey_site;
 use wire::FollowGrant;
 use wire::shell_effect_result::Outcome as Answer;
 use wire::shell_fill_answer::Answer as Fill;
@@ -174,6 +175,9 @@ impl RoomScreen for TurnOn {
                 .into_block(),
             blocks::footnote(&words::fill_on_note(EN)),
         ]);
+        if b.door.platform() == "android" {
+            content.push(blocks::footnote(&words::fill_on_chrome(EN)));
+        }
         page.ready(content).build()
     }
 
@@ -218,14 +222,16 @@ pub(super) fn offered(
     desk: Option<&Desk>,
     offered: &wire::LockerFillOffered,
 ) -> wire::LockerFillResponse {
+    let place = Place::of(offered.place.as_ref()).shown();
     let suggestion = desk
         .filter(|desk| {
             let allowed = desk.allowed();
-            allowed.of_boxes(Boxes::of(&offered.boxes)).any() || offered.passkey && allowed.passkeys
+            allowed.of_boxes(Boxes::of(&offered.boxes)).any()
+                || offered.passkey && allowed.passkeys && passkey_site(&place).is_some()
         })
         .map(|_| wire::LockerFillSuggestion {
             title: words::title(EN),
-            subtitle: Place::of(offered.place.as_ref()).shown(),
+            subtitle: place.clone(),
             all_label: words::fill_all(EN),
         });
     wire::LockerFillResponse {

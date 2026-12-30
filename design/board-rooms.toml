@@ -1169,6 +1169,9 @@ reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake
 [AndroidLocker]
 reach = "manual: secure room: the owner check runs first"
 
+[AndroidLockerFill]
+reach = "manual: the phone's own list, over another app"
+
 [AndroidPeople]
 room = "people"
 world = "demo"
@@ -2124,16 +2127,16 @@ reach = "manual: not built yet (target)"
 reach = "manual: not built yet (target)"
 
 [LockerScanCode]
-reach = "manual: not built yet (target)"
+reach = "manual: secure room: the owner check runs first"
 
 [LockerPhrase]
-reach = "manual: not built yet (target)"
+reach = "manual: secure room: the owner check runs first"
 
 [LockerPin]
-reach = "manual: not built yet (target)"
+reach = "manual: secure room: the owner check runs first"
 
 [LockerFiles]
-reach = "manual: not built yet (target)"
+reach = "manual: secure room: the owner check runs first"
 
 [CalendarDrag]
 reach = "manual: in Calendar's day or 3 days hold an event, then drag it"

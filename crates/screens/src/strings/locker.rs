@@ -256,6 +256,7 @@ catalog! {
     plain fill_on_codes = ("One-time codes", "One-time codes");
     plain fill_on_passkeys = ("Passkeys", "Passkeys");
     plain fill_on_note = ("The phone asks for your face, finger or passcode each time. A login for another address asks before it is filled.", "The phone asks for your face, finger or passcode each time. A login for another address asks before it is filled.");
+    plain fill_on_chrome = ("Chrome has a switch of its own: in Chrome’s Settings, open Autofill services and choose “Autofill using another service”.", "Chrome has a switch of its own: in Chrome’s Settings, open Autofill services and choose “Autofill using another service”.");
     plain fill_on_refused = ("Couldn’t save that. Try again.", "Couldn’t save that. Try again.");
 
     plain scan_key = ("Scan a QR code", "Scan a QR code");

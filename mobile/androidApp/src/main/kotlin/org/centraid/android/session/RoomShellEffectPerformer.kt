@@ -24,6 +24,7 @@ internal class RoomShellEffectPerformer(
         effect.pick_photo != null -> run(effect)
         effect.scan_document != null -> run(effect)
         effect.scan_code != null -> run(effect)
+        effect.fill_answer != null -> run(effect)
         effect.clipboard_copy != null -> run(effect)
         effect.photo_delete != null -> run(effect)
         effect.model_download != null -> run(effect)
