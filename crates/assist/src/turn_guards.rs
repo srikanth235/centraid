@@ -2772,6 +2772,13 @@ pub(crate) fn user_asks_budget_remaining(text: &str) -> bool {
         || w.contains(" under budget ")
         || w.contains(" over budget ")
         || w.contains(" can i still spend ")
+        || (w.contains(" budget ")
+            && (w.contains(" used ")
+                || w.contains(" used up ")
+                || w.contains(" how much of ")
+                || w.contains(" spent of ")
+                || w.contains(" gone through ")
+                || w.contains(" through my ")))
 }
 
 pub(crate) fn user_asks_diary(text: &str) -> bool {
@@ -3206,5 +3213,22 @@ mod tests {
             ungrounded_temporal(&morning, "remind me at 9 in the morning", &[], None, &now),
             None
         );
+    }
+
+    #[test]
+    fn user_asks_budget_remaining_matches_used_up_phrasing() {
+        assert!(user_asks_budget_remaining(
+            "how much of my dining budget have i used up"
+        ));
+        assert!(user_asks_budget_remaining(
+            "how much of my travel budget is used"
+        ));
+        assert!(user_asks_budget_remaining(
+            "how much have i spent of my food budget"
+        ));
+        assert!(user_asks_budget_remaining(
+            "have i gone through my coffee budget"
+        ));
+        assert!(!user_asks_budget_remaining("show my dining budget"));
     }
 }

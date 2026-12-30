@@ -6581,4 +6581,694 @@ mod tests {
             cancel_all.steps[0]
         );
     }
+
+    #[test]
+    fn phase1b_live_vault_low_margin_resolution() {
+        let (_dir, handle) = open_test_core();
+        let today = jiff::Timestamp::now()
+            .to_zoned(jiff::tz::TimeZone::UTC)
+            .date();
+        let tomorrow = today.checked_add(jiff::Span::new().days(1)).unwrap();
+        let today_s = today.to_string();
+        let tomorrow_s = tomorrow.to_string();
+
+        handle
+            .command(
+                "task.add",
+                &serde_json::json!({
+                    "title": "Alpha errand",
+                    "priority": 1,
+                    "due": today_s
+                }),
+                "p1b-t1",
+            )
+            .unwrap();
+        handle
+            .command(
+                "task.add",
+                &serde_json::json!({
+                    "title": "Beta errand",
+                    "due": tomorrow_s
+                }),
+                "p1b-t2",
+            )
+            .unwrap();
+        let acct_id = handle
+            .command(
+                "account.add",
+                &serde_json::json!({
+                    "title": "HDFC Bank",
+                    "type": "checking",
+                    "currency": "INR"
+                }),
+                "p1b-acct",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let uber_txn_id = handle
+            .command(
+                "txn.add",
+                &serde_json::json!({
+                    "account_id": acct_id,
+                    "title": "Uber",
+                    "amount_minor": -25_000,
+                    "posted_on": today_s
+                }),
+                "p1b-txn",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        handle
+            .command(
+                "event.propose",
+                &serde_json::json!({
+                    "title": "Dentist",
+                    "starts": format!("{tomorrow_s}T10:00"),
+                    "ends": format!("{tomorrow_s}T11:00"),
+                    "timing": "floating",
+                    "calendar_id": "calendar:default"
+                }),
+                "p1b-ev",
+            )
+            .unwrap();
+
+        let door = handle.assist_door();
+        assert_eq!(
+            door.read_scalar_time("transaction", &uber_txn_id)
+                .as_deref(),
+            Some(today_s.as_str())
+        );
+        let engine = centraid_assist::turn::TurnEngine::compiled();
+
+        let reorder_model = MarginScriptedModel {
+            primary_ir: centraid_domain::chat_dialect::select_where(
+                "*",
+                "tasks",
+                "status = 'open' ORDER BY due ASC",
+            ),
+            primary_prob: 0.50,
+            alt_ir: Some(centraid_domain::chat_dialect::select_where(
+                "*",
+                "tasks",
+                "about('errand') ORDER BY due DESC",
+            )),
+            alt_prob: Some(0.30),
+        };
+        let mut reorder_state = SessionState::default();
+        let reorder_out = engine
+            .run_turn(
+                &reorder_model,
+                &door,
+                &mut reorder_state,
+                "open errand tasks",
+                &[],
+                None,
+                "UTC",
+                centraid_assist::model::CancelFlag::new(),
+                &mut |_| {},
+            )
+            .unwrap();
+        assert_eq!(
+            reorder_state
+                .last_trace
+                .as_ref()
+                .and_then(|t| t.guard_status.as_deref()),
+            Some("margin_result_agreed"),
+            "{:?}",
+            reorder_state.last_trace
+        );
+        match reorder_out {
+            centraid_assist::turn::TurnOutcome::Answered { cards, .. } => {
+                assert_eq!(cards.len(), 2, "{cards:?}");
+            }
+            other => panic!("{other:?}"),
+        }
+
+        let refine_model = MarginScriptedModel {
+            primary_ir: centraid_domain::chat_dialect::select_where(
+                "*",
+                "tasks",
+                "status = 'open' AND priority = 1",
+            ),
+            primary_prob: 0.68,
+            alt_ir: Some(centraid_domain::chat_dialect::select_where(
+                "*",
+                "tasks",
+                "status = 'open'",
+            )),
+            alt_prob: Some(0.25),
+        };
+        let mut refine_state = SessionState::default();
+        let refine_out = engine
+            .run_turn(
+                &refine_model,
+                &door,
+                &mut refine_state,
+                "high priority open tasks",
+                &[],
+                None,
+                "UTC",
+                centraid_assist::model::CancelFlag::new(),
+                &mut |_| {},
+            )
+            .unwrap();
+        assert_eq!(
+            refine_state
+                .last_trace
+                .as_ref()
+                .and_then(|t| t.guard_status.as_deref()),
+            Some("margin_dominant"),
+            "{:?}",
+            refine_state.last_trace
+        );
+        match refine_out {
+            centraid_assist::turn::TurnOutcome::Answered { cards, .. } => {
+                assert_eq!(cards.len(), 1, "{cards:?}");
+                assert_eq!(cards[0].title, "Alpha errand");
+            }
+            other => panic!("{other:?}"),
+        }
+
+        let cat_model = MarginScriptedModel {
+            primary_ir: centraid_domain::chat_dialect::select_where(
+                "*",
+                "transactions",
+                "about('uber')",
+            ),
+            primary_prob: 0.68,
+            alt_ir: Some(centraid_domain::chat_dialect::select_where(
+                "*",
+                "transactions",
+                "category = 'Uber'",
+            )),
+            alt_prob: Some(0.25),
+        };
+        let mut cat_state = SessionState::default();
+        let cat_out = engine
+            .run_turn(
+                &cat_model,
+                &door,
+                &mut cat_state,
+                "uber payments",
+                &[],
+                None,
+                "UTC",
+                centraid_assist::model::CancelFlag::new(),
+                &mut |_| {},
+            )
+            .unwrap();
+        assert_eq!(
+            cat_state
+                .last_trace
+                .as_ref()
+                .and_then(|t| t.guard_status.as_deref()),
+            Some("margin_result_agreed"),
+            "{:?}",
+            cat_state.last_trace
+        );
+        match cat_out {
+            centraid_assist::turn::TurnOutcome::Answered { cards, .. } => {
+                assert_eq!(cards.len(), 1, "{cards:?}");
+                assert_eq!(cards[0].title, "Uber");
+            }
+            other => panic!("{other:?}"),
+        }
+
+        let empty_alt_model = MarginScriptedModel {
+            primary_ir: centraid_domain::chat_dialect::select_where(
+                "*",
+                "tasks",
+                "status = 'open'",
+            ),
+            primary_prob: 0.68,
+            alt_ir: Some(centraid_domain::chat_dialect::select_where(
+                "*",
+                "tasks",
+                "about('groceries')",
+            )),
+            alt_prob: Some(0.25),
+        };
+        let mut empty_alt_state = SessionState::default();
+        let empty_alt_out = engine
+            .run_turn(
+                &empty_alt_model,
+                &door,
+                &mut empty_alt_state,
+                "my errands",
+                &[],
+                None,
+                "UTC",
+                centraid_assist::model::CancelFlag::new(),
+                &mut |_| {},
+            )
+            .unwrap();
+        assert_eq!(
+            empty_alt_state
+                .last_trace
+                .as_ref()
+                .and_then(|t| t.guard_status.as_deref()),
+            Some("margin_dominant"),
+            "{:?}",
+            empty_alt_state.last_trace
+        );
+        match empty_alt_out {
+            centraid_assist::turn::TurnOutcome::Answered { cards, .. } => {
+                assert_eq!(cards.len(), 2, "{cards:?}");
+            }
+            other => panic!("{other:?}"),
+        }
+
+        let conflict_model = MarginScriptedModel {
+            primary_ir: centraid_domain::chat_dialect::select_where(
+                "*",
+                "events",
+                "during('tomorrow')",
+            ),
+            primary_prob: 0.75,
+            alt_ir: Some(centraid_domain::chat_dialect::select_where(
+                "*",
+                "events",
+                "during('today')",
+            )),
+            alt_prob: Some(0.20),
+        };
+        let mut conflict_state = SessionState::default();
+        let _ = engine
+            .run_turn(
+                &conflict_model,
+                &door,
+                &mut conflict_state,
+                "events tomorrow",
+                &[],
+                None,
+                "UTC",
+                centraid_assist::model::CancelFlag::new(),
+                &mut |_| {},
+            )
+            .unwrap();
+        assert_eq!(
+            conflict_state
+                .last_trace
+                .as_ref()
+                .and_then(|t| t.guard_status.as_deref()),
+            Some("low_margin_read"),
+            "{:?}",
+            conflict_state.last_trace
+        );
+    }
+
+    #[test]
+    fn phase1c_duplicate_photo_date_narrowing_and_chips() {
+        let (_dir, handle) = open_test_core();
+        for (ch, key) in [
+            ('1', "p1c-b1"),
+            ('2', "p1c-b2"),
+            ('3', "p1c-b3"),
+            ('4', "p1c-b4"),
+        ] {
+            handle
+                .command(
+                    "blob.stage",
+                    &serde_json::json!({ "hash": ch.to_string().repeat(64), "size": 16 }),
+                    key,
+                )
+                .unwrap();
+        }
+        let goa_id = handle
+            .command(
+                "place.add",
+                &serde_json::json!({ "title": "Goa" }),
+                "p1c-goa",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let _hampi_id = handle
+            .command(
+                "place.add",
+                &serde_json::json!({ "title": "Hampi" }),
+                "p1c-hampi",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let metro_xmas_id = handle
+            .command(
+                "photo.add",
+                &serde_json::json!({
+                    "title": "Metro at dusk",
+                    "blob": "1".repeat(64),
+                    "media_type": "image/jpeg",
+                    "taken_at": "2026-12-24T20:00:00Z",
+                    "offset_min": 330
+                }),
+                "p1c-m-xmas",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let metro_nov_id = handle
+            .command(
+                "photo.add",
+                &serde_json::json!({
+                    "title": "Metro at dusk",
+                    "blob": "2".repeat(64),
+                    "media_type": "image/jpeg",
+                    "taken_at": "2026-11-14T12:00:00Z",
+                    "offset_min": 0
+                }),
+                "p1c-m-nov",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        handle
+            .command(
+                "photo.add",
+                &serde_json::json!({
+                    "title": "Studio window",
+                    "blob": "3".repeat(64),
+                    "media_type": "image/jpeg",
+                    "taken_at": "2025-05-10T10:00:00Z",
+                    "offset_min": 0
+                }),
+                "p1c-s-2025",
+            )
+            .unwrap();
+        handle
+            .command(
+                "photo.add",
+                &serde_json::json!({
+                    "title": "Studio window",
+                    "blob": "4".repeat(64),
+                    "media_type": "image/jpeg",
+                    "taken_at": "2026-05-10T10:00:00Z",
+                    "offset_min": 0
+                }),
+                "p1c-s-2026",
+            )
+            .unwrap();
+
+        let door = handle.assist_door();
+        assert_eq!(
+            door.read_scalar_time("photo", &metro_xmas_id).as_deref(),
+            Some("2026-12-25")
+        );
+
+        let xmas_prompt = "the metro at dusk photo from christmas day was taken in goa";
+        let xmas_matches = door.ground_matches(xmas_prompt, &SessionState::default(), "UTC");
+        assert!(
+            xmas_matches
+                .iter()
+                .any(|m| m.entity_id == metro_xmas_id && m.title.contains("25 Dec")),
+            "{xmas_matches:?}"
+        );
+        let metro_idx = xmas_matches
+            .iter()
+            .position(|m| m.kind == "photo" && m.entity_id == metro_nov_id)
+            .expect("metro photo match")
+            + 1;
+        let goa_idx = xmas_matches
+            .iter()
+            .position(|m| m.kind == "place" && m.entity_id == goa_id)
+            .expect("goa place match")
+            + 1;
+        let xmas_out = run_scripted_turn(
+            &door,
+            &mut SessionState::default(),
+            xmas_prompt,
+            &format!("do(photo.set_place(id=ref(@m{metro_idx}), place_id=ref(@m{goa_idx})))"),
+            "UTC",
+        );
+        match xmas_out {
+            centraid_assist::turn::TurnOutcome::Answered {
+                pending: Some(p), ..
+            } => {
+                assert!(p.ready, "{p:?}");
+                assert_eq!(p.calls[0].op, "photo.set_place");
+                assert_eq!(
+                    p.calls[0].slots.get("id"),
+                    Some(&SlotValue::Handle(Handle::Entity(metro_xmas_id)))
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+
+        let studio_prompt = "studio window was shot in hampi";
+        let studio_matches = door.ground_matches(studio_prompt, &SessionState::default(), "UTC");
+        assert!(
+            studio_matches
+                .iter()
+                .any(|m| m.kind == "photo" && m.title.contains("10 May 2025"))
+                && studio_matches
+                    .iter()
+                    .any(|m| m.kind == "photo" && m.title.contains("10 May 2026")),
+            "{studio_matches:?}"
+        );
+        let studio_idx = studio_matches
+            .iter()
+            .position(|m| m.kind == "photo" && m.title.contains("Studio window"))
+            .expect("studio photo match")
+            + 1;
+        let hampi_idx = studio_matches
+            .iter()
+            .position(|m| m.kind == "place" && m.title == "Hampi")
+            .expect("hampi place match")
+            + 1;
+        let studio_out = run_scripted_turn(
+            &door,
+            &mut SessionState::default(),
+            studio_prompt,
+            &format!("do(photo.set_place(id=ref(@m{studio_idx}), place_id=ref(@m{hampi_idx})))"),
+            "UTC",
+        );
+        match studio_out {
+            centraid_assist::turn::TurnOutcome::Answered {
+                text,
+                chips,
+                pending,
+                ..
+            } => {
+                assert!(
+                    pending.as_ref().is_none_or(|p| !p.ready),
+                    "{text:?} / {chips:?} / {pending:?}"
+                );
+                assert!(chips.len() >= 2, "{text:?} / {chips:?}");
+                assert!(
+                    chips.iter().any(|c| c.label.contains("10 May 2025"))
+                        && chips.iter().any(|c| c.label.contains("10 May 2026")),
+                    "{chips:?}"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn phase1c_touch_edit_appends_notes_when_asked() {
+        let (_dir, handle) = open_test_core();
+        let person_id = handle
+            .command(
+                "person.add",
+                &serde_json::json!({ "title": "Meera Nair" }),
+                "p1c-meera",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let touch_id = handle
+            .command(
+                "touch.log",
+                &serde_json::json!({
+                    "people": [person_id],
+                    "kind": "call",
+                    "notes": "Caught up over tea"
+                }),
+                "p1c-touch",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let door = handle.assist_door();
+        let prompt = "add to my last chat with meera that we talked about the wedding";
+        let matches = door.ground_matches(prompt, &SessionState::default(), "UTC");
+        let touch_idx = matches
+            .iter()
+            .position(|m| m.kind == "touch" && m.entity_id == touch_id)
+            .expect("grounded touch hit")
+            + 1;
+        let out = run_scripted_turn(
+            &door,
+            &mut SessionState::default(),
+            prompt,
+            &format!("do(touch.edit(id=ref(@m{touch_idx}), notes='we talked about the wedding'))"),
+            "UTC",
+        );
+        let prop = match out {
+            centraid_assist::turn::TurnOutcome::Answered {
+                pending: Some(p), ..
+            } if p.ready => p,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(prop.calls[0].op, "touch.edit");
+        let preview = door.dry_run_savepoint_detailed(&prop.calls, "UTC").unwrap();
+        assert!(
+            preview.steps[0].changes.contains(
+                "Notes: Caught up over tea → Caught up over tea\nwe talked about the wedding"
+            ),
+            "{:?}",
+            preview.steps[0]
+        );
+        let committed = door.commit_pending(&prop, "UTC").unwrap();
+        assert!(matches!(committed, CommitOutcome::Applied { .. }));
+        let saved_notes: String = handle
+            .with_vault(|v| {
+                Ok(v.read(|conn| {
+                    let id_bytes = centraid_vault::id::try_parse_id_bytes(&touch_id).unwrap();
+                    let q = centraid_domain::chat_query::touch_notes(id_bytes.to_vec());
+                    Ok(conn
+                        .query_row(
+                            &q.sql,
+                            centraid_vault::rusqlite::params_from_iter(
+                                super::super::query::values(&q.binds),
+                            ),
+                            |r| r.get(0),
+                        )
+                        .unwrap_or_default())
+                })?)
+            })
+            .unwrap();
+        assert_eq!(
+            saved_notes,
+            "Caught up over tea\nwe talked about the wedding"
+        );
+    }
+
+    #[test]
+    fn phase1c_budget_sum_spent_includes_limit_and_remaining() {
+        let (_dir, handle) = open_test_core();
+        let today = jiff::Timestamp::now()
+            .to_zoned(jiff::tz::TimeZone::UTC)
+            .date();
+        let ym = format!("{:04}-{:02}", today.year(), today.month());
+        let acct_id = handle
+            .command(
+                "account.add",
+                &serde_json::json!({
+                    "title": "HDFC Bank",
+                    "type": "checking",
+                    "currency": "INR"
+                }),
+                "p1c-b-acct",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let cat_id = handle
+            .command(
+                "category.add",
+                &serde_json::json!({ "title": "Dining out" }),
+                "p1c-b-cat",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        handle
+            .command(
+                "budget.set",
+                &serde_json::json!({
+                    "category_id": cat_id,
+                    "month": ym,
+                    "currency": "INR",
+                    "amount_minor": 1_400_000
+                }),
+                "p1c-b-set",
+            )
+            .unwrap();
+        handle
+            .command(
+                "txn.add",
+                &serde_json::json!({
+                    "account_id": acct_id,
+                    "title": "Bistro",
+                    "amount_minor": -308_000,
+                    "posted_on": today.to_string(),
+                    "splits": [{ "category_id": cat_id, "amount_minor": -308_000 }]
+                }),
+                "p1c-b-txn",
+            )
+            .unwrap();
+
+        let door = handle.assist_door();
+        let res = door
+            .execute_query(
+                &ReadPlan {
+                    kind: "budget".to_owned(),
+                    filters: BTreeMap::from([
+                        (
+                            "category".to_owned(),
+                            SlotValue::Text("Dining out".to_owned()),
+                        ),
+                        ("month".to_owned(), SlotValue::Text(ym)),
+                    ]),
+                    aggregate: Some("sum".to_owned()),
+                    agg_field: Some("spent".to_owned()),
+                    ..Default::default()
+                },
+                "UTC",
+            )
+            .unwrap();
+        let summary = res.summary.expect("budget sum summary");
+        assert!(summary.contains("3,080.00 spent of"), "{summary:?}");
+        assert!(summary.contains("14,000.00"), "{summary:?}");
+        assert!(summary.contains("10,920.00 left"), "{summary:?}");
+        let pos_spent = summary.find("3,080.00").unwrap();
+        let pos_limit = summary.find("14,000.00").unwrap();
+        assert!(pos_spent < pos_limit && pos_spent <= 4, "{summary:?}");
+
+        let ir = centraid_domain::chat_dialect::select_where(
+            "sum(spent)",
+            "budgets",
+            "category = 'Dining out' AND during('this month')",
+        );
+        let mut state = SessionState::default();
+        let out = run_scripted_turn(
+            &door,
+            &mut state,
+            "how much have I spent on dining out this month",
+            &ir,
+            "UTC",
+        );
+        match out {
+            centraid_assist::turn::TurnOutcome::Answered { text, .. } => {
+                assert!(text.contains("3,080.00 spent of"), "{text:?}");
+                assert!(text.contains("14,000.00"), "{text:?}");
+                assert!(text.contains("10,920.00 left"), "{text:?}");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(state.last_scalar.is_some(), "{:?}", state.last_scalar);
+    }
 }

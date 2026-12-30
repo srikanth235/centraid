@@ -2326,6 +2326,47 @@ pub(super) fn read_scalar_time(
             &Args::new().text("id", id),
         )?
         .and_then(|e| (!e.starts.trim().is_empty()).then_some(e.starts))),
+        "photo" => {
+            let Some(id_bytes) = centraid_vault::id::try_parse_id_bytes(id) else {
+                return Ok(None);
+            };
+            let q = compile::photo_disambig(id_bytes.to_vec());
+            let row: Option<(i64, Option<i64>)> = conn
+                .query_row(&q.sql, params_from_iter(values(&q.binds)), |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .optional()
+                .map_err(|e| e.to_string())?;
+            Ok(row.and_then(|(at_ms, offset_min)| {
+                let day = local_iso_day_ms(at_ms, offset_min, "UTC");
+                (!day.is_empty()).then_some(day)
+            }))
+        }
+        "transaction" => {
+            let Some(id_bytes) = centraid_vault::id::try_parse_id_bytes(id) else {
+                return Ok(None);
+            };
+            let q = compile::txn_mention_summary(id_bytes.to_vec());
+            let posted_on: Option<String> = conn
+                .query_row(&q.sql, params_from_iter(values(&q.binds)), |r| r.get(0))
+                .optional()
+                .map_err(|e| e.to_string())?;
+            Ok(posted_on.filter(|s| !s.trim().is_empty()))
+        }
+        "workout" => {
+            let Some(id_bytes) = centraid_vault::id::try_parse_id_bytes(id) else {
+                return Ok(None);
+            };
+            let q = compile::workout_disambig(id_bytes.to_vec());
+            let starts: Option<i64> = conn
+                .query_row(&q.sql, params_from_iter(values(&q.binds)), |r| r.get(0))
+                .optional()
+                .map_err(|e| e.to_string())?;
+            Ok(starts.and_then(|starts_ms| {
+                let day = local_iso_day_ms(starts_ms, None, "UTC");
+                (!day.is_empty()).then_some(day)
+            }))
+        }
         _ => Ok(None),
     }
 }
@@ -3003,6 +3044,14 @@ fn match_signed_minor_filter(
     })
 }
 
+struct BudgetEntry {
+    remaining_minor: i64,
+    spent_minor: i64,
+    effective_limit: i64,
+    currency: String,
+    card: Card,
+}
+
 fn execute_budget_computed_query(
     conn: &Connection,
     matched: &compile::Matched,
@@ -3024,7 +3073,7 @@ fn execute_budget_computed_query(
         .collect::<Result<_, _>>()
         .map_err(|e| e.to_string())?;
 
-    let mut entries: Vec<(i64, i64, String, Card)> = Vec::new();
+    let mut entries: Vec<BudgetEntry> = Vec::new();
     for (raw_key, title) in rows {
         let Ok(key_str) = String::from_utf8(raw_key) else {
             continue;
@@ -3040,6 +3089,7 @@ fn execute_budget_computed_query(
         else {
             continue;
         };
+        let effective_limit = limit_minor.saturating_add(carried_in_minor);
         let (remaining_minor, line) =
             format_budget_headroom(limit_minor, carried_in_minor, spent_minor, &currency, month);
         let mut keep = true;
@@ -3060,14 +3110,20 @@ fn execute_budget_computed_query(
         let mut card = Card::new("money", "budget", &key_str, &title);
         card.said.clone_from(&line);
         card.meta = line;
-        entries.push((remaining_minor, spent_minor, currency, card));
+        entries.push(BudgetEntry {
+            remaining_minor,
+            spent_minor,
+            effective_limit,
+            currency,
+            card,
+        });
     }
 
     match q.sort.as_deref() {
-        Some("remaining_asc") => entries.sort_by_key(|(rem, _, _, _)| *rem),
-        Some("remaining_desc") => entries.sort_by_key(|(rem, _, _, _)| std::cmp::Reverse(*rem)),
-        Some("spent_asc") => entries.sort_by_key(|(_, sp, _, _)| *sp),
-        Some("spent_desc") => entries.sort_by_key(|(_, sp, _, _)| std::cmp::Reverse(*sp)),
+        Some("remaining_asc") => entries.sort_by_key(|e| e.remaining_minor),
+        Some("remaining_desc") => entries.sort_by_key(|e| std::cmp::Reverse(e.remaining_minor)),
+        Some("spent_asc") => entries.sort_by_key(|e| e.spent_minor),
+        Some("spent_desc") => entries.sort_by_key(|e| std::cmp::Reverse(e.spent_minor)),
         _ => {}
     }
 
@@ -3096,8 +3152,13 @@ fn execute_budget_computed_query(
             });
         }
         let use_spent = q.agg_field.as_deref() == Some("spent");
-        let metric_of =
-            |(rem, sp, _, _): &(i64, i64, String, Card)| if use_spent { *sp } else { *rem };
+        let metric_of = |e: &BudgetEntry| {
+            if use_spent {
+                e.spent_minor
+            } else {
+                e.remaining_minor
+            }
+        };
         let (summary, cards) = match op.as_str() {
             "count" => (format!("{total} budgets"), Vec::new()),
             "min" | "max" => {
@@ -3107,27 +3168,102 @@ fn execute_budget_computed_query(
                     entries.into_iter().max_by_key(metric_of)
                 };
                 match best {
-                    Some((rem, sp, cur, card)) => {
-                        let v = if use_spent { sp } else { rem };
-                        let fmt = format_money_minor(v, &cur, false);
-                        (format!("{} ({fmt})", card.title), vec![card])
+                    Some(e) => {
+                        let v = if use_spent {
+                            e.spent_minor
+                        } else {
+                            e.remaining_minor
+                        };
+                        let fmt = format_money_minor(v, &e.currency, false);
+                        (format!("{} ({fmt})", e.card.title), vec![e.card])
                     }
                     None => ("No matching budgets.".to_owned(), Vec::new()),
                 }
             }
             _ => {
-                let mut totals: BTreeMap<String, (i64, i64)> = BTreeMap::new();
-                let mut cards = Vec::new();
-                for (rem, sp, cur, card) in entries {
-                    let v = if use_spent { sp } else { rem };
-                    let e = totals.entry(cur).or_default();
-                    e.0 = e.0.saturating_add(v);
-                    e.1 += 1;
-                    if cards.len() < CARD_CAP {
-                        cards.push(card);
+                let mut iter = entries.into_iter();
+                if op == "sum"
+                    && iter.len() == 1
+                    && let Some(e) = iter.next()
+                {
+                    let spent_s = format_money_minor(e.spent_minor, &e.currency, false);
+                    let effective_s = format_money_minor(e.effective_limit, &e.currency, false);
+                    let text = if use_spent {
+                        if e.remaining_minor >= 0 {
+                            let left_s = format_money_minor(e.remaining_minor, &e.currency, false);
+                            format!("{spent_s} spent of {effective_s} ({left_s} left)")
+                        } else {
+                            let over_s = format_money_minor(
+                                e.remaining_minor.saturating_neg(),
+                                &e.currency,
+                                false,
+                            );
+                            format!("{spent_s} spent of {effective_s} ({over_s} over)")
+                        }
+                    } else if e.remaining_minor >= 0 {
+                        let left_s = format_money_minor(e.remaining_minor, &e.currency, false);
+                        format!("{left_s} left of {effective_s} ({spent_s} spent)")
+                    } else {
+                        let over_s = format_money_minor(
+                            e.remaining_minor.saturating_neg(),
+                            &e.currency,
+                            false,
+                        );
+                        format!("{over_s} over {effective_s} ({spent_s} spent)")
+                    };
+                    (text, vec![e.card])
+                } else if op == "sum" {
+                    let mut totals: BTreeMap<String, (i64, i64)> = BTreeMap::new();
+                    let mut cards = Vec::new();
+                    for e in iter {
+                        let v = if use_spent {
+                            e.spent_minor
+                        } else {
+                            e.remaining_minor
+                        };
+                        let slot = totals.entry(e.currency).or_default();
+                        slot.0 = slot.0.saturating_add(v);
+                        slot.1 = slot.1.saturating_add(e.effective_limit);
+                        if cards.len() < CARD_CAP {
+                            cards.push(e.card);
+                        }
                     }
+                    let parts: Vec<String> = totals
+                        .into_iter()
+                        .map(|(cur, (val_sum, lim_sum))| {
+                            let lim_s = format_money_minor(lim_sum, &cur, false);
+                            if use_spent {
+                                let val_s = format_money_minor(val_sum, &cur, false);
+                                format!("{val_s} spent of {lim_s}")
+                            } else if val_sum >= 0 {
+                                let val_s = format_money_minor(val_sum, &cur, false);
+                                format!("{val_s} left of {lim_s}")
+                            } else {
+                                let over_s =
+                                    format_money_minor(val_sum.saturating_neg(), &cur, false);
+                                format!("{over_s} over {lim_s}")
+                            }
+                        })
+                        .collect();
+                    (parts.join(", "), cards)
+                } else {
+                    let mut totals: BTreeMap<String, (i64, i64)> = BTreeMap::new();
+                    let mut cards = Vec::new();
+                    for e in iter {
+                        let v = if use_spent {
+                            e.spent_minor
+                        } else {
+                            e.remaining_minor
+                        };
+                        let slot = totals.entry(e.currency).or_default();
+                        slot.0 = slot.0.saturating_add(v);
+                        slot.1 += 1;
+                        if cards.len() < CARD_CAP {
+                            cards.push(e.card);
+                        }
+                    }
+                    (sum_per_currency(totals, op == "avg", false), cards)
                 }
-                (sum_per_currency(totals, op == "avg", false), cards)
             }
         };
         return Ok(QueryResult {
@@ -3140,11 +3276,7 @@ fn execute_budget_computed_query(
     }
 
     let lim = q.limit.map_or(CARD_CAP, |n| (n as usize).clamp(1, 20));
-    let cards: Vec<Card> = entries
-        .into_iter()
-        .take(lim)
-        .map(|(_, _, _, c)| c)
-        .collect();
+    let cards: Vec<Card> = entries.into_iter().take(lim).map(|e| e.card).collect();
     Ok(QueryResult {
         working_set: set,
         cards,
@@ -3600,7 +3732,7 @@ pub(super) fn resolve_mentions(
                 None
             };
             let photo_label = if cat_kind.id == "photo" {
-                photo_disambig_label(conn, &t.id, "UTC")
+                photo_disambig_label(conn, &t.id, "UTC", false)
             } else {
                 None
             };
@@ -3666,10 +3798,26 @@ pub(super) fn resolve_mentions(
                 }
             }
         }
+        let mut photo_label_counts: BTreeMap<(String, String), usize> = BTreeMap::new();
+        for item in &picked {
+            if item.kind_id == "photo" {
+                let folded = centraid_ontology::text::fold_like_index(&item.target.title);
+                if title_counts
+                    .get(&(item.kind_id.clone(), folded.clone()))
+                    .is_some_and(|c| *c > 1)
+                    && let Some(label) = item.photo_label.as_deref()
+                    && !label.is_empty()
+                {
+                    *photo_label_counts
+                        .entry((folded, label.to_owned()))
+                        .or_insert(0) += 1;
+                }
+            }
+        }
         for item in picked {
             let folded = centraid_ontology::text::fold_like_index(&item.target.title);
             let dup = title_counts
-                .get(&(item.kind_id.clone(), folded))
+                .get(&(item.kind_id.clone(), folded.clone()))
                 .is_some_and(|c| *c > 1);
             let title = if item.kind_id == "transaction"
                 && dup
@@ -3686,7 +3834,17 @@ pub(super) fn resolve_mentions(
                 && let Some(label) = item.photo_label.as_deref()
                 && !label.is_empty()
             {
-                format!("{} ({label})", item.target.title)
+                let shown = if photo_label_counts
+                    .get(&(folded, label.to_owned()))
+                    .is_some_and(|c| *c > 1)
+                {
+                    photo_disambig_label(conn, &item.target.id, "UTC", true)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| label.to_owned())
+                } else {
+                    label.to_owned()
+                };
+                format!("{} ({shown})", item.target.title)
             } else {
                 item.target.title.clone()
             };
@@ -3880,27 +4038,43 @@ pub(super) fn resolve_mentions(
     Ok(hits)
 }
 
-fn short_day_mon(iso_day: &str) -> String {
+fn short_day_mon_year(iso_day: &str, include_year: bool) -> String {
     let parts: Vec<&str> = iso_day.get(..10).unwrap_or(iso_day).split('-').collect();
     if parts.len() == 3
         && let (Ok(m), Ok(d)) = (parts[1].parse::<usize>(), parts[2].parse::<u32>())
         && let Some(mname) = crate::words::said_month(m)
     {
         let short: String = mname.chars().take(3).collect();
-        return format!("{d} {short}");
+        return if include_year {
+            format!("{d} {short} {}", parts[0])
+        } else {
+            format!("{d} {short}")
+        };
     }
     iso_day.to_owned()
 }
 
-fn short_day_mon_ms(ms: i64, tz: &str) -> String {
-    let Ok(zone) =
-        centraid_vault::time::zone::FireZone::named(if tz.is_empty() { "UTC" } else { tz })
-            .or_else(|_| centraid_vault::time::zone::FireZone::named("UTC"))
-    else {
-        return String::new();
+fn short_day_mon(iso_day: &str) -> String {
+    short_day_mon_year(iso_day, false)
+}
+
+fn local_iso_day_ms(ms: i64, offset_min: Option<i64>, tz: &str) -> String {
+    let wall = if let Some(off) = offset_min {
+        centraid_vault::time::zone::wall_from_epoch(ms.saturating_add(off.saturating_mul(60_000)))
+    } else {
+        let Ok(zone) =
+            centraid_vault::time::zone::FireZone::named(if tz.is_empty() { "UTC" } else { tz })
+                .or_else(|_| centraid_vault::time::zone::FireZone::named("UTC"))
+        else {
+            return String::new();
+        };
+        zone.zoned_parts(ms)
     };
-    let day = centraid_domain::civil::civil_day(zone.zoned_parts(ms));
-    short_day_mon(&day)
+    centraid_domain::civil::civil_day(wall)
+}
+
+fn short_day_mon_ms(ms: i64, tz: &str) -> String {
+    short_day_mon(&local_iso_day_ms(ms, None, tz))
 }
 
 fn format_workout_label(
@@ -3940,16 +4114,21 @@ fn workout_disambig_label(conn: &Connection, id: &str, tz: &str) -> Option<Strin
     (!label.is_empty()).then_some(label)
 }
 
-fn photo_disambig_label(conn: &Connection, id: &str, tz: &str) -> Option<String> {
+fn photo_disambig_label(
+    conn: &Connection,
+    id: &str,
+    tz: &str,
+    include_year: bool,
+) -> Option<String> {
     let id_bytes = centraid_vault::id::try_parse_id_bytes(id)?;
     let q = compile::photo_disambig(id_bytes.to_vec());
-    let (at_ms, place_title): (i64, String) = conn
+    let (at_ms, offset_min, place_title): (i64, Option<i64>, String) = conn
         .query_row(&q.sql, params_from_iter(values(&q.binds)), |r| {
-            Ok((r.get(0)?, r.get(1)?))
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
         })
         .ok()?;
     let mut parts = Vec::new();
-    let day = short_day_mon_ms(at_ms, tz);
+    let day = short_day_mon_year(&local_iso_day_ms(at_ms, offset_min, tz), include_year);
     if !day.is_empty() {
         parts.push(day);
     }
@@ -5342,15 +5521,36 @@ pub(super) fn ground_matches(
             *photo_title_counts.entry(folded).or_insert(0) += 1;
         }
     }
-    for h in &mut picked {
+    let mut photo_labels: Vec<Option<String>> = vec![None; picked.len()];
+    let mut photo_label_counts: BTreeMap<(String, String), usize> = BTreeMap::new();
+    for (idx, h) in picked.iter().enumerate() {
         if h.kind == "photo" {
             let folded = centraid_ontology::text::fold_like_index(&fold_quotes(&h.title));
             if photo_title_counts.get(&folded).is_some_and(|c| *c > 1)
-                && let Some(label) = photo_disambig_label(conn, &h.entity_id, tz)
+                && let Some(label) = photo_disambig_label(conn, &h.entity_id, tz, false)
                 && !label.is_empty()
             {
-                h.title = format!("{} ({label})", h.title);
+                *photo_label_counts
+                    .entry((folded, label.clone()))
+                    .or_insert(0) += 1;
+                photo_labels[idx] = Some(label);
             }
+        }
+    }
+    for (idx, h) in picked.iter_mut().enumerate() {
+        if let Some(label) = photo_labels[idx].take() {
+            let folded = centraid_ontology::text::fold_like_index(&fold_quotes(&h.title));
+            let shown = if photo_label_counts
+                .get(&(folded, label.clone()))
+                .is_some_and(|c| *c > 1)
+            {
+                photo_disambig_label(conn, &h.entity_id, tz, true)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(label)
+            } else {
+                label
+            };
+            h.title = format!("{} ({shown})", h.title);
         }
     }
 

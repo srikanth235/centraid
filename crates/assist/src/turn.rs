@@ -71,6 +71,7 @@ const LOW_MARGIN_WRITE_PROB: f32 = 0.65;
 const LOW_MARGIN_DESTRUCTIVE_PROB: f32 = 0.80;
 const LOW_MARGIN_READ_PROB: f32 = 0.80;
 const LOW_MARGIN_READ_FLOOR: f32 = 0.65;
+const LOW_MARGIN_RESULT_AGREED_FLOOR: f32 = 0.45;
 const LOW_MARGIN_SCALAR_PROB: f32 = 0.70;
 const MAX_OR_BRANCHES: usize = 4;
 const MAX_COMBINED_DAYS: usize = 14;
@@ -1190,7 +1191,8 @@ impl TurnEngine {
                                         );
                                         if plans_equivalent(&q1, &q2, &ground_matches) {
                                             Some("margin_agreed")
-                                        } else if prob.is_some_and(|p| p >= LOW_MARGIN_READ_FLOOR)
+                                        } else if prob
+                                            .is_some_and(|p| p >= LOW_MARGIN_RESULT_AGREED_FLOOR)
                                             && let Ok(Some(r1)) =
                                                 door.peek_scoped_query(&q1, state, tz)
                                             && let Ok(Some(r2)) =
@@ -1198,14 +1200,9 @@ impl TurnEngine {
                                         {
                                             if query_results_equivalent(&q1, &r1, &q2, &r2) {
                                                 Some("margin_result_agreed")
-                                            } else if prob.is_some_and(|p1| p1 >= 0.72)
-                                                && alt_prob.is_some_and(|p2| {
-                                                    p2 <= 0.15 && (prob.unwrap_or(0.0) - p2) >= 0.55
-                                                })
-                                                && query_result_has_hit(&r1)
-                                                && !query_result_has_hit(&r2)
-                                                && q1.filters.len() >= q2.filters.len()
-                                            {
+                                            } else if is_margin_dominant(
+                                                &q1, &r1, &q2, &r2, prob, alt_prob,
+                                            ) {
                                                 Some("margin_dominant")
                                             } else {
                                                 None
@@ -3300,7 +3297,7 @@ impl TurnEngine {
                     let mut base = result.summary.take().unwrap_or_else(|| {
                         format_query_summary(query, &kind, total, &result.cards)
                     });
-                    if total == 1
+                    if (total == 1 || query.limit == Some(1))
                         && result.cards.len() == 1
                         && result.cards[0].entity == "document"
                         && !result.cards[0].subtitle.trim().is_empty()
@@ -3312,15 +3309,24 @@ impl TurnEngine {
                             .map(str::trim)
                             .find(|s| s.starts_with("in "));
                         if !excerpt.is_empty() {
-                            base = match folder {
-                                Some(seg) => format!(
-                                    "Found 1 document: {} ({seg}) — {excerpt}",
-                                    result.cards[0].title
-                                ),
-                                None => format!(
-                                    "Found 1 document: {} — {excerpt}",
-                                    result.cards[0].title
-                                ),
+                            base = if total == 1 {
+                                match folder {
+                                    Some(seg) => format!(
+                                        "Found 1 document: {} ({seg}) — {excerpt}",
+                                        result.cards[0].title
+                                    ),
+                                    None => format!(
+                                        "Found 1 document: {} — {excerpt}",
+                                        result.cards[0].title
+                                    ),
+                                }
+                            } else {
+                                match folder {
+                                    Some(seg) => {
+                                        format!("{} ({seg}) — {excerpt}", result.cards[0].title)
+                                    }
+                                    None => format!("{} — {excerpt}", result.cards[0].title),
+                                }
                             };
                         }
                     } else if query.kind == "transaction"
@@ -6248,6 +6254,14 @@ fn lower_do_step(
         month.truncate(7);
     }
 
+    if step.op == "touch.edit"
+        && matches!(slots.get("notes"), Some(SlotValue::Text(s)) if !s.trim().is_empty())
+        && user_asks_to_append_touch_notes(user_text)
+        && let Some(notes) = slots.remove("notes")
+    {
+        slots.insert("append_notes".to_owned(), notes);
+    }
+
     if matches!(step.op.as_str(), "person.merge" | "place.merge")
         && let (
             Some(SlotValue::Handle(Handle::Entity(from_id))),
@@ -6403,11 +6417,21 @@ fn resolve_ref_slot(
                 .and_then(|idx| ground_matches.get(idx))
             {
                 if !m.entity_id.is_empty() && reference_accepts(op, field, &m.kind) {
+                    let base_title = strip_disambig_suffix(&m.title);
+                    let base_folded = fold_like_index(base_title);
                     let user_folded = fold_like_index(user_text);
                     let title_folded = fold_like_index(&m.title);
                     let full_said = !title_folded.is_empty() && user_folded.contains(&title_folded);
+                    let has_dup_base = !base_folded.is_empty()
+                        && ground_matches.iter().any(|o| {
+                            o.kind == m.kind
+                                && !o.entity_id.is_empty()
+                                && o.entity_id != m.entity_id
+                                && reference_accepts(op, field, &o.kind)
+                                && fold_like_index(strip_disambig_suffix(&o.title)) == base_folded
+                        });
                     let m_title = title_overlap_words(m);
-                    if !full_said && !m_title.is_empty() {
+                    if m.kind == "photo" || has_dup_base || (!full_said && !m_title.is_empty()) {
                         let mut seen = BTreeSet::new();
                         let twins: Vec<EntityHandle> = ground_matches
                             .iter()
@@ -6418,9 +6442,15 @@ fn resolve_ref_slot(
                                 {
                                     return false;
                                 }
+                                let same_base = !base_folded.is_empty()
+                                    && fold_like_index(strip_disambig_suffix(&o.title))
+                                        == base_folded;
                                 let o_title = title_overlap_words(o);
-                                m_title.iter().all(|w| o_title.contains(w))
-                                    && seen.insert(o.entity_id.as_str())
+                                let overlap_match = !m_title.is_empty()
+                                    && m_title.iter().all(|w| o_title.contains(w));
+                                let matched = ((m.kind == "photo" || has_dup_base) && same_base)
+                                    || (!full_said && overlap_match);
+                                matched && seen.insert(o.entity_id.as_str())
                             })
                             .enumerate()
                             .map(|(i, o)| EntityHandle {
@@ -6433,12 +6463,43 @@ fn resolve_ref_slot(
                                 deleted: false,
                             })
                             .collect();
-                        if twins.len() > 1 {
+                        let cands = if m.kind == "photo" && !base_folded.is_empty() {
+                            let photo_cands: Vec<EntityHandle> = write_candidates(
+                                base_title,
+                                &[m.kind.as_str()],
+                                op,
+                                field,
+                                door,
+                                state,
+                            )
+                            .into_iter()
+                            .filter(|c| {
+                                c.kind == m.kind
+                                    && fold_like_index(strip_disambig_suffix(&c.title))
+                                        == base_folded
+                            })
+                            .collect();
+                            if !photo_cands.is_empty() && photo_cands.len() >= twins.len() {
+                                photo_cands
+                            } else {
+                                twins
+                            }
+                        } else {
+                            twins
+                        };
+                        if cands.len() > 1 {
+                            let narrowed =
+                                narrow_dated_candidates(cands, user_text, now_date, door);
+                            if narrowed.len() == 1 {
+                                return SlotValue::Handle(Handle::Entity(
+                                    narrowed[0].entity_id.clone(),
+                                ));
+                            }
                             let amb_id = format!("@a{}", ambiguous.len() + 1);
                             ambiguous.push(AmbiguousGroup {
                                 handle: amb_id.clone(),
-                                surface: m_title[0].clone(),
-                                candidates: twins,
+                                surface: base_title.to_owned(),
+                                candidates: narrowed,
                             });
                             missing.push(format!("{step_idx}:{field}"));
                             return SlotValue::Handle(Handle::Ambiguous(amb_id));
@@ -6547,64 +6608,9 @@ fn resolve_ref_slot(
             if cands.len() > 1
                 && cands
                     .iter()
-                    .all(|c| matches!(c.kind.as_str(), "transaction" | "workout"))
+                    .all(|c| matches!(c.kind.as_str(), "transaction" | "workout" | "photo"))
             {
-                let spaced = crate::turn_guards::normalize_spaced_words(user_text);
-                if [" last ", " latest ", " most recent ", " newest "]
-                    .iter()
-                    .any(|cue| spaced.contains(cue))
-                {
-                    return SlotValue::Handle(Handle::Entity(cands[0].entity_id.clone()));
-                }
-                let mut narrowed = cands.clone();
-                let date_tokens = txn_date_cues(user_text, now_date);
-                let weekdays = requested_weekdays_in_text(user_text);
-                if !date_tokens.is_empty() || !weekdays.is_empty() {
-                    let by_date: Vec<EntityHandle> = narrowed
-                        .iter()
-                        .filter(|c| {
-                            let low = c.title.to_ascii_lowercase();
-                            if date_tokens.iter().any(|tok| low.contains(tok)) {
-                                return true;
-                            }
-                            if let Some(iso) = door.read_scalar_time(&c.kind, &c.entity_id) {
-                                let iso_low = iso.to_ascii_lowercase();
-                                if date_tokens.iter().any(|tok| iso_low.contains(tok)) {
-                                    return true;
-                                }
-                                if let Some(wd) = crate::temporal::weekday_name_of(&iso)
-                                    && weekdays.contains(&wd)
-                                {
-                                    return true;
-                                }
-                            }
-                            false
-                        })
-                        .cloned()
-                        .collect();
-                    if !by_date.is_empty() {
-                        narrowed = by_date;
-                    }
-                }
-                if narrowed.len() > 1 {
-                    let nums = crate::lex::LexedTurn::extract(user_text, &[], None).numbers;
-                    let by_amt: Vec<EntityHandle> = narrowed
-                        .iter()
-                        .filter(|c| {
-                            let clean_title = c.title.replace(',', "");
-                            nums.iter()
-                                .any(|n| n.len() >= 2 && clean_title.contains(n.as_str()))
-                        })
-                        .cloned()
-                        .collect();
-                    if by_amt.len() == 1 {
-                        return SlotValue::Handle(Handle::Entity(by_amt[0].entity_id.clone()));
-                    }
-                }
-                if narrowed.len() == 1 {
-                    return SlotValue::Handle(Handle::Entity(narrowed[0].entity_id.clone()));
-                }
-                cands = narrowed;
+                cands = narrow_dated_candidates(cands, user_text, now_date, door);
             }
 
             if cands.len() == 1
@@ -7611,12 +7617,39 @@ fn canonical_plan(query: &ReadPlan) -> ReadPlan {
     out
 }
 
+fn canonical_summary_lines(summary: &str) -> Vec<&str> {
+    summary
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("Nothing matches "))
+        .collect()
+}
+
+fn card_id_set(r: &QueryResult) -> BTreeSet<(&str, &str)> {
+    r.cards
+        .iter()
+        .map(|c| (c.entity.as_str(), c.id.as_str()))
+        .collect()
+}
+
+fn working_set_id_set(r: &QueryResult) -> BTreeSet<[u8; 16]> {
+    r.working_set.entity_ids.iter().copied().collect()
+}
+
 fn query_result_has_hit(r: &QueryResult) -> bool {
     if !r.cards.is_empty() {
         return true;
     }
     r.summary.as_deref().is_some_and(|s| {
-        !s.is_empty() && s != NOTHING_FOUND && !s.starts_with("No matching") && !s.starts_with("0 ")
+        canonical_summary_lines(s).first().is_some_and(|first| {
+            !first.is_empty()
+                && *first != NOTHING_FOUND
+                && *first != "No events found."
+                && !first.starts_with("No matching")
+                && !first.starts_with("No category named ")
+                && !first.starts_with("No tag named ")
+                && !first.starts_with("0 ")
+        })
     })
 }
 
@@ -7627,18 +7660,183 @@ fn query_results_equivalent(
     r2: &QueryResult,
 ) -> bool {
     if q1.aggregate.is_none() && q2.aggregate.is_none() {
-        !r1.cards.is_empty()
-            && r1.cards.len() == r2.cards.len()
-            && r1
-                .cards
-                .iter()
-                .zip(&r2.cards)
-                .all(|(a, b)| a.entity == b.entity && a.id == b.id)
+        if r1.cards.is_empty() || r2.cards.is_empty() {
+            return false;
+        }
+        if q1.limit.is_none() && q2.limit.is_none() {
+            if r1.working_set.total_count != r2.working_set.total_count {
+                return false;
+            }
+            if !r1.working_set.entity_ids.is_empty()
+                && !r2.working_set.entity_ids.is_empty()
+                && r1.working_set.total_count <= crate::state::WORKING_SET_ID_CAP as u64
+            {
+                r1.working_set.kind == r2.working_set.kind
+                    && r1.working_set.entity_ids.len() == r2.working_set.entity_ids.len()
+                    && working_set_id_set(r1) == working_set_id_set(r2)
+            } else {
+                !r1.has_more
+                    && !r2.has_more
+                    && r1.cards.len() == r2.cards.len()
+                    && card_id_set(r1) == card_id_set(r2)
+            }
+        } else {
+            if r1.has_more || r2.has_more || r1.cards.len() != r2.cards.len() {
+                return false;
+            }
+            if r1.cards.len() > 1 && q1.sort.is_some() && q2.sort.is_some() && q1.sort != q2.sort {
+                r1.cards
+                    .iter()
+                    .zip(&r2.cards)
+                    .all(|(a, b)| a.entity == b.entity && a.id == b.id)
+            } else {
+                card_id_set(r1) == card_id_set(r2)
+            }
+        }
     } else if q1.aggregate.is_some() && q2.aggregate.is_some() {
-        query_result_has_hit(r1) && r1.summary == r2.summary
+        if !query_result_has_hit(r1) || !query_result_has_hit(r2) {
+            return false;
+        }
+        let (Some(s1), Some(s2)) = (r1.summary.as_deref(), r2.summary.as_deref()) else {
+            return false;
+        };
+        let mut l1 = canonical_summary_lines(s1);
+        let mut l2 = canonical_summary_lines(s2);
+        if l1.is_empty() || l1.len() != l2.len() {
+            return false;
+        }
+        if q1.group_by.is_some()
+            && q2.group_by.is_some()
+            && (q1.sort == q2.sort || (q1.limit.is_none() && q2.limit.is_none()))
+        {
+            l1.sort_unstable();
+            l2.sort_unstable();
+        }
+        if l1 != l2 {
+            return false;
+        }
+        let is_extreme = matches!(q1.aggregate.as_deref(), Some("min" | "max"))
+            && matches!(q2.aggregate.as_deref(), Some("min" | "max"));
+        if !is_extreme
+            && (r1.working_set.kind != r2.working_set.kind
+                || (r1.working_set.total_count > 0
+                    && r2.working_set.total_count > 0
+                    && r1.working_set.total_count != r2.working_set.total_count))
+        {
+            return false;
+        }
+        if q1.aggregate.as_deref() == Some("count")
+            && q2.aggregate.as_deref() == Some("count")
+            && !r1.working_set.entity_ids.is_empty()
+            && !r2.working_set.entity_ids.is_empty()
+            && r1.working_set.total_count <= crate::state::WORKING_SET_ID_CAP as u64
+            && r2.working_set.total_count <= crate::state::WORKING_SET_ID_CAP as u64
+        {
+            return r1.working_set.entity_ids.len() == r2.working_set.entity_ids.len()
+                && working_set_id_set(r1) == working_set_id_set(r2);
+        }
+        true
     } else {
-        false
+        let is_extreme_pair =
+            |agg_q: &ReadPlan, agg_r: &QueryResult, lim_q: &ReadPlan, lim_r: &QueryResult| {
+                agg_q.kind == lim_q.kind
+                    && matches!(agg_q.aggregate.as_deref(), Some("min" | "max"))
+                    && agg_q.group_by.is_none()
+                    && lim_q.aggregate.is_none()
+                    && lim_q.limit == Some(1)
+                    && !lim_r.has_more
+                    && agg_r.cards.len() == 1
+                    && lim_r.cards.len() == 1
+                    && agg_r.cards[0].entity == lim_r.cards[0].entity
+                    && agg_r.cards[0].id == lim_r.cards[0].id
+            };
+        is_extreme_pair(q1, r1, q2, r2) || is_extreme_pair(q2, r2, q1, r1)
     }
+}
+
+fn is_temporal_filter_key(key: &str) -> bool {
+    let base = key
+        .strip_suffix("_before")
+        .or_else(|| key.strip_suffix("_through"))
+        .or_else(|| key.strip_suffix("_after"))
+        .or_else(|| key.strip_suffix("_from"))
+        .or_else(|| key.strip_suffix("_not"))
+        .unwrap_or(key);
+    matches!(
+        base,
+        "start"
+            | "date"
+            | "due"
+            | "created"
+            | "updated"
+            | "posted"
+            | "taken"
+            | "day"
+            | "month"
+            | "upcoming"
+    )
+}
+
+fn temporal_filters_conflict(q1: &ReadPlan, q2: &ReadPlan) -> bool {
+    let t1: BTreeMap<&str, &SlotValue> = q1
+        .filters
+        .iter()
+        .filter(|(k, _)| is_temporal_filter_key(k))
+        .map(|(k, v)| (k.as_str(), v))
+        .collect();
+    let t2: BTreeMap<&str, &SlotValue> = q2
+        .filters
+        .iter()
+        .filter(|(k, _)| is_temporal_filter_key(k))
+        .map(|(k, v)| (k.as_str(), v))
+        .collect();
+    !t2.is_empty() && t1 != t2
+}
+
+fn is_safe_filter_refinement(q1: &ReadPlan, q2: &ReadPlan) -> bool {
+    let c1 = canonical_plan(q1);
+    let c2 = canonical_plan(q2);
+    c1.kind == c2.kind
+        && c1.aggregate == c2.aggregate
+        && c1.agg_field == c2.agg_field
+        && c1.group_by == c2.group_by
+        && c1.filters.len() > c2.filters.len()
+        && c2.filters.iter().all(|(k, v)| c1.filters.get(k) == Some(v))
+        && c2
+            .exclude_queries
+            .iter()
+            .all(|x| c1.exclude_queries.contains(x))
+        && c2.exclude_ids.iter().all(|x| c1.exclude_ids.contains(x))
+}
+
+fn is_margin_dominant(
+    q1: &ReadPlan,
+    r1: &QueryResult,
+    q2: &ReadPlan,
+    r2: &QueryResult,
+    prob: Option<f32>,
+    alt_prob: Option<f32>,
+) -> bool {
+    let (Some(p1), Some(p2)) = (prob, alt_prob) else {
+        return false;
+    };
+    if !query_result_has_hit(r1) {
+        return false;
+    }
+    let r2_empty = !query_result_has_hit(r2);
+    if p1 >= 0.72
+        && p2 <= 0.15
+        && (p1 - p2) + 1e-5 >= 0.55
+        && r2_empty
+        && q1.filters.len() >= q2.filters.len()
+    {
+        return true;
+    }
+    if q1.kind != q2.kind || p1 < LOW_MARGIN_READ_FLOOR || (p1 - p2) + 1e-5 < 0.35 {
+        return false;
+    }
+    (r2_empty && q1.filters.len() >= q2.filters.len() && !temporal_filters_conflict(q1, q2))
+        || is_safe_filter_refinement(q1, q2)
 }
 
 fn plans_equivalent(
@@ -8111,6 +8309,202 @@ fn free_gaps_summary(eval: &EvaluatedTemporal, busy: &[&Card]) -> Option<String>
     }
 }
 
+fn strip_disambig_suffix(title: &str) -> &str {
+    if let Some(rest) = title.strip_suffix(')')
+        && let Some((base, suffix)) = rest.rsplit_once(" (")
+        && !base.trim().is_empty()
+        && !suffix.trim().is_empty()
+    {
+        return base.trim_end();
+    }
+    title
+}
+
+fn user_asks_to_append_touch_notes(user_text: &str) -> bool {
+    let w = crate::turn_guards::normalize_spaced_words(user_text);
+    let has_append = [
+        " add to ",
+        " append ",
+        " also mention",
+        " also note",
+        " also talked",
+        " also add",
+        " include ",
+        " tack on ",
+        " add a note ",
+        " add that ",
+    ]
+    .iter()
+    .any(|cue| w.contains(cue))
+        || w.starts_with(" add ");
+    let has_overwrite = [
+        " replace ",
+        " overwrite ",
+        " rewrite ",
+        " clear ",
+        " remove ",
+        " delete ",
+        " change the note",
+        " update the note",
+        " set the note",
+    ]
+    .iter()
+    .any(|cue| w.contains(cue));
+    has_append && !has_overwrite
+}
+
+fn contains_token_bounded(haystack: &str, token: &str) -> bool {
+    if token.is_empty() {
+        return false;
+    }
+    let mut start = 0;
+    while let Some(pos) = haystack[start..].find(token) {
+        let abs = start + pos;
+        let end = abs + token.len();
+        let prev_ok = !token.as_bytes()[0].is_ascii_digit()
+            || haystack.as_bytes()[..abs]
+                .last()
+                .is_none_or(|b| !b.is_ascii_digit());
+        let next_ok = !token.as_bytes()[token.len() - 1].is_ascii_digit()
+            || haystack.as_bytes()[end..]
+                .first()
+                .is_none_or(|b| !b.is_ascii_digit());
+        if prev_ok && next_ok {
+            return true;
+        }
+        start = abs + token.len();
+    }
+    false
+}
+
+fn narrow_dated_candidates(
+    cands: Vec<EntityHandle>,
+    user_text: &str,
+    now_date: jiff::civil::Date,
+    door: &dyn VaultDoor,
+) -> Vec<EntityHandle> {
+    if cands.len() <= 1
+        || !cands
+            .iter()
+            .all(|c| matches!(c.kind.as_str(), "transaction" | "workout" | "photo"))
+    {
+        return cands;
+    }
+    let spaced = crate::turn_guards::normalize_spaced_words(user_text);
+    if [" last ", " latest ", " most recent ", " newest "]
+        .iter()
+        .any(|cue| spaced.contains(cue))
+    {
+        return vec![cands[0].clone()];
+    }
+    let mut narrowed = cands;
+    let date_tokens = txn_date_cues(user_text, now_date);
+    let (year_tokens, date_part_tokens): (Vec<&String>, Vec<&String>) = date_tokens
+        .iter()
+        .partition(|tok| tok.len() == 4 && tok.bytes().all(|b| b.is_ascii_digit()));
+    let weekdays = requested_weekdays_in_text(user_text);
+    if !date_part_tokens.is_empty() || !weekdays.is_empty() {
+        let by_date: Vec<EntityHandle> = narrowed
+            .iter()
+            .filter(|c| {
+                let low = c.title.to_ascii_lowercase();
+                if date_part_tokens
+                    .iter()
+                    .any(|tok| contains_token_bounded(&low, tok))
+                {
+                    return true;
+                }
+                if let Some(iso) = door.read_scalar_time(&c.kind, &c.entity_id) {
+                    let iso_low = iso.to_ascii_lowercase();
+                    if date_part_tokens
+                        .iter()
+                        .any(|tok| contains_token_bounded(&iso_low, tok))
+                    {
+                        return true;
+                    }
+                    if let Some(wd) = crate::temporal::weekday_name_of(&iso)
+                        && weekdays.contains(&wd)
+                    {
+                        return true;
+                    }
+                }
+                false
+            })
+            .cloned()
+            .collect();
+        if !by_date.is_empty() {
+            narrowed = by_date;
+        }
+    }
+    if narrowed.len() > 1 && !year_tokens.is_empty() {
+        let by_year: Vec<EntityHandle> = narrowed
+            .iter()
+            .filter(|c| {
+                let low = c.title.to_ascii_lowercase();
+                if year_tokens
+                    .iter()
+                    .any(|tok| contains_token_bounded(&low, tok))
+                {
+                    return true;
+                }
+                if let Some(iso) = door.read_scalar_time(&c.kind, &c.entity_id) {
+                    let iso_low = iso.to_ascii_lowercase();
+                    if year_tokens
+                        .iter()
+                        .any(|tok| contains_token_bounded(&iso_low, tok))
+                    {
+                        return true;
+                    }
+                }
+                false
+            })
+            .cloned()
+            .collect();
+        if !by_year.is_empty() {
+            narrowed = by_year;
+        }
+    }
+    if narrowed.len() > 1 && narrowed.iter().all(|c| c.kind == "transaction") {
+        let nums = crate::lex::LexedTurn::extract(user_text, &[], None).numbers;
+        let by_amt: Vec<EntityHandle> = narrowed
+            .iter()
+            .filter(|c| {
+                let clean_title = c.title.replace(',', "");
+                nums.iter()
+                    .any(|n| n.len() >= 2 && clean_title.contains(n.as_str()))
+            })
+            .cloned()
+            .collect();
+        if by_amt.len() == 1 {
+            return by_amt;
+        }
+    }
+    narrowed
+}
+
+fn parse_day_token(w: &str) -> Option<i8> {
+    let digits = w
+        .strip_suffix("st")
+        .or_else(|| w.strip_suffix("nd"))
+        .or_else(|| w.strip_suffix("rd"))
+        .or_else(|| w.strip_suffix("th"))
+        .unwrap_or(w);
+    if digits.is_empty() || digits.len() > 2 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<i8>().ok().filter(|d| (1..=31).contains(d))
+}
+
+fn parse_month_token(w: &str) -> Option<i8> {
+    if w == "sept" {
+        return Some(9);
+    }
+    (1..=12i8).find(|&m| {
+        let name = month_name_for_num(m);
+        w == name || w == &name[..3]
+    })
+}
+
 fn txn_date_cues(user_text: &str, now_date: jiff::civil::Date) -> Vec<String> {
     let spaced = crate::turn_guards::normalize_spaced_words(user_text);
     let push_date = |out: &mut Vec<String>, d: jiff::civil::Date| {
@@ -8119,7 +8513,17 @@ fn txn_date_cues(user_text: &str, now_date: jiff::civil::Date) -> Vec<String> {
         out.push(format!("{m} {}", d.day()));
         out.push(d.to_string());
     };
+    let push_month_day = |out: &mut Vec<String>, m: i8, d: i8| {
+        let name = month_name_for_num(m);
+        let short = &name[..3];
+        out.push(format!("{d} {short}"));
+        out.push(format!("{short} {d}"));
+        out.push(format!("-{m:02}-{d:02}"));
+        out.push(format!("{d} {name}"));
+        out.push(format!("{name} {d}"));
+    };
     let mut out = Vec::new();
+    let mut covered_months = BTreeSet::new();
     if spaced.contains(" today ") {
         push_date(&mut out, now_date);
     }
@@ -8127,6 +8531,34 @@ fn txn_date_cues(user_text: &str, now_date: jiff::civil::Date) -> Vec<String> {
         && let Ok(y) = now_date.checked_sub(jiff::Span::new().days(1))
     {
         push_date(&mut out, y);
+    }
+    let mut holiday_spaced = spaced.clone();
+    if holiday_spaced.contains(" christmas eve ") {
+        push_month_day(&mut out, 12, 24);
+        covered_months.insert(12);
+        holiday_spaced = holiday_spaced.replace(" christmas eve ", " ");
+    }
+    if holiday_spaced.contains(" christmas day ") || holiday_spaced.contains(" christmas ") {
+        push_month_day(&mut out, 12, 25);
+        covered_months.insert(12);
+    }
+    if holiday_spaced.contains(" new year s eve ") || holiday_spaced.contains(" new years eve ") {
+        push_month_day(&mut out, 12, 31);
+        covered_months.insert(12);
+        holiday_spaced = holiday_spaced
+            .replace(" new year s eve ", " ")
+            .replace(" new years eve ", " ");
+    }
+    if holiday_spaced.contains(" new year s day ")
+        || holiday_spaced.contains(" new years day ")
+        || holiday_spaced.contains(" new year ")
+    {
+        push_month_day(&mut out, 1, 1);
+        covered_months.insert(1);
+    }
+    if holiday_spaced.contains(" valentine s day ") || holiday_spaced.contains(" valentines day ") {
+        push_month_day(&mut out, 2, 14);
+        covered_months.insert(2);
     }
     for (wd, target) in [
         ("monday", jiff::civil::Weekday::Monday),
@@ -8152,7 +8584,32 @@ fn txn_date_cues(user_text: &str, now_date: jiff::civil::Date) -> Vec<String> {
             }
         }
     }
+    let words: Vec<&str> = spaced.split_whitespace().collect();
+    for pair in words.windows(2) {
+        let parsed = parse_day_token(pair[0])
+            .and_then(|d| parse_month_token(pair[1]).map(|m| (m, d)))
+            .or_else(|| {
+                parse_month_token(pair[0]).and_then(|m| parse_day_token(pair[1]).map(|d| (m, d)))
+            });
+        if let Some((m, d)) = parsed
+            && jiff::civil::Date::new(2024, m, d).is_ok()
+        {
+            push_month_day(&mut out, m, d);
+            covered_months.insert(m);
+        }
+    }
+    for w in words {
+        if w.len() == 4
+            && w.bytes().all(|b| b.is_ascii_digit())
+            && w.parse::<i16>().is_ok_and(|y| (1900..=2099).contains(&y))
+        {
+            out.push(w.to_owned());
+        }
+    }
     for m in 1..=12i8 {
+        if covered_months.contains(&m) {
+            continue;
+        }
         let name = month_name_for_num(m);
         let short = &name[..3];
         if spaced.contains(&format!(" {name} ")) || spaced.contains(&format!(" {short} ")) {
@@ -9651,5 +10108,739 @@ mod tests {
                 .and_then(|t| t.guard_status.as_deref()),
             Some("chat_offline_scope")
         );
+    }
+
+    #[test]
+    fn low_margin_result_agreed_floor_0_45_keeps_uncontested_0_65_floor() {
+        use super::*;
+
+        struct MarginDoor;
+        impl VaultDoor for MarginDoor {
+            fn dry_run_savepoint(
+                &self,
+                _calls: &[ActCall],
+                _tz: &str,
+            ) -> Result<SavepointPreview, crate::check::CheckError> {
+                unimplemented!()
+            }
+            fn commit_pending(
+                &self,
+                _proposal: &Proposal,
+                _tz: &str,
+            ) -> Result<CommitOutcome, String> {
+                unimplemented!()
+            }
+            fn execute_query(&self, _query: &ReadPlan, _tz: &str) -> Result<QueryResult, String> {
+                Ok(QueryResult {
+                    working_set: WorkingSet {
+                        handle: "@w1".to_owned(),
+                        kind: "note".to_owned(),
+                        predicate: String::new(),
+                        sort: String::new(),
+                        total_count: 1,
+                        cursor: None,
+                        entity_ids: vec![[1u8; 16]],
+                    },
+                    cards: vec![Card::new("notes", "note", "n1", "Plant care")],
+                    has_more: false,
+                    summary: None,
+                    next_page_count: None,
+                })
+            }
+            fn peek_scoped_query(
+                &self,
+                query: &ReadPlan,
+                _state: &SessionState,
+                tz: &str,
+            ) -> Result<Option<QueryResult>, String> {
+                self.execute_query(query, tz).map(Some)
+            }
+            fn ground_matches(
+                &self,
+                _user_text: &str,
+                _state: &SessionState,
+                _tz: &str,
+            ) -> Vec<crate::ground::VaultMatch> {
+                Vec::new()
+            }
+            fn resolve_mention(
+                &self,
+                _surface: &str,
+                _allowed_kinds: &[&str],
+                _state: &SessionState,
+            ) -> Vec<CeixHit> {
+                Vec::new()
+            }
+            fn revalidate_entities(&self, _entities: &mut [EntityHandle]) {}
+            fn vault_now_iso(&self, _tz: &str) -> Option<String> {
+                Some("2026-12-23T10:00:00Z".to_owned())
+            }
+        }
+
+        struct MarginModel {
+            prob: f32,
+            alt: Option<(&'static str, f32)>,
+        }
+        impl Model for MarginModel {
+            fn has_adapter(&self) -> bool {
+                false
+            }
+            fn has_vision(&self) -> bool {
+                false
+            }
+            fn generate(
+                &self,
+                _req: &GenerateRequest,
+                _on_tok: &mut dyn FnMut(&str),
+            ) -> Result<GenerateOutput, ModelError> {
+                Ok(GenerateOutput {
+                    text: "SELECT * FROM notes WHERE about('plant')".to_owned(),
+                    decision_prob: Some(self.prob),
+                    tokens_generated: 4,
+                })
+            }
+            fn alternate(
+                &self,
+                _req: &GenerateRequest,
+            ) -> Result<Option<GenerateOutput>, ModelError> {
+                Ok(self.alt.map(|(text, p)| GenerateOutput {
+                    text: text.to_owned(),
+                    decision_prob: Some(p),
+                    tokens_generated: 4,
+                }))
+            }
+        }
+
+        assert_eq!(LOW_MARGIN_RESULT_AGREED_FLOOR, 0.45);
+        assert_eq!(LOW_MARGIN_READ_FLOOR, 0.65);
+
+        let engine = TurnEngine::compiled();
+        let door = MarginDoor;
+        let alt_stmt = "SELECT * FROM notes WHERE about('snake')";
+
+        for (prob, alt, expected) in [
+            (0.45, Some((alt_stmt, 0.40)), "margin_result_agreed"),
+            (0.44, Some((alt_stmt, 0.40)), "low_margin_read"),
+            (0.50, None, "low_margin_read"),
+            (0.65, None, "passed"),
+        ] {
+            let mut st = SessionState::default();
+            let model = MarginModel { prob, alt };
+            let _ = engine
+                .run_turn(
+                    &model,
+                    &door,
+                    &mut st,
+                    "my plant snake note",
+                    &[],
+                    None,
+                    "UTC",
+                    CancelFlag::new(),
+                    &mut |_| {},
+                )
+                .unwrap();
+            assert_eq!(
+                st.last_trace
+                    .as_ref()
+                    .and_then(|t| t.guard_status.as_deref()),
+                Some(expected),
+                "prob={prob} alt={alt:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn query_results_equivalent_handles_order_widening_extreme_and_guards_counts() {
+        use super::*;
+
+        let mk_res = |kind: &str,
+                      total: u64,
+                      ids: Vec<[u8; 16]>,
+                      cards: Vec<Card>,
+                      has_more: bool,
+                      summary: Option<&str>| QueryResult {
+            working_set: WorkingSet {
+                handle: "@w1".to_owned(),
+                kind: kind.to_owned(),
+                predicate: String::new(),
+                sort: String::new(),
+                total_count: total,
+                cursor: None,
+                entity_ids: ids,
+            },
+            cards,
+            has_more,
+            summary: summary.map(str::to_owned),
+            next_page_count: None,
+        };
+        let c1 = Card::new("money", "transaction", "t1", "Coffee");
+        let c2 = Card::new("money", "transaction", "t2", "Tea");
+        let id1 = [1u8; 16];
+        let id2 = [2u8; 16];
+
+        let q_list = ReadPlan {
+            kind: "transaction".to_owned(),
+            ..Default::default()
+        };
+        let r_12 = mk_res(
+            "transaction",
+            2,
+            vec![id1, id2],
+            vec![c1.clone(), c2.clone()],
+            false,
+            None,
+        );
+        let r_21 = mk_res(
+            "transaction",
+            2,
+            vec![id2, id1],
+            vec![c2.clone(), c1.clone()],
+            false,
+            None,
+        );
+        assert!(query_results_equivalent(&q_list, &r_12, &q_list, &r_21));
+
+        let r_paged_12 = mk_res(
+            "transaction",
+            2,
+            vec![id1, id2],
+            vec![c1.clone()],
+            true,
+            None,
+        );
+        let r_paged_21 = mk_res(
+            "transaction",
+            2,
+            vec![id2, id1],
+            vec![c2.clone()],
+            true,
+            None,
+        );
+        assert!(query_results_equivalent(
+            &q_list,
+            &r_paged_12,
+            &q_list,
+            &r_paged_21
+        ));
+        let r_paged_diff = mk_res(
+            "transaction",
+            2,
+            vec![id1, [3u8; 16]],
+            vec![c1.clone()],
+            true,
+            None,
+        );
+        assert!(!query_results_equivalent(
+            &q_list,
+            &r_paged_12,
+            &q_list,
+            &r_paged_diff
+        ));
+        let r_paged_empty_ids = mk_res("transaction", 2, Vec::new(), vec![c1.clone()], true, None);
+        assert!(!query_results_equivalent(
+            &q_list,
+            &r_paged_empty_ids,
+            &q_list,
+            &r_paged_empty_ids
+        ));
+        let r_total_mismatch = mk_res(
+            "transaction",
+            3,
+            vec![id1, id2],
+            vec![c1.clone()],
+            true,
+            None,
+        );
+        assert!(!query_results_equivalent(
+            &q_list,
+            &r_paged_12,
+            &q_list,
+            &r_total_mismatch
+        ));
+
+        let q_lim_a = ReadPlan {
+            kind: "transaction".to_owned(),
+            limit: Some(2),
+            sort: Some("newest".to_owned()),
+            ..Default::default()
+        };
+        let q_lim_b = ReadPlan {
+            kind: "transaction".to_owned(),
+            limit: Some(2),
+            sort: Some("oldest".to_owned()),
+            ..Default::default()
+        };
+        assert!(query_results_equivalent(&q_lim_a, &r_12, &q_lim_a, &r_21));
+        assert!(!query_results_equivalent(&q_lim_a, &r_12, &q_lim_b, &r_21));
+
+        for empty_summary in [
+            NOTHING_FOUND,
+            "No events found.",
+            "No matching transactions.",
+            "No category named Snacks.",
+            "No tag named Urgent.",
+            "0 items.",
+            "Nothing matches foo.\n",
+        ] {
+            let r = mk_res(
+                "event",
+                0,
+                Vec::new(),
+                Vec::new(),
+                false,
+                Some(empty_summary),
+            );
+            assert!(!query_result_has_hit(&r), "{empty_summary}");
+        }
+
+        let q_sum = ReadPlan {
+            kind: "transaction".to_owned(),
+            aggregate: Some("sum".to_owned()),
+            agg_field: Some("amount".to_owned()),
+            ..Default::default()
+        };
+        let r_wide = mk_res(
+            "transaction",
+            2,
+            Vec::new(),
+            Vec::new(),
+            false,
+            Some("Nothing matches coffee\n$10.00"),
+        );
+        let r_plain = mk_res(
+            "transaction",
+            2,
+            Vec::new(),
+            Vec::new(),
+            false,
+            Some("$10.00"),
+        );
+        assert!(query_results_equivalent(&q_sum, &r_wide, &q_sum, &r_plain));
+
+        let q_grp_1 = ReadPlan {
+            kind: "transaction".to_owned(),
+            aggregate: Some("sum".to_owned()),
+            group_by: Some("category".to_owned()),
+            ..Default::default()
+        };
+        let r_grp_a = mk_res(
+            "transaction",
+            2,
+            Vec::new(),
+            Vec::new(),
+            false,
+            Some("Food: $5\nTravel: $8"),
+        );
+        let r_grp_b = mk_res(
+            "transaction",
+            2,
+            Vec::new(),
+            Vec::new(),
+            false,
+            Some("Travel: $8\nFood: $5"),
+        );
+        assert!(query_results_equivalent(
+            &q_grp_1, &r_grp_a, &q_grp_1, &r_grp_b
+        ));
+
+        let q_grp_lim_a = ReadPlan {
+            limit: Some(2),
+            sort: Some("newest".to_owned()),
+            ..q_grp_1.clone()
+        };
+        let q_grp_lim_b = ReadPlan {
+            limit: Some(2),
+            sort: Some("oldest".to_owned()),
+            ..q_grp_1
+        };
+        assert!(!query_results_equivalent(
+            &q_grp_lim_a,
+            &r_grp_a,
+            &q_grp_lim_b,
+            &r_grp_b
+        ));
+
+        let q_cnt = ReadPlan {
+            kind: "transaction".to_owned(),
+            aggregate: Some("count".to_owned()),
+            ..Default::default()
+        };
+        let r_cnt_a = mk_res(
+            "transaction",
+            2,
+            vec![id1, id2],
+            Vec::new(),
+            false,
+            Some("2 items"),
+        );
+        let r_cnt_b = mk_res(
+            "transaction",
+            2,
+            vec![id2, id1],
+            Vec::new(),
+            false,
+            Some("2 items"),
+        );
+        let r_cnt_c = mk_res(
+            "transaction",
+            2,
+            vec![id1, [3u8; 16]],
+            Vec::new(),
+            false,
+            Some("2 items"),
+        );
+        assert!(query_results_equivalent(&q_cnt, &r_cnt_a, &q_cnt, &r_cnt_b));
+        assert!(!query_results_equivalent(
+            &q_cnt, &r_cnt_a, &q_cnt, &r_cnt_c
+        ));
+
+        let q_max = ReadPlan {
+            kind: "transaction".to_owned(),
+            aggregate: Some("max".to_owned()),
+            agg_field: Some("amount".to_owned()),
+            ..Default::default()
+        };
+        let q_top1 = ReadPlan {
+            kind: "transaction".to_owned(),
+            limit: Some(1),
+            sort: Some("highest".to_owned()),
+            ..Default::default()
+        };
+        let r_one_t1 = mk_res(
+            "transaction",
+            1,
+            Vec::new(),
+            vec![c1.clone()],
+            false,
+            Some("Coffee"),
+        );
+        let r_one_t2 = mk_res("transaction", 1, Vec::new(), vec![c2], false, Some("Tea"));
+        let r_one_more = mk_res(
+            "transaction",
+            2,
+            Vec::new(),
+            vec![c1.clone()],
+            true,
+            Some("Coffee"),
+        );
+        assert!(query_results_equivalent(
+            &q_max, &r_one_t1, &q_top1, &r_one_t1
+        ));
+        assert!(!query_results_equivalent(
+            &q_max, &r_one_t1, &q_top1, &r_one_t2
+        ));
+        assert!(!query_results_equivalent(
+            &q_max,
+            &r_one_t1,
+            &q_top1,
+            &r_one_more
+        ));
+        let q_max_grp = ReadPlan {
+            group_by: Some("category".to_owned()),
+            ..q_max
+        };
+        assert!(!query_results_equivalent(
+            &q_max_grp, &r_one_t1, &q_top1, &r_one_t1
+        ));
+    }
+
+    #[test]
+    fn is_margin_dominant_calibrates_same_kind_while_preserving_guards() {
+        use super::*;
+
+        let mk_res = |cards: Vec<Card>| QueryResult {
+            working_set: WorkingSet {
+                handle: "@w1".to_owned(),
+                kind: "transaction".to_owned(),
+                predicate: String::new(),
+                sort: String::new(),
+                total_count: cards.len() as u64,
+                cursor: None,
+                entity_ids: Vec::new(),
+            },
+            cards,
+            has_more: false,
+            summary: None,
+            next_page_count: None,
+        };
+        let hit = mk_res(vec![Card::new("money", "transaction", "t1", "Coffee")]);
+        let empty = mk_res(Vec::new());
+
+        let mut q1 = ReadPlan {
+            kind: "transaction".to_owned(),
+            ..Default::default()
+        };
+        q1.filters
+            .insert("query".to_owned(), SlotValue::Text("coffee".to_owned()));
+        let q2_other_kind = ReadPlan {
+            kind: "note".to_owned(),
+            ..Default::default()
+        };
+        assert!(is_margin_dominant(
+            &q1,
+            &hit,
+            &q2_other_kind,
+            &empty,
+            Some(0.72),
+            Some(0.15)
+        ));
+        assert!(!is_margin_dominant(
+            &q1,
+            &hit,
+            &q2_other_kind,
+            &empty,
+            Some(0.71),
+            Some(0.15)
+        ));
+
+        let q2_same = ReadPlan {
+            kind: "transaction".to_owned(),
+            ..Default::default()
+        };
+        assert!(is_margin_dominant(
+            &q1,
+            &hit,
+            &q2_same,
+            &empty,
+            Some(0.65),
+            Some(0.30)
+        ));
+        assert!(is_margin_dominant(
+            &q1,
+            &hit,
+            &q2_same,
+            &empty,
+            Some(0.70),
+            Some(0.35)
+        ));
+        assert!(!is_margin_dominant(
+            &q1,
+            &hit,
+            &q2_same,
+            &empty,
+            Some(0.64),
+            Some(0.10)
+        ));
+        assert!(!is_margin_dominant(
+            &q1,
+            &hit,
+            &q2_same,
+            &empty,
+            Some(0.65),
+            Some(0.31)
+        ));
+        assert!(!is_margin_dominant(
+            &q1,
+            &empty,
+            &q2_same,
+            &empty,
+            Some(0.80),
+            Some(0.10)
+        ));
+
+        let mut q1_dec = q1.clone();
+        q1_dec
+            .filters
+            .insert("posted".to_owned(), SlotValue::Text("2026-12".to_owned()));
+        let mut q2_nov = q2_same.clone();
+        q2_nov
+            .filters
+            .insert("posted".to_owned(), SlotValue::Text("2026-11".to_owned()));
+        assert!(!is_margin_dominant(
+            &q1_dec,
+            &hit,
+            &q2_nov,
+            &empty,
+            Some(0.70),
+            Some(0.20)
+        ));
+
+        assert!(is_margin_dominant(
+            &q1,
+            &hit,
+            &q2_same,
+            &hit,
+            Some(0.65),
+            Some(0.25)
+        ));
+        let mut q2_diff_agg = q2_same;
+        q2_diff_agg.aggregate = Some("sum".to_owned());
+        assert!(!is_margin_dominant(
+            &q1,
+            &hit,
+            &q2_diff_agg,
+            &hit,
+            Some(0.65),
+            Some(0.25)
+        ));
+        let mut q2_excl = q1.clone();
+        q2_excl.exclude_queries.push("tea".to_owned());
+        let mut q1_extra = q1.clone();
+        q1_extra
+            .filters
+            .insert("category".to_owned(), SlotValue::Text("Dining".to_owned()));
+        assert!(!is_margin_dominant(
+            &q1_extra,
+            &hit,
+            &q2_excl,
+            &hit,
+            Some(0.65),
+            Some(0.25)
+        ));
+    }
+
+    #[test]
+    fn txn_date_cues_parses_holidays_explicit_day_month_and_years() {
+        use super::*;
+
+        struct NoopDoor;
+        impl VaultDoor for NoopDoor {
+            fn dry_run_savepoint(
+                &self,
+                _calls: &[ActCall],
+                _tz: &str,
+            ) -> Result<SavepointPreview, crate::check::CheckError> {
+                unimplemented!()
+            }
+            fn commit_pending(
+                &self,
+                _proposal: &Proposal,
+                _tz: &str,
+            ) -> Result<CommitOutcome, String> {
+                unimplemented!()
+            }
+            fn execute_query(&self, _query: &ReadPlan, _tz: &str) -> Result<QueryResult, String> {
+                unimplemented!()
+            }
+            fn ground_matches(
+                &self,
+                _user_text: &str,
+                _state: &SessionState,
+                _tz: &str,
+            ) -> Vec<crate::ground::VaultMatch> {
+                Vec::new()
+            }
+            fn resolve_mention(
+                &self,
+                _surface: &str,
+                _allowed_kinds: &[&str],
+                _state: &SessionState,
+            ) -> Vec<CeixHit> {
+                Vec::new()
+            }
+            fn revalidate_entities(&self, _entities: &mut [EntityHandle]) {}
+        }
+
+        let now_date: jiff::civil::Date = "2026-12-23".parse().unwrap();
+
+        let xmas_eve = txn_date_cues("photo from christmas eve", now_date);
+        assert!(xmas_eve.iter().any(|t| t == "24 dec"), "{xmas_eve:?}");
+        assert!(xmas_eve.iter().any(|t| t == "dec 24"), "{xmas_eve:?}");
+        assert!(xmas_eve.iter().any(|t| t == "-12-24"), "{xmas_eve:?}");
+        assert!(!xmas_eve.iter().any(|t| t == "25 dec"), "{xmas_eve:?}");
+        assert!(!xmas_eve.iter().any(|t| t == "-12-25"), "{xmas_eve:?}");
+
+        let xmas = txn_date_cues("christmas day dinner", now_date);
+        assert!(xmas.iter().any(|t| t == "25 dec"), "{xmas:?}");
+        assert!(xmas.iter().any(|t| t == "dec 25"), "{xmas:?}");
+        assert!(xmas.iter().any(|t| t == "-12-25"), "{xmas:?}");
+
+        for phrase in ["new year's eve", "new years eve"] {
+            let nye = txn_date_cues(phrase, now_date);
+            assert!(nye.iter().any(|t| t == "31 dec"), "{phrase}: {nye:?}");
+            assert!(nye.iter().any(|t| t == "dec 31"), "{phrase}: {nye:?}");
+            assert!(nye.iter().any(|t| t == "-12-31"), "{phrase}: {nye:?}");
+            assert!(!nye.iter().any(|t| t == "1 jan"), "{phrase}: {nye:?}");
+            assert!(!nye.iter().any(|t| t == "-01-01"), "{phrase}: {nye:?}");
+        }
+
+        let nyd = txn_date_cues("new year's day", now_date);
+        assert!(nyd.iter().any(|t| t == "1 jan"), "{nyd:?}");
+        assert!(nyd.iter().any(|t| t == "jan 1"), "{nyd:?}");
+        assert!(nyd.iter().any(|t| t == "-01-01"), "{nyd:?}");
+
+        let val = txn_date_cues("valentine's day", now_date);
+        assert!(val.iter().any(|t| t == "14 feb"), "{val:?}");
+        assert!(val.iter().any(|t| t == "feb 14"), "{val:?}");
+        assert!(val.iter().any(|t| t == "-02-14"), "{val:?}");
+
+        let explicit = txn_date_cues("25th december 2024", now_date);
+        assert!(explicit.iter().any(|t| t == "25 dec"), "{explicit:?}");
+        assert!(explicit.iter().any(|t| t == "dec 25"), "{explicit:?}");
+        assert!(explicit.iter().any(|t| t == "-12-25"), "{explicit:?}");
+        assert!(explicit.iter().any(|t| t == "25 december"), "{explicit:?}");
+        assert!(explicit.iter().any(|t| t == "december 25"), "{explicit:?}");
+        assert!(explicit.iter().any(|t| t == "2024"), "{explicit:?}");
+        assert!(!explicit.iter().any(|t| t == "dec"), "{explicit:?}");
+
+        let month_year = txn_date_cues("dec 2024", now_date);
+        assert!(month_year.iter().any(|t| t == "dec"), "{month_year:?}");
+        assert!(month_year.iter().any(|t| t == "2024"), "{month_year:?}");
+
+        let bounds = txn_date_cues("1899 1900 2099 2100", now_date);
+        assert!(!bounds.iter().any(|t| t == "1899"), "{bounds:?}");
+        assert!(bounds.iter().any(|t| t == "1900"), "{bounds:?}");
+        assert!(bounds.iter().any(|t| t == "2099"), "{bounds:?}");
+        assert!(!bounds.iter().any(|t| t == "2100"), "{bounds:?}");
+
+        let photo = |id: &str, title: &str| EntityHandle {
+            handle: "@h1".to_owned(),
+            kind: "photo".to_owned(),
+            entity_id: id.to_owned(),
+            title: title.to_owned(),
+            exact: true,
+            last_committed: false,
+            deleted: false,
+        };
+        let narrowed = narrow_dated_candidates(
+            vec![
+                photo("p1", "Sunset pier (25 Dec 2024)"),
+                photo("p2", "Sunset pier (25 Dec 2025)"),
+                photo("p3", "Sunset pier (10 Dec 2024)"),
+            ],
+            "delete sunset pier from 25 dec 2024",
+            now_date,
+            &NoopDoor,
+        );
+        assert_eq!(narrowed.len(), 1);
+        assert_eq!(narrowed[0].entity_id, "p1");
+
+        let day_bounded = narrow_dated_candidates(
+            vec![
+                photo("p5", "Sunset (5 Dec)"),
+                photo("p25", "Sunset (25 Dec)"),
+            ],
+            "delete sunset from 5 dec",
+            now_date,
+            &NoopDoor,
+        );
+        assert_eq!(day_bounded.len(), 1);
+        assert_eq!(day_bounded[0].entity_id, "p5");
+    }
+
+    #[test]
+    fn user_asks_to_append_touch_notes_distinguishes_append_from_overwrite() {
+        use super::user_asks_to_append_touch_notes;
+
+        for yes in [
+            "add to the note that we agreed on Q2",
+            "Add a note about Tuesday",
+            "also mention the lease",
+            "append follow up in May",
+            "also talked about hiring",
+            "include the budget number",
+            "tack on one more detail",
+        ] {
+            assert!(user_asks_to_append_touch_notes(yes), "{yes}");
+        }
+        for no in [
+            "change the note to final",
+            "replace the notes with summary",
+            "add to the note and delete the old text",
+            "overwrite the notes",
+            "discussed Q1",
+        ] {
+            assert!(!user_asks_to_append_touch_notes(no), "{no}");
+        }
     }
 }

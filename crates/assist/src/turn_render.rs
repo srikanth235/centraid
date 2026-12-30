@@ -164,12 +164,21 @@ pub(crate) fn format_query_summary(
     if cards.is_empty() {
         return format!("Found {total} {label}.");
     }
-    if total == 1 && cards[0].entity == "note" && !cards[0].subtitle.trim().is_empty() {
+    if cards.len() == 1
+        && (total == 1 || query.limit == Some(1))
+        && cards[0].entity == "note"
+        && !cards[0].subtitle.trim().is_empty()
+    {
         let excerpt = clean_excerpt(&cards[0].subtitle, 160);
-        if excerpt.is_empty() {
-            return format!("Found 1 note: {}.", cards[0].title);
+        if total == 1 {
+            if excerpt.is_empty() {
+                return format!("Found 1 note: {}.", cards[0].title);
+            }
+            return format!("Found 1 note: {} — {excerpt}", cards[0].title);
         }
-        return format!("Found 1 note: {} — {excerpt}", cards[0].title);
+        if !excerpt.is_empty() {
+            return format!("{} — {excerpt}", cards[0].title);
+        }
     }
     let preview: Vec<String> = cards.iter().take(3).map(summarize_card).collect();
     let limit = query.limit.map(|n| n as usize);
@@ -475,5 +484,41 @@ mod tests {
         assert_eq!(singular_count("list", "1 lists".to_owned()), "1 list");
         assert_eq!(singular_count("list", "11 lists".to_owned()), "11 lists");
         assert_eq!(singular_count("event", "2 events".to_owned()), "2 events");
+    }
+
+    #[test]
+    fn format_query_summary_renders_note_excerpt_for_limit_one() {
+        let mut card = Card::new("notes", "note", "n1", "Daily Reflection");
+        card.subtitle = "Walked along the lake after rain.".to_owned();
+
+        let no_limit = ReadPlan {
+            kind: "note".to_owned(),
+            ..Default::default()
+        };
+        assert_eq!(
+            format_query_summary(&no_limit, "note", 1, std::slice::from_ref(&card)),
+            "Found 1 note: Daily Reflection — Walked along the lake after rain."
+        );
+        assert_eq!(
+            format_query_summary(&no_limit, "note", 5, std::slice::from_ref(&card)),
+            "Found 5 notes, including Daily Reflection."
+        );
+
+        let limit_one = ReadPlan {
+            kind: "note".to_owned(),
+            limit: Some(1),
+            ..Default::default()
+        };
+        assert_eq!(
+            format_query_summary(&limit_one, "note", 5, std::slice::from_ref(&card)),
+            "Daily Reflection — Walked along the lake after rain."
+        );
+
+        let mut empty_card = card.clone();
+        empty_card.subtitle = "   ".to_owned();
+        assert_eq!(
+            format_query_summary(&limit_one, "note", 5, &[empty_card]),
+            "Daily Reflection."
+        );
     }
 }

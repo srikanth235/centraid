@@ -2326,7 +2326,7 @@ pub fn workout_disambig(id: Vec<u8>) -> Compiled {
 
 pub fn photo_disambig(id: Vec<u8>) -> Compiled {
     Compiled {
-        sql: "SELECT coalesce(p.taken_at, p.effective_at), coalesce(pe.title, '') \
+        sql: "SELECT coalesce(p.taken_at, p.effective_at), p.offset_min, coalesce(pe.title, '') \
               FROM photo p \
               LEFT JOIN entity pe ON pe.id = p.place_id AND pe.deleted_at IS NULL \
               WHERE p.id = ?1"
