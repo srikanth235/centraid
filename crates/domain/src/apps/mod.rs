@@ -23,6 +23,7 @@ pub mod reminder_filters;
 pub mod reminders;
 pub mod shared;
 pub mod tags;
+pub mod widgets;
 
 pub(crate) fn instant(row: &Row<'_>, col: &str) -> rusqlite::Result<String> {
     let ms: i64 = row.get(col)?;
@@ -254,6 +255,7 @@ pub const READS: &[ReadDecl] = crate::concat_slices!(
     reminder_filters::READS,
     reminders::READS,
     shared::READS,
+    widgets::READS,
     tags::READS,
 );
 

@@ -151,7 +151,7 @@ fn sort_chronologically(
     Ok(())
 }
 
-fn recurrence_key(
+pub(crate) fn recurrence_key(
     timing: &str,
     occurrence: &centraid_vault::time::recurrence::Occurrence,
 ) -> String {

@@ -140,9 +140,11 @@ impl Recipe {
             || self.parts.iter().all(|p| p.off)
             || self.parts.iter().enumerate().any(|(i, p)| {
                 !p.valid()
-                    || self.parts[..i]
-                        .iter()
-                        .any(|q| q.source == p.source && q.item_id == p.item_id)
+                    || self.parts[..i].iter().any(|q| {
+                        q.source == p.source
+                            && (q.item_id == p.item_id
+                                || matches!(p.source, Source::List | Source::Filter))
+                    })
             })
         {
             return false;
