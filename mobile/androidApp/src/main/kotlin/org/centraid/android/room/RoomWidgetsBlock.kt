@@ -267,6 +267,7 @@ private fun WidgetBody(widget: RoomWidget, onTap: (String) -> Unit, modifier: Mo
 @Composable
 private fun WidgetHeader(widget: RoomWidget, trailing: String = "") {
     val accent = appAccent(widget.app_key)
+    val stacked = trailing.isNotEmpty() && textGrowth() > 1f
     Row(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -276,8 +277,9 @@ private fun WidgetHeader(widget: RoomWidget, trailing: String = "") {
             CentraidIcon(iconKey = it, tint = accent.text, size = 16.dp * textGrowth())
         }
         WText(widget.name, accent.text, strong = true, modifier = Modifier.weight(1f))
-        if (trailing.isNotEmpty()) WText(trailing, Surface.meta, strong = true)
+        if (trailing.isNotEmpty() && !stacked) WText(trailing, Surface.meta, strong = true)
     }
+    if (stacked) WText(trailing, Surface.meta, strong = true, maxLines = Int.MAX_VALUE)
 }
 
 @Composable
@@ -309,10 +311,13 @@ private fun DayFace(widget: RoomWidget, day: centraid.core.v1.RoomWidgetDay, mod
 private fun ChecklistFace(widget: RoomWidget, list: centraid.core.v1.RoomWidgetChecklist, modifier: Modifier) {
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         WidgetHeader(widget, widget.count_label)
+        val firstLine = with(LocalDensity.current) { centraidType("annotLabel").lineHeight.toDp() }
         list.titles.forEach { title ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.size(14.dp).border(2.dp, Surface.meta, CircleShape))
-                WText(title, Surface.ink, maxLines = if (rememberLargestText()) 4 else 1)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.size(14.dp, firstLine), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(14.dp).border(2.dp, Surface.meta, CircleShape))
+                }
+                WText(title, Surface.ink, maxLines = Int.MAX_VALUE)
             }
         }
     }

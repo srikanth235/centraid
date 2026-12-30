@@ -12,12 +12,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -32,6 +35,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomAction
 import centraid.core.v1.RoomActions
@@ -70,6 +75,7 @@ import centraid.core.v1.RoomRow
 import centraid.core.v1.RoomSwipe
 import centraid.core.v1.RoomThumb
 import centraid.core.v1.RoomWidget
+import centraid.core.v1.RoomWidgetChecklist
 import centraid.core.v1.RoomWidgetRow
 import centraid.core.v1.RoomWidgetSize
 import centraid.core.v1.RoomWidgetState
@@ -183,6 +189,50 @@ class RoomCardPressTest {
             assertEquals("$label, dispatched action", listOf(id), taps)
             taps.clear()
         }
+    }
+
+    @Test
+    fun homeReminderTitlesWrapInBothThemes() = checkHomeReminder(1f)
+
+    @Test
+    fun largerHomeReminderTextLeavesRoomForTheNameAndCount() = checkHomeReminder(1.5f)
+
+    private fun checkHomeReminder(scale: Float) {
+        val title = "Pay electricity bill and confirm the revised payment date"
+        val card = RoomWidget(
+            widget_key = "reminders", app_key = "reminders", name = "Reminders",
+            selector_id = "tile/reminders", glyph = RoomGlyph(icon = "Check"),
+            count_label = "12 today", state = RoomWidgetState.ROOM_WIDGET_STATE_CONTENT,
+            size = RoomWidgetSize.ROOM_WIDGET_SIZE_MEDIUM, tall = true,
+            checklist = RoomWidgetChecklist(titles = listOf(title, "Renew passport")),
+        )
+        val widgets = RoomWidgets(
+            rows = listOf(RoomWidgetRow(widget_keys = listOf(card.widget_key))),
+            widgets = listOf(card),
+        )
+        inBothThemes(
+            content = {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale)) {
+                    RoomWidgetsBlock(widgets, taps::add)
+                }
+            },
+            check = {
+                for (text in listOf(card.name, card.count_label, title, "Renew passport")) {
+                    val layouts = mutableListOf<TextLayoutResult>()
+                    val node = rule.onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed()
+                    node.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
+                    val layout = layouts.single()
+                    assertEquals(text, false, layout.didOverflowHeight)
+                    assertEquals(text, false, layout.multiParagraph.didExceedMaxLines)
+                    assertEquals(text, text.length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = true))
+                    for (line in 0 until layout.lineCount) {
+                        assertEquals(text, false, layout.isLineEllipsized(line))
+                        assertEquals(text, true, layout.getLineLeft(line) >= 0f)
+                        assertEquals(text, true, layout.getLineRight(line) <= layout.size.width)
+                    }
+                }
+            },
+        )
     }
 
     @Test

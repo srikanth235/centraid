@@ -147,7 +147,7 @@ private struct RoomWidgetBody: View {
     let widget: Centraid_Core_V1_RoomWidget
     let onTap: (String) -> Void
 
-    @Environment(\.isLargestText) private var largestText
+    @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .footnote) private var glyphSide: CGFloat = 16
 
     private var accent: Color { AppAccent(KitHue.appId(widget.appKey) ?? "").text }
@@ -188,7 +188,7 @@ private struct RoomWidgetBody: View {
     /// THE ONE HEADER every face wears: the app's mark and name top left in the app's colour, and
     /// when the face carries one, a count at the trailing edge.
     private func header(trailing: String = "") -> some View {
-        let stacked = !trailing.isEmpty && largestText
+        let stacked = !trailing.isEmpty && typeSize >= .xLarge
         return Group {
             if stacked {
                 VStack(alignment: .leading, spacing: 2) {
@@ -274,7 +274,6 @@ private struct RoomWidgetBody: View {
                     Text(title)
                         .centraidType("annotLabel")
                         .foregroundStyle(ink)
-                        .kitLineLimit(1, wide: 4)
                         .fixedSize(horizontal: false, vertical: true)
                         .alignFirstLineCenter()
                 }
