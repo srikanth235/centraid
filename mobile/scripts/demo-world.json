@@ -289,6 +289,7 @@
     {"run": "photo.add", "key": "photo46", "as": "photo", "at": "today-30T20:00", "input": {"title": "On this day, 2024", "taken_at": "{today~2024}T12:05:00.000Z", "form": "photo", "blob": {"$blob": {"image": {"w": 960, "h": 720, "hue": 220, "hue2": 260, "glow": 0.3}}}}},
     {"run": "photo.add", "key": "photo47", "as": "photo", "at": "today-30T20:00", "input": {"title": "Snow on the roof", "taken_at": "{today}T19:40:00.000Z", "form": "photo", "blob": {"$blob": {"image": {"w": 960, "h": 720, "hue": 50, "hue2": 60, "glow": 0.5, "sat": 0.04}}}}},
     {"run": "photo.add", "key": "photo48", "as": "photo", "at": "today-30T20:00", "input": {"title": "Tram ride", "taken_at": "{today}T19:50:00.000Z", "duration_s": 3.0, "blob": {"$blob": {"video": {}}}}},
+    {"run": "photo.add", "key": "photo49", "as": "photo", "at": "today-4T20:00", "input": {"title": "Waves at the beach", "taken_at": "{today-4}T17:22:00.000Z", "form": "photo", "blob": {"$blob": {"image": {"w": 960, "h": 1280, "hue": 185, "hue2": 225, "glow": 0.3}, "live": true}}}},
     {"run": "edge.add", "at": "today-1T08:00", "input": {"from": "@al_walks", "rel": "contains", "to": "@photo0"}},
     {"run": "edge.add", "at": "today-1T08:00", "input": {"from": "@al_walks", "rel": "contains", "to": "@photo1"}},
     {"run": "edge.add", "at": "today-1T08:00", "input": {"from": "@al_walks", "rel": "contains", "to": "@photo2"}},

@@ -293,6 +293,12 @@ impl Seeder {
         if matches!(command, "photo.add" | "document.add" | "document.replace") {
             object.entry("size").or_insert_with(|| json!(size));
         }
+        if command == "photo.add" && spec.get("live").is_some() {
+            let (hash, size) = self.keep(blobs::WAVES)?;
+            object.insert("motion_blob".to_owned(), json!(hash));
+            object.insert("motion_size".to_owned(), json!(size));
+            object.insert("motion_duration_s".to_owned(), json!(blobs::WAVES_SECONDS));
+        }
         if command == "photo.add"
             && let Some(dims) = made.dims
         {

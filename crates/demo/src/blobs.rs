@@ -202,6 +202,9 @@ fn pdf(spec: &Value) -> Vec<u8> {
 }
 
 const CLIP: &[u8] = include_bytes!("../assets/clip.mp4");
+/// The moving part of a Live Photo, over the still that `photo49` of the demo world draws.
+pub const WAVES: &[u8] = include_bytes!("../assets/waves.mp4");
+pub const WAVES_SECONDS: f64 = 3.0;
 
 pub fn make(spec: &Value) -> Result<Made, String> {
     if spec.get("video").is_some() {
