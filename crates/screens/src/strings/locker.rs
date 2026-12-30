@@ -223,6 +223,8 @@ catalog! {
     plain fill_elsewhere_title = ("Fill a login for another address?", "Fill a login for another address?");
     plain fill_elsewhere_both = ("“{title}” is for {kept}. You are filling {place}.", "“{title}” is for {kept}. You are filling {place}.");
     plain fill_elsewhere_no_address = ("“{title}” has no website address. You are filling {place}.", "“{title}” has no website address. You are filling {place}.");
+    plain fill_elsewhere_same_app = ("“{title}” is for an app called {place} too, but Locker can’t tell that this is the same app.", "“{title}” is for an app called {place} too, but Locker can’t tell that this is the same app.");
+    plain fill_elsewhere_same_site = ("“{title}” is for another page on {place}.", "“{title}” is for another page on {place}.");
     plain fill_elsewhere_unread = ("“{title}” is for {kept}. Locker can’t read the address you are filling.", "“{title}” is for {kept}. Locker can’t read the address you are filling.");
     plain fill_elsewhere_neither = ("“{title}” has no website address, and Locker can’t read the one you are filling.", "“{title}” has no website address, and Locker can’t read the one you are filling.");
     plain fill_anyway = ("Fill it", "Fill it");

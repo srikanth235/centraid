@@ -982,3 +982,68 @@ fn a_passkey_says_it_is_backed_up_only_once_a_gateway_holds_it() {
     let filler = phone.filler();
     assert_eq!(flags(&filler.locker_fill().expect("a vault")), 0x0d);
 }
+
+#[test]
+fn an_app_is_known_by_its_certificate_and_only_a_browser_speaks_for_a_page() {
+    let phone = Phone::new();
+    let rail = phone.login(1, "Harbour Rail", HERE, "alex", PASSWORD);
+    let desk = phone.desk();
+    let place = |address: &str, app: &str, signer: Vec<u8>| {
+        Some(wire::LockerFillPlace {
+            address: address.to_owned(),
+            app: app.to_owned(),
+            app_name: "Rail Tickets".to_owned(),
+            signers: vec![signer],
+        })
+    };
+    let here = |place: Option<wire::LockerFillPlace>| {
+        let id = opened(
+            &desk,
+            &Ask::Fill(wire::LockerFillAsk {
+                place,
+                boxes: vec![Box_::Password as i32],
+                all: true,
+            }),
+        );
+        let logins = desk.logins(&id).expect("listed").here;
+        logins
+            .into_iter()
+            .map(|login| login.item_id)
+            .collect::<Vec<_>>()
+    };
+    let chrome = "f0fd6c5b410f25cb25c3b53346c8972fae30f8ee7411df910480ad6b2d60db83";
+    let chrome: Vec<u8> = (0..32)
+        .map(|at| u8::from_str_radix(&chrome[at * 2..at * 2 + 2], 16).expect("hex"))
+        .collect();
+    assert_eq!(here(place(HERE, "com.android.chrome", chrome)), [rail]);
+    assert!(here(place(HERE, "com.android.chrome", vec![1; 32])).is_empty());
+    assert!(here(place(HERE, "com.rail.tickets", vec![1; 32])).is_empty());
+
+    let id = opened(
+        &desk,
+        &Ask::Save(wire::LockerSaveAsk {
+            place: place(HERE, "com.rail.tickets", vec![1; 32]),
+            username: "alex".to_owned(),
+            password: NEW.to_owned(),
+        }),
+    );
+    assert_eq!(desk.save(&id, &Keep::Decide).expect("kept"), Kept::Saved);
+    let tickets = place("", "com.rail.tickets", vec![1; 32]);
+    let kept = here(tickets.clone());
+    assert_eq!(kept.len(), 1);
+    let id = opened(
+        &desk,
+        &Ask::Fill(wire::LockerFillAsk {
+            place: tickets,
+            boxes: vec![Box_::Password as i32],
+            all: false,
+        }),
+    );
+    let named = &desk.logins(&id).expect("listed").here[0];
+    assert_eq!(
+        (named.title.as_str(), named.address.as_str()),
+        ("Rail Tickets", "com.rail.tickets")
+    );
+    assert_eq!(filled(desk.fill(&id, &kept[0], false)).password, NEW);
+    assert!(here(place("", "com.rail.tickets", vec![2; 32])).is_empty());
+}

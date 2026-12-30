@@ -229,6 +229,7 @@ fn the_keyboard_and_the_wall_name_no_item() {
     let offered = Ask::Offered(wire::LockerFillOffered {
         place: at(HERE),
         boxes: vec![Box_::Password as i32],
+        passkey: false,
     });
     let suggestion = phone
         .ask(offered.clone())
@@ -241,11 +242,17 @@ fn the_keyboard_and_the_wall_name_no_item() {
         phone
             .ask(Ask::Offered(wire::LockerFillOffered {
                 place: at(HERE),
-                boxes: Vec::new(),
+                ..Default::default()
             }))
             .suggestion
             .is_none()
     );
+    let passkey = Ask::Offered(wire::LockerFillOffered {
+        place: at(HERE),
+        passkey: true,
+        ..Default::default()
+    });
+    assert_eq!(phone.ask(passkey.clone()).suggestion, Some(suggestion));
 
     let mut page = phone.page(fill_at(HERE, false));
     let wall = page.says();
@@ -271,6 +278,7 @@ fn the_keyboard_and_the_wall_name_no_item() {
         )
         .expect("kept");
     assert!(phone.ask(offered).suggestion.is_none());
+    assert!(phone.ask(passkey).suggestion.is_some());
     assert!(phone.ask(fill_at(HERE, false)).room.is_empty());
 }
 
@@ -679,11 +687,51 @@ fn the_page_that_turns_filling_on_says_how_and_when_it_is_and_keeps_its_switches
 }
 
 #[test]
-fn settings_leads_to_filling_only_on_a_phone_that_can_fill() {
+fn settings_leads_to_filling() {
     let phone = Phone::new();
-    let without = open(&phone.handle, "settings", true);
-    assert!(!text(&without).contains("Fill in other apps"));
-    let with = open_with(&phone.handle, "settings", &[wire::RoomShellCan::Autofill]);
-    let page = first(tap(&phone.handle, with.instance, "row/locker-fill"));
+    let settings = open(&phone.handle, "settings", true);
+    let page = first(tap(&phone.handle, settings.instance, "row/locker-fill"));
     assert_eq!(key_of(&page), "settings/locker-fill");
+}
+
+#[test]
+fn an_app_with_the_name_of_a_kept_one_is_asked_about_and_told_apart() {
+    let phone = Phone::new();
+    phone.handle.locker_unlock().expect("opens");
+    phone.login(
+        RAIL,
+        "Harbour Rail",
+        "androidapp://com.harbour.rail",
+        "alex",
+    );
+    let mut page = phone.page(Ask::Fill(wire::LockerFillAsk {
+        place: Some(wire::LockerFillPlace {
+            address: HERE.to_owned(),
+            app: "com.harbour.rail".to_owned(),
+            app_name: "Harbour Rail".to_owned(),
+            signers: vec![vec![7; 32]],
+        }),
+        boxes: vec![Box_::Password as i32],
+        all: false,
+    }));
+    assert!(page.check("wall/unlock", passed()).is_none());
+    assert!(
+        !page.says().contains("harbour-rail.example"),
+        "{}",
+        page.says()
+    );
+    assert!(page.tap(&format!("login/{RAIL}")).is_none());
+    let asked = page.says();
+    assert!(
+        asked.contains("is for an app called com.harbour.rail too, but Locker can’t tell that this is the same app."),
+        "{asked}"
+    );
+}
+
+#[test]
+fn the_phone_is_given_the_browsers_it_may_believe() {
+    let phone = Phone::new();
+    let answer = phone.ask(Ask::Browsers(wire::LockerFillBrowsers {}));
+    assert!(answer.browsers.contains("com.android.chrome"));
+    assert!(answer.room.is_empty() && answer.suggestion.is_none());
 }

@@ -3,6 +3,8 @@
 
 use std::net::{Ipv4Addr, Ipv6Addr};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use unicode_normalization::UnicodeNormalization as _;
 
 /// Suffixes that anyone can register under, so no login or passkey may be kept for one whole.
@@ -56,6 +58,7 @@ const SHARED_SUFFIXES: [&str; 46] = [
 ];
 
 const APP_SCHEME: &str = "androidapp://";
+const SIGNER_BYTES: usize = 32;
 const MAX_ADDRESS_BYTES: usize = 8 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,8 +88,17 @@ pub struct Address(Kind);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Kind {
-    App(String),
+    App(App),
     Site(Site),
+}
+
+/// An Android app. Anyone may give an app any name, so its name says which app it is only together with
+/// the certificate it is signed by: `androidapp://<SHA-256 of it>@<package>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct App {
+    package: String,
+    /// The one in use first. A saved address has one at most.
+    signers: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,8 +126,22 @@ impl Address {
             .get(..APP_SCHEME.len())
             .is_some_and(|head| head.eq_ignore_ascii_case(APP_SCHEME))
         {
-            let package = raw[APP_SCHEME.len()..].trim_end_matches('/');
-            return is_package(package).then(|| Self(Kind::App(package.to_owned())));
+            let rest = raw[APP_SCHEME.len()..].trim_end_matches('/');
+            let (signer, package) = match rest.split_once('@') {
+                Some((signer, package)) => (Some(signer), package),
+                None => (None, rest),
+            };
+            let known = signer.is_none_or(|signer| {
+                URL_SAFE_NO_PAD
+                    .decode(signer)
+                    .is_ok_and(|bytes| bytes.len() == SIGNER_BYTES)
+            });
+            return (known && is_package(package)).then(|| {
+                Self(Kind::App(App {
+                    package: package.to_owned(),
+                    signers: signer.map(str::to_owned).into_iter().collect(),
+                }))
+            });
         }
         let (scheme, rest) = match raw.split_once("://") {
             Some((name, rest)) if name.eq_ignore_ascii_case("https") => (Some(Scheme::Https), rest),
@@ -139,6 +165,22 @@ impl Address {
         })))
     }
 
+    /// The Android app in front, by the SHA-256 of every certificate the system takes it under, the one in
+    /// use first.
+    #[must_use]
+    pub fn app(package: &str, signers: &[Vec<u8>]) -> Option<Self> {
+        is_package(package).then(|| {
+            Self(Kind::App(App {
+                package: package.to_owned(),
+                signers: signers
+                    .iter()
+                    .filter(|signer| signer.len() == SIGNER_BYTES)
+                    .map(|signer| URL_SAFE_NO_PAD.encode(signer))
+                    .collect(),
+            }))
+        })
+    }
+
     #[must_use]
     pub const fn is_app(&self) -> bool {
         matches!(self.0, Kind::App(_))
@@ -149,7 +191,7 @@ impl Address {
     #[must_use]
     pub fn shown(&self) -> String {
         match &self.0 {
-            Kind::App(package) => package.clone(),
+            Kind::App(app) => app.package.clone(),
             Kind::Site(site) => site.authority(),
         }
     }
@@ -192,9 +234,23 @@ impl Address {
     #[must_use]
     pub fn kept(&self) -> String {
         match &self.0 {
-            Kind::App(package) => format!("{APP_SCHEME}{package}"),
+            Kind::App(app) => {
+                let signer = app.signers.first().map(|signer| format!("{signer}@"));
+                format!("{APP_SCHEME}{}{}", signer.unwrap_or_default(), app.package)
+            }
             Kind::Site(site) => site.origin(),
         }
+    }
+}
+
+impl App {
+    /// A saved address with no certificate could be any app of that name, so it is never the one asked for.
+    fn same(&self, saved: &Self) -> bool {
+        self.package == saved.package
+            && saved
+                .signers
+                .first()
+                .is_some_and(|signer| self.signers.contains(signer))
     }
 }
 
@@ -421,7 +477,7 @@ pub fn matches(saved: &str, mode: Option<&str>, asked: &Address) -> bool {
         };
     }
     let (saved, asked) = match (Address::parse(saved), &asked.0) {
-        (Some(Address(Kind::App(saved))), Kind::App(asked)) => return saved == *asked,
+        (Some(Address(Kind::App(saved))), Kind::App(asked)) => return asked.same(&saved),
         (Some(Address(Kind::Site(saved))), Kind::Site(asked)) => (saved, asked),
         _ => return false,
     };
@@ -812,11 +868,34 @@ mod tests {
 
     #[test]
     fn an_app_is_only_the_app_it_was_saved_as() {
-        let saved = "androidapp://com.harbour.rail";
-        assert!(hit(saved, None, "AndroidApp://com.harbour.rail/"));
-        assert!(!hit(saved, None, "androidapp://com.Harbour.rail"));
-        assert!(!hit(saved, None, "androidapp://com.harbour.rail.evil"));
-        assert!(!hit(saved, None, "https://com.harbour.rail"));
+        let (now, before, other) = (vec![1; 32], vec![2; 32], vec![3; 32]);
+        let app = |package: &str, signers: &[&Vec<u8>]| {
+            let signers: Vec<_> = signers.iter().map(|signer| (*signer).clone()).collect();
+            Address::app(package, &signers).expect("an app")
+        };
+        let front = app("com.harbour.rail", &[&now, &before]);
+        let saved = front.kept();
+        assert_eq!(
+            Address::parse(&saved).map(|saved| saved.kept()),
+            Some(saved.clone())
+        );
+        assert_eq!(front.shown(), "com.harbour.rail");
+        assert!(matches(&saved, None, &front));
+        let older = app("com.harbour.rail", &[&before]).kept();
+        assert!(matches(&older, None, &front), "it was signed anew");
+        for asked in [
+            app("com.harbour.rail", &[&other]),
+            app("com.harbour.rail", &[&vec![1; 31]]),
+            app("com.harbour.rail", &[]),
+            app("com.Harbour.rail", &[&now]),
+            app("com.harbour.rail.evil", &[&now]),
+        ] {
+            assert!(!matches(&saved, None, &asked), "{asked:?}");
+        }
+        let unsigned = "androidapp://com.harbour.rail";
+        assert!(!matches(unsigned, None, &front));
+        assert!(!matches(unsigned, None, &app("com.harbour.rail", &[])));
+        assert!(!hit(&saved, None, "https://com.harbour.rail"));
         assert!(!hit("rail.example", None, "androidapp://rail.example"));
     }
 

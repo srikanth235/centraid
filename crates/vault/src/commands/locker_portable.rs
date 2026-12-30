@@ -1799,11 +1799,8 @@ fn title_from_url(raw: &str) -> String {
         .strip_prefix("androidapp://")
         .or_else(|| trimmed.strip_prefix("ANDROIDAPP://"))
     {
-        return pkg
-            .split(['/', '?', '#'])
-            .next()
-            .unwrap_or(trimmed)
-            .to_owned();
+        let pkg = pkg.split(['/', '?', '#']).next().unwrap_or(trimmed);
+        return pkg.rsplit_once('@').map_or(pkg, |(_, pkg)| pkg).to_owned();
     }
     let after_scheme = trimmed.split_once("://").map_or(trimmed, |(_, rest)| rest);
     let authority = after_scheme

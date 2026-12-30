@@ -11,6 +11,9 @@ use centraid_vault::commands::locker::{self, reads};
 use common::locker::{add, id_of, item_id, key_id, plain, seal, secret, world};
 use serde_json::{Value, json};
 
+/// An Android app and the certificate it is signed by.
+const APP: &str = "androidapp://AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA@com.example.app";
+
 fn rev_count(w: &common::world::World, id: &str) -> i64 {
     w.one("SELECT COUNT(*) FROM revision WHERE entity_id = ?1", &[id])
 }
@@ -887,10 +890,12 @@ fn autofill_finds_the_items_for_a_site_by_the_url_index_and_a_use_is_not_an_edit
     assert_eq!(found(&w, "https://other.example"), vec![one.clone()]);
     w.ok(
         "locker.edit_item",
-        json!({ "item_id": two, "fields": [plain("url", "androidapp://com.example.app")] }),
+        json!({ "item_id": two, "fields": [plain("url", APP)] }),
     );
-    assert_eq!(found(&w, "androidapp://com.example.app"), vec![two.clone()]);
+    assert_eq!(found(&w, APP), vec![two.clone()]);
     for other in [
+        "androidapp://com.example.app",
+        "androidapp://AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE@com.example.app",
         "androidapp://COM.EXAMPLE.APP",
         "com.example.app",
         "https://com.example.app",
@@ -1202,13 +1207,7 @@ fn url_match_modes_hold_and_invalid_rules_are_refused() {
             json!({ "field_key": "url", "value": "https://never.example", "match_mode": "never" }),
         ],
     );
-    add(
-        &w,
-        &app_item,
-        "login",
-        "App",
-        vec![plain("url", "androidapp://org.centraid.app")],
-    );
+    add(&w, &app_item, "login", "App", vec![plain("url", APP)]);
     // `domain` matches subdomains; `host` matches only exact host+port; `starts_with` matches prefix.
     let mut sub_hits = found("https://sub.example.com/other");
     let mut sub_want = vec![domain_item.clone(), host_item.clone()];
@@ -1263,10 +1262,10 @@ fn url_match_modes_hold_and_invalid_rules_are_refused() {
     assert_eq!(found("https://other.co.uk/home"), Vec::<String>::new());
 
     assert_eq!(
-        found("ANDROIDAPP://org.centraid.app/"),
+        found(&APP.replacen("androidapp", "ANDROIDAPP", 1)),
         vec![app_item.clone()]
     );
-    assert_eq!(found("org.centraid.app"), Vec::<String>::new());
+    assert_eq!(found("com.example.app"), Vec::<String>::new());
 
     // Readback via `reads::fields_of` and clearing `match_mode` via `locker.set_field`.
     let fields = w.vault().read(|c| reads::fields_of(c, &host_item)).unwrap();

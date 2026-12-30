@@ -219,7 +219,10 @@ pub(super) fn offered(
     offered: &wire::LockerFillOffered,
 ) -> wire::LockerFillResponse {
     let suggestion = desk
-        .filter(|desk| desk.allowed().of_boxes(Boxes::of(&offered.boxes)).any())
+        .filter(|desk| {
+            let allowed = desk.allowed();
+            allowed.of_boxes(Boxes::of(&offered.boxes)).any() || offered.passkey && allowed.passkeys
+        })
         .map(|_| wire::LockerFillSuggestion {
             title: words::title(EN),
             subtitle: Place::of(offered.place.as_ref()).shown(),
@@ -405,8 +408,13 @@ impl FillRoom {
             .build()
     }
 
-    fn elsewhere(&self, b: &mut Build<'_>, login: &Login, place: &str) -> wire::Room {
+    fn elsewhere(&self, b: &mut Build<'_>, login: &Login, at: &Place) -> wire::Room {
+        let place = at.shown();
         let body = match (login.address.is_empty(), place.is_empty()) {
+            (false, false) if login.address == place && at.is_app() => {
+                words::fill_elsewhere_same_app(EN)
+            }
+            (false, false) if login.address == place => words::fill_elsewhere_same_site(EN),
             (false, false) => words::fill_elsewhere_both(EN),
             (true, false) => words::fill_elsewhere_no_address(EN),
             (false, true) => words::fill_elsewhere_unread(EN),
@@ -423,7 +431,7 @@ impl FillRoom {
                     &[
                         ("title", &login.title),
                         ("kept", &login.address),
-                        ("place", place),
+                        ("place", &place),
                     ],
                 ),
                 warning: "",
@@ -813,9 +821,7 @@ impl RoomScreen for FillRoom {
             (_, About::PasskeyUse { password_too, .. }) => {
                 self.passkeys(b, &desk, &place, *password_too)
             }
-            (Stage::Elsewhere(login), About::Fill { .. }) => {
-                self.elsewhere(b, login, &place.shown())
-            }
+            (Stage::Elsewhere(login), About::Fill { .. }) => self.elsewhere(b, login, &place),
             (_, About::Fill { .. }) => self.pick(b, &desk, &place.shown()),
         }
     }

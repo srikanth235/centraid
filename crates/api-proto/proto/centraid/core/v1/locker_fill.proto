@@ -15,15 +15,18 @@ enum LockerFillBox {
   LOCKER_FILL_BOX_CODE = 3;
 }
 
-// Where the member is. The phone states only what the system vouches for: `address` from the system's own
-// browser field or a browser it trusts, never from words on the page.
+// Where the member is. The phone states only what the system vouches for, never words on the page. With
+// `app`, `address` is that app's own claim, and counts only when the core knows it as a browser.
 message LockerFillPlace {
-  // The page's whole address with its scheme, or the bare site name iPhone gives.
+  // The page's address with its scheme, or the bare site name.
   string address = 1;
-  // The app's package name, when it is not a browser. Used only when `address` is empty.
+  // The package name of the app in front, on Android.
   string app = 2;
   // What the system calls that app. Told to the member and used as a new login's title, never matched.
   string app_name = 3;
+  // SHA-256 of each certificate the system takes the app under, the one in use first. Without one, no login
+  // is matched to it.
+  repeated bytes signers = 4;
 }
 
 // Start filling. `room` in the answer is the page to open.
@@ -83,7 +86,12 @@ message LockerFillEnd {
 message LockerFillOffered {
   LockerFillPlace place = 1;
   repeated LockerFillBox boxes = 2;
+  // The page takes a passkey.
+  bool passkey = 3;
 }
+
+// Which browsers are taken at their word for the page that is open.
+message LockerFillBrowsers {}
 
 message LockerFillRequest {
   oneof kind {
@@ -93,6 +101,7 @@ message LockerFillRequest {
     LockerPasskeyUseAsk passkey_use = 4;
     LockerFillEnd end = 5;
     LockerFillOffered offered = 6;
+    LockerFillBrowsers browsers = 7;
   }
 }
 
@@ -110,6 +119,8 @@ message LockerFillResponse {
   string room = 1;
   // Set for `offered`, and absent when nothing may be offered.
   LockerFillSuggestion suggestion = 2;
+  // Set for `browsers`: the JSON Android takes as a list of privileged apps.
+  string browsers = 3;
 }
 
 // THE END OF A FILL ROOM, once per room. The phone passes the answer to the system and closes the page; it

@@ -48,7 +48,6 @@ pub struct RoomRuntime {
     no_camera: AtomicBool,
     no_pdf_search: AtomicBool,
     cannot_open: Mutex<Vec<String>>,
-    can: AtomicU32,
     first_weekday: AtomicU32,
     currency: Mutex<String>,
     photo_delete_supported: AtomicBool,
@@ -84,7 +83,6 @@ impl RoomRuntime {
             no_camera: AtomicBool::new(false),
             no_pdf_search: AtomicBool::new(false),
             cannot_open: Mutex::new(Vec::new()),
-            can: AtomicU32::new(0),
             first_weekday: AtomicU32::new(1),
             currency: Mutex::new(String::new()),
             photo_delete_supported: AtomicBool::new(false),
@@ -561,10 +559,6 @@ impl Door for CtxDoor<'_> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         !refused.iter().any(|each| each == scheme)
-    }
-
-    fn can(&self, what: wire::RoomShellCan) -> bool {
-        self.runtime.can.load(Ordering::Acquire) & bit(what) != 0
     }
 
     fn first_weekday(&self) -> u32 {
@@ -1500,10 +1494,6 @@ impl Door for CtxDoor<'_> {
     }
 }
 
-fn bit(what: wire::RoomShellCan) -> u32 {
-    1 << (what as u32)
-}
-
 fn refused(refusal: &Refusal) -> CoreError {
     CoreError::InvalidRequest {
         detail: refusal.to_string(),
@@ -1552,10 +1542,6 @@ impl RoomHost for RoomRuntime {
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
                         .clone_from(&open.cannot_open);
-                    self.can.store(
-                        open.can().map(bit).fold(0, std::ops::BitOr::bitor),
-                        Ordering::Release,
-                    );
                 }
                 if (1..=7).contains(&open.first_weekday) {
                     self.first_weekday
@@ -1706,8 +1692,15 @@ impl RoomHost for RoomRuntime {
             });
         };
         let desk = ctx.locker_fill();
-        if let K::Offered(asked) = kind {
-            return Ok(super::fill::offered(desk.as_ref(), asked));
+        match kind {
+            K::Offered(asked) => return Ok(super::fill::offered(desk.as_ref(), asked)),
+            K::Browsers(_) => {
+                return Ok(wire::LockerFillResponse {
+                    browsers: centraid_core::locker_fill::browsers::privileged_list(),
+                    ..Default::default()
+                });
+            }
+            _ => {}
         }
         if let K::End(end) = kind
             && let Some(desk) = &desk
@@ -1743,7 +1736,7 @@ impl RoomHost for RoomRuntime {
             room: started
                 .map(|id| format!("{}{id}", centraid_core::locker_fill::ROOM))
                 .unwrap_or_default(),
-            suggestion: None,
+            ..Default::default()
         })
     }
 

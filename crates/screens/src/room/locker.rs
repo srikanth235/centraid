@@ -21,6 +21,7 @@ use super::{locker_files as files, locker_make as make, locker_scan as scan};
 use crate::strings::{
     Locale, calendar, fill, home as home_words, locker as words, naming, people, shared,
 };
+use centraid_vault::commands::locker::addresses::Address;
 use centraid_vault::commands::locker::schema::{built_in, built_ins, is_month_key, normalise_date};
 use centraid_vault::commands::locker::{
     BuiltIn, ITEM_TYPES, PLAIN_VALUE_BUDGET_BYTES, URL_MATCH_MODES, expiry_display, field_id_of,
@@ -287,6 +288,16 @@ pub(super) fn website(address: &str) -> Option<String> {
         .rsplit_once('@')
         .map_or(authority, |(_, host)| host);
     (!host.is_empty()).then(|| format!("{scheme}://{host}{tail}"))
+}
+
+/// A field's words as they are read: an app's address is its name, without the certificate it is known by.
+fn address_shown(field: &reads::LockerFieldMeta) -> String {
+    let value = field.value_text.as_deref().unwrap_or_default();
+    (field.kind == "url")
+        .then(|| Address::parse(value))
+        .flatten()
+        .filter(Address::is_app)
+        .map_or_else(|| value.to_owned(), |address| address.shown())
 }
 
 fn opens(field: &reads::LockerFieldMeta) -> Option<String> {
@@ -1441,7 +1452,7 @@ impl RoomScreen for LockerDetailRoom {
                         ),
                         _ => blocks::fact(
                             &label,
-                            f.value_text.as_deref().unwrap_or_default(),
+                            &address_shown(f),
                             if kind == "url" {
                                 wire::RoomFactKind::Link
                             } else {

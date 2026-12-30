@@ -3219,15 +3219,6 @@ message RoomOpen {
   repeated string cannot_open = 13;
   // This phone's PDF renderer cannot say where words stand on a page: no screen offers to find any.
   bool no_pdf_search = 14;
-  // What this build of the shell can do, said with every open. A screen offers nothing that needs one of
-  // these until its shell says it can.
-  repeated RoomShellCan can = 90;
-}
-
-enum RoomShellCan {
-  ROOM_SHELL_CAN_UNSPECIFIED = 0;
-  // Fill in other apps (`LockerFillRequest`).
-  ROOM_SHELL_CAN_AUTOFILL = 1;
 }
 
 message RoomSend {

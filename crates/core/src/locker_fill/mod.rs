@@ -9,6 +9,7 @@
 //! runs the same code: it reads through a read-only connection and leaves what it keeps beside the
 //! vault, as [`change`] says.
 
+pub mod browsers;
 pub(crate) mod change;
 pub(crate) mod passkey;
 
@@ -46,19 +47,24 @@ impl Place {
     #[must_use]
     pub fn of(place: Option<&wire::LockerFillPlace>) -> Self {
         let place = place.cloned().unwrap_or_default();
-        let address = if place.address.is_empty() {
-            Address::parse(&format!("androidapp://{}", place.app))
+        let page = !place.address.is_empty()
+            && (place.app.is_empty() || browsers::trusts(&place.app, &place.signers));
+        if page {
+            Self {
+                address: Address::parse(&place.address).filter(|address| !address.is_app()),
+                app_name: String::new(),
+            }
         } else {
-            Address::parse(&place.address).filter(|address| !address.is_app())
-        };
-        Self {
-            app_name: if place.address.is_empty() {
-                clean(&place.app_name)
-            } else {
-                String::new()
-            },
-            address,
+            Self {
+                address: Address::app(&place.app, &place.signers),
+                app_name: clean(&place.app_name),
+            }
         }
+    }
+
+    #[must_use]
+    pub fn is_app(&self) -> bool {
+        self.address.as_ref().is_some_and(Address::is_app)
     }
 
     /// The address as it is registered, or empty when it does not read as one.
@@ -456,7 +462,9 @@ impl Desk {
                 ask.password_too &= allowed.logins;
                 (place, Ask::PasskeyUse(ask))
             }
-            K::End(_) | K::Offered(_) => return Err(incomplete("this request starts no fill")),
+            K::End(_) | K::Offered(_) | K::Browsers(_) => {
+                return Err(incomplete("this request starts no fill"));
+            }
         };
         if let Err(error) = change::drain(&self.0) {
             tracing::warn!(%error, "what was left for Locker waits");

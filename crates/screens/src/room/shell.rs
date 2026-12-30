@@ -328,17 +328,15 @@ impl RoomScreen for Settings {
         .mark(blocks::glyph_mark("Backup", "graphite"))
         .chevron()
         .into_block();
-        let fill_row = b.door.can(wire::RoomShellCan::Autofill).then(|| {
-            blocks::row(
-                &mut b.sel,
-                "row/locker-fill",
-                &crate::strings::locker::fill_on_title(EN),
-                Handler::Open(super::fill::TURN_ON.to_owned()),
-            )
-            .mark(blocks::glyph_mark("Key", "app.locker"))
-            .chevron()
-            .into_block()
-        });
+        let fill_row = blocks::row(
+            &mut b.sel,
+            "row/locker-fill",
+            &crate::strings::locker::fill_on_title(EN),
+            Handler::Open(super::fill::TURN_ON.to_owned()),
+        )
+        .mark(blocks::glyph_mark("Key", "app.locker"))
+        .chevron()
+        .into_block();
         let restore_row = blocks::row(
             &mut b.sel,
             "row/restore",
@@ -429,7 +427,7 @@ impl RoomScreen for Settings {
                 &settings_words::settings_locker(EN),
             )
             .style(wire::RoomSectionStyle::Eyebrow)
-            .blocks(fill_row)
+            .block(fill_row)
             .block(locker_lock_block)
             .block(blocks::footnote(&if locker_lock == "minute" {
                 settings_words::settings_locker_lock_note_minute(EN)
