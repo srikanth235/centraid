@@ -633,6 +633,35 @@ fn leaving_the_app_ends_the_page_and_cancels_its_check() {
 }
 
 #[test]
+fn late_owner_replies_cannot_fill_the_next_request() {
+    let phone = Phone::with_logins();
+    let prompt = |page: &Page<'_>| {
+        let asked = tap(&phone.handle, page.shown.instance, "wall/unlock");
+        owner_prompt(&asked).expect("check")
+    };
+    for _ in 0..50 {
+        let first = phone.page(fill_at(HERE, false));
+        let previous = prompt(&first);
+        let mut second = phone.page(fill_at("https://ferry.example", false));
+        let current = prompt(&second);
+        for _ in 0..2 {
+            let late = owner_answer(&phone.handle, first.shown.instance, previous, passed());
+            assert!(second.hears(late).is_none());
+            assert!(!second.says().contains("Ferry Club"));
+        }
+        let accepted = owner_answer(&phone.handle, second.shown.instance, current, passed());
+        let Some(Fill::Login(login)) = second.hears(accepted) else {
+            panic!("the current check fills once");
+        };
+        assert!(login.username == "alexr");
+        let duplicate = owner_answer(&phone.handle, second.shown.instance, current, passed());
+        assert!(second.hears(duplicate).is_none());
+        assert!(!phone.handle.locker_unlocked());
+    }
+    assert_eq!(phone.count(testdoor::locker_items), 2);
+}
+
+#[test]
 fn a_page_left_alone_closes_when_an_open_locker_would() {
     let dir = tempfile::tempdir().expect("a directory");
     let clock = std::sync::Arc::new(centraid_vault::clock::FixedClock::at(NOW));

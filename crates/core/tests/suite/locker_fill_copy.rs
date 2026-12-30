@@ -395,6 +395,111 @@ fn a_key_the_phone_lost_is_answered_with_a_new_one_and_the_old_copy_is_gone() {
 }
 
 #[test]
+fn an_open_fill_cannot_outlive_a_vault_switch_or_password_change() {
+    for switch in [false, true] {
+        let both = Both::new();
+        let rail = both.app.login(1, "Harbour Rail", HERE, "alex", PASSWORD);
+        let filler = both.filler();
+        let id = filler.opened(&both_boxes());
+        assert_eq!(filler.desk.logins(&id).expect("one match").here.len(), 1);
+        if switch {
+            both.app.handle.filling().bring_forward(None);
+            assert!(!both.copy().exists());
+        } else {
+            let mut changed = both.app.sealed(&rail, "password", OTHER);
+            changed["changed"] = json!(true);
+            both.run(
+                "locker.edit_item",
+                &json!({
+                    "item_id":rail, "expected_rev":edit_version(&both.app.vault(), &rail),
+                    "fields":[changed],
+                }),
+            );
+        }
+        assert!(
+            filler.desk.fill(&id, &rail, false).is_err(),
+            "switch={switch}"
+        );
+        assert!(both.left().is_empty());
+        if !switch {
+            let id = filler.opened(&both_boxes());
+            let fresh = filled(filler.desk.fill(&id, &rail, false));
+            assert!(fresh.password == OTHER);
+        }
+    }
+}
+
+#[test]
+fn a_delayed_check_or_save_cannot_cross_a_copy_replacement_or_revocation() {
+    let both = Both::new();
+    let filler = both.filler();
+    let desk = &filler.desk;
+    let pending = started(desk, &both_boxes());
+    filler.copy.take_key(&KEY);
+    both.app.login(1, "Harbour Rail", HERE, "alex", PASSWORD);
+    assert!(desk.open(&pending).is_err());
+    assert!(desk.view(&pending).is_none());
+    let next = started(desk, &both_boxes());
+    assert!(desk.open(&next).is_err());
+    filler.copy.take_key(&KEY);
+    desk.end(&next);
+    let replacement = started(desk, &both_boxes());
+    assert!(desk.open(&replacement).is_err());
+
+    let id = filler.opened(&save_at(FERRY, "other", OTHER));
+    let off = both.told(wire::LockerFillCopy {
+        key: KEY.to_vec(),
+        off: true,
+    });
+    assert_eq!(off, Said::Off);
+    assert!(desk.save(&id, &Keep::Decide).is_err());
+    assert!(desk.view(&id).is_none());
+    assert!(both.left().is_empty());
+    assert_eq!(both.app.count(testdoor::locker_items), 1);
+}
+
+#[test]
+fn an_import_of_five_thousand_logins_fills_only_the_matching_site() {
+    use std::fmt::Write as _;
+
+    let both = Both::new();
+    let handle = &both.app.handle;
+    let mut csv = String::from("name,url,username,password,note\n");
+    for index in 1..5_000 {
+        writeln!(
+            csv,
+            "Entry {index},https://site-{index}.example,user-{index},{OTHER},"
+        )
+        .expect("row");
+    }
+    writeln!(csv, "Harbour Rail,{HERE},alex,{PASSWORD},").expect("last");
+    let path = both.app.dir.path().join("temporary.csv");
+    std::fs::write(&path, csv).expect("sample");
+    handle
+        .locker_import_read(&path, "logins.csv")
+        .expect("read");
+    assert!(!path.exists());
+    let input = handle.locker_import_sealed().expect("sealed");
+    let kept = common::command(handle, "locker.import", &input, "five thousand");
+    assert_eq!(kept["created_ids"].as_array().expect("items").len(), 5_000);
+    assert_eq!(both.app.count(testdoor::locker_items), 5_000);
+    let filler = both.filler();
+    let id = filler.opened(&both_boxes());
+    let logins = filler.desk.logins(&id).expect("logins");
+    assert_eq!((logins.here.len(), logins.others.len()), (1, 4_999));
+    let matched = &logins.here[0].item_id;
+    let answer = filled(filler.desk.fill(&id, matched, false));
+    assert!(answer.password == PASSWORD);
+    let desk = both.app.desk();
+    let id = opened(&desk, &both_boxes());
+    let direct = desk.logins(&id).expect("vault");
+    assert_eq!((direct.here.len(), direct.others.len()), (1, 4_999));
+    assert!(direct.here[0].item_id == *matched);
+    let bytes = std::fs::metadata(both.copy()).expect("copy").len();
+    eprintln!("qa-metric locker logins=5000 matches=1 copy_bytes={bytes}");
+}
+
+#[test]
 fn a_vault_that_is_erased_takes_its_copy_its_key_and_what_waits() {
     let both = Both::new();
     both.app.login(1, "Harbour Rail", HERE, "alex", PASSWORD);

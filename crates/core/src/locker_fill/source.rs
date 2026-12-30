@@ -10,6 +10,7 @@ use centraid_vault::commands::locker::addresses::Address;
 use centraid_vault::commands::locker::field_id_of;
 use centraid_vault::commands::locker::reads::{self, LoginRef, PasskeyRef};
 use centraid_vault::custody::locker_key;
+use centraid_vault::file::fill_copy::{CopyVersion, FillKey};
 use centraid_vault::rusqlite::Connection;
 use zeroize::Zeroizing;
 
@@ -22,7 +23,7 @@ use crate::handle::{Handle, HandleState};
 pub(super) trait Source: Send + Sync {
     fn slot(&self) -> &Slot;
     fn now_ms(&self) -> i64;
-    fn allowed(&self) -> Allowed;
+    fn settings(&self) -> (Allowed, Option<CopyVersion>);
     fn fills_codes(&self) -> bool;
 
     fn standing(&self) -> Standing {
@@ -39,7 +40,7 @@ pub(super) trait Source: Send + Sync {
     ///
     /// # Errors
     /// Nothing can be read here.
-    fn open(&self) -> Answer<Arc<dyn Opened>>;
+    fn open(&self, permit: Option<(CopyVersion, FillKey)>) -> Answer<Arc<dyn Opened>>;
 
     /// # Errors
     /// The count could not be written.
@@ -77,15 +78,15 @@ impl Source for InVault {
         self.0.room_now_ms()
     }
 
-    fn allowed(&self) -> Allowed {
-        allowed(&self.0)
+    fn settings(&self) -> (Allowed, Option<CopyVersion>) {
+        (allowed(&self.0), None)
     }
 
     fn fills_codes(&self) -> bool {
         !self.0.filling.watches()
     }
 
-    fn open(&self) -> Answer<Arc<dyn Opened>> {
+    fn open(&self, _: Option<(CopyVersion, FillKey)>) -> Answer<Arc<dyn Opened>> {
         let (key, key_id) = locker_key_of(&self.0)?;
         Ok(Arc::new(OpenVault {
             state: self.0.clone(),

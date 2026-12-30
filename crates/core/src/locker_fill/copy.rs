@@ -6,14 +6,14 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, PoisonError};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use centraid_vault::commands::locker::addresses::{self, Address};
 use centraid_vault::commands::locker::reads::{Fillable, LoginRef, PasskeyRef, SealedValue};
 use centraid_vault::custody::locker_key;
-use centraid_vault::file::fill_copy::{FillFolder, FillKey, SAID};
+use centraid_vault::file::fill_copy::{CopyVersion, FillFolder, FillKey, SAID};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -107,7 +107,7 @@ pub(super) fn write(
     );
     let mark = hex::encode(key.mark(&rows));
     if Head::of(folder).is_some_and(|said| said.serves_for(head))
-        && read(folder, key).is_some_and(|now| now.mark == mark)
+        && read(folder, key, None).is_some_and(|now| now.mark == mark)
     {
         return Ok(false);
     }
@@ -167,8 +167,8 @@ pub(super) fn write(
     Ok(true)
 }
 
-fn read(folder: &FillFolder, key: &FillKey) -> Option<Copied> {
-    serde_json::from_slice::<Copied>(&folder.read_copy(key)?)
+fn read(folder: &FillFolder, key: &FillKey, version: Option<CopyVersion>) -> Option<Copied> {
+    serde_json::from_slice::<Copied>(&folder.read_version(key, version)?)
         .ok()
         .filter(|copied| copied.v == VERSION)
 }
@@ -177,7 +177,6 @@ fn read(folder: &FillFolder, key: &FillKey) -> Option<Copied> {
 /// beside it for the app.
 pub struct InCopy {
     folder: FillFolder,
-    key: Mutex<Option<FillKey>>,
     slot: Slot,
 }
 
@@ -186,7 +185,6 @@ impl InCopy {
     pub fn at(folder: impl Into<PathBuf>) -> Arc<Self> {
         Arc::new(Self {
             folder: FillFolder::at(folder),
-            key: Mutex::default(),
             slot: Slot::default(),
         })
     }
@@ -194,7 +192,10 @@ impl InCopy {
     /// Take the copy's key, which the phone gives only once it knew its owner, for the ask in hand. Bytes
     /// that are no key count as none.
     pub fn take_key(&self, key: &[u8]) {
-        *self.key.lock().unwrap_or_else(PoisonError::into_inner) = FillKey::of(key);
+        let mut slot = self.slot.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(session) = slot.as_mut() {
+            session.key = FillKey::of(key);
+        }
     }
 }
 
@@ -207,8 +208,11 @@ impl Source for InCopy {
         centraid_vault::Clock::now_ms(&centraid_vault::clock::SystemClock)
     }
 
-    fn allowed(&self) -> Allowed {
-        Head::of(&self.folder).map_or(Allowed::NOTHING, |head| head.allowed)
+    fn settings(&self) -> (Allowed, Option<CopyVersion>) {
+        match self.folder.version() {
+            Some(version) => (Allowed::heard(version.said[0]), Some(version)),
+            None => (Allowed::NOTHING, None),
+        }
     }
 
     fn fills_codes(&self) -> bool {
@@ -227,20 +231,16 @@ impl Source for InCopy {
         }
     }
 
-    fn open(&self) -> Answer<Arc<dyn Opened>> {
-        let key = self
-            .key
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-            .ok_or(Refusal::NotReady)?;
-        let copied = read(&self.folder, &key).ok_or(Refusal::NotReady)?;
+    fn open(&self, permit: Option<(CopyVersion, FillKey)>) -> Answer<Arc<dyn Opened>> {
+        let (version, key) = permit.ok_or(Refusal::NotReady)?;
+        let copied = read(&self.folder, &key, Some(version)).ok_or(Refusal::NotReady)?;
         let waiting = change::waiting(&self.folder, &key, &copied.vault)?
             .into_iter()
             .filter_map(|(_, change)| change)
             .collect();
         Ok(Arc::new(OpenCopy {
             folder: self.folder.clone(),
+            version,
             key,
             copied,
             waiting,
@@ -262,6 +262,7 @@ impl Source for InCopy {
 /// The copy and what was left beside it since, which is as true as what the copy holds.
 struct OpenCopy {
     folder: FillFolder,
+    version: CopyVersion,
     key: FillKey,
     copied: Copied,
     waiting: Vec<Change>,
@@ -442,6 +443,9 @@ impl Opened for OpenCopy {
     }
 
     fn keep(&self, change: Change) -> Answer<()> {
+        if self.folder.version() != Some(self.version) {
+            return Err(Refusal::Ended);
+        }
         change::leave(&self.folder, &self.key, &self.copied.vault, change)
     }
 }

@@ -23,6 +23,7 @@ use centraid_api_proto::core_v1 as wire;
 use centraid_vault::commands::locker::addresses::{self, Address};
 use centraid_vault::commands::locker::reads::{LoginRef, PasskeyRef};
 use centraid_vault::custody::locker_key;
+use centraid_vault::file::fill_copy::{CopyVersion, FillKey};
 use zeroize::Zeroizing;
 
 use crate::error::{CoreError, Result};
@@ -254,6 +255,8 @@ struct Session {
     id: String,
     place: Place,
     ask: Ask,
+    copy: Option<CopyVersion>,
+    key: Option<FillKey>,
     opened: Option<Arc<dyn Opened>>,
     touched_ms: i64,
 }
@@ -438,7 +441,7 @@ impl Desk {
 
     #[must_use]
     pub fn allowed(&self) -> Allowed {
-        self.0.allowed()
+        self.0.settings().0
     }
 
     /// Whether this phone can fill one-time codes. One that fills through the copy cannot: iOS offers codes
@@ -461,7 +464,7 @@ impl Desk {
     pub fn start(&self, ask: &wire::locker_fill_request::Kind) -> Result<Option<String>> {
         use wire::locker_fill_request::Kind as K;
         self.end_any();
-        let allowed = self.allowed();
+        let (allowed, copy) = self.0.settings();
         let (place, ask) = match ask {
             K::Fill(ask) => {
                 let boxes = allowed.of_boxes(Boxes::of(&ask.boxes));
@@ -506,6 +509,8 @@ impl Desk {
             id: id.clone(),
             place,
             ask,
+            copy,
+            key: None,
             opened: None,
             touched_ms: self.0.now_ms(),
         });
@@ -514,10 +519,16 @@ impl Desk {
 
     /// Drop the ask `id` with its key and what it carried.
     pub fn end(&self, id: &str) {
+        let _ = self.finish(id);
+    }
+
+    fn finish(&self, id: &str) -> Answer<()> {
         let mut slot = self.slot();
-        if slot.as_ref().is_some_and(|session| session.id == id) {
-            *slot = None;
+        if slot.as_ref().is_none_or(|session| session.id != id) {
+            return Err(Refusal::Ended);
         }
+        *slot = None;
+        Ok(())
     }
 
     pub fn end_any(&self) {
@@ -586,8 +597,15 @@ impl Desk {
     /// # Errors
     /// The ask ended, this vault's keys are not here, or the copy cannot be read.
     pub fn open(&self, id: &str) -> Answer<()> {
-        self.with(id, |_| Ok(()))?;
-        let opened = self.0.open()?;
+        let permit = {
+            let mut slot = self.slot();
+            let session = slot
+                .as_mut()
+                .filter(|session| session.id == id)
+                .ok_or(Refusal::Ended)?;
+            session.copy.zip(session.key.take())
+        };
+        let opened = self.0.open(permit)?;
         let mut slot = self.slot();
         let session = slot
             .as_mut()
@@ -645,7 +663,7 @@ impl Desk {
                 )
             });
         }
-        Ok(found)
+        self.with(id, |_| Ok(found))
     }
 
     /// Give the page a login. One kept for another address is given only once `agreed`.
@@ -684,8 +702,8 @@ impl Desk {
         if answer == wire::ShellFillLogin::default() {
             return Err(Refusal::Nothing);
         }
+        self.finish(id)?;
         self.used(&*opened, item_id, None);
-        self.end(id);
         Ok(Filled::Ready(answer))
     }
 
@@ -721,8 +739,8 @@ impl Desk {
                         .password(&login.item_id)?
                         .is_some_and(|kept| *kept == *password)
                     {
+                        self.finish(id)?;
                         self.used(&*opened, &login.item_id, None);
-                        self.end(id);
                         return Ok(Kept::Already);
                     }
                 }
@@ -890,8 +908,8 @@ impl Desk {
                 client_data_json,
             })
         })?;
+        self.finish(id)?;
         self.used(&*opened, &chosen.item_id, Some(passkey_id));
-        self.end(id);
         Ok(signed)
     }
 
@@ -927,10 +945,10 @@ impl Desk {
             .0
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if slot
-            .as_ref()
-            .is_some_and(|session| session.left_ms(now_ms) <= 0)
-        {
+        if slot.as_ref().is_some_and(|session| {
+            session.left_ms(now_ms) <= 0
+                || (session.copy.is_some() && session.copy != self.0.settings().1)
+        }) {
             *slot = None;
         }
         slot
@@ -975,7 +993,7 @@ impl Desk {
                 std::cmp::Reverse(passkey.passkey_id.clone()),
             )
         });
-        Ok((opened, found))
+        self.with(id, |_| Ok((opened, found)))
     }
 
     /// Note the use. The page has its answer either way: a note that could not be kept is only a

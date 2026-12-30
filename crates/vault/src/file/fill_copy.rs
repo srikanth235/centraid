@@ -28,6 +28,26 @@ const SPENT: &str = "spent";
 /// How many bytes a copy says without its key. What they mean is its writer's.
 pub const SAID: usize = 18;
 
+const HEADER: usize = MARK.len() + SAID + NONCE_BYTES;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct CopyVersion {
+    pub said: [u8; SAID],
+    nonce: [u8; NONCE_BYTES],
+    size: u64,
+}
+
+impl CopyVersion {
+    fn from_bytes(bytes: &[u8], size: u64) -> Option<Self> {
+        let (said, sealed) = bytes.strip_prefix(MARK)?.split_first_chunk()?;
+        Some(Self {
+            said: *said,
+            nonce: *sealed.first_chunk()?,
+            size,
+        })
+    }
+}
+
 /// More than a member can make between two openings of the app, and few enough to read at once.
 pub const MOST_WAITING: usize = 500;
 
@@ -174,20 +194,36 @@ impl FillFolder {
     /// What the copy says without its key. `None` when there is none that can be read.
     #[must_use]
     pub fn said(&self) -> Option<[u8; SAID]> {
+        Some(self.version()?.said)
+    }
+
+    #[must_use]
+    pub fn version(&self) -> Option<CopyVersion> {
         use std::io::Read as _;
-        let mut head = [0; MARK.len() + SAID];
-        std::fs::File::open(self.copy())
-            .and_then(|mut file| file.read_exact(&mut head))
-            .ok()?;
-        head.strip_prefix(MARK)?.try_into().ok()
+        let mut file = std::fs::File::open(self.copy()).ok()?;
+        let mut head = [0; HEADER];
+        file.read_exact(&mut head).ok()?;
+        CopyVersion::from_bytes(&head, file.metadata().ok()?.len())
     }
 
     /// The copy. `None` when it is missing, cut short, damaged, or not this key's.
     #[must_use]
     pub fn read_copy(&self, key: &FillKey) -> Option<Zeroizing<Vec<u8>>> {
+        self.read_version(key, None)
+    }
+
+    #[must_use]
+    pub fn read_version(
+        &self,
+        key: &FillKey,
+        expected: Option<CopyVersion>,
+    ) -> Option<Zeroizing<Vec<u8>>> {
         let bytes = std::fs::read(self.copy()).ok()?;
-        let (said, sealed) = bytes.strip_prefix(MARK)?.split_first_chunk()?;
-        key.open(&copy_name(said), sealed)
+        let version = CopyVersion::from_bytes(&bytes, bytes.len() as u64)?;
+        if expected.is_some_and(|wanted| wanted != version) {
+            return None;
+        }
+        key.open(&copy_name(&version.said), &bytes[MARK.len() + SAID..])
     }
 
     /// Keep one change for the app. It is on disk, and the folder with it, when this returns.
@@ -392,6 +428,20 @@ mod tests {
         folder.remove_copy().expect("removed");
         folder.remove_copy().expect("removing it again is nothing");
         assert!(folder.said().is_none());
+    }
+
+    #[test]
+    fn a_check_that_started_on_one_copy_cannot_open_its_replacement() {
+        let (_root, folder, key) = folder();
+        folder.write_copy(&key, &[1; SAID], b"left").expect("first");
+        let first = folder.version().expect("first header");
+        assert!(folder.read_version(&key, Some(first)).is_some());
+        folder.remove_copy().expect("retire");
+        assert!(folder.read_version(&key, Some(first)).is_none());
+        folder.write_copy(&key, &[1; SAID], b"next").expect("next");
+        assert!(folder.read_version(&key, Some(first)).is_none());
+        let next = folder.version().expect("next header");
+        assert!(folder.read_version(&key, Some(next)).is_some());
     }
 
     #[test]
