@@ -1,5 +1,5 @@
 use crate::manifest::{ActionCard, CatalogManifest, FieldCard, FieldType, GuideCard, ReadCard};
-use centraid_domain::action::{ActionDecl, Confirm, Inverse};
+use centraid_domain::action::{ActionDecl, Chat, Confirm, Handoff, Inverse};
 use centraid_domain::chat::{ChatKind, KINDS as CHAT_KINDS, enum_cues_for};
 use std::collections::BTreeSet;
 
@@ -42,6 +42,22 @@ pub(super) fn from_domain() -> CatalogManifest {
 }
 
 fn is_chat_reachable_action(decl: &ActionDecl, op: &str) -> bool {
+    const ACTIVE_IN_CHAT_OPEN_EXCEPTIONS: &[&str] = &[
+        "transaction.link_transfer",
+        "place.add",
+        "place.edit",
+        "person.add_date",
+        "person.add_relationship",
+        "person.save_contact_point",
+        "touch.edit",
+    ];
+    match decl.chat {
+        Chat::Handoff(Handoff::PickFile | Handoff::OwnerCheck | Handoff::Reveal) => return false,
+        Chat::Handoff(Handoff::Open) if !ACTIVE_IN_CHAT_OPEN_EXCEPTIONS.contains(&op) => {
+            return false;
+        }
+        _ => {}
+    }
     // Locker secrets stay confined behind guide routes; internal graph/import/export ops stay out of chat tools.
     if matches!(
         decl.kind,

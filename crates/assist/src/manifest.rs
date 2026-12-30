@@ -365,9 +365,32 @@ mod tests {
     #[test]
     fn compiled_manifest_renders_full_static_catalog_and_delta() {
         let catalog = compiled_manifest();
-        assert_eq!(catalog.actions.len(), 120);
+        assert_eq!(catalog.actions.len(), 69);
         assert_eq!(catalog.reads.len(), 17);
         assert_eq!(catalog.guides.len(), 8);
+        for excluded in [
+            "goal.add",
+            "medicine.add",
+            "document.create_pdf",
+            "transaction.restore_repeat/add",
+            "vault.add_item/widget",
+        ] {
+            assert!(
+                catalog.action(excluded).is_none(),
+                "expected {excluded} to stay excluded as screen handoff"
+            );
+        }
+        for retained in [
+            "transaction.link_transfer",
+            "person.add_date",
+            "place.add",
+            "touch.edit",
+        ] {
+            assert!(
+                catalog.action(retained).is_some(),
+                "expected active in-chat op {retained} to remain included"
+            );
+        }
         assert!(catalog.read("locker_item").is_none());
         assert!(catalog.guide("locker.wall").is_some());
         assert!(catalog.guide("gateway.setup").is_some());

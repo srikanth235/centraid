@@ -158,10 +158,6 @@ impl<D: VaultDoor> VaultDoor for CachingDoor<'_, D> {
         self.inner.grounded_cards(context, state, tz)
     }
 
-    fn answer_from_document(&self, id: &str, query: &str) -> Result<Option<Vec<String>>, String> {
-        self.inner.answer_from_document(id, query)
-    }
-
     fn revalidate_entities(&self, entities: &mut [EntityHandle]) {
         self.inner.revalidate_entities(entities);
     }

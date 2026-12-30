@@ -2094,29 +2094,6 @@ impl VaultDoor for CoreDoor {
         })
     }
 
-    fn answer_from_document(&self, id: &str, query: &str) -> Result<Option<Vec<String>>, String> {
-        self.with(|v| {
-            let now_ms = v.clock().now_ms();
-            let body = v
-                .read(|conn| {
-                    Ok(super::query::full_record_text(
-                        conn,
-                        "document",
-                        id,
-                        "UTC",
-                        self.twelve,
-                        now_ms,
-                    ))
-                })
-                .map_err(|e| e.to_string())??;
-            let Some(text) = body else {
-                return Ok(None);
-            };
-            let ans = super::doc_answer::extract_answer(&text, query);
-            Ok(Some(ans.blocks))
-        })
-    }
-
     fn revalidate_entities(&self, entities: &mut [EntityHandle]) {
         if entities.is_empty() {
             return;

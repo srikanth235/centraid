@@ -304,10 +304,6 @@ pub trait VaultDoor: Send + Sync {
         Err("The referenced items are unavailable.".to_owned())
     }
 
-    fn answer_from_document(&self, _id: &str, _query: &str) -> Result<Option<Vec<String>>, String> {
-        Ok(None)
-    }
-
     fn revalidate_entities(&self, entities: &mut [EntityHandle]);
 
     fn vault_now_iso(&self, _tz: &str) -> Option<String> {

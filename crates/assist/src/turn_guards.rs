@@ -1860,6 +1860,24 @@ pub(crate) fn write_is_grounded(steps: &[DoStep], user_text: &str) -> bool {
                 | "trash"
         )
     });
+    let is_give_me_reminder = first == "give"
+        && second == Some("me")
+        && !steps.is_empty()
+        && steps
+            .iter()
+            .all(|s| matches!(s.op.as_str(), "task.add" | "event.propose"))
+        && [
+            " shout ",
+            " nudge ",
+            " poke ",
+            " ping ",
+            " reminder ",
+            " heads up ",
+            " buzz ",
+            " wake up ",
+        ]
+        .iter()
+        .any(|cue| spaced.contains(cue));
     if matches!(
         first,
         "show"
@@ -1891,7 +1909,10 @@ pub(crate) fn write_is_grounded(steps: &[DoStep], user_text: &str) -> bool {
             | "pretend"
             | "act"
     ) || (first == "tell" && !(second == Some("me") && third == Some("to")))
-        || (matches!(first, "give" | "help") && second == Some("me") && !has_explicit_mutation_verb)
+        || (matches!(first, "give" | "help")
+            && second == Some("me")
+            && !has_explicit_mutation_verb
+            && !is_give_me_reminder)
     {
         return false;
     }
@@ -2445,6 +2466,9 @@ pub(crate) fn user_asks_for_destructive(user_text: &str) -> bool {
         "rid",
         "bin",
         "scrap",
+        "lose",
+        "chuck",
+        "scrub",
         "unschedule",
         "scratch",
         "empty",
@@ -2471,10 +2495,15 @@ pub(crate) fn user_asks_for_destructive(user_text: &str) -> bool {
         "throw out",
         "throw it away",
         "throw it out",
+        "chuck out",
+        "lose it",
         "no longer",
+        "no more",
         "never mind",
         "don't need",
         "dont need",
+        "don't want",
+        "dont want",
         "won't make",
         "wont make",
         "not going",
@@ -2492,9 +2521,12 @@ pub(crate) fn user_asks_for_destructive(user_text: &str) -> bool {
         ("cross", "off"),
         ("clear", "out"),
         ("clean", "out"),
+        ("chuck", "out"),
         ("throw", "away"),
         ("throw", "out"),
         ("get", "rid"),
+        ("don", "want"),
+        ("dont", "want"),
         ("aren", "doing"),
         ("arent", "doing"),
         ("not", "doing"),
@@ -3088,6 +3120,24 @@ mod tests {
         assert!(write_is_grounded(
             &[step("note.create")],
             "draft an apology message and save it as a note"
+        ));
+        assert!(write_is_grounded(
+            &[step("task.add")],
+            "give me a shout in 20 minutes about the rice"
+        ));
+        assert!(!write_is_grounded(
+            &[step("task.add")],
+            "give me my bank balance"
+        ));
+        assert!(user_asks_for_destructive(
+            "the design review is off, lose it from tomorrow"
+        ));
+        assert!(user_asks_for_destructive(
+            "i don't want subscriptions as a spending category any more"
+        ));
+        assert!(user_asks_for_destructive("chuck out the whiteboard file"));
+        assert!(user_asks_for_destructive(
+            "scrub lemons from the groceries note"
         ));
     }
 

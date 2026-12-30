@@ -564,8 +564,14 @@ fn stale_cancelled_and_replayed_chat_actions_only_affect_confirmed_reminders() {
             .remove(0)
             .status
     };
-    let decision = r#"do(task.complete(id=find(task, title="Harborrun", status=open)))"#;
-    install(&s, &[decision, decision, decision, "undo()"]);
+    let decision = format!(
+        "do(task.complete(id={}))",
+        centraid_domain::chat_dialect::subquery_ids(
+            "tasks",
+            Some("about('Harborrun') AND status = 'open'")
+        )
+    );
+    install(&s, &[&decision, &decision, &decision, "UNDO()"]);
     let session_id = s.start("");
     let propose = |turn| {
         let sent = s.send(session_id, turn, "Complete all my open Harborrun tasks");
