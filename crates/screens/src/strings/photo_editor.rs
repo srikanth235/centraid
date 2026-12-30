@@ -94,6 +94,8 @@ catalog! {
     plain trim_start_later = ("Start one second later", "Start one second later");
     plain trim_end_earlier = ("End one second earlier", "End one second earlier");
     plain trim_end_later = ("End one second later", "End one second later");
+    counted trim_seconds = ("{n} second", "{n} seconds");
+    counted trim_minutes = ("{n} minute", "{n} minutes");
     plain trim_too_short = ("This video is too short to trim.", "This video is too short to trim.");
     plain edit_ratio_wide = ("16 : 9", "16 : 9");
     plain edit_ratio_tall = ("9 : 16", "9 : 16");

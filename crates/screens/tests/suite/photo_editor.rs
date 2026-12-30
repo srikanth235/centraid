@@ -948,6 +948,10 @@ mod video {
             ),
             ("0:11", "0:43", "Keeps 0:32 of 1:00")
         );
+        assert_eq!(
+            (trim.start_spoken.as_str(), trim.end_spoken.as_str()),
+            ("11 seconds", "43 seconds")
+        );
         editor.tap("edit/undo");
         assert_eq!(
             (editor.trim().start_ms, editor.trim().end_ms),
@@ -968,6 +972,7 @@ mod video {
         assert!(plan.copy_frames && !plan.standard_range);
         assert_eq!((plan.out_width, plan.out_height), (0, 0));
         assert_eq!(plan.name, "Waves.mov");
+        assert_eq!(plan.media_type, "video/quicktime");
         let before = editor.detail(&editor.id);
         let film = editor.film();
         let answer = editor.answer(&asked, film);

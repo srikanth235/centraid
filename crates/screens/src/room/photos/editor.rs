@@ -270,6 +270,7 @@ impl PhotoEditor {
                 out_width,
                 out_height,
                 standard_range: self.plan.leaves_range(&original),
+                media_type: photo.media_type.clone(),
                 ..Default::default()
             })),
         )

@@ -775,6 +775,9 @@ message RoomVideoTrim {
   RoomAction start_later = 11;
   RoomAction end_earlier = 12;
   RoomAction end_later = 13;
+  // The same two times for a screen reader: "11 seconds".
+  string start_spoken = 14;
+  string end_spoken = 15;
 }
 
 // A PERSON'S PICTURE BEING CUT (`PersonPhotoCrop`): the circle stays where it is, and the photo moves
@@ -3598,8 +3601,9 @@ message ShellRenderEdit {
   string progress_selector_id = 15;
   // The part of a video to keep. Absent for a photo.
   RoomVideoCut cut = 16;
-  // No frame changes: the phone may cut without encoding again, as long as the new video starts and
-  // ends where `cut` says. When false, encode once, at the original's frame rate.
+  // No frame changes: the phone copies the frames instead of encoding them again, as long as the new
+  // file then holds no picture or sound from outside `cut`. When false, encode once, at the original's
+  // frame rate.
   bool copy_frames = 17;
   // The size to save. A video's are even. 0 when `copy_frames` is set, and when the original's size is
   // not known: then the phone works them out by the same rounding, a video's down to even.
@@ -3608,6 +3612,8 @@ message ShellRenderEdit {
   // The colours of a high dynamic range video change, so it is saved in the standard range. When
   // false the range is kept.
   bool standard_range = 20;
+  // The original's, because a file in the store has no name to tell it by.
+  string media_type = 21;
 }
 
 // Copy to the clipboard. `sealed` marks it sensitive; it is cleared after `lease_s` seconds if still ours.
