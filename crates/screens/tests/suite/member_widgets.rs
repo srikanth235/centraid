@@ -1,6 +1,8 @@
-use super::promise_support::{call, command, phone, stage_bytes};
+use super::promise_support::{call, command, phone, read, stage_bytes};
 use centraid_api_proto::core_v1::{self as wire, member_widget_request::Operation};
 use centraid_core::Handle;
+use centraid_domain::apps::health::water;
+use centraid_domain::read::Args;
 use serde_json::{Value, json};
 
 fn request(h: &Handle, op: Operation) -> wire::MemberWidgetResult {
@@ -772,18 +774,9 @@ fn only_water_changes_the_glass_button_and_a_glass_after_an_undo_is_new() {
     let poured = tap(&h, &id, first);
     assert!(poured.committed);
 
-    let entry = h
-        .with_vault(|vault| {
-            Ok(vault.read(|db| {
-                Ok(db.query_row(
-                    "SELECT id FROM reading WHERE metric='water_ml'",
-                    [],
-                    |row| row.get::<_, Vec<u8>>(0),
-                )?)
-            })?)
-        })
-        .unwrap();
-    let entry = centraid_vault::id::format_id_bytes(&entry).unwrap();
+    let entry = read(&h, &water::DAY, &Args::new().day("day", "2026-11-26"))
+        .remove(0)
+        .id;
     command(&h, "entity.trash", json!({"ids":[entry]}), "undo");
     let after = place(&h, &[&id]);
     assert_eq!(after[0].answer, "0 L");
