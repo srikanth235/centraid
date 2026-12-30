@@ -687,10 +687,17 @@ fn ambiguous_prompt_and_options(
                 value: format!("{slot_key}=entity:{}", cand.entity_id),
             })
             .collect();
-        (format!("Which {} did you mean?", group.surface), opts)
+        (format!("Which {}?", capitalized(&group.surface)), opts)
     } else {
         (slot_prompt(kind, field_name).to_owned(), Vec::new())
     }
+}
+
+fn capitalized(name: &str) -> String {
+    let mut letters = name.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
 }
 
 fn normalize_all_caps_title(raw: &str) -> String {

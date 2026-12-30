@@ -76,7 +76,7 @@ impl Context {
             && days_between(&self.today, day).is_none_or(|away| away.abs() > NEAR_DAYS)
     }
 
-    fn dated(&self, day: &str) -> String {
+    pub(super) fn dated(&self, day: &str) -> String {
         let (template, year) = if self.needs_year(day) {
             (words::reply_day_year(), day.get(..4).unwrap_or_default())
         } else {
@@ -147,7 +147,10 @@ impl Context {
             }
         }
         if days.to == self.today {
-            return fill(words::reply_last_days(), &[("n", &days.count().to_string())]);
+            return fill(
+                words::reply_last_days(),
+                &[("n", &days.count().to_string())],
+            );
         }
         fill(words::reply_from(), &[("range", &self.range(days))])
     }

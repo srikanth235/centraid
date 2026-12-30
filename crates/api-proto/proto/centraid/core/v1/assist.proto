@@ -305,7 +305,7 @@ message AssistAttachment {
   repeated string ocr_lines = 5;
 }
 
-// 0-ms Rust execution of a quick-tap chip or Proposal pill edit (slot fill, route).
+// A tap on a chip, or a detail of a waiting change set to `value`, without the model.
 message AssistChipTapRequest {
   uint64 session_id = 1;
   uint64 turn_id = 2;
@@ -525,15 +525,25 @@ message AssistToken {
 // The pending write: a card, and the tap that makes it (#1088).
 // ---------------------------------------------------------------------------
 
-// One quick-tap candidate choice for a missing or ambiguous Proposal field.
 message AssistProposalOption {
-  string id = 1;
-  string label = 2;
-  string value = 3;
+  string label = 1;
+  // Sent back as `AssistChipTapRequest.value`; empty takes the detail away.
+  string value = 2;
+  bool chosen = 3;
 }
 
-// One editable or missing field pill on an interactive Proposal Card.
+// How a detail is changed: one of `options`, a day with or without a time, or words. Unspecified is
+// shown and not changed here.
+enum AssistFieldKind {
+  ASSIST_FIELD_KIND_UNSPECIFIED = 0;
+  ASSIST_FIELD_KIND_CHOICE = 1;
+  ASSIST_FIELD_KIND_MOMENT = 2;
+  ASSIST_FIELD_KIND_WORDS = 3;
+}
+
+// One detail of a waiting change: what it holds, or what is still missing.
 message AssistProposalField {
+  // Sent back as `AssistChipTapRequest.field_name`: the step and the field ("0:due").
   string name = 1;
   string label = 2;
   string display_value = 3;
@@ -541,6 +551,8 @@ message AssistProposalField {
   bool ambiguous = 5;
   string question = 6;
   repeated AssistProposalOption options = 7;
+  AssistFieldKind kind = 8;
+  string value = 9;
 }
 
 // A write waiting for the member's tap. Nothing has been written.

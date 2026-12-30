@@ -31,7 +31,7 @@ pub struct Step {
 
 fn act_of(verb: &str, moves: bool) -> Act {
     match verb {
-        "add" | "create" => Act::Add,
+        "add" | "create" | "propose" | "log" | "record" => Act::Add,
         "complete" => Act::Complete,
         "reschedule" => Act::Move,
         "edit" | "update" if moves => Act::Move,
@@ -134,10 +134,32 @@ fn shared(steps: &[Step]) -> (Act, &str, Option<&str>) {
     }
 }
 
-fn day_of(cx: &Context, at: &str) -> String {
+pub(in crate::assist) fn adds(op: &str) -> bool {
+    act_of(op.rsplit('.').next().unwrap_or_default(), false) == Act::Add
+}
+
+pub(in crate::assist) struct Settled {
+    pub said: String,
+    /// Read again on any later day, and after its item is gone.
+    pub kept: String,
+}
+
+impl Settled {
+    pub(in crate::assist) fn plain(line: String) -> Self {
+        Self {
+            said: line.clone(),
+            kept: line,
+        }
+    }
+}
+
+pub(in crate::assist) fn day_of(cx: &Context, at: &str) -> String {
+    at_time(cx, at, |day| cx.near_or_weekday(day))
+}
+
+fn at_time(cx: &Context, at: &str, named: impl Fn(&str) -> String) -> String {
     let wall = cx.wall(at).unwrap_or_else(|| at.to_owned());
-    let day = wall.get(..10).unwrap_or(&wall);
-    let named = cx.near_or_weekday(day);
+    let named = named(wall.get(..10).unwrap_or(&wall));
     match cx.clock(&wall) {
         Some(time) => fill(words::reply_at_time(), &[("day", &named), ("time", &time)]),
         None => named,
@@ -204,9 +226,28 @@ pub(in crate::assist) fn did(
     cx: &Context,
     steps: &[Step],
     first: Option<&str>,
-) -> String {
-    let (act, kind, to) = shared(steps);
-    let day = to.map(|to| day_of(cx, to)).unwrap_or_default();
+) -> Settled {
+    let to = shared(steps).2;
+    let list = first
+        .filter(|_| steps.len() == 1)
+        .and_then(|id| {
+            reads
+                .rows(&cards::TASKS, &cards::args(&[id.to_owned()]))
+                .into_iter()
+                .next()
+        })
+        .and_then(|card| card.row.parent_id)
+        .and_then(|list| facts::name_of(reads, &list));
+    let line = |day: Option<String>| done(steps, list.as_deref(), day);
+    Settled {
+        said: line(to.map(|to| day_of(cx, to))),
+        kept: line(to.map(|to| at_time(cx, to, |day| cx.dated(day)))),
+    }
+}
+
+fn done(steps: &[Step], list: Option<&str>, to: Option<String>) -> String {
+    let (act, kind, _) = shared(steps);
+    let day = to.clone().unwrap_or_default();
     let n = say::count(steps.len() as u64);
     if steps.len() != 1 {
         let template = match act {
@@ -230,21 +271,12 @@ pub(in crate::assist) fn did(
         );
     }
     if act == Act::Add && kind == "task" {
-        let list = first
-            .and_then(|id| {
-                reads
-                    .rows(&cards::TASKS, &cards::args(&[id.to_owned()]))
-                    .into_iter()
-                    .next()
-            })
-            .and_then(|card| card.row.parent_id)
-            .and_then(|list| facts::name_of(reads, &list));
         return match (list, to) {
             (Some(list), Some(_)) => fill(
                 words::reply_did_add_to_for(),
-                &[("list", &list), ("day", &day)],
+                &[("list", list), ("day", &day)],
             ),
-            (Some(list), None) => fill(words::reply_did_add_to(), &[("list", &list)]),
+            (Some(list), None) => fill(words::reply_did_add_to(), &[("list", list)]),
             (None, Some(_)) => fill(words::reply_did_add_for(), &[("day", &day)]),
             (None, None) => fill(
                 words::reply_did_add(),
@@ -269,14 +301,17 @@ pub(in crate::assist) fn did(
     )
 }
 
-pub(in crate::assist) fn stale(reads: &mut impl Reads, calls: &[ActCall]) -> String {
+pub(in crate::assist) fn stale(reads: &mut impl Reads, calls: &[ActCall]) -> Settled {
     let title = match calls {
         [only] => target(only).and_then(|id| facts::name_of(reads, id)),
         _ => None,
     };
-    match title {
-        Some(title) => fill(words::reply_stale(), &[("title", &title)]),
-        None => words::reply_stale_n().to_owned(),
+    Settled {
+        said: title.map_or_else(
+            || words::reply_stale_n().to_owned(),
+            |title| fill(words::reply_stale(), &[("title", &title)]),
+        ),
+        kept: words::reply_stale_n().to_owned(),
     }
 }
 
