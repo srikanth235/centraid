@@ -141,8 +141,12 @@ import SwiftUI
 
     /// Away from the page: iOS asks again itself when the check just made is not enough for it.
     private static func key(knowing context: LAContext) async -> Data? {
-        nonisolated(unsafe) let context = context
-        return await Task.detached { LockerFillStore.key(knowing: context) }.value
+        let checked = CheckedOwner(context: context)
+        return await Task.detached { LockerFillStore.key(knowing: checked.context) }.value
+    }
+
+    private struct CheckedOwner: @unchecked Sendable {
+        let context: LAContext
     }
 
     /// The core keeps the key for this page alone. With none the page says to open Centraid.
