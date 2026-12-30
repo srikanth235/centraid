@@ -30,6 +30,186 @@ fn committed(gateway: &Gateway) -> usize {
 }
 
 #[test]
+fn two_vaults_restore_in_reverse_order_and_revoking_one_leaves_the_other_writable() {
+    use centraid_core::rooms::RoomCtx as _;
+    use centraid_core::{Core, CoreConfig};
+    use centraid_identity::RecoveryPhrase;
+    use centraid_vault::commands::locker::field_id_of;
+    use serde_json::json;
+
+    let gateway = gateway();
+    let old = tempfile::tempdir().expect("two phones");
+    let new = tempfile::tempdir().expect("replacements");
+    let people = [
+        RecoveryPhrase::generate().expect("first test vault"),
+        RecoveryPhrase::generate().expect("second test vault"),
+    ];
+    let mut expected = Vec::new();
+    for (n, person) in people.iter().enumerate() {
+        let dir = old.path().join(n.to_string());
+        let h = phone_with(&dir, |config| config.with_seed(person.seed(), 0));
+        pair(&h, &gateway);
+        let make = |name, input| command(&h, name, &input, name)["id"].clone();
+        let note = make(
+            "note.create",
+            json!({"title":"Weekend","body":format!("List {n}")}),
+        );
+        let contact = make("person.add", json!({"title":"Neighbour"}));
+        command(
+            &h,
+            "person.add_relationship",
+            &json!({"id":contact,"name":"Pat","kind":"mother"}),
+            "parent",
+        );
+        make("task.add", json!({"title":"Pack","due":"2027-02-01"}));
+        let mint = || h.with_vault(|vault| Ok(vault.ids().next())).unwrap();
+        let account = make(
+            "account.add",
+            json!({"title":"Travel","type":"checking","currency":"USD"}),
+        );
+        make(
+            "goal.add",
+            json!({"id":mint(),"account_id":account,"title":"Trip",
+                "target_minor":10000,"currency":"USD","starting_minor":3500}),
+        );
+        let repeat = mint();
+        make(
+            "txn.add_repeat",
+            json!({"id":repeat,"account_id":account,"term":{
+                "starts_on":"2026-12-01","rrule":"FREQ=MONTHLY","mode":"ask",
+                "payment":{"title":"Rent","amount_minor":-1200}
+            }}),
+        );
+        make(
+            "txn.respond_repeat",
+            json!({"id":repeat,"expected_rev":1,"day":"2026-12-01","decision":"skip"}),
+        );
+        make(
+            "medicine.add",
+            json!({"id":mint(),"name":"Sample","plan":{
+                "dose":"one","starts_on":"2026-01-01","times":["08:00"],"rule":"FREQ=DAILY"
+            }}),
+        );
+        let widget = make(
+            "vault.add_item",
+            json!({"title":"Trip","recipe":{
+                "size":"small","layout":"single","parts":[{"source":"note","style":"text","item_id":note}]
+            }}),
+        );
+        let request = wire::MemberWidgetRequest {
+            owner_vault_id: h.device_vault_id(),
+            time_zone: "UTC".into(),
+            operation: Some(wire::member_widget_request::Operation::Replace(
+                wire::MemberWidgetPlacements {
+                    ids: vec![widget.as_str().unwrap().to_owned()],
+                },
+            )),
+        };
+        let placed = try_ask(
+            &h,
+            wire::request::Kind::Room(wire::RoomRequest {
+                kind: Some(wire::room_request::Kind::MemberWidgets(request)),
+            }),
+        );
+        assert!(placed.is_ok());
+        assert!(h.device().unwrap().get("widget.member").unwrap().is_some());
+        let login = mint();
+        h.locker_unlock().expect("check");
+        let field = field_id_of(&login, "password");
+        let (value, key_id) = h.locker_seal_field(&field, "synthetic").expect("seal");
+        command(
+            &h,
+            "locker.add_item",
+            &json!({"item_id":login,"type":"login","title":"Sample",
+                "fields":[{"field_key":"password","value":value,"key_id":key_id}]
+            }),
+            "saved",
+        );
+        h.locker_lock().expect("lock");
+        let photo = owned_photo(&h, &format!("original {n}"), 64_000);
+        assert!(drain(&h, at_home()).acked_at_ms.is_some());
+        let path = h.path().to_path_buf();
+        drop(h);
+        expected.push((rows(&path), census(&path), photo, login));
+    }
+    let gateway = gateway.restart();
+    let mut restored = Vec::new();
+    for (n, person) in people.iter().enumerate().rev() {
+        let dir = new.path().join(n.to_string());
+        let answer = try_ask(
+            &shelf(&dir),
+            wire::request::Kind::Restore(wire::RestoreRequest {
+                phrase: person.to_phrase_string(),
+                payload: gateway.payload(),
+                confirm_unproven: true,
+                ..Default::default()
+            }),
+        )
+        .expect("restore");
+        let wire::response::Kind::Restore(answer) = answer else {
+            panic!("restore reply")
+        };
+        assert_eq!(answer.vaults.len(), 1);
+        keep_restored(&answer);
+        let path = std::path::Path::new(&answer.vaults[0].path);
+        let (records, files, photo, login) = &expected[n];
+        assert!(rows(path) == *records);
+        assert!(census(path) == *files);
+        let h = Core::open(
+            CoreConfig::new(path)
+                .with_seed(person.seed(), 0)
+                .with_pkarr_relays(Vec::new()),
+        )
+        .expect("restart");
+        h.open_own_bytes(path.with_extension("bytes"))
+            .expect("store");
+        hand_over_tokens(&h);
+        assert!(h.device().unwrap().get("widget.member").unwrap().is_none());
+        assert_eq!(drain(&h, at_home()).pending_bytes, 0);
+        let hash = centraid_blobs::ContentHash::from_bytes(*blake3::hash(photo).as_bytes());
+        let file = h
+            .bytes()
+            .unwrap()
+            .store()
+            .path_of(hash)
+            .unwrap()
+            .expect("original");
+        assert!(std::fs::read(file).unwrap() == *photo);
+        h.locker_unlock().expect("check");
+        let value = h
+            .locker_reveal_field(login, &field_id_of(login, "password"))
+            .expect("open");
+        assert!(value.as_str() == "synthetic");
+        h.locker_lock().expect("lock");
+        restored.push(h);
+    }
+    let lost = centraid_core::phone::Keyring::derive(&people[0].seed(), 0)
+        .unwrap()
+        .vault_id();
+    gateway
+        .spawned
+        .shared()
+        .rules(|rules| {
+            for pairing in rules.pairings()? {
+                if pairing.vault.vault == lost {
+                    for token in pairing.tokens {
+                        rules.revoke_hash(&token.hash)?;
+                    }
+                }
+            }
+            Ok(())
+        })
+        .expect("revoke first");
+    assert_eq!(
+        drain(&restored[1], at_home()).stopped,
+        wire::DrainStop::Refused as i32
+    );
+    note(&restored[0], "After", "Another edit");
+    let next = drain(&restored[0], at_home());
+    assert!(next.acked_at_ms.is_some() && next.pending_bytes == 0);
+}
+
+#[test]
 fn one_gateway_holds_only_ciphertext_and_a_second_pairing_is_refused() {
     let (one, two) = (gateway(), gateway());
     let dir = tempfile::tempdir().expect("a directory");
