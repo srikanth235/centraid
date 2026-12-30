@@ -5,11 +5,15 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.graphics.drawable.BitmapDrawable
 import android.util.AtomicFile
+import android.util.DisplayMetrics
+import android.util.SizeF
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Chronometer
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.view.children
 import centraid.core.v1.MemberWidgetBar
@@ -111,10 +115,10 @@ class MemberWidgetTest {
     }
 
     @Test
-    fun previewAndPlacedWidgetsSayTheSameAndOnlyThePlacedOneIsTouched() {
+    fun previewAndPlacedWidgetsAreDrawnTheSameAndOnlyThePlacedOneIsTouched() {
+        assertTrue(picture(shown(card, slot = 0)).sameAs(picture(shown(card, slot = 17))))
         for (slot in listOf(0, 17)) {
             val view = shown(card, slot = slot)
-            assertTrue("Reminder" in words(view))
             val tick = touch(view, "Complete reminder")
             assertEquals(slot > 0, tick.isClickable)
             assertEquals("Reminder due today", touch(view, "Reminder due today").contentDescription)
@@ -129,14 +133,15 @@ class MemberWidgetTest {
             drawing = MemberWidgetDrawing.MEMBER_WIDGET_DRAWING_PHOTO, label = "Lisbon", picture = MemberWidgetPicture(photo_id = "p"),
         )
         val bitmap = Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888)
-        val picture = MemberViews.draw(context, photo, mapOf("p" to bitmap), "owner", 3)
-        val view = picture.apply(context, FrameLayout(context))
-        assertEquals(listOf("Lisbon"), words(view))
+        val first = MemberViews.draw(context, photo, mapOf("p" to bitmap), "owner", 3)
+        val view = first.apply(context, FrameLayout(context))
+        val lisbon = picture(view)
+        assertTrue(touches(view).isEmpty())
         MemberViews.draw(context, card, emptyMap(), "owner", 3).reapply(context, view)
-        assertFalse("Lisbon" in words(view))
+        assertFalse(lisbon.sameAs(picture(view)))
         assertTrue(touch(view, "Complete reminder").isClickable)
-        picture.reapply(context, view)
-        assertEquals(listOf("Lisbon"), words(view))
+        first.reapply(context, view)
+        assertTrue(lisbon.sameAs(picture(view)))
         assertTrue(touches(view).isEmpty())
     }
 
@@ -146,21 +151,20 @@ class MemberWidgetTest {
             val mirrored = context.with { setLayoutDirection(Locale(direction)) }
             val view = shown(card, mirrored)
             val tick = place(view, touch(view, "Complete reminder"))
-            val time = place(view, all(view).first { (it as? TextView)?.text?.toString() == "17:00" })
+            val untimed = card.copy(rows = card.rows.map { it.copy(detail = "") })
+            val time = changed(picture(view), picture(shown(untimed, mirrored)))
             assertEquals(direction == "ar", tick.left > time.left)
         }
     }
 
     @Test
-    fun everyDrawingKeepsItsWordsOnTheTileAndItsTouchAreasWideEnough() {
+    fun everyDrawingKeepsItsTouchAreasOnTheTileAndWideEnough() {
         for (large in listOf(1f, 1.3f, 2f)) {
             val grown = context.with { fontScale = large }
             for (drawing in drawings()) {
                 val view = shown(drawing, grown)
                 val tile = Rect(0, 0, view.width, view.height)
-                for (word in all(view).filterIsInstance<TextView>()) {
-                    assertTrue("${drawing.drawing} at $large: ${word.text}", tile.contains(place(view, word)))
-                }
+                assertTrue(touches(view).all { tile.contains(place(view, it)) })
                 val finger = 48 * grown.resources.displayMetrics.density - 1
                 for (touch in touches(view)) {
                     val action = drawing.button?.spoken == touch.contentDescription || touch.contentDescription == "Complete"
@@ -180,8 +184,24 @@ class MemberWidgetTest {
         val clock = all(shown(next)).filterIsInstance<Chronometer>().single()
         assertTrue(clock.isCountDown)
         assertEquals("In %s", clock.format)
+        assertEquals(1, all(shown(next)).filterIsInstance<TextView>().size)
         val past = all(shown(next.copy(answer_until_ms = 1, answer = "Now")))
         assertTrue(past.none { it is Chronometer })
+    }
+
+    @Test
+    fun aLauncherNeverRefusesThePicturesOfALargeWidget() {
+        val phone = DisplayMetrics().apply { density = 2.625f; widthPixels = 1080; heightPixels = 2424 }
+        val large = listOf(SizeF(366f, 460f), SizeF(780f, 210f))
+        val folding = large + listOf(SizeF(420f, 420f), SizeF(600f, 380f))
+        fun pixels(sizes: List<SizeF>, copies: Int): Float {
+            val side = phone.density * MemberViews.sharpness(sizes, copies, phone)
+            return copies * sizes.map { it.width * side * it.height * side }.sum()
+        }
+        assertEquals(1f, MemberViews.sharpness(large, 1, phone))
+        for (sizes in listOf(large.take(1), large, folding)) {
+            for (copies in 1..2) assertTrue(pixels(sizes, copies) < 1.5f * phone.widthPixels * phone.heightPixels)
+        }
     }
 
     private fun drawings(): List<MemberWidgetCard> {
@@ -222,7 +242,15 @@ class MemberWidgetTest {
     private fun all(view: View): List<View> =
         listOf(view) + ((view as? ViewGroup)?.children?.flatMap { all(it) }?.toList() ?: emptyList())
 
-    private fun words(view: View) = all(view).filterIsInstance<TextView>().map { it.text.toString() }
+    private fun picture(view: View): Bitmap =
+        (view.findViewById<ImageView>(R.id.member_picture).drawable as BitmapDrawable).bitmap
+
+    /** The part of the tile that two pictures do not share. */
+    private fun changed(a: Bitmap, b: Bitmap): Rect {
+        val part = Rect()
+        for (x in 0 until a.width) for (y in 0 until a.height) if (a.getPixel(x, y) != b.getPixel(x, y)) part.union(x, y, x + 1, y + 1)
+        return part
+    }
 
     private fun touches(view: View) = all(view).filter { it.id == R.id.member_touch }
 

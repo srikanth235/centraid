@@ -4,6 +4,7 @@ import SwiftUI
 enum WidgetPalette {
     static let page = Color(CentraidAsset.surfaceCard)
     static let ink = Color(CentraidAsset.textInk)
+    static let body = Color(CentraidAsset.textBody)
     static let meta = Color(CentraidAsset.textMeta)
     static let calendar = Color(CentraidAsset.appCalendar)
     static let red = Color(CentraidAsset.stateRed)
@@ -25,6 +26,8 @@ enum WidgetType {
         return Font.custom(face, size: size, relativeTo: style)
     }
 
+    static let prompt = sans(15, relativeTo: .subheadline)
+    static let answer = sans(20, semibold: true, relativeTo: .title3)
     static let heading = sans(13, semibold: true, relativeTo: .footnote)
     static let meta = sans(13, relativeTo: .footnote)
     static let metaStrong = sans(13, semibold: true, relativeTo: .footnote)

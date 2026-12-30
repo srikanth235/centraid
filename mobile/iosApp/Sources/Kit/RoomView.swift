@@ -907,7 +907,7 @@ struct RoomView: View {
                     .padding(.bottom, 4)
                     .accessibilityIdentifier("room-foot-note")
             }
-            RoomPrimaryButton(action: room.foot, onTap: callbacks.tap)
+            RoomPrimaryButton(action: room.foot, iconKey: room.foot.icon, onTap: callbacks.tap)
             if !room.footIntro, !room.footNote.isEmpty {
                 Text(room.footNote)
                     .kitType(.meta)

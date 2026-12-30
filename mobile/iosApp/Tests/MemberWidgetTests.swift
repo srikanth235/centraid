@@ -93,7 +93,7 @@ final class MemberWidgetTests: XCTestCase {
                 source.note = "Sun 22 Nov"
                 source.heading = "3 left to do"
                 source.dots = .with { $0.lit = 18; $0.total = 36 }
-                source.bars = [20, 0, 80].map { value in .with { $0.value = value; $0.now = value == 80 } }
+                source.bars = [UInt32(20), 0, 80].map { value in .with { $0.value = value; $0.now = value == 80 } }
                 source.doses = [.with { $0.label = "08"; $0.state = .taken }, .with { $0.label = "21"; $0.state = .later }]
                 source.picture = .with { $0.initials = "RK" }
                 source.rows[0].main = drawing == .day

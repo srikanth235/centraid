@@ -195,6 +195,9 @@ public enum CentraidCatalog {
             CentraidIconPath(d: "M5 4h14a2 2 0 0 1 2 2v13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a2 2 0 0 1 2-2z", filled: false, evenOdd: false),
             CentraidIconPath(d: "M3 9h18M12 12v6M9 15h6", filled: false, evenOdd: false),
         ],
+        "Call": [
+            CentraidIconPath(d: "M6.5 4h3l1.5 4-2 1.5a11 11 0 0 0 5.5 5.5l1.5-2 4 1.5v3c0 1-1 2-2 2C10.5 19 5 13.5 4.5 6c0-1 1-2 2-2z", filled: false, evenOdd: false),
+        ],
         "Camera": [
             CentraidIconPath(d: "M3 8a2 2 0 0 1 2-2h2l2-2h6l2 2h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", filled: false, evenOdd: false),
             CentraidIconPath(d: "M12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", filled: false, evenOdd: false),

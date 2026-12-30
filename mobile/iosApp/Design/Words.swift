@@ -106,7 +106,7 @@ public enum KitWords {
     public static let WIDGET_SMALL = "Small"
     public static let WIDGET_MEDIUM = "Medium"
     public static let WIDGET_LARGE = "Large"
-    public static let WIDGET_CHOOSE_ANOTHER = "Choose another"
+    public static let WIDGET_CHOOSE_ANOTHER = "Deleted. Choose another"
     public static let WIDGET_EMPTY = "Make a widget in Settings first."
     public static let WIDGET_TODAY = "Today"
     public static let WIDGET_UP_NEXT_DESCRIPTION = "Today’s events and reminders."

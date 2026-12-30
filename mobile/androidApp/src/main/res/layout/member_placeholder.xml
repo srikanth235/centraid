@@ -1,11 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
-<TextView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/member_placeholder"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:gravity="center"
     android:background="@drawable/member_surface"
-    android:padding="12dp"
-    android:text="@string/widget_member"
-    android:textColor="@color/centraid_text_ink"
-    android:textSize="@dimen/centraid_text_row" />
+    android:clipToOutline="true"
+    android:orientation="vertical"
+    android:padding="16dp">
+    <TextView
+        style="@style/MemberWords.Plain"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:importantForAccessibility="yes"
+        android:maxLines="1"
+        android:text="@string/widget_member"
+        android:textColor="@color/centraid_text_body"
+        android:textSize="15sp" />
+    <TextView
+        android:id="@+id/member_placeholder"
+        style="@style/MemberWords.Big"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:importantForAccessibility="yes"
+        android:maxLines="3"
+        android:text="@string/widget_choose"
+        android:textColor="@color/centraid_text_ink"
+        android:textSize="20sp" />
+</LinearLayout>

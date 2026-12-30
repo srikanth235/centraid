@@ -63,7 +63,7 @@ catalog! {
     plain widget_member = ("Your widget", "Your widget");
     plain widget_member_description = ("Choose a widget you made in Centraid.", "Choose a widget you made in Centraid.");
     plain widget_choose = ("Choose a widget", "Choose a widget");
-    plain widget_choose_another = ("Choose another", "Choose another");
+    plain widget_choose_another = ("Deleted. Choose another", "Deleted. Choose another");
     plain widget_empty = ("Make a widget in Settings first.", "Make a widget in Settings first.");
     plain widget_today = ("Today", "Today");
     plain open_day_prompt = ("Open Centraid to see your day.", "Open Centraid to see your day.");

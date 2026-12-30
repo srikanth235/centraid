@@ -356,7 +356,7 @@ private fun RoomStandardLayout(
     val pinned = room.ready?.blocks.orEmpty().mapNotNull { it.section }.filter { it.pinned }
     val hasBar = showBand || room.selection?.on == true || room.search?.open_ == true || room.foot != null || room.action_bar != null ||
         room.timer != null || room.float_bar != null || pinned.any { !it.ruled }
-    val solidFoot = room.action_bar?.labelled == false || pinned.any { it.ruled }
+    val solidFoot = room.foot != null || room.action_bar?.labelled == false || pinned.any { it.ruled }
     val walled = room.isWall
     val listState = key(walled) { rememberRoomListState(dense = room.key == "notes") }
     val photoAway = remember(room.key) { mutableStateOf(false) }
@@ -812,7 +812,7 @@ private fun RoomStandardLayout(
                         onTap,
                         onChange,
                     )
-                    room.foot != null -> RoomFoot(room, onTap, Modifier.background(roomGround()))
+                    room.foot != null -> RoomFoot(room, onTap)
                     room.action_bar?.labelled == true -> if (!typing) RoomToolBarSlot(room.action_bar!!, onTap)
                     room.action_bar != null -> RoomActionBarSlot(room.action_bar!!, onTap)
                     showBand -> RoomBandSlot(
@@ -944,6 +944,7 @@ internal fun RoomFoot(room: Room, onTap: (String) -> Unit, modifier: Modifier = 
             label = foot.label,
             enabled = foot.enabled,
             testTag = foot.selector_id,
+            iconKey = foot.icon,
             onPress = { onTap(foot.selector_id) },
         )
         if (!room.foot_intro && room.foot_note.isNotEmpty()) {

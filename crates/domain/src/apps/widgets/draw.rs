@@ -21,15 +21,16 @@ const DOTS: u32 = 36;
 const FULL_ML: f64 = 2500.0;
 const FULL_PERCENT: f64 = 90.0;
 
+/// An amount as a widget says it: a round one without its zeros.
 pub(super) fn money(minor: i64, currency: &str) -> String {
-    format(
-        &Amount::new(
-            minor,
-            currency,
-            u32::from(centraid_ontology::money::minor_units(currency)),
-        ),
-        "en",
-    )
+    let places = u32::from(centraid_ontology::money::minor_units(currency));
+    let unit = 10_i64.pow(places);
+    let shown = if minor % unit == 0 {
+        Amount::new(minor / unit, currency, 0)
+    } else {
+        Amount::new(minor, currency, places)
+    };
+    format(&shown, "en")
 }
 
 pub(super) fn safe_name(name: &str, fallback: &str, visible: bool) -> String {
@@ -1065,7 +1066,7 @@ impl<'f> Pen<'f, '_> {
             .filter(|_| part.button)
             .map(|phone| Action {
                 text: "Call",
-                icon: "Phone",
+                icon: "Call",
                 spoken: format!("Call {}", clipped(&contact.name, 80)),
                 target: Target::Call(contact.id.clone(), phone),
             });

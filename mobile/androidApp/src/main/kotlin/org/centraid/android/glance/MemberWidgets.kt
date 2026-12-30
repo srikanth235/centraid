@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
@@ -13,7 +14,6 @@ import android.os.Bundle
 import android.os.UserManager
 import android.util.AtomicFile
 import android.util.SizeF
-import android.widget.RemoteViews
 import centraid.core.v1.MemberWidgetCard
 import centraid.core.v1.MemberWidgetPlacements
 import centraid.core.v1.MemberWidgetRequest
@@ -99,6 +99,14 @@ internal object MemberWidgets {
     fun placed(context: Context): Set<Int> {
         val manager = AppWidgetManager.getInstance(context)
         return sizes.values.flatMap { manager.getAppWidgetIds(ComponentName(context, it)).toList() }.toSet()
+    }
+
+    /** Text size, light or dark, language and direction, and the colors of the wallpaper: a widget's words are in its picture. */
+    const val LOOKS = ActivityInfo.CONFIG_FONT_SCALE or ActivityInfo.CONFIG_UI_MODE or ActivityInfo.CONFIG_LOCALE or
+        ActivityInfo.CONFIG_LAYOUT_DIRECTION or ActivityInfo.CONFIG_DENSITY or Int.MIN_VALUE
+
+    fun redraw(context: Context) {
+        if (placed(context).isNotEmpty()) context.sendBroadcast(Intent(context, SmallWidget::class.java))
     }
 
     fun sizeOf(context: Context, slot: Int): MemberWidgetSize? {
@@ -243,8 +251,10 @@ internal object MemberWidgets {
         for (slot in slots.intersect(placed(context))) {
             val id = saved.ids[slot]
             val card = cards[id]
-            val views = if (card == null) MemberViews.empty(context, slot, id != null)
-            else sized(context, manager.getAppWidgetOptions(slot), card, images, saved.owner, slot)
+            val views = MemberViews.draw(
+                context, card ?: MemberViews.blank(sizeOf(context, slot), id != null), images, saved.owner, slot,
+                sizes(manager.getAppWidgetOptions(slot)), if (card == null) chooser(context, slot) else null,
+            )
             manager.updateAppWidget(slot, views)
         }
         schedule(context, cards.values.flatMap { it.refresh_at_ms }.filter { it > System.currentTimeMillis() }.minOrNull())
@@ -257,31 +267,35 @@ internal object MemberWidgets {
         runCatching { context.startActivity(Intent(action, address).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 
-    /** The card at the size its place has, once for each way up the phone is held. */
-    private fun sized(
-        context: Context, place: Bundle, card: MemberWidgetCard, images: Map<String, Bitmap>, owner: String, slot: Int,
-    ): RemoteViews {
-        fun side(name: String) = place.getInt(name).toFloat()
-        val upright = SizeF(side(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH), side(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT))
-        val across = SizeF(side(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH), side(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT))
-        val sides = listOf(upright, across).filter { it.width >= 40 && it.height >= 40 }.distinct()
-        fun draw(size: SizeF) = MemberViews.draw(context, card, images, owner, slot, size.width, size.height, sides.size)
-        return when {
-            sides.isEmpty() -> MemberViews.draw(context, card, images, owner, slot)
-            sides.size == 1 -> draw(sides[0])
-            Build.VERSION.SDK_INT >= 31 -> RemoteViews(sides.associateWith(::draw))
-            else -> RemoteViews(draw(across), draw(upright))
+    /** The sizes the launcher shows this place at, the upright one first. */
+    @Suppress("DEPRECATION")
+    private fun sizes(place: Bundle): List<SizeF> {
+        val told = if (Build.VERSION.SDK_INT >= 31) {
+            place.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES).orEmpty()
+        } else {
+            fun side(name: String) = place.getInt(name).toFloat()
+            listOf(
+                SizeF(side(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH), side(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)),
+                SizeF(side(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH), side(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)),
+            )
         }
+        return told.filter { it.width >= 40 && it.height >= 40 }.distinct()
+    }
+
+    private fun chooser(context: Context, slot: Int): PendingIntent {
+        val choose = Intent(context, ChooseWidgetActivity::class.java)
+            .setAction(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(SLOT, slot)
+        return PendingIntent.getActivity(context, slot, choose, PendingIntent.FLAG_IMMUTABLE)
     }
 
     private fun clear(context: Context, slots: Set<Int>) {
-        if (slots.isNotEmpty()) {
-            val views = MemberViews.empty(context, 0, false)
-            views.setOnClickPendingIntent(
-                org.centraid.android.R.id.member_placeholder,
-                PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE),
-            )
-            AppWidgetManager.getInstance(context).updateAppWidget(slots.toIntArray(), views)
+        val manager = AppWidgetManager.getInstance(context)
+        val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        for (slot in slots) {
+            val blank = MemberViews.blank(sizeOf(context, slot), false)
+            manager.updateAppWidget(slot, MemberViews.draw(context, blank, emptyMap(), "", slot, sizes(manager.getAppWidgetOptions(slot)), open))
         }
         schedule(context, null)
     }

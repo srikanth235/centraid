@@ -76,11 +76,15 @@ struct YourWidget: Widget {
     }
 
     private func prompt(_ action: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            CentraidIconView(iconKey: "Grid", tint: WidgetPalette.ink, size: 22).widgetAccentable()
-            Text(KitWords.WIDGET_MEMBER).font(WidgetType.body)
-            Text(action).font(WidgetType.meta).foregroundStyle(WidgetPalette.meta)
-        }.padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: 0) {
+            Text(KitWords.WIDGET_MEMBER).font(WidgetType.prompt).foregroundStyle(WidgetPalette.body)
+            Spacer(minLength: 0)
+            Text(action).font(WidgetType.answer).tracking(-0.4).foregroundStyle(WidgetPalette.ink)
+                .minimumScaleFactor(0.7)
+        }
+        .multilineTextAlignment(.leading)
+        .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 }
 

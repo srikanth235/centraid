@@ -2,7 +2,6 @@ package org.centraid.android.glance
 
 import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -15,8 +14,13 @@ import android.graphics.Typeface
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.SystemClock
+import android.text.Layout
 import android.text.StaticLayout
+import android.text.TextDirectionHeuristics
 import android.text.TextPaint
+import android.text.TextUtils
+import android.util.DisplayMetrics
+import android.util.SizeF
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
@@ -28,6 +32,7 @@ import centraid.core.v1.MemberWidgetDoseState
 import centraid.core.v1.MemberWidgetDrawing
 import centraid.core.v1.MemberWidgetPicture
 import centraid.core.v1.MemberWidgetRow
+import centraid.core.v1.MemberWidgetSize
 import centraid.core.v1.MemberWidgetSky
 import centraid.core.v1.MemberWidgetTone
 import org.centraid.android.R
@@ -69,29 +74,41 @@ internal fun widgetPaint(
 
 /** Every widget, on the Home Screen and inside Centraid. */
 internal object MemberViews {
-    fun empty(context: Context, slot: Int, missing: Boolean): RemoteViews =
-        RemoteViews(context.packageName, R.layout.member_placeholder).apply {
-            if (slot > 0) {
-                val choose = Intent(context, ChooseWidgetActivity::class.java)
-                    .setAction(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_CONFIGURE)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    .putExtra(MemberWidgets.SLOT, slot)
-                setTextViewText(R.id.member_placeholder, if (missing) KitWords.WIDGET_CHOOSE_ANOTHER else KitWords.WIDGET_CHOOSE)
-                setOnClickPendingIntent(
-                    R.id.member_placeholder, PendingIntent.getActivity(context, slot, choose, PendingIntent.FLAG_IMMUTABLE),
-                )
-            }
-        }
+    /** What stands where no widget is chosen, or where the chosen one was deleted. */
+    fun blank(size: MemberWidgetSize?, missing: Boolean): MemberWidgetCard {
+        val ask = if (missing) KitWords.WIDGET_CHOOSE_ANOTHER else KitWords.WIDGET_CHOOSE
+        return MemberWidgetCard(
+            size = size ?: MemberWidgetSize.MEMBER_WIDGET_SIZE_SMALL, drawing = MemberWidgetDrawing.MEMBER_WIDGET_DRAWING_SAY,
+            tone = MemberWidgetTone.MEMBER_WIDGET_TONE_QUIET, label = KitWords.WIDGET_MEMBER, answer = ask,
+            spoken = "${KitWords.WIDGET_MEMBER}. $ask",
+        )
+    }
 
-    /** [wide] and [high] are the tile's real size in dp. [shared] tiles are sent to the launcher together. */
+    /** One picture for each size in dp the launcher reports, so none is stretched. [tap] is for a tile that says nothing yet. */
     fun draw(
         context: Context, card: MemberWidgetCard, images: Map<String, Bitmap>, owner: String, slot: Int,
-        wide: Float = if (card.size.value == 1) 158f else 338f, high: Float = if (card.size.value == 3) 354f else 158f,
-        shared: Int = 1,
+        sizes: List<SizeF> = emptyList(), tap: PendingIntent? = null,
     ): RemoteViews {
         val known = card.size.value in 1..3 && card.drawing.value in 1..15 && card.rows.size <= 12 && card.percent in 0..100
-        if (!known) return empty(context, slot, true)
-        return MemberTile(context, card, images, owner, slot, wide, high, shared).views()
+        val shown = if (known) card else blank(card.size, true)
+        val each = sizes.ifEmpty { listOf(SizeF(if (shown.size.value == 1) 158f else 338f, if (shown.size.value == 3) 354f else 158f)) }
+        val copies = if (turns(shown)) 2 else 1
+        val sharp = sharpness(each, copies, context.resources.displayMetrics)
+        fun one(size: SizeF) = MemberTile(context, shown, images, owner, slot, size, sharp, tap).views()
+        return when {
+            each.size == 1 -> one(each[0])
+            Build.VERSION.SDK_INT >= 31 -> RemoteViews(each.associateWith(::one))
+            else -> RemoteViews(one(each[1]), one(each[0]))
+        }
+    }
+
+    /** Whether the tile follows the phone between light and dark, and so holds a picture for each. */
+    fun turns(card: MemberWidgetCard) = card.tone == MemberWidgetTone.MEMBER_WIDGET_TONE_QUIET && Build.VERSION.SDK_INT >= 31
+
+    /** Pixels of the pictures for each pixel of the screen: a launcher refuses pictures of more than a screen and a half in all. */
+    fun sharpness(sizes: List<SizeF>, copies: Int, screen: DisplayMetrics): Float {
+        val room = screen.widthPixels.toFloat() * screen.heightPixels * 1.4f / (screen.density * screen.density)
+        return min(1f, sqrt(room / (copies * sizes.map { it.width * it.height }.sum())))
     }
 }
 
@@ -99,12 +116,14 @@ private enum class Ink { Text, Soft, Button, White }
 
 /**
  * One tile. Everything is placed on a 158 or 338 unit wide drawing that grows to the real tile: shapes go into one
- * picture, and words and touch areas stand over it as real views.
+ * picture with the words, because a launcher cannot use our font. Touch areas and a running clock stand over it as real views.
  */
 private class MemberTile(
     private val context: Context, private val card: MemberWidgetCard, private val images: Map<String, Bitmap>,
-    private val owner: String, private val slot: Int, wide: Float, high: Float, shared: Int,
+    private val owner: String, private val slot: Int, size: SizeF, private val sharp: Float, private val tap: PendingIntent?,
 ) {
+    private val wide = size.width
+    private val high = size.height
     private val small = card.size.value == 1
     private val large = card.size.value == 3
     private val config = context.resources.configuration
@@ -115,32 +134,23 @@ private class MemberTile(
     private val w = wide / scale
     private val h = high / scale
     private val big = config.fontScale > 1.3f
-    private val grown = when {
-        big -> 1.4f
-        config.fontScale > 1.15f -> 1.12f
-        config.fontScale > 1f -> 1.06f
-        config.fontScale < 1f -> 0.95f
-        else -> 1f
-    }
+    private val grown = if (big) 1.4f else config.fontScale.coerceIn(0.85f, 1.15f)
     /** A touch area of 48 dp, in this drawing's units. */
     private val finger = 48f / scale
 
     private val strong = face(R.font.instrument_sans_semibold, Typeface.DEFAULT_BOLD)
     private val plain = face(R.font.instrument_sans_book, Typeface.DEFAULT)
+    /** The phone's own font at our weight, for a clock the phone ticks by itself. */
+    private val clock = if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.SANS_SERIF, 600, false) else Typeface.DEFAULT_BOLD
 
     private val nightNow = config.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-    private val turns = card.tone == MemberWidgetTone.MEMBER_WIDGET_TONE_QUIET && Build.VERSION.SDK_INT >= 31
+    private val turns = MemberViews.turns(card)
     private val paints = (if (turns) listOf(false, true) else listOf(nightNow)).map { night ->
         val mode = Configuration(config).apply {
             uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
                 (if (night) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO)
         }
         widgetPaint(context.createConfigurationContext(mode), card.ground, card.tone, night)
-    }
-    /** Pixels of the picture for each pixel of the screen: a launcher refuses pictures of more than a screen and a half. */
-    private val sharp = context.resources.displayMetrics.let { screen ->
-        val room = screen.widthPixels.toFloat() * screen.heightPixels * 1.2f / (shared * paints.size)
-        min(1f, sqrt(room / (wide * high * density * density)))
     }
     private val pictures = paints.map {
         fun pixels(side: Float) = (side * density * sharp).roundToInt().coerceAtLeast(1)
@@ -159,10 +169,9 @@ private class MemberTile(
     fun views(): RemoteViews {
         tile.removeAllViews(R.id.member_over)
         shape { color -> drawColor(color.ground) }
-        if (card.open_token.isNotEmpty()) {
-            tile.setContentDescription(android.R.id.background, card.spoken)
-            link(tile, android.R.id.background, card.open_token)
-        }
+        tile.setContentDescription(android.R.id.background, card.spoken)
+        if (tap != null) tile.setOnClickPendingIntent(android.R.id.background, tap)
+        else if (card.open_token.isNotEmpty()) link(tile, android.R.id.background, card.open_token)
         if (big && card.drawing != MemberWidgetDrawing.MEMBER_WIDGET_DRAWING_PHOTO) largest() else picture()
         val round = if (Build.VERSION.SDK_INT >= 31) {
             context.resources.getDimension(android.R.dimen.system_app_widget_background_radius)
@@ -182,12 +191,12 @@ private class MemberTile(
     }
 
     private fun clip(picture: Bitmap, round: Float) {
-        val mask = Bitmap.createBitmap(picture.width, picture.height, Bitmap.Config.ALPHA_8)
-        val edge = Paint(Paint.ANTI_ALIAS_FLAG)
-        Canvas(mask).drawRoundRect(0f, 0f, mask.width.toFloat(), mask.height.toFloat(), round, round, edge)
-        edge.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
-        Canvas(picture).drawBitmap(mask, 0f, 0f, edge)
-        mask.recycle()
+        val corners = Path().apply {
+            addRoundRect(0f, 0f, picture.width.toFloat(), picture.height.toFloat(), round, round, Path.Direction.CW)
+            fillType = Path.FillType.INVERSE_WINDING
+        }
+        val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) }
+        Canvas(picture).drawPath(corners, edge)
     }
 
     private fun picture() {
@@ -315,23 +324,35 @@ private class MemberTile(
 
     // Words
 
-    private class Fit(val text: String, val size: Float, val strong: Boolean, val lines: Int, val high: Float, val wide: Float)
+    private class Fit(val lines: StaticLayout, val size: Float, val high: Float, val wide: Float)
 
-    private fun fit(text: String, room: Float, size: Float, strong: Boolean = true, lines: Int = 1): Fit {
-        val brush = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = if (strong) this@MemberTile.strong else plain }
+    private fun fit(
+        text: String, room: Float, size: Float, strong: Boolean = true, lines: Int = 1, least: Float = 0.7f,
+        face: Typeface = if (strong) this.strong else plain,
+    ): Fit {
+        val brush = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            typeface = face
+            letterSpacing = if (!strong || size < 20) 0f else if (size < 28) -0.013f else -0.024f
+        }
         val space = (room * u).roundToInt().coerceAtLeast(1)
+        val along = TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(text, 0, text.length) == rtl
+        fun lay(most: Int) = StaticLayout.Builder.obtain(text, 0, text.length, brush, space).setIncludePad(false)
+            .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_LTR)
+            .setAlignment(if (along) Layout.Alignment.ALIGN_NORMAL else Layout.Alignment.ALIGN_OPPOSITE)
+            .setMaxLines(most).setEllipsize(TextUtils.TruncateAt.END).build()
+        val parts = text.split(' ')
         var points = size * grown
-        val least = points * 0.7f
+        val smallest = points * least
         while (true) {
             brush.textSize = points * u
-            val words = StaticLayout.Builder.obtain(text, 0, text.length, brush, space).setIncludePad(false).build()
-            if (words.lineCount <= lines || points <= least) {
-                val shown = min(words.lineCount, lines)
-                val high = (brush.descent() - brush.ascent()) * shown / u
-                val wide = (0 until shown).maxOfOrNull { words.getLineWidth(it) } ?: 0f
-                return Fit(text, points, strong, shown, high, min(room, wide / u))
+            val whole = lay(Int.MAX_VALUE)
+            val fits = whole.lineCount <= lines && parts.all { brush.measureText(it) <= space }
+            if (fits || points <= smallest) {
+                val shown = if (whole.lineCount <= lines) whole else lay(lines)
+                val wide = (0 until shown.lineCount).maxOfOrNull { shown.getLineWidth(it) } ?: 0f
+                return Fit(shown, points, shown.height / u, min(room, wide / u))
             }
-            points = max(least, points - 0.5f)
+            points = max(smallest, points - 0.5f)
         }
     }
 
@@ -353,25 +374,22 @@ private class MemberTile(
         setViewPadding(R.id.member_spot, if (rtl) end else start, (y * u).roundToInt(), if (rtl) start else end, (below * u).roundToInt())
     }
 
-    private fun put(fit: Fit, x: Float, y: Float, room: Float, color: Ink = Ink.Text): Float {
-        val layout = when {
-            !fit.strong -> R.layout.member_plain
-            fit.size > 19 -> R.layout.member_big
-            else -> R.layout.member_strong
+    /** Draws words from [x], or towards the left from it on a phone that reads right to left. */
+    private fun put(fit: Fit, x: Float, y: Float, color: Ink = Ink.Text): Float {
+        shape { look ->
+            fit.lines.paint.color = color.color(look)
+            upright(x, y) {
+                scale(1 / u, 1 / u)
+                if (rtl) translate(-fit.lines.width.toFloat(), 0f)
+                fit.lines.draw(this)
+            }
         }
-        tile.addView(R.id.member_over, RemoteViews(context.packageName, layout).apply {
-            at(x, y, room)
-            setTextViewText(R.id.member_words, fit.text)
-            setTextViewTextSize(R.id.member_words, TypedValue.COMPLEX_UNIT_PX, fit.size * u)
-            setInt(R.id.member_words, "setMaxLines", fit.lines)
-            paint(R.id.member_words, color)
-        })
         return y + fit.high
     }
 
     private fun words(
         text: String, x: Float, y: Float, room: Float, size: Float, color: Ink = Ink.Text, strong: Boolean = true, lines: Int = 1,
-    ): Float = if (text.isEmpty()) y else put(fit(text, room, size, strong, lines), x, y, room, color)
+    ): Float = if (text.isEmpty()) y else put(fit(text, room, size, strong, lines), x, y, color)
 
     /** Words that end at [bottom]; answers where they start. */
     private fun above(
@@ -379,14 +397,13 @@ private class MemberTile(
     ): Float {
         if (text.isEmpty()) return bottom
         val fit = fit(text, room, size, strong, lines)
-        put(fit, x, bottom - fit.high, room, color)
+        put(fit, x, bottom - fit.high, color)
         return bottom - fit.high
     }
 
     private fun centered(text: String, cx: Float, y: Float, size: Float, color: Ink, strong: Boolean, room: Float = 200f): Float {
         val fit = fit(text, room, size, strong)
-        val wide = fit.wide + 3
-        return put(fit, cx - fit.wide / 2, y, wide, color)
+        return put(fit, cx - fit.wide / 2, y, color)
     }
 
     /** Words that end in the time left to a moment, which the phone counts down by itself. */
@@ -395,7 +412,7 @@ private class MemberTile(
     ): Float {
         val left = until - System.currentTimeMillis()
         if (until <= 0 || left <= 0) return words(text, x, y, room, size, color, strong)
-        val fit = fit(text + "00:00", room, size, strong)
+        val fit = fit(text + "00:00", room, size, strong, face = if (strong) clock else Typeface.DEFAULT)
         tile.addView(R.id.member_over, RemoteViews(context.packageName, if (strong) R.layout.member_clock_big else R.layout.member_clock).apply {
             at(x, y, room)
             setChronometer(R.id.member_words, SystemClock.elapsedRealtime() + left, "$text%s", true)
@@ -439,7 +456,7 @@ private class MemberTile(
         val fit = fit(action.text, wide - 34, 15f)
         val start = x + (wide - fit.wide - 22) / 2
         icon(action.icon, start + 8, y + high / 2, 16f, 2.4f) { it.ground }
-        put(fit, start + 22, y + (high - fit.high) / 2, fit.wide + 3, Ink.Button)
+        put(fit, start + 22, y + (high - fit.high) / 2, Ink.Button)
         val more = max(0f, finger - high) / 2
         spot(x - 4, y - more, wide + 8, high + 2 * more, action.spoken, action.token, item, action.opens_app)
     }
@@ -453,10 +470,9 @@ private class MemberTile(
         ring(x + edge + 10, middle, 20f, 1.8f) { it.text }
         val end = if (detail && row.detail.isNotEmpty()) fit(row.detail, 90f, 14f, false) else null
         val room = x + wide - text - (end?.let { it.wide + 11 } ?: 0f)
-        val fit = fit(row.text, room, size, false)
-        val name = Fit(row.text, size * grown, false, 1, fit.high, fit.wide)
-        put(name, text, middle - fit.high / 2, room)
-        end?.let { put(it, x + wide - it.wide - 3, middle - it.high / 2, it.wide + 3, Ink.Soft) }
+        val name = fit(row.text, room, size, false, least = 1f)
+        put(name, text, middle - name.high / 2)
+        end?.let { put(it, x + wide - it.wide, middle - it.high / 2, Ink.Soft) }
         opens(row, text - 4, y, x + wide - text + 4, high)
         row.button?.let { spot(x, y, max(edge + 29, finger), high, it.spoken, it.token, row.open_token, it.opens_app) }
     }
@@ -511,7 +527,7 @@ private class MemberTile(
         var top = 17f
         card.rows.forEachIndexed { index, row ->
             icon(row.icon, 196f, top + 9, 16f) { it.accent }
-            put(fits[index], 212f, top, room)
+            put(fits[index], 212f, top)
             opens(row, 180f, top - gap / 2, w - 180, fits[index].high + gap)
             top += fits[index].high + gap
         }
@@ -555,9 +571,9 @@ private class MemberTile(
         val count = fit(card.answer, 60f, 17f)
         val end = if (card.button == null) w - 16 else w - 60
         val name = fit(card.label, end - 24 - count.wide, 17f)
-        put(name, 16f, top, end - 24 - count.wide)
+        put(name, 16f, top)
         if (card.answer.isNotEmpty()) {
-            put(count, if (small) end - count.wide - 2 else 24 + name.wide, top, count.wide + 3, Ink.Soft)
+            put(count, if (small) end - count.wide else 24 + name.wide, top, Ink.Soft)
         }
         card.button?.let {
             val middle = top + name.high / 2
@@ -651,7 +667,7 @@ private class MemberTile(
         val note = if (card.note.isEmpty()) null else fit(card.note, 70f, 12f, false)
         var y = cy - (answer.high + name.high + (note?.high ?: 0f)) / 2
         for ((line, color) in listOf(answer to Ink.Text, name to Ink.Soft, note to Ink.Soft)) {
-            if (line != null) y = put(line, cx - line.wide / 2, y, line.wide + 3, color)
+            if (line != null) y = put(line, cx - line.wide / 2, y, color)
         }
     }
 
@@ -682,7 +698,7 @@ private class MemberTile(
     private fun touch() {
         card.picture?.let { face(it, 14f, 13f, 42f) }
         val name = fit(card.label, w - 80, 20f)
-        put(name, 66f, 34 - name.high / 2, w - 80)
+        put(name, 66f, 34 - name.high / 2)
         words(card.note, 14f, 62f, w - 28, 14f, Ink.Soft, false, 2)
         button(card.button, 14f, h - 46, w - 28, 34f)
     }
@@ -695,7 +711,7 @@ private class MemberTile(
         card.picture?.image()?.let { crop(it, 0f, 0f, w, h) }
         if (card.label.isEmpty()) return
         panel(0f, h - high, w, high + 1, 0f) { strip }
-        put(name, 16f, h - high + 12, w - 32, Ink.White)
+        put(name, 16f, h - high + 12, Ink.White)
     }
 
     private fun note() {
@@ -727,7 +743,7 @@ private class MemberTile(
             for (i in 0..3) panel(32f, 46f + 12 * i, if (i == 3) 60f else w - 64, 5f, 2.5f) { 0xFFECE9E4.toInt() }
         }
         panel(0f, h - high, w, high + 1, 0f)
-        put(name, 16f, h - high + 11, w - 32)
+        put(name, 16f, h - high + 11)
     }
 
     private fun day() {
@@ -769,8 +785,8 @@ private class MemberTile(
         val top = bottom - high
         panel(16f, top, w - 32, high, 18f)
         face?.let { face(it, 28f, top + (high - 44) / 2, 44f) { look -> look.ground } }
-        val from = put(title, x, top + (high - tall) / 2, w - x - end)
-        under?.let { put(it, x, from + 1, w - x - end, Ink.Soft) }
+        val from = put(title, x, top + (high - tall) / 2)
+        under?.let { put(it, x, from + 1, Ink.Soft) }
         opens(row, 16f, top, w - 16 - end, high)
         action?.let { button(it, w - 28 - short(it), top + (high - 40) / 2, short(it), 40f, row.open_token) }
         return top
@@ -792,8 +808,8 @@ private class MemberTile(
         val room = w - 79 - if (action == null || tick) 0f else short(action) + 11
         val title = fit(row.text, room, 16f)
         val under = if (row.detail.isEmpty()) null else fit(row.detail, room, 14f, false)
-        val from = put(title, 63f, middle - (title.high + (under?.let { it.high + 1 } ?: 0f)) / 2, room)
-        under?.let { put(it, 63f, from + 1, room, Ink.Soft) }
+        val from = put(title, 63f, middle - (title.high + (under?.let { it.high + 1 } ?: 0f)) / 2)
+        under?.let { put(it, 63f, from + 1, Ink.Soft) }
         opens(row, 58f, top - 4, room + 5, high + 8)
         if (action != null && tick) {
             spot(34 - finger / 2, middle - finger / 2, finger, finger, action.spoken, action.token, row.open_token, action.opens_app)
@@ -820,7 +836,7 @@ private class MemberTile(
     private fun table() {
         val action = card.button
         val title = fit(card.label, w - 40 - (action?.let(::short) ?: 0f), 17f)
-        put(title, 16f, 16f, w - 40 - (action?.let(::short) ?: 0f))
+        put(title, 16f, 16f)
         action?.let { button(it, w - 16 - short(it), 16 + title.high / 2 - 17, short(it), 34f) }
         val foot = if (card.more.isEmpty()) h - 14 else above(card.more, 100f, h - 14, w - 116, 14f, Ink.Soft, false)
         val head = 16 + title.high + 12
@@ -829,9 +845,9 @@ private class MemberTile(
         card.rows.forEachIndexed { index, row ->
             val y = from + high * index
             val word = fit(row.detail, 74f, 15f, false)
-            put(word, 16f, y + (high - word.high) / 2, 78f, Ink.Soft)
+            put(word, 16f, y + (high - word.high) / 2, Ink.Soft)
             val text = fit(row.text, w - 116, 15f)
-            put(text, 100f, y + (high - text.high) / 2, w - 116)
+            put(text, 100f, y + (high - text.high) / 2)
             opens(row, 0f, y, w, high)
         }
     }
