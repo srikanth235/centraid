@@ -65,7 +65,7 @@ jobs:
               mobile/androidApp/*|mobile/core/*|mobile/gradle/*|mobile/gradlew*|mobile/*.gradle.kts|mobile/gradle.properties|mobile/settings-gradle.lockfile|mobile/scripts/android*)
                 android=true
                 ;;
-              mobile/iosApp/*|mobile/ios-deployment-target|mobile/scripts/*ios*|mobile/scripts/*swift*|mobile/scripts/select-xcode.sh)
+              crates/fill-ffi/*|mobile/iosApp/*|mobile/ios-deployment-target|mobile/scripts/*ios*|mobile/scripts/*swift*|mobile/scripts/select-xcode.sh)
                 ios=true
                 ;;
             esac

@@ -823,6 +823,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "centraid-fill-ffi"
+version = "1.0.0-alpha.0"
+dependencies = [
+ "cbindgen",
+ "centraid-api-proto",
+ "centraid-core",
+ "centraid-core-ffi",
+ "centraid-screens",
+ "prost",
+ "tempfile",
+]
+
+[[package]]
 name = "centraid-gateway"
 version = "1.0.0-alpha.0"
 dependencies = [
