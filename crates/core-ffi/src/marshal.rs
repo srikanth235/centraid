@@ -121,6 +121,7 @@ pub fn config_from_json(bytes: &[u8]) -> Result<CoreConfig, CoreError> {
             .get("restoreDamaged")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false);
+        config.filling = fill_folder(&parsed)?;
         return Ok(config);
     }
     let path = parsed
@@ -188,17 +189,7 @@ pub fn config_from_json(bytes: &[u8]) -> Result<CoreConfig, CoreError> {
             .unwrap_or(false),
         pkarr_relays: None,
         fast_test: false,
-        // THE IPHONE'S FILL COPY (#1301, `CONTRACT.md` §4a). A phone that names no folder keeps none.
-        filling: match parsed.get("fillFolder") {
-            None => Keeper::default(),
-            Some(folder) => folder
-                .as_str()
-                .filter(|folder| std::path::Path::new(folder).is_absolute())
-                .map(Keeper::at)
-                .ok_or_else(|| CoreError::InvalidRequest {
-                    detail: "`fillFolder` is not an absolute path".to_owned(),
-                })?,
-        },
+        filling: fill_folder(&parsed)?,
     };
     // DEFAULTS TO CREATING, because a shell that named a path and said nothing
     // else is founding a vault there — which is what the phone does now
@@ -210,6 +201,20 @@ pub fn config_from_json(bytes: &[u8]) -> Result<CoreConfig, CoreError> {
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(true);
     Ok(config)
+}
+
+/// The folder of the iPhone's fill copy (#1301, `CONTRACT.md` §4a). A phone that names none keeps none.
+fn fill_folder(parsed: &serde_json::Value) -> Result<Keeper, CoreError> {
+    let Some(folder) = parsed.get("fillFolder") else {
+        return Ok(Keeper::default());
+    };
+    folder
+        .as_str()
+        .filter(|folder| std::path::Path::new(folder).is_absolute())
+        .map(Keeper::at)
+        .ok_or_else(|| CoreError::InvalidRequest {
+            detail: "`fillFolder` is not an absolute path".to_owned(),
+        })
 }
 
 /// `{"vault": {"seed": "<128 lowercase hex>", "index": 0}}`.
@@ -246,32 +251,7 @@ fn vault_seed(parsed: &serde_json::Value) -> Result<Option<(Seed, u32)>, CoreErr
 
 // --------------------------------------------------------------- unsafe -----
 
-/// Borrow `len` bytes at `data`.
-///
-/// `None` for a null pointer with a non-zero length. A null pointer with length
-/// **zero** is the empty slice, because that is what a shell passing "no
-/// configuration" naturally produces and refusing it would be a boundary
-/// nobody tested.
-///
-/// # Safety
-///
-/// When `len > 0`, `data` must point to `len` initialised bytes that stay valid
-/// and unmutated for the returned slice's lifetime. The slice is **borrowed**:
-/// this library keeps nothing past the call that made it.
-// SAFETY: `unsafe` because the caller must uphold the `# Safety` contract
-// above; the one unsafe operation in the body carries its own note.
-#[must_use]
-pub unsafe fn slice_of<'bytes>(data: *const u8, len: usize) -> Option<&'bytes [u8]> {
-    if len == 0 {
-        return Some(&[]);
-    }
-    if data.is_null() || len > isize::MAX as usize {
-        return None;
-    }
-    // SAFETY: `0 < len <= isize::MAX` and `data` is non-null, and the caller's
-    // contract promises `len` initialised bytes valid for the borrow.
-    Some(unsafe { std::slice::from_raw_parts(data, len) })
-}
+pub use centraid_ffi_buffer::{hand_over, reclaim, slice_of};
 
 /// Take a shared owner before waiting on the core or running callbacks.
 ///
@@ -284,56 +264,6 @@ pub unsafe fn clone_handle(handle: *mut Handle) -> Option<Handle> {
     // SAFETY: the caller keeps any non-null box live and shared for this
     // borrow only. The returned handle owns its own reference to the state.
     unsafe { handle.as_ref() }.cloned()
-}
-
-/// Hand a buffer to the caller, transferring ownership.
-///
-/// Uses `Box<[u8]>` (or a 1-byte `Box<u8>` sentinel for `len == 0`) so the
-/// allocation layout is exact regardless of allocator over-allocation.
-///
-/// # Safety
-///
-/// `out_buf` and `out_len` must point to separate, aligned, writable slots for a
-/// pointer and a `usize`. The caller owns the buffer afterwards and must release
-/// it with `centraid_free`, and with nothing else.
-// SAFETY: `unsafe` because the caller must uphold the `# Safety` contract
-// above; the one unsafe operation in the body carries its own note.
-pub unsafe fn hand_over(bytes: Vec<u8>, out_buf: *mut *mut u8, out_len: *mut usize) {
-    let len = bytes.len();
-    let pointer = if len == 0 {
-        Box::into_raw(Box::new(0_u8))
-    } else {
-        let boxed: Box<[u8]> = bytes.into_boxed_slice();
-        Box::into_raw(boxed).cast::<u8>()
-    };
-    // SAFETY: both pointers are the caller's promise above, checked non-null by
-    // every entry point before it reaches here.
-    unsafe {
-        out_buf.write(pointer);
-        out_len.write(len);
-    }
-}
-
-/// Reclaim a buffer `hand_over` gave out.
-///
-/// The inverse of [`hand_over`], and the thing `centraid_free` is.
-///
-/// # Safety
-///
-/// `buf` must be non-null and a pointer [`hand_over`] produced, with the exact
-/// `len` it reported, not yet reclaimed.
-// SAFETY: `unsafe` because the caller must uphold the `# Safety` contract
-// above; the one unsafe operation in the body carries its own note.
-pub unsafe fn reclaim(buf: *mut u8, len: usize) {
-    // SAFETY: `hand_over` produced either `Box::into_raw(Box::new(0_u8))` for
-    // `len == 0` or `Box::into_raw(Box<[u8]>)` of exact length `len`.
-    unsafe {
-        if len == 0 {
-            drop(Box::from_raw(buf));
-        } else {
-            drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(buf, len)));
-        }
-    }
 }
 
 #[cfg(test)]
@@ -382,6 +312,7 @@ mod tests {
             ),
             (r#"{"path":"/v.db","fillFolder":"locker-fill"}"#, false),
             (r#"{"path":"/v.db","fillFolder":7}"#, false),
+            (r#"{"shelf":"/vaults","fillFolder":"locker-fill"}"#, false),
         ] {
             assert_eq!(
                 config_from_json(config.as_bytes()).is_ok(),

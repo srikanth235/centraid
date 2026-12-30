@@ -18,6 +18,26 @@
 
 typedef struct FillHost FillHost;
 
+/**
+ * The call completed.
+ */
+#define CENTRAID_FILL_OK 0
+
+/**
+ * A pointer argument was null, or the folder was not an absolute path.
+ */
+#define CENTRAID_FILL_BAD_ARGUMENT -1
+
+/**
+ * The bytes were not a `LockerFillCall`.
+ */
+#define CENTRAID_FILL_MALFORMED -2
+
+/**
+ * A panic was caught. Close the pages.
+ */
+#define CENTRAID_FILL_PANICKED -4
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus

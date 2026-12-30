@@ -749,6 +749,7 @@ dependencies = [
  "centraid-assist",
  "centraid-assist-llama",
  "centraid-core",
+ "centraid-ffi-buffer",
  "centraid-identity",
  "centraid-ontology",
  "centraid-screens",
@@ -757,6 +758,7 @@ dependencies = [
  "libloading",
  "prost",
  "serde_json",
+ "tempfile",
  "tracing",
  "tracing-subscriber",
 ]
@@ -823,13 +825,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "centraid-ffi-buffer"
+version = "1.0.0-alpha.0"
+
+[[package]]
 name = "centraid-fill-ffi"
 version = "1.0.0-alpha.0"
 dependencies = [
  "cbindgen",
  "centraid-api-proto",
- "centraid-core",
- "centraid-core-ffi",
+ "centraid-ffi-buffer",
  "centraid-screens",
  "prost",
  "tempfile",

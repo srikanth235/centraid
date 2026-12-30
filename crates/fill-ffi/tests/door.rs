@@ -3,9 +3,9 @@
 use std::path::Path;
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_core_ffi::{CENTRAID_BAD_ARGUMENT, CENTRAID_MALFORMED, CENTRAID_OK};
 use centraid_fill_ffi::{
-    centraid_fill_call, centraid_fill_close, centraid_fill_free, centraid_fill_open,
+    CENTRAID_FILL_BAD_ARGUMENT, CENTRAID_FILL_MALFORMED, CENTRAID_FILL_OK, centraid_fill_call,
+    centraid_fill_close, centraid_fill_free, centraid_fill_open,
 };
 use centraid_screens::room::fill_host::FillHost;
 use prost::Message as _;
@@ -17,7 +17,7 @@ fn opened(folder: &str) -> Result<*mut FillHost, i32> {
     let mut host = std::ptr::null_mut();
     // SAFETY: the path and the slot outlive the call.
     let status = unsafe { centraid_fill_open(folder.as_ptr(), folder.len(), &raw mut host) };
-    if status == CENTRAID_OK {
+    if status == CENTRAID_FILL_OK {
         Ok(host)
     } else {
         Err(status)
@@ -36,7 +36,7 @@ fn sent(host: *mut FillHost, bytes: &[u8]) -> Result<Answered, i32> {
             &raw mut len,
         )
     };
-    if status != CENTRAID_OK {
+    if status != CENTRAID_FILL_OK {
         return Err(status);
     }
     // SAFETY: the call wrote exactly this buffer, which is read once and then released once.
@@ -98,25 +98,28 @@ fn a_folder_with_no_copy_opens_and_its_page_asks_for_the_app() {
         kind: Some(browsers),
     });
     assert!(matches!(said(host, refused), Answered::NotDone(_)));
-    assert_eq!(sent(host, &[0xff]), Err(CENTRAID_MALFORMED));
+    assert_eq!(sent(host, &[0xff]), Err(CENTRAID_FILL_MALFORMED));
     // SAFETY: the host is open and nothing else uses it.
-    assert_eq!(unsafe { centraid_fill_close(host) }, CENTRAID_OK);
+    assert_eq!(unsafe { centraid_fill_close(host) }, CENTRAID_FILL_OK);
 }
 
 #[test]
 fn what_is_not_a_folder_or_not_a_host_is_refused() {
-    assert_eq!(opened("locker-fill"), Err(CENTRAID_BAD_ARGUMENT));
-    assert_eq!(opened(""), Err(CENTRAID_BAD_ARGUMENT));
-    assert_eq!(sent(std::ptr::null_mut(), &[]), Err(CENTRAID_BAD_ARGUMENT));
+    assert_eq!(opened("locker-fill"), Err(CENTRAID_FILL_BAD_ARGUMENT));
+    assert_eq!(opened(""), Err(CENTRAID_FILL_BAD_ARGUMENT));
+    assert_eq!(
+        sent(std::ptr::null_mut(), &[]),
+        Err(CENTRAID_FILL_BAD_ARGUMENT)
+    );
     // SAFETY: null is refused before it is read.
     unsafe {
         assert_eq!(
             centraid_fill_open(std::ptr::null(), 4, std::ptr::null_mut()),
-            CENTRAID_BAD_ARGUMENT
+            CENTRAID_FILL_BAD_ARGUMENT
         );
         assert_eq!(
             centraid_fill_close(std::ptr::null_mut()),
-            CENTRAID_BAD_ARGUMENT
+            CENTRAID_FILL_BAD_ARGUMENT
         );
         centraid_fill_free(std::ptr::null_mut(), 0);
     }

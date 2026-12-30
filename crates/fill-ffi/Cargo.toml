@@ -16,8 +16,7 @@ crate-type = ["rlib", "staticlib"]
 
 [dependencies]
 centraid-api-proto = { path = "../api-proto" }
-centraid-core = { path = "../core" }
-centraid-core-ffi = { path = "../core-ffi" }
+centraid-ffi-buffer = { path = "../ffi-buffer" }
 centraid-screens = { path = "../screens" }
 prost.workspace = true
 

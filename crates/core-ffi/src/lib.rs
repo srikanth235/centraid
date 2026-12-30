@@ -9,24 +9,8 @@
 mod logcat;
 pub mod marshal;
 
-use std::panic::AssertUnwindSafe;
-
 use centraid_core::{Core, CoreError, Handle};
-
-/// Run `operation`, and answer `None` when it panicked: no panic crosses the C ABI.
-pub fn guarded<T>(operation: impl FnOnce() -> T) -> Option<T> {
-    match std::panic::catch_unwind(AssertUnwindSafe(operation)) {
-        Ok(value) => Some(value),
-        Err(payload) => {
-            // A custom panic payload can itself panic on drop. Never let a
-            // secondary payload run another destructor across the ABI.
-            if let Err(secondary) = std::panic::catch_unwind(AssertUnwindSafe(|| drop(payload))) {
-                std::mem::forget(secondary);
-            }
-            None
-        }
-    }
-}
+use centraid_ffi_buffer::guarded;
 
 /// The call completed. The out-buffer, if there is one, holds the answer.
 pub const CENTRAID_OK: i32 = 0;
@@ -57,10 +41,8 @@ pub const CENTRAID_VAULT_DAMAGED: i32 = -6;
 /// the phone's secrets and routes calls to the front vault. This form ignores `path`,
 /// `create` and `vault`. A debug build can receive a demo seed through `devSeed`.
 ///
-/// A process that only fills in other apps adds `fillOnly` to the single-vault form, and
-/// `storageKey` (64 hex characters) when the vault's file is sealed (`CONTRACT.md` §4a).
-///
-/// Both forms accept `uiThreadName`, `expectedIdentity` and `restoreDamaged`.
+/// Both forms accept `uiThreadName`, `expectedIdentity`, `restoreDamaged` and `fillFolder`, the
+/// folder of the iPhone's fill copy (`CONTRACT.md` §4a).
 /// Set `restoreDamaged` to true to get a recovery handle without opening the damaged
 /// vault. It defaults to false.
 ///
@@ -388,18 +370,6 @@ fn code_for_open(error: &CoreError) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn guarded_operation_contains_panics_while_releasing_the_payload() {
-        struct Fault;
-        impl Drop for Fault {
-            fn drop(&mut self) {
-                panic!("test panic while dropping the payload");
-            }
-        }
-        assert!(guarded::<()>(|| std::panic::panic_any(Fault)).is_none());
-        assert_eq!(guarded(|| 7), Some(7));
-    }
 
     #[test]
     fn a_panicking_open_diagnostic_leaves_the_handle_untouched() {

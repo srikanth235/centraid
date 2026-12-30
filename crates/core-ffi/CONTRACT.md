@@ -84,13 +84,13 @@ In single-vault mode `path` is the only required key. `create` defaults to `true
 
 Test: `a_configuration_defaults_to_founding_and_an_explicit_choice_wins` (`src/marshal.rs`)
 
-**The folder of what can be filled in other apps** (the iPhone, #1301) is `fillFolder`, an absolute path. The core keeps one sealed copy there of the logins and passkeys the vault in front may fill, and writes what the fill extension leaves beside it. Without the key nothing is copied, which is what Android sends: its fill pages run in the app's own process.
+**The folder of what can be filled in other apps** (the iPhone, #1301) is `fillFolder`, an absolute path, in either form. The core keeps one sealed copy there of the logins and passkeys the vault in front may fill, and writes what the fill extension leaves beside it. Without the key nothing is copied, which is what Android sends: its fill pages run in the app's own process.
 
 The copy's key never crosses `centraid_open`. The app says it with `LockerFillCopy` over `centraid_call`, and does what `LockerFillCopied` answers: keep the key, delete it, or make a new one and say that. No answer leaves the key as it is. The [Locker ruling](../../.agents/skills/product/rulings/locker.md) says what the copy may hold and when it goes.
 
-**The fill extension links none of this library's five symbols.** It links [`centraid-fill-ffi`](../fill-ffi/src/lib.rs), four functions over that folder under the same buffer, status and panic rules (clauses 1, 2 and 9). None of them can open a vault, and a request for anything but the pages that fill is answered `not_done`.
+**The fill extension links none of this library's five symbols.** It links [`centraid-fill-ffi`](../fill-ffi/src/lib.rs), four functions over that folder under the same buffer and panic rules (clauses 1, 2 and 9), which both take from [`centraid-ffi-buffer`](../ffi-buffer/src/lib.rs). None of them can open a vault, and a request for anything but the pages that fill is answered `not_done`.
 
-Tests: `the_folder_of_the_fill_copy_is_a_whole_path_or_refused` (`src/marshal.rs`); `crates/core/tests/suite/locker_fill_copy.rs`; `crates/fill-ffi/tests/door.rs`
+Tests: `the_folder_of_the_fill_copy_is_a_whole_path_or_refused` (`src/marshal.rs`); `a_shelf_keeps_the_fill_copy_in_the_folder_it_is_opened_with` (`tests/suite/shelf_door.rs`); `crates/core/tests/suite/locker_fill_copy.rs`; `crates/fill-ffi/tests/door.rs`
 
 ## 4b. The vault's seed crosses the ABI, and this library writes no key down
 
