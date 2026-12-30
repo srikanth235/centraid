@@ -63,6 +63,7 @@ fn each_kind_is_drawn_to_its_own_settings() {
             "Add a number"
         ]
     );
+    assert!(format!("{words:?}").contains("Electronic Frontier Foundation"));
     let count = slider(&words, "field/count");
     assert_eq!((count.value, count.least, count.most), (4, 3, 7));
     assert_eq!(made(&words).split('-').count(), 5);

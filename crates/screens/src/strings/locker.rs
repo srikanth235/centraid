@@ -294,6 +294,7 @@ catalog! {
     plain make_digits = ("Digits", "Digits");
     plain make_password_note = ("Made on this phone and shown nowhere else.", "Made on this phone and shown nowhere else.");
     plain make_words_note = ("Easier to read out, or to type on a television. Made on this phone and shown nowhere else.", "Easier to read out, or to type on a television. Made on this phone and shown nowhere else.");
+    plain make_words_credit = ("Most of the words are from the Electronic Frontier Foundation’s lists, changed here (CC BY 4.0).", "Most of the words are from the Electronic Frontier Foundation’s lists, changed here (CC BY 4.0).");
     plain make_pin_note = ("Made on this phone. A PIN is never a run like 1234 or one digit repeated.", "Made on this phone. A PIN is never a run like 1234 or one digit repeated.");
 
     plain save_title = ("Save this login in Locker?", "Save this login in Locker?");

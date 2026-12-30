@@ -230,15 +230,19 @@ impl RoomScreen for Make {
             },
         ));
         let settings = self.settings(b);
+        let mut content = vec![
+            blocks::choice_block(kind),
+            blocks::made(&self.drawn(), self.kind == Kind::Pin, again),
+            form::form(settings, Vec::new(), save),
+            blocks::footnote(&self.kind.note()),
+        ];
+        if self.kind == Kind::Words {
+            content.push(blocks::footnote(&words::make_words_credit(EN)));
+        }
         room(wire::RoomKind::Sheet, MAKE)
             .title(&words::make_title(EN))
             .secure()
-            .ready(vec![
-                blocks::choice_block(kind),
-                blocks::made(&self.drawn(), self.kind == Kind::Pin, again),
-                form::form(settings, Vec::new(), save),
-                blocks::footnote(&self.kind.note()),
-            ])
+            .ready(content)
             .build()
     }
 
