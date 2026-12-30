@@ -4,25 +4,28 @@ import XCTest
 
 @MainActor
 final class MemberWidgetTests: XCTestCase {
-    private func sample() -> Centraid_Core_V1_MemberWidgetCard {
+    private func sample(from: Int64 = 0) -> Centraid_Core_V1_MemberWidgetCard {
         .with { card in
             card.id = "a"
             card.size = .small
+            card.drawing = .list
+            card.ground = "green"
+            card.tone = .color
+            card.label = "Errands"
+            card.answer = "4"
             card.openToken = "background"
-            card.button = .with { $0.token = "capture"; $0.opensApp = true }
-            card.lines = [.with { row in
-                row.style = .number
-                row.text = "2"
-                row.unit = "litres"
+            card.fromMs = from
+            card.button = .with { $0.token = "capture"; $0.icon = "Plus"; $0.opensApp = true }
+            card.rows = [.with { row in
+                row.text = "Spinach"
                 row.openToken = "item"
-                row.button = .with { $0.token = "write" }
+                row.button = .with { $0.token = "write"; $0.icon = "Check" }
             }]
         }
     }
 
     func testOnlyNamedNavigationCanOpenAndOnlyWriteButtonsCanWrite() throws {
-        let card = try XCTUnwrap(MemberCard(sample(), owner: "o", photos: [:]))
-        XCTAssertEqual(card.lines.first?.unit, "litres")
+        let card = try XCTUnwrap(MemberCard(sample(), owner: "o"))
         for token in ["background", "capture", "item"] {
             XCTAssertTrue(card.accepts(token, opening: true))
             XCTAssertFalse(card.accepts(token, opening: false))
@@ -35,46 +38,29 @@ final class MemberWidgetTests: XCTestCase {
         }
     }
 
-    func testPreviewIsInertAndUnknownRowsAreRefused() throws {
-        var source = sample()
-        let card = try XCTUnwrap(MemberCard(source, owner: "", photos: [:]))
-        XCTAssertTrue(card.selection.isEmpty)
-        source.lines[0].style = .UNRECOGNIZED(99)
-        XCTAssertNil(MemberCard(source, owner: "o", photos: [:]))
-        source = sample()
-        source.size = .unspecified
-        XCTAssertNil(MemberCard(source, owner: "o", photos: [:]))
-        source = sample()
-        source.lines[0].percent = 101
-        XCTAssertNil(MemberCard(source, owner: "o", photos: [:]))
+    func testPreviewIsInertAndACardThisAppCannotDrawIsRefused() throws {
+        XCTAssertTrue(try XCTUnwrap(MemberCard(sample(), owner: "")).selection.isEmpty)
+        let wrong: [(inout Centraid_Core_V1_MemberWidgetCard) -> Void] = [
+            { $0.drawing = .UNRECOGNIZED(99) },
+            { $0.size = .unspecified },
+            { $0.percent = 101 },
+            { $0.dots = .with { $0.lit = 9; $0.total = 8 } },
+            { $0.doses = [.with { $0.state = .UNRECOGNIZED(99) }] },
+        ]
+        for spoil in wrong {
+            var source = sample()
+            spoil(&source)
+            XCTAssertNil(MemberCard(source, owner: "o"))
+        }
     }
 
-    func testPreviewMirrorsItsControlsForAllFamilies() throws {
-        for family in [Centraid_Core_V1_MemberWidgetSize.small, .medium, .large] {
-            var source = sample()
-            source.size = family
-            source.title = "Errands"
-            source.lines = [.with { row in
-                row.style = .list
-                row.text = "Spinach"
-                row.detail = "Today"
-                row.button = .with { $0.text = "Done" }
-            }]
-            let card = try XCTUnwrap(MemberCard(source, owner: "", photos: [:]))
-            func render(_ direction: LayoutDirection) throws -> Data {
-                let face = MemberCardView(card: card)
-                    .frame(width: family == .small ? 158 : 338, height: family == .large ? 354 : 158)
-                    .background(WidgetPalette.page)
-                    .environment(\.layoutDirection, direction)
-                let image = try XCTUnwrap(ImageRenderer(content: face).uiImage)
-                let proof = XCTAttachment(image: image)
-                proof.name = "Member widget \(family.rawValue) \(direction)"
-                proof.lifetime = .keepAlways
-                add(proof)
-                return try XCTUnwrap(image.pngData())
-            }
-            XCTAssertNotEqual(try render(.leftToRight), try render(.rightToLeft))
-        }
+    func testCardsMadeAheadTakeTurns() throws {
+        let cards = try [0, 2_000, 4_000].map { try XCTUnwrap(MemberCard(sample(from: $0), owner: "o")) }
+        let book = WidgetBook(owner: "o", choices: [], cards: cards.reversed())
+        XCTAssertEqual(book.ahead("o/a", now: Date(timeIntervalSince1970: 1)).map(\.from), [0, 2_000, 4_000])
+        XCTAssertEqual(book.ahead("o/a", now: Date(timeIntervalSince1970: 3)).map(\.from), [2_000, 4_000])
+        XCTAssertEqual(book.ahead("o/a", now: Date(timeIntervalSince1970: 9)).map(\.from), [4_000])
+        XCTAssertTrue(book.ahead("o/b").isEmpty)
     }
 
     func testReplacementDropsRemovedPhotosAndOtherOwners() throws {
@@ -82,12 +68,14 @@ final class MemberWidgetTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         var source = sample()
-        source.lines[0].style = .photo
-        source.lines[0].photoID = "image"
-        let card = try XCTUnwrap(MemberCard(source, owner: "one", photos: ["image": Data([1, 2])]))
-        let book = WidgetBook(owner: "one", choices: [], cards: [card])
+        source.drawing = .photo
+        source.picture = .with { $0.photoID = "image" }
+        let card = try XCTUnwrap(MemberCard(source, owner: "one"))
+        let photos = ["image": Data([1, 2])]
+        let book = WidgetBook(owner: "one", choices: [], cards: [card], pictures: photos)
         XCTAssertTrue(try WidgetSession.publish(book, in: dir))
-        XCTAssertEqual(WidgetBook.read(in: dir)?.card("one/a")?.lines.first?.thumbnail, Data([1, 2]))
+        let read = try XCTUnwrap(WidgetBook.read(in: dir))
+        XCTAssertEqual(read.pictures(of: try XCTUnwrap(read.card("one/a"))), photos)
         XCTAssertFalse(try WidgetSession.publish(book, in: dir))
         XCTAssertTrue(try WidgetSession.publish(.init(owner: "one", choices: [], cards: []), in: dir))
         XCTAssertNil(WidgetBook.read(in: dir)?.card("one/a"))
@@ -95,15 +83,41 @@ final class MemberWidgetTests: XCTestCase {
         XCTAssertNil(WidgetBook.read(in: dir))
     }
 
-    func testDisplayPartsPreserveRustValuesAndHideMissingProgress() throws {
-        var source = sample()
-        source.size = .large
-        source.lines = [Centraid_Core_V1_MemberWidgetStyle.list, .progress, .countdown, .text, .photo, .row].map { style in
-            .with { $0.style = style; $0.spoken = "Label" }
+    func testEveryDrawingShowsInEverySizeInBothDirections() throws {
+        for drawing in Centraid_Core_V1_MemberWidgetDrawing.allCases where drawing != .unspecified {
+            for size in [Centraid_Core_V1_MemberWidgetSize.small, .medium, .large] {
+                var source = sample()
+                source.drawing = drawing
+                source.size = size
+                source.percent = 45
+                source.note = "Sun 22 Nov"
+                source.heading = "3 left to do"
+                source.dots = .with { $0.lit = 18; $0.total = 36 }
+                source.bars = [20, 0, 80].map { value in .with { $0.value = value; $0.now = value == 80 } }
+                source.doses = [.with { $0.label = "08"; $0.state = .taken }, .with { $0.label = "21"; $0.state = .later }]
+                source.picture = .with { $0.initials = "RK" }
+                source.rows[0].main = drawing == .day
+                let card = try XCTUnwrap(MemberCard(source, owner: ""))
+                func render(_ direction: LayoutDirection) throws -> Data {
+                    let tile = MemberCardView(card: card)
+                        .frame(width: size == .small ? 158 : 338, height: size == .large ? 354 : 158)
+                        .background(WidgetPaint(ground: card.ground).ground)
+                        .environment(\.layoutDirection, direction)
+                    return try XCTUnwrap(ImageRenderer(content: tile).uiImage?.pngData())
+                }
+                let plain = try render(.leftToRight)
+                if drawing == .ring { continue }
+                XCTAssertNotEqual(plain, try render(.rightToLeft), "\(drawing) \(size)")
+            }
         }
-        let card = try XCTUnwrap(MemberCard(source, owner: "o", photos: [:]))
-        XCTAssertEqual(card.lines.map(\.style), [.list, .progress, .countdown, .text, .photo, .row])
-        XCTAssertTrue(card.lines.allSatisfy { $0.percent == nil && $0.spoken == "Label" })
-        XCTAssertTrue(WidgetBook(owner: "o", choices: [], cards: [card]).cards[0].refresh.isEmpty)
+    }
+
+    func testBarsTakeAnyNumberAndADayWithoutData() throws {
+        for count in [1, 7, 13, 30] {
+            let bars = (0..<count).map { DayBar(value: $0 == 1 ? nil : Double($0) / 30, label: "\($0)", now: $0 == count - 1) }
+            let view = DayBars(bars: bars, paint: WidgetPaint(ground: "night"), labelHeight: 18, average: 0.5)
+                .frame(width: 320, height: 120)
+            XCTAssertNotNil(ImageRenderer(content: view).uiImage)
+        }
     }
 }

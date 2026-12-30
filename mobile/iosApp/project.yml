@@ -435,6 +435,7 @@ targets:
           - Catalog.swift
           - DesignScale.swift
           - Theme.swift
+          - WidgetGrounds.swift
           - Words.swift
       - path: Resources/Fonts
         buildPhase: resources

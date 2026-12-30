@@ -3,46 +3,89 @@ import Foundation
 import WidgetKit
 
 struct MemberCard: Codable, Equatable, Sendable {
-    enum Style: Int, Codable { case list = 1, number, progress, countdown, text, photo, row }
+    enum Drawing: Int, Codable {
+        case say = 1, next, count, face, list, level, doses, ring, bars, touch, photo, paper, page, day, rows
+    }
+
+    enum Sky: Int, Codable { case none, sun, moon }
+
+    enum DoseState: Int, Codable { case taken = 1, now, later, skipped }
 
     struct Action: Codable, Equatable {
         let text: String
+        let icon: String
         let spoken: String
         let token: String
         let opensApp: Bool
     }
 
-    struct Line: Codable, Equatable {
-        let style: Style
-        let icon: String
+    struct Picture: Codable, Equatable {
+        let key: String
+        let initials: String
+    }
+
+    struct Row: Codable, Equatable {
         let text: String
         let detail: String
-        let unit: String
+        let icon: String
+        let picture: Picture?
+        let main: Bool
         let spoken: String
-        let percent: Int?
-        let thumbnail: Data?
         let open: String
         let button: Action?
     }
 
+    struct Dots: Codable, Equatable {
+        let lit: Int
+        let total: Int
+    }
+
+    struct Dose: Codable, Equatable {
+        let label: String
+        let state: DoseState
+    }
+
+    struct Ribbon: Codable, Equatable {
+        let events: [[Int]]
+        let now: Int?
+        let hours: [String]
+    }
+
     let selection: String
     let size: Int
-    let title: String
-    let subtitle: String
-    let spoken: String
-    let lines: [Line]
+    let drawing: Drawing
+    let ground: String
+    let quiet: Bool
+    let sky: Sky
+    let label: String
+    let answer: String
+    let note: String
+    let labelUntil: Date?
+    let answerUntil: Date?
+    let heading: String
+    let picture: Picture?
+    let percent: Int
+    let dots: Dots?
+    let bars: [DayBar]
+    let doses: [Dose]
+    let ribbon: Ribbon?
+    let rows: [Row]
     let more: String
+    let spoken: String
     let open: String
     let button: Action?
     let refresh: [Int64]
+    let from: Int64
 
     func accepts(_ token: String, opening: Bool) -> Bool {
         guard !token.isEmpty else { return false }
-        if opening && (open == token || lines.contains(where: { $0.open == token })) { return true }
-        return ([button] + lines.map(\.button)).compactMap { $0 }.contains {
+        if opening && (open == token || rows.contains(where: { $0.open == token })) { return true }
+        return ([button] + rows.map(\.button)).compactMap { $0 }.contains {
             $0.token == token && $0.opensApp == opening
         }
     }
+
+    var pictures: [Picture] { ([picture] + rows.map(\.picture)).compactMap { $0 }.filter { !$0.key.isEmpty } }
 }
 
 struct WidgetBook: Codable, Equatable, Sendable {
@@ -52,25 +95,34 @@ struct WidgetBook: Codable, Equatable, Sendable {
     let owner: String
     let choices: [WidgetChoice]
     let cards: [MemberCard]
+    var pictures: [String: Data] = [:]
 
     static func read(in directory: URL? = TodayGlanceSnapshot.containerURL()) -> Self? {
         guard let url = directory?.appendingPathComponent(file),
               let data = try? Data(contentsOf: url),
               let book = try? JSONDecoder().decode(Self.self, from: data),
-              !book.owner.isEmpty, book.cards.count <= 32,
+              !book.owner.isEmpty, Set(book.cards.map(\.selection)).count <= 32,
               book.choices.allSatisfy({ $0.id.hasPrefix(book.owner + "/") }),
               book.cards.allSatisfy({ $0.selection.hasPrefix(book.owner + "/") })
         else { return nil }
         return book
     }
 
-    func card(_ selection: String) -> MemberCard? {
-        cards.first { $0.selection == selection }
+    /// The cards from `now` on, first the one that is true now.
+    func ahead(_ selection: String, now: Date = Date()) -> [MemberCard] {
+        let ms = Int64(now.timeIntervalSince1970 * 1000)
+        let mine = cards.filter { $0.selection == selection }.sorted { $0.from < $1.from }
+        let current = mine.lastIndex { $0.from <= ms } ?? 0
+        return Array(mine.dropFirst(current))
     }
 
-    func boundary(after now: Date) -> Date? {
-        cards.flatMap(\.refresh).map { Date(timeIntervalSince1970: Double($0) / 1000) }
-            .filter { $0 > now }.min()
+    func card(_ selection: String) -> MemberCard? {
+        ahead(selection).first
+    }
+
+    func pictures(of card: MemberCard) -> [String: Data] {
+        let keys = Set(card.pictures.map(\.key))
+        return pictures.filter { keys.contains($0.key) }
     }
 }
 

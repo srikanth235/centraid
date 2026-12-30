@@ -900,7 +900,7 @@ final class RoomStore: ObservableObject {
 
     func widgetPhotos(_ ids: [String], owner: String) async -> [String: PhotoContentLocation] {
         let scope = photoContentScope
-        return await resolvePhotoPaths(ids, accepts: Self.drawsWhole, picture: true, tile: true) {
+        return await resolvePhotoPaths(ids, accepts: Self.drawsWhole, picture: true, tile: false) {
             !Task.isCancelled && photoContentScope == scope && Notifications.widgetOwner == owner
         }
     }

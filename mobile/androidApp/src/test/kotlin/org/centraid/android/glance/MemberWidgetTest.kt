@@ -2,17 +2,27 @@ package org.centraid.android.glance
 
 import android.app.PendingIntent
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.util.AtomicFile
 import android.view.View
-import android.widget.ImageView
+import android.view.ViewGroup
+import android.widget.Chronometer
 import android.widget.FrameLayout
 import android.widget.TextView
+import androidx.core.view.children
+import centraid.core.v1.MemberWidgetBar
 import centraid.core.v1.MemberWidgetButton
 import centraid.core.v1.MemberWidgetCard
-import centraid.core.v1.MemberWidgetLine
+import centraid.core.v1.MemberWidgetDose
+import centraid.core.v1.MemberWidgetDots
+import centraid.core.v1.MemberWidgetDrawing
+import centraid.core.v1.MemberWidgetPicture
+import centraid.core.v1.MemberWidgetRibbon
+import centraid.core.v1.MemberWidgetRow
 import centraid.core.v1.MemberWidgetSize
-import centraid.core.v1.MemberWidgetStyle
+import centraid.core.v1.MemberWidgetSpan
 import org.centraid.android.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,23 +34,29 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import java.util.Locale
+import kotlin.math.roundToInt
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class MemberWidgetTest {
     private val context: Context get() = RuntimeEnvironment.getApplication()
     private val card = MemberWidgetCard(
         id = "a",
         size = MemberWidgetSize.MEMBER_WIDGET_SIZE_MEDIUM,
-        title = "List",
+        drawing = MemberWidgetDrawing.MEMBER_WIDGET_DRAWING_LIST,
+        label = "Today",
+        answer = "2",
+        spoken = "Two reminders",
         open_token = "card",
         button = MemberWidgetButton(token = "open", opens_app = true),
-        lines = listOf(
-            MemberWidgetLine(
-                style = MemberWidgetStyle.MEMBER_WIDGET_STYLE_LIST,
+        rows = listOf(
+            MemberWidgetRow(
                 text = "Reminder",
-                detail = "Today",
+                detail = "17:00",
                 spoken = "Reminder due today",
                 open_token = "item",
                 button = MemberWidgetButton(text = "Done", spoken = "Complete reminder", token = "done"),
@@ -95,65 +111,126 @@ class MemberWidgetTest {
     }
 
     @Test
-    fun previewAndPlacedViewsHaveTheSameLabelsAndDistinctControls() {
+    fun previewAndPlacedWidgetsSayTheSameAndOnlyThePlacedOneIsTouched() {
         for (slot in listOf(0, 17)) {
-            val remote = MemberViews.draw(context, card, emptyMap(), "owner", slot)
-            val view = remote.apply(context, FrameLayout(context))
-            assertEquals("Today", view.findViewById<TextView>(R.id.member_due).text.toString())
-            val mark = view.findViewById<android.view.View>(R.id.member_mark)
-            assertEquals("Complete reminder", mark.contentDescription)
-            assertEquals(slot > 0, mark.isClickable)
-            assertEquals("Reminder due today", view.findViewById<android.view.View>(R.id.member_row).contentDescription)
+            val view = shown(card, slot = slot)
+            assertTrue("Reminder" in words(view))
+            val tick = touch(view, "Complete reminder")
+            assertEquals(slot > 0, tick.isClickable)
+            assertEquals("Reminder due today", touch(view, "Reminder due today").contentDescription)
+            assertEquals("Two reminders", view.findViewById<View>(android.R.id.background).contentDescription)
         }
     }
 
     @Test
     fun changingTheContentsOfAReusedSlotRemovesThePhotoAndTheOldControls() {
-        val album = card.copy(
-            title = "Album",
-            button = null,
-            lines = listOf(MemberWidgetLine(style = MemberWidgetStyle.MEMBER_WIDGET_STYLE_PHOTO, photo_id = "p")),
+        val photo = MemberWidgetCard(
+            id = "a", size = MemberWidgetSize.MEMBER_WIDGET_SIZE_SMALL, open_token = "photo", spoken = "Lisbon",
+            drawing = MemberWidgetDrawing.MEMBER_WIDGET_DRAWING_PHOTO, label = "Lisbon", picture = MemberWidgetPicture(photo_id = "p"),
         )
         val bitmap = Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888)
-        val picture = MemberViews.draw(context, album, mapOf("p" to bitmap), "owner", 3)
-        val reminders = MemberViews.draw(context, card, emptyMap(), "owner", 3)
+        val picture = MemberViews.draw(context, photo, mapOf("p" to bitmap), "owner", 3)
         val view = picture.apply(context, FrameLayout(context))
-        assertEquals("Album", view.findViewById<TextView>(R.id.member_caption).text)
-        reminders.reapply(context, view)
-        assertNull(view.findViewById<ImageView>(R.id.member_image).drawable)
-        assertTrue(view.findViewById<TextView>(R.id.member_caption).text.isEmpty())
-        assertTrue(view.findViewById<View>(R.id.member_add).isClickable)
+        assertEquals(listOf("Lisbon"), words(view))
+        MemberViews.draw(context, card, emptyMap(), "owner", 3).reapply(context, view)
+        assertFalse("Lisbon" in words(view))
+        assertTrue(touch(view, "Complete reminder").isClickable)
         picture.reapply(context, view)
-        assertFalse(view.findViewById<View>(R.id.member_add).isClickable)
-        assertNull(view.findViewById<View>(R.id.member_mark))
+        assertEquals(listOf("Lisbon"), words(view))
+        assertTrue(touches(view).isEmpty())
     }
 
     @Test
-    fun rightToLeftKeepsTheTickAtTheStartAndTheDueDateAtTheEnd() {
-        for (direction in listOf(View.LAYOUT_DIRECTION_LTR, View.LAYOUT_DIRECTION_RTL)) {
-            val view = MemberViews.draw(context, card, emptyMap(), "owner", 3).apply(context, FrameLayout(context))
-            view.layoutDirection = direction
-            view.measure(
-                View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
-            )
-            view.layout(0, 0, 900, 400)
-            val tick = view.findViewById<View>(R.id.member_mark)
-            val due = view.findViewById<View>(R.id.member_due)
-            assertEquals(View.TEXT_ALIGNMENT_VIEW_START, view.findViewById<View>(R.id.member_text).textAlignment)
-            assertEquals(View.TEXT_ALIGNMENT_VIEW_END, due.textAlignment)
-            assertTrue(tick.width > 0 && due.width > 0)
-            assertEquals(direction == View.LAYOUT_DIRECTION_RTL, tick.left > due.left)
+    fun rightToLeftKeepsTheTickAtTheStartAndTheTimeAtTheEnd() {
+        for (direction in listOf("en", "ar")) {
+            val mirrored = context.with { setLayoutDirection(Locale(direction)) }
+            val view = shown(card, mirrored)
+            val tick = place(view, touch(view, "Complete reminder"))
+            val time = place(view, all(view).first { (it as? TextView)?.text?.toString() == "17:00" })
+            assertEquals(direction == "ar", tick.left > time.left)
         }
     }
 
     @Test
-    fun aHiddenGoalDoesNotDrawAProgressBar() {
-        val hidden = card.copy(
-            size = MemberWidgetSize.MEMBER_WIDGET_SIZE_SMALL,
-            lines = listOf(MemberWidgetLine(style = MemberWidgetStyle.MEMBER_WIDGET_STYLE_PROGRESS, icon = "Flag")),
+    fun everyDrawingKeepsItsWordsOnTheTileAndItsTouchAreasWideEnough() {
+        for (large in listOf(1f, 1.3f, 2f)) {
+            val grown = context.with { fontScale = large }
+            for (drawing in drawings()) {
+                val view = shown(drawing, grown)
+                val tile = Rect(0, 0, view.width, view.height)
+                for (word in all(view).filterIsInstance<TextView>()) {
+                    assertTrue("${drawing.drawing} at $large: ${word.text}", tile.contains(place(view, word)))
+                }
+                val finger = 48 * grown.resources.displayMetrics.density - 1
+                for (touch in touches(view)) {
+                    val action = drawing.button?.spoken == touch.contentDescription || touch.contentDescription == "Complete"
+                    if (action) assertTrue("${drawing.drawing} at $large: ${touch.width} by ${touch.height}", touch.width >= finger)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun theTimeLeftIsCountedDownByThePhone() {
+        val soon = System.currentTimeMillis() + 25 * 60_000
+        val next = MemberWidgetCard(
+            id = "n", size = MemberWidgetSize.MEMBER_WIDGET_SIZE_SMALL, drawing = MemberWidgetDrawing.MEMBER_WIDGET_DRAWING_NEXT,
+            label = "Next", answer = "In ", answer_until_ms = soon, note = "Dentist",
         )
-        val view = MemberViews.draw(context, hidden, emptyMap(), "", 0).apply(context, FrameLayout(context))
-        assertEquals(android.view.View.GONE, view.findViewById<android.view.View>(R.id.member_progress).visibility)
+        val clock = all(shown(next)).filterIsInstance<Chronometer>().single()
+        assertTrue(clock.isCountDown)
+        assertEquals("In %s", clock.format)
+        val past = all(shown(next.copy(answer_until_ms = 1, answer = "Now")))
+        assertTrue(past.none { it is Chronometer })
+    }
+
+    private fun drawings(): List<MemberWidgetCard> {
+        val action = MemberWidgetButton(text = "Add a glass", spoken = "Add a glass of water", icon = "Plus", token = "act")
+        val row = MemberWidgetRow(
+            text = "Renew the passport before Lisbon", detail = "17:00", icon = "Pin", spoken = "Renew", open_token = "row",
+            button = MemberWidgetButton(text = "Done", spoken = "Complete", icon = "Check", token = "done"),
+        )
+        val base = MemberWidgetCard(
+            id = "a", label = "Goa", answer = "18 days", note = "Friday 16 January", open_token = "card", spoken = "Goa in 18 days",
+            picture = MemberWidgetPicture(initials = "RK"), percent = 52, dots = MemberWidgetDots(lit = 18, total = 36),
+            bars = (1..7).map { MemberWidgetBar(value_ = it * 12, label = "M", now = it == 7) },
+            doses = (1..4).map { MemberWidgetDose(label = "08:00") }, button = action, rows = List(3) { row }, heading = "Before Goa",
+            ribbon = MemberWidgetRibbon(events = listOf(MemberWidgetSpan(100, 200)), now = 300, hours = listOf("8", "12", "16", "20")),
+        )
+        val small = listOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13).mapNotNull(MemberWidgetDrawing::fromValue)
+        val wide = listOf(2, 3, 5, 9, 11, 12, 15).mapNotNull(MemberWidgetDrawing::fromValue)
+        return small.map { base.copy(drawing = it, size = MemberWidgetSize.MEMBER_WIDGET_SIZE_SMALL) } +
+            wide.map { base.copy(drawing = it, size = MemberWidgetSize.MEMBER_WIDGET_SIZE_MEDIUM) } +
+            base.copy(drawing = MemberWidgetDrawing.MEMBER_WIDGET_DRAWING_DAY, size = MemberWidgetSize.MEMBER_WIDGET_SIZE_LARGE)
+    }
+
+    private fun shown(card: MemberWidgetCard, on: Context = context, slot: Int = 3): View {
+        val density = on.resources.displayMetrics.density
+        val wide = if (card.size.value == 1) 158 else 338
+        val high = if (card.size.value == 3) 354 else 158
+        val view = MemberViews.draw(on, card, emptyMap(), "owner", slot).apply(on, FrameLayout(on))
+        view.layoutDirection = on.resources.configuration.layoutDirection
+        fun exactly(side: Int) = View.MeasureSpec.makeMeasureSpec((side * density).roundToInt(), View.MeasureSpec.EXACTLY)
+        view.measure(exactly(wide), exactly(high))
+        view.layout(0, 0, view.measuredWidth, view.measuredHeight)
+        return view
+    }
+
+    private fun Context.with(change: Configuration.() -> Unit): Context =
+        createConfigurationContext(Configuration(resources.configuration).apply(change))
+
+    private fun all(view: View): List<View> =
+        listOf(view) + ((view as? ViewGroup)?.children?.flatMap { all(it) }?.toList() ?: emptyList())
+
+    private fun words(view: View) = all(view).filterIsInstance<TextView>().map { it.text.toString() }
+
+    private fun touches(view: View) = all(view).filter { it.id == R.id.member_touch }
+
+    private fun touch(view: View, spoken: String) = touches(view).first { it.contentDescription == spoken }
+
+    private fun place(root: View, view: View): Rect {
+        val place = Rect(0, 0, view.width, view.height)
+        (root as ViewGroup).offsetDescendantRectToMyCoords(view, place)
+        return place
     }
 }

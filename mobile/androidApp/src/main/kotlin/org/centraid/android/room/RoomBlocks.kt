@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.drawscope.Stroke
+import org.centraid.android.glance.widgetPaint
 import org.centraid.android.kit.KitMenu
 import org.centraid.android.kit.KitChoiceMenu
 import org.centraid.android.kit.MetaLine
@@ -42,6 +43,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -103,6 +105,7 @@ import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomCheck
 import centraid.core.v1.RoomCheckState
 import centraid.core.v1.RoomChip
+import centraid.core.v1.MemberWidgetTone
 import centraid.core.v1.RoomChoice
 import centraid.core.v1.RoomChoiceStyle
 import centraid.core.v1.RoomConfirm
@@ -234,6 +237,7 @@ internal fun RoomBlockView(
         block.intro != null -> RoomIntroBlock(block.intro!!, onTap, modifier)
         block.setup != null -> RoomSetupBlock(block.setup!!, onTap, modifier)
         block.widget_preview != null -> org.centraid.android.glance.MemberPreview(block.widget_preview!!, modifier)
+        block.widget_gallery != null -> org.centraid.android.glance.MemberGallery(block.widget_gallery!!, onTap, modifier)
         block.photo_shelves != null -> RoomPhotoShelvesBlock(block.photo_shelves!!, onTap, modifier)
         block.health_metrics != null -> RoomHealthMetricsBlock(block.health_metrics!!, onTap, modifier)
         block.month != null -> RoomMonthBlock(block.month!!, onTap, modifier)
@@ -1662,11 +1666,32 @@ internal fun RoomFactsBlock(
     }
 }
 
+/** A widget's color: a ground of the design tokens, one that changes with the day, white, a photo, or the phone's own. */
+@Composable
+private fun RoomGround(id: String, face: Modifier) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    fun ground(name: String, tone: MemberWidgetTone = MemberWidgetTone.MEMBER_WIDGET_TONE_COLOR) =
+        Color(widgetPaint(context, name, tone).ground)
+    val dot = Modifier.size(33.dp).then(face)
+    when (id) {
+        "photo" -> Box(dot.background(Surface.fill), contentAlignment = Alignment.Center) {
+            CentraidIcon("Image", tint = Surface.ink, size = 18.dp)
+        }
+        "quiet" -> Box(dot.background(Surface.card).border(1.dp, Surface.border, CircleShape))
+        "day" -> Row(dot.clip(CircleShape)) {
+            for (name in listOf("morning", "blue", "night")) Box(Modifier.weight(1f).fillMaxHeight().background(ground(name)))
+        }
+        "phone" -> Box(dot.background(ground("blue", MemberWidgetTone.MEMBER_WIDGET_TONE_PHONE)))
+        else -> Box(dot.background(ground(id)))
+    }
+}
+
 /** A colour's or icon's option id is its key; the label is what a screen reader says. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RoomPaletteChoice(choice: RoomChoice, pick: (String) -> Unit) {
     val swatch = choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_SWATCHES
+    val grounds = choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_GROUNDS
     val none = choice.options.firstOrNull { it.id.isEmpty() && !swatch }
     val picked = LocalPickedHue.current
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -1686,7 +1711,10 @@ private fun RoomPaletteChoice(choice: RoomChoice, pick: (String) -> Unit) {
                                 .testTag("${choice.selector_id}-${option.id.ifEmpty { "none" }}"),
                             contentAlignment = Alignment.Center,
                         ) {
-                            if (swatch) {
+                            if (grounds) {
+                                RoomGround(option.id, press.face())
+                                if (option.selected) Box(Modifier.size(44.dp).border(2.5.dp, Surface.ink, CircleShape))
+                            } else if (swatch) {
                                 Box(Modifier.size(28.dp).then(press.face()).background(hue))
                                 if (option.selected) Box(Modifier.size(40.dp).border(2.5.dp, Surface.ink, CircleShape))
                             } else {
@@ -1845,6 +1873,7 @@ internal fun RoomChoiceBlock(
             }
             RoomChoiceStyle.ROOM_CHOICE_STYLE_SWATCHES,
             RoomChoiceStyle.ROOM_CHOICE_STYLE_GLYPHS,
+            RoomChoiceStyle.ROOM_CHOICE_STYLE_GROUNDS,
             -> RoomPaletteChoice(choice, pick)
             RoomChoiceStyle.ROOM_CHOICE_STYLE_LINK -> {
                 var expanded by remember { mutableStateOf(false) }

@@ -1,4 +1,4 @@
-import Foundation
+import UIKit
 import WidgetKit
 
 @MainActor
@@ -82,15 +82,18 @@ enum WidgetSession {
             guard current() else { return }
             var placed = Centraid_Core_V1_MemberWidgetPlacements()
             placed.ids = Array(ids.sorted().prefix(32))
+            placed.ahead = true
             let result = try await core.widgetRequest(owner: owner, .replace(placed))
             guard current(), result.hasSnapshot, result.snapshot.ownerVaultID == owner else { return }
             let cards = result.snapshot.cards.filter { placed.ids.contains($0.id) }
-            let photos = cards.flatMap { $0.lines.map(\.photoID) }.filter { !$0.isEmpty }
-            let thumbs = await MemberCard.thumbnails(rooms.widgetPhotos(photos, owner: owner))
+            let pictures = await WidgetPictures(cards).load(
+                photos: { await rooms.widgetPhotos($0, owner: owner) }, file: { await rooms.documentFile($0) }
+            )
             guard current() else { return }
-            let book = WidgetBook(owner: owner, choices: choices, cards: cards.compactMap {
-                MemberCard($0, owner: owner, photos: thumbs)
-            })
+            let book = WidgetBook(
+                owner: owner, choices: choices, cards: cards.compactMap { MemberCard($0, owner: owner) },
+                pictures: pictures
+            )
             if try publish(book) { WidgetCenter.shared.reloadTimelines(ofKind: WidgetBook.kind) }
         } catch {
             if current(), WidgetBook.read() != nil { clear() }
@@ -167,7 +170,10 @@ enum WidgetSession {
         if opening && !result.openRoom.isEmpty {
             await rooms.openWidgetRoom(result.openRoom, owner: book.owner)
         }
+        if opening, let url = URL(string: result.openURL), !result.openURL.isEmpty {
+            await UIApplication.shared.open(url)
+        }
         await changed().value
-        return result.committed || !result.message.isEmpty || !result.openRoom.isEmpty
+        return result.committed || !result.message.isEmpty || !result.openRoom.isEmpty || !result.openURL.isEmpty
     }
 }

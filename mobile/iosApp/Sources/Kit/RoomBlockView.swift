@@ -104,6 +104,8 @@ struct RoomBlockView: View {
             PhotoCircleCanvasView(circle: circle, callbacks: callbacks)
         case .widgetPreview(let card)?:
             MemberPreview(source: card)
+        case .widgetGallery(let gallery)?:
+            MemberGallery(gallery: gallery, onTap: callbacks.tap)
         case .made(let made)?:
             RoomMadeBlock(made: made, onTap: callbacks.tap)
         case .lockerCode(let code)?:

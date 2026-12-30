@@ -6,12 +6,18 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.UserManager
 import android.util.AtomicFile
+import android.util.SizeF
+import android.widget.RemoteViews
 import centraid.core.v1.MemberWidgetCard
 import centraid.core.v1.MemberWidgetPlacements
 import centraid.core.v1.MemberWidgetRequest
+import centraid.core.v1.MemberWidgetSize
 import centraid.core.v1.MemberWidgetSnapshot
 import centraid.core.v1.MemberWidgetTap
 import centraid.core.v1.PinMemberWidget
@@ -66,8 +72,8 @@ internal data class Slots(val owner: String, val ids: Map<Int, String>) {
 
 internal fun MemberWidgetCard.allows(token: String, navigation: Boolean): Boolean {
     if (token.isEmpty()) return false
-    if (navigation && (open_token == token || lines.any { it.open_token == token })) return true
-    return (lines.mapNotNull { it.button } + listOfNotNull(button)).any {
+    if (navigation && (open_token == token || rows.any { it.open_token == token })) return true
+    return (rows.mapNotNull { it.button } + listOfNotNull(button)).any {
         it.opens_app == navigation && it.token == token
     }
 }
@@ -82,12 +88,23 @@ internal object MemberWidgets {
     internal const val SLOT = AppWidgetManager.EXTRA_APPWIDGET_ID
 
     private fun file(context: Context) = AtomicFile(File(context.noBackupFilesDir, "widget-slots"))
-    private fun provider(context: Context) = ComponentName(context, YourWidget::class.java)
+    private val sizes = mapOf(
+        MemberWidgetSize.MEMBER_WIDGET_SIZE_SMALL to SmallWidget::class.java,
+        MemberWidgetSize.MEMBER_WIDGET_SIZE_MEDIUM to MediumWidget::class.java,
+        MemberWidgetSize.MEMBER_WIDGET_SIZE_LARGE to LargeWidget::class.java,
+    )
 
     fun unlocked(context: Context) = context.getSystemService(UserManager::class.java)?.isUserUnlocked == true
 
-    fun placed(context: Context): Set<Int> =
-        AppWidgetManager.getInstance(context).getAppWidgetIds(provider(context)).toSet()
+    fun placed(context: Context): Set<Int> {
+        val manager = AppWidgetManager.getInstance(context)
+        return sizes.values.flatMap { manager.getAppWidgetIds(ComponentName(context, it)).toList() }.toSet()
+    }
+
+    fun sizeOf(context: Context, slot: Int): MemberWidgetSize? {
+        val name = AppWidgetManager.getInstance(context).getAppWidgetInfo(slot)?.provider?.className
+        return sizes.entries.firstOrNull { it.value.name == name }?.key
+    }
 
     fun canPin(context: Context): Boolean = Build.VERSION.SDK_INT >= 26 &&
         AppWidgetManager.getInstance(context).isRequestPinAppWidgetSupported
@@ -102,13 +119,14 @@ internal object MemberWidgets {
         if (draft != null && draft.size == effect.size) {
             options.putParcelable(AppWidgetManager.EXTRA_APPWIDGET_PREVIEW, MemberViews.draw(context, draft, emptyMap(), "", 0))
         }
+        val provider = ComponentName(context, sizes[effect.size] ?: return false)
         val intent = Intent(context, ConfirmWidget::class.java)
             .setAction(UUID.randomUUID().toString())
             .putExtra(OWNER, effect.owner_vault_id).putExtra(RECIPE, effect.id)
         val flags = PendingIntent.FLAG_ONE_SHOT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
         val callback = PendingIntent.getBroadcast(context, 0, intent, flags)
         return runCatching {
-            AppWidgetManager.getInstance(context).requestPinAppWidget(provider(context), options, callback)
+            AppWidgetManager.getInstance(context).requestPinAppWidget(provider, options, callback)
         }.getOrDefault(false)
     }
 
@@ -210,7 +228,8 @@ internal object MemberWidgets {
         if (session.activeVaultOwnerId != owner) return false
         if (answer.message.isNotEmpty()) session.rooms.tell(answer.message)
         if (nav && answer.open_room.isNotEmpty()) session.rooms.open(answer.open_room)
-        return answer.committed || answer.open_room.isNotEmpty() || answer.message.isNotEmpty()
+        if (nav && answer.open_url.isNotEmpty()) hand(context, answer.open_url)
+        return listOf(answer.open_room, answer.open_url, answer.message).any(String::isNotEmpty) || answer.committed
     }
 
     private suspend fun publish(
@@ -225,10 +244,34 @@ internal object MemberWidgets {
             val id = saved.ids[slot]
             val card = cards[id]
             val views = if (card == null) MemberViews.empty(context, slot, id != null)
-            else MemberViews.draw(context, card, images, saved.owner, slot)
+            else sized(context, manager.getAppWidgetOptions(slot), card, images, saved.owner, slot)
             manager.updateAppWidget(slot, views)
         }
         schedule(context, cards.values.flatMap { it.refresh_at_ms }.filter { it > System.currentTimeMillis() }.minOrNull())
+    }
+
+    /** The map or the call a button hands over to. */
+    private fun hand(context: Context, url: String) {
+        val address = Uri.parse(url)
+        val action = if (address.scheme == "tel") Intent.ACTION_DIAL else Intent.ACTION_VIEW
+        runCatching { context.startActivity(Intent(action, address).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+
+    /** The card at the size its place has, once for each way up the phone is held. */
+    private fun sized(
+        context: Context, place: Bundle, card: MemberWidgetCard, images: Map<String, Bitmap>, owner: String, slot: Int,
+    ): RemoteViews {
+        fun side(name: String) = place.getInt(name).toFloat()
+        val upright = SizeF(side(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH), side(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT))
+        val across = SizeF(side(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH), side(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT))
+        val sides = listOf(upright, across).filter { it.width >= 40 && it.height >= 40 }.distinct()
+        fun draw(size: SizeF) = MemberViews.draw(context, card, images, owner, slot, size.width, size.height, sides.size)
+        return when {
+            sides.isEmpty() -> MemberViews.draw(context, card, images, owner, slot)
+            sides.size == 1 -> draw(sides[0])
+            Build.VERSION.SDK_INT >= 31 -> RemoteViews(sides.associateWith(::draw))
+            else -> RemoteViews(draw(across), draw(upright))
+        }
     }
 
     private fun clear(context: Context, slots: Set<Int>) {
@@ -245,7 +288,7 @@ internal object MemberWidgets {
 
     private fun schedule(context: Context, next: Long?) {
         val manager = context.getSystemService(AlarmManager::class.java) ?: return
-        val intent = Intent(context, YourWidget::class.java)
+        val intent = Intent(context, MediumWidget::class.java)
         val alarm = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
         if (next == null) manager.cancel(alarm) else manager.set(AlarmManager.RTC, next, alarm)
     }

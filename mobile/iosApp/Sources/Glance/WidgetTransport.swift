@@ -8,6 +8,7 @@ extension ScreenCore {
         var member = Centraid_Core_V1_MemberWidgetRequest()
         member.ownerVaultID = owner
         member.timeZone = TimeZone.current.identifier
+        member.platform = "ios"
         member.operation = operation
         var rooms = Centraid_Core_V1_RoomRequest()
         rooms.memberWidgets = member

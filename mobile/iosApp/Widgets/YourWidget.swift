@@ -3,41 +3,55 @@ import WidgetKit
 
 struct MemberEntry: TimelineEntry {
     let date: Date
-    let action: String
-    let card: MemberCard?
+    var action = ""
+    var card: MemberCard?
+    var pictures: [String: Data] = [:]
     var load: String?
 }
 
 struct MemberProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> MemberEntry {
-        MemberEntry(date: Date(), action: KitWords.WIDGET_CHOOSE, card: nil)
+        MemberEntry(date: Date(), action: KitWords.WIDGET_CHOOSE)
     }
 
     func snapshot(for configuration: ChooseMemberWidget, in context: Context) async -> MemberEntry {
         guard !context.isPreview else { return placeholder(in: context) }
-        return entry(configuration, context.family, WidgetBook.read())
+        return entries(configuration, context.family)[0]
     }
 
     func timeline(for configuration: ChooseMemberWidget, in context: Context) async -> Timeline<MemberEntry> {
-        let book = WidgetBook.read()
-        let current = entry(configuration, context.family, book)
         if !context.isPreview {
             CFNotificationCenterPostNotification(
                 CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(WidgetBook.signal as CFString), nil, nil, true
             )
         }
-        let next = book?.boundary(after: current.date)
-        return Timeline(entries: [current], policy: next.map { .after($0) } ?? .never)
+        return Timeline(entries: entries(configuration, context.family), policy: .never)
     }
 
-    private func entry(_ config: ChooseMemberWidget, _ family: WidgetFamily, _ book: WidgetBook?) -> MemberEntry {
-        let selected = config.selection(family)
-        let mapped = book?.choices.contains { $0.id == selected } ?? false
+    /// Every card made ahead, then a prompt once the last of them is out of date.
+    private func entries(_ config: ChooseMemberWidget, _ family: WidgetFamily) -> [MemberEntry] {
         let now = Date()
-        let card = selected.flatMap { book?.card($0) }
-        let stale = card?.refresh.contains { Double($0) <= now.timeIntervalSince1970 * 1000 } ?? false
-        let action = selected == nil ? KitWords.WIDGET_CHOOSE : mapped ? KitWords.WIDGET_REFRESH : KitWords.WIDGET_CHOOSE_ANOTHER
-        return MemberEntry(date: now, action: action, card: stale ? nil : card, load: mapped ? selected : nil)
+        guard let key = config.selection(family) else {
+            return [MemberEntry(date: now, action: KitWords.WIDGET_CHOOSE)]
+        }
+        guard let book = WidgetBook.read(), book.choices.contains(where: { $0.id == key }) else {
+            return [MemberEntry(date: now, action: KitWords.WIDGET_CHOOSE_ANOTHER)]
+        }
+        let cards = book.ahead(key, now: now)
+        let expiry = cards.last?.refresh.last.map { Date(timeIntervalSince1970: Double($0) / 1000) }
+        var made: [MemberEntry] = []
+        if expiry.map({ $0 > now }) ?? true {
+            made = cards.map { card in
+                MemberEntry(
+                    date: max(now, Date(timeIntervalSince1970: Double(card.from) / 1000)), card: card,
+                    pictures: book.pictures(of: card), load: key
+                )
+            }
+        }
+        if made.isEmpty || expiry != nil {
+            made.append(MemberEntry(date: max(now, expiry ?? now), action: KitWords.WIDGET_REFRESH, load: key))
+        }
+        return made
     }
 }
 
@@ -46,14 +60,14 @@ struct YourWidget: Widget {
         AppIntentConfiguration(kind: WidgetBook.kind, intent: ChooseMemberWidget.self, provider: MemberProvider()) { entry in
             Group {
                 if let card = entry.card {
-                    MemberCardView(card: card)
+                    MemberCardView(card: card, pictures: entry.pictures)
                 } else if let key = entry.load {
                     Button(intent: LoadMemberWidget(key)) { prompt(entry.action) }.buttonStyle(.plain)
                 } else {
                     Button(intent: OpenMemberWidget("", "")) { prompt(entry.action) }.buttonStyle(.plain)
                 }
             }
-            .containerBackground(for: .widget) { WidgetPalette.page }
+            .containerBackground(for: .widget) { WidgetTileGround(card: entry.card) }
         }
         .configurationDisplayName(KitWords.WIDGET_MEMBER)
         .description(KitWords.WIDGET_MEMBER_DESCRIPTION)
@@ -67,5 +81,18 @@ struct YourWidget: Widget {
             Text(KitWords.WIDGET_MEMBER).font(WidgetType.body)
             Text(action).font(WidgetType.meta).foregroundStyle(WidgetPalette.meta)
         }.padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+}
+
+private struct WidgetTileGround: View {
+    let card: MemberCard?
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        if let card {
+            WidgetPaint(ground: card.ground, quiet: card.quiet, dark: scheme == .dark).ground
+        } else {
+            WidgetPalette.page
+        }
     }
 }

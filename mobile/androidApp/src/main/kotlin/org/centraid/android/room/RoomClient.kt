@@ -176,6 +176,7 @@ internal class RoomClient internal constructor(
                                 root = root,
                                 platform = PLATFORM,
                                 can_pin_widget = canPinWidget(),
+                                wallpaper_colors = Build.VERSION.SDK_INT >= 31,
                                 time_zone = ZoneId.systemDefault().id,
                                 photo_delete_supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
                                 biometry = biometry,
@@ -510,6 +511,7 @@ internal class RoomClient internal constructor(
             RoomOpen(
                 deep_link = url,
                 can_pin_widget = canPinWidget(),
+                wallpaper_colors = Build.VERSION.SDK_INT >= 31,
                 tab = tab,
                 root = false,
                 platform = PLATFORM,

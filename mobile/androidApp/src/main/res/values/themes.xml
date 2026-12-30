@@ -37,4 +37,23 @@
     <style name="Theme.Centraid.Starting" parent="Theme.Centraid">
         <item name="android:windowBackground">@drawable/launch_window_background</item>
     </style>
+    <style name="MemberWords">
+        <item name="android:textAlignment">viewStart</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:importantForAccessibility">no</item>
+    </style>
+
+    <style name="MemberWords.Plain">
+        <item name="android:fontFamily">@font/instrument_sans_book</item>
+    </style>
+
+    <style name="MemberWords.Strong">
+        <item name="android:fontFamily">@font/instrument_sans_semibold</item>
+    </style>
+
+    <style name="MemberWords.Big">
+        <item name="android:fontFamily">@font/instrument_sans_semibold</item>
+        <item name="android:letterSpacing">-0.02</item>
+    </style>
 </resources>

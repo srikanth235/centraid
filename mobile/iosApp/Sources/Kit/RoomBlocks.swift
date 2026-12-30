@@ -2193,6 +2193,18 @@ struct RoomChoiceBlock: View {
                 }
                 .padding(.horizontal, CentraidGeometry.pageMargin - 4)
 
+            case .grounds:
+                LazyVGrid(columns: pickerColumns, alignment: .leading, spacing: 4) {
+                    ForEach(choice.options, id: \.id) { option in
+                        RoomGround(
+                            option: option,
+                            identifier: "\(choice.selectorID)-\(option.id)",
+                            action: { pick(option.id) }
+                        )
+                    }
+                }
+                .padding(.horizontal, CentraidGeometry.pageMargin - 4)
+
             case .glyphs:
                 let none = choice.options.first(where: \.id.isEmpty)
                 LazyVGrid(columns: pickerColumns, alignment: .leading, spacing: 4) {
@@ -2308,6 +2320,52 @@ private struct RoomSwatch: View {
         .accessibilityLabel(option.label)
         .accessibilityAddTraits(option.selected ? .isSelected : [])
         .accessibilityIdentifier(identifier)
+    }
+}
+
+/// A widget's color: the option's id is a ground of the design tokens, white, or a photo.
+private struct RoomGround: View {
+    let option: Centraid_Core_V1_RoomOption
+    let identifier: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ZStack {
+                switch option.id {
+                case "photo":
+                    Circle().fill(Surface.fill)
+                    CentraidIconView(iconKey: "Image", tint: Surface.ink, size: 18)
+                case "quiet":
+                    Circle().fill(Surface.card)
+                    Circle().strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline)
+                case "day":
+                    Circle().fill(Self.day)
+                default:
+                    Circle().fill(Self.ground(option.id))
+                }
+            }
+            .frame(width: 33, height: 33)
+            .overlay {
+                if option.selected {
+                    Circle().strokeBorder(Surface.ink, lineWidth: 2.5).frame(width: 44, height: 44)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(option.label)
+        .accessibilityAddTraits(option.selected ? .isSelected : [])
+        .accessibilityIdentifier(identifier)
+    }
+
+    private static let day = LinearGradient(
+        colors: ["morning", "blue", "night"].map { ground($0) }, startPoint: .leading, endPoint: .trailing
+    )
+
+    private static func ground(_ name: String) -> Color {
+        WidgetGround.all[name].map { Color(paper: $0.ground) } ?? Surface.fill
     }
 }
 

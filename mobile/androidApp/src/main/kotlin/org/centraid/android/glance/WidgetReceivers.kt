@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import centraid.core.v1.MemberWidgetChoice
 import centraid.core.v1.MemberWidgetRequest
+import centraid.core.v1.MemberWidgetSize
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -34,7 +35,7 @@ private fun BroadcastReceiver.useWidget(
     }
 }
 
-public class YourWidget : AppWidgetProvider() {
+public abstract class YourWidget : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         useWidget(context) { session ->
             MemberWidgets.update(context, session, session.notificationOwner.awaitOwner())
@@ -42,6 +43,12 @@ public class YourWidget : AppWidgetProvider() {
         }
     }
 }
+
+public class SmallWidget : YourWidget()
+
+public class MediumWidget : YourWidget()
+
+public class LargeWidget : YourWidget()
 
 public class ConfirmWidget : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -82,7 +89,7 @@ public class ChooseWidgetActivity : ComponentActivity() {
             val options = withTimeoutOrNull(8000L) {
                 AppSession.use(applicationContext) { session ->
                     val owner = session.notificationOwner.awaitOwner()
-                    owner to choices(session, owner)
+                    owner to choices(session, owner, MemberWidgets.sizeOf(applicationContext, slot))
                 }
             } ?: return@launch finish()
             val (owner, items) = options
@@ -92,7 +99,7 @@ public class ChooseWidgetActivity : ComponentActivity() {
             if (items.isEmpty()) {
                 menu.setMessage(KitWords.WIDGET_EMPTY).setPositiveButton(android.R.string.ok) { _, _ -> finish() }
             } else {
-                val labels = items.map { it.title + " · " + sizeLabel(it.size.value) }.toTypedArray()
+                val labels = items.map { it.title }.toTypedArray()
                 menu.setItems(labels) { _, index ->
                     lifecycleScope.launch {
                         val saved = withTimeoutOrNull(8000L) {
@@ -109,20 +116,14 @@ public class ChooseWidgetActivity : ComponentActivity() {
         }
     }
 
-    private fun sizeLabel(size: Int) = when (size) {
-        1 -> KitWords.WIDGET_SMALL
-        2 -> KitWords.WIDGET_MEDIUM
-        else -> KitWords.WIDGET_LARGE
-    }
-
-    private suspend fun choices(session: AppSession.Open, owner: String): List<MemberWidgetChoice> {
+    private suspend fun choices(session: AppSession.Open, owner: String, size: MemberWidgetSize?): List<MemberWidgetChoice> {
         val list = mutableListOf<MemberWidgetChoice>()
         var cursor = ""
         do {
             val page = session.core.widgetRequest(MemberWidgetRequest(owner_vault_id = owner, choices_after = cursor))
                 ?.choices ?: return emptyList()
             if (owner != session.activeVaultOwnerId) return emptyList()
-            list += page.items.filter { it.size.value in 1..3 }
+            list += page.items.filter { it.size == size }
             cursor = page.next
         } while (cursor.isNotEmpty())
         return list

@@ -1,5 +1,8 @@
 package org.centraid.android.room
 
+import org.centraid.android.glance.LocalWidgetWall
+import org.centraid.android.glance.WidgetWall
+import org.centraid.android.glance.widgetWall
 import org.centraid.android.kit.BandKey
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -476,6 +479,8 @@ private fun RoomStandardLayout(
         LockupPull(pullPx, enabled = !reduced && room.header_?.lockup != null) { !listState.canScrollBackward }
     }
     val roundHero = room.ready?.blocks?.take(2)?.any { it.hero?.mark?.initials?.round == true } == true
+    val wall = remember { WidgetWall() }
+        .takeIf { room.ready?.blocks?.firstOrNull()?.widget_preview != null }
     val washTone = appAccent()
     val statusTop = WindowInsets.statusBars.getTop(density).toFloat()
     val wash = washTone.tint ?: washTone.wash(centraidDark())
@@ -489,6 +494,7 @@ private fun RoomStandardLayout(
             else -> HeaderGround.LibraryPage
         },
         LocalLockupTurn provides { pull.degrees },
+        LocalWidgetWall provides wall,
     ) {
     Column(
         modifier
@@ -513,6 +519,7 @@ private fun RoomStandardLayout(
                     Modifier
                 },
             )
+            .widgetWall(wall, centraidDark(), statusTop)
             .testTag("room-${room.key.ifEmpty { room.kind.name.lowercase() }}"),
     ) {
         val viewerOwnsChrome = room.ready?.blocks?.firstOrNull()?.photo_grid?.viewer?.owns_chrome == true
@@ -727,7 +734,7 @@ private fun RoomStandardLayout(
             if (letters.size > 1 && !rememberLargestText()) {
                 RoomIndexRail(letters, listState, Modifier.align(Alignment.CenterEnd))
             }
-            if (!photoLibrary && listState.canScrollBackward) {
+            if (!photoLibrary && wall == null && listState.canScrollBackward) {
                 // WHAT SCROLLS UNDER THE HEADER FADES INTO IT (#1284), never a hard cut at its edge.
                 val ground = roomGround()
                 Box(

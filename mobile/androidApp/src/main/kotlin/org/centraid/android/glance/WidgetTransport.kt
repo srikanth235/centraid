@@ -10,7 +10,7 @@ import org.centraid.core.CoreOutcome
 import java.util.TimeZone
 
 internal suspend fun CentraidCore.widgetRequest(request: MemberWidgetRequest): MemberWidgetResult? {
-    val message = request.copy(time_zone = TimeZone.getDefault().id)
+    val message = request.copy(time_zone = TimeZone.getDefault().id, platform = "android")
     val response = call(Envelope(request_id = 0, request = Request(room = RoomRequest(member_widgets = message))))
     return (response as? CoreOutcome.Answered)?.value?.response?.room?.member_widgets
 }
