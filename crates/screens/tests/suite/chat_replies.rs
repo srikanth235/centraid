@@ -388,6 +388,26 @@ fn picking_one_of_two_people_answers_in_place_and_the_saved_chat_keeps_the_pick(
 }
 
 #[test]
+fn more_than_four_people_of_one_name_are_rows() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "chat-reply-which-rows");
+    let names = ["Kumar", "Shah", "Rao", "Iyer", "Nair"].map(|last| format!("Ravi {last}"));
+    let ids = names
+        .each_ref()
+        .map(|name| made(&handle, "person.add", json!({"title": name}), name));
+    let held: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let shown = |held: &[&str]| saved(&handle, json!({"kind": "which", "name": "Ravi"}), held);
+    assert_eq!(reply(&shown(&held[..4])).faces.len(), 4);
+    let many = shown(&held);
+    assert!(reply(&many).faces.is_empty());
+    let rows = reply(&many).rows;
+    assert_eq!(rows.len(), 5);
+    let picked = change(&handle, &many, &rows[1].selector_id);
+    assert!(lead(&picked).starts_with(&names[1]), "{}", lead(&picked));
+    assert!(reply(&picked).face.is_some() && reply(&picked).buttons.len() <= 3);
+}
+
+#[test]
 fn a_shape_no_command_answers_says_so_and_offers_what_does() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "chat-reply-cannot");

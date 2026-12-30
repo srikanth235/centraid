@@ -37,6 +37,9 @@ fn owner(reads: &mut impl Reads) -> Option<String> {
         .map(|vault| vault.self_id)
 }
 
+/// How many people are asked about by their faces; more are rows.
+const FACES: usize = 4;
+
 pub(super) fn which(
     reads: &mut impl Reads,
     cx: &Context,
@@ -48,6 +51,9 @@ pub(super) fn which(
         && let Some(mut told) = one(reads, cx, item)
     {
         for (at, other) in items.iter().enumerate() {
+            if told.buttons.len() >= super::BUTTONS {
+                break;
+            }
             if Some(at) != picked
                 && let Some(title) = name_of(reads, &other.id)
             {
@@ -63,7 +69,7 @@ pub(super) fn which(
         told.buttons.truncate(super::BUTTONS);
         return told;
     }
-    let body = if items.iter().all(|item| item.kind == "person") {
+    let body = if items.len() <= FACES && items.iter().all(|item| item.kind == "person") {
         Body::Faces(items.to_vec())
     } else {
         Body::Rows {

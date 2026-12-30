@@ -27,25 +27,26 @@ enum ChatMessageParts {
     static func of(_ message: Centraid_Core_V1_RoomChatMessage) -> [ChatMessagePart] {
         if message.mine {
             var parts: [ChatMessagePart] = [message.hasEdit ? .editField : .question]
+            if !message.items.isEmpty { parts.append(.items) }
             if message.hasVersions, !message.hasEdit { parts.append(.versions) }
             return parts
         }
         var parts: [ChatMessagePart] = []
         if !message.looking.isEmpty { parts.append(.looking) }
         if !message.parts.isEmpty { parts.append(.talk) }
-        parts += answer(message.reply)
-        if message.hasChange { parts.append(.change) }
-        if !message.items.isEmpty { parts.append(.items) }
+        if message.reply.hasLead { parts.append(.lead) }
         if !message.chips.isEmpty { parts.append(.status) }
+        if !message.items.isEmpty { parts.append(.items) }
+        if message.hasChange { parts.append(.change) }
+        parts += things(message.reply)
         if !message.reply.note.isEmpty { parts.append(.note) }
         if !message.reply.buttons.isEmpty { parts.append(.buttons) }
         if message.hasEnded { parts.append(.ended) }
         return parts
     }
 
-    private static func answer(_ reply: Centraid_Core_V1_RoomChatReply) -> [ChatMessagePart] {
+    private static func things(_ reply: Centraid_Core_V1_RoomChatReply) -> [ChatMessagePart] {
         var parts: [ChatMessagePart] = []
-        if reply.hasLead { parts.append(.lead) }
         if reply.hasGraph { parts.append(.graph) }
         if !reply.rows.isEmpty { parts.append(.rows) }
         if reply.hasPhotos { parts.append(.photos) }

@@ -42,6 +42,7 @@ internal fun chatFoot(thread: RoomChatThread): List<ChatFoot> = buildList {
 internal fun chatParts(message: RoomChatMessage): List<ChatPart> = buildList {
     if (message.mine) {
         add(if (message.edit != null) ChatPart.EDIT else ChatPart.QUESTION)
+        if (message.items.isNotEmpty()) add(ChatPart.ITEMS)
         if (message.versions != null && message.edit == null) add(ChatPart.VERSIONS)
         return@buildList
     }

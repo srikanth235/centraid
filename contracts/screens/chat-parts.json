@@ -1,5 +1,7 @@
 [
   {"fields":["mine"],"parts":["question"]},
+  {"fields":["mine","items","versions"],"parts":["question","items","versions"]},
+  {"fields":["mine","edit","items"],"parts":["editField","items"]},
   {"fields":["mine","versions"],"parts":["question","versions"]},
   {"fields":["mine","edit","versions"],"parts":["editField"]},
   {"fields":["looking","streaming"],"parts":["looking"]},
@@ -10,6 +12,7 @@
   {"fields":["lead"],"parts":["lead"]},
   {"fields":["lead","items"],"parts":["lead","items"]},
   {"fields":["lead","change"],"parts":["lead","change"]},
+  {"fields":["lead","chips","items","change","ended"],"parts":["lead","status","items","change","ended"]},
   {"fields":["lead","graph","source","buttons"],"parts":["lead","graph","source","buttons"]},
   {"fields":["lead","rows","more","add","source","buttons"],"parts":["lead","rows","more","add","source","buttons"]},
   {"fields":["lead","photos","source","buttons"],"parts":["lead","photos","source","buttons"]},
