@@ -32,6 +32,6 @@ iosApp/Resources/*-vault.db
 # THE CROSS-COMPILED CORE IS A BUILD OUTPUT, and it has a builder.
 #
 # `mobile/scripts/android-core.sh` cross-compiles `centraid-core-ffi` for the
-# device's ABI and drops it here. 32 MB of debug `.so` per ABI is not a thing to
-# commit; the release lane builds its own.
-androidApp/src/main/jniLibs/
+# device's ABI and drops it here, under `debug/` or `release/`. A `.so` of tens of
+# megabytes per ABI is not a thing to commit.
+androidApp/src/*/jniLibs/

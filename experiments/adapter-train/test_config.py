@@ -19,6 +19,7 @@ class ConfigTest(unittest.TestCase):
         self.assertNotIn("in_proj_a", j.lora.targets)  # skipped by default
         self.assertNotIn("in_proj_b", j.lora.targets)
         self.assertEqual((j.base_weights, j.lora.rank), ("hf", 16))
+        self.assertEqual(j.schedule.label_smoothing, 0.0)
         self.assertIsNone(j.val)
 
     def test_the_default_targets_are_the_shippable_ones_less_the_opt_in_pair(self):
@@ -90,9 +91,17 @@ class ConfigTest(unittest.TestCase):
 
     def test_invalid_schedule_is_refused_even_with_validation_data(self):
         for key, value in (("grad_clip", -1), ("lr", True), ("lr", float("inf")), ("grad_clip", float("nan")),
-                           ("seed", "abc"), ("seed", 2**64), ("warmup", -1), ("eval_every", -1), ("eval_every", 1.5)):
+                           ("seed", "abc"), ("seed", 2**64), ("warmup", -1), ("eval_every", -1), ("eval_every", 1.5),
+                           ("label_smoothing", -0.1), ("label_smoothing", 1.0), ("label_smoothing", True),
+                           ("label_smoothing", float("nan")), ("label_smoothing", float("inf"))):
             with self.subTest(key=key, value=value), self.assertRaisesRegex(config.ConfigError, key):
                 config.parse(job(data={"train": "train", "val": "val"}, train={key: value}))
+
+    def test_label_smoothing_in_unit_interval_is_accepted(self):
+        for value in (0, 0.0, 0.05, 0.5):
+            with self.subTest(value=value):
+                j = config.parse(job(train={"label_smoothing": value}))
+                self.assertEqual(j.schedule.label_smoothing, value)
 
     def test_the_digest_ignores_key_order(self):
         a = config.loads('{"name":"n","base":{"model":"m","revision":"%s"},"data":{"train":"x"},"checkpoints":"c","outputs":"o"}' % REV)

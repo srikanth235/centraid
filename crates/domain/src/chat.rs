@@ -89,6 +89,13 @@ pub const KINDS: &[ChatKind] = &[
                 values: &[],
             },
             ChatField {
+                name: "org",
+                kind: "text",
+                source: ("person", "org"),
+                unit: None,
+                values: &[],
+            },
+            ChatField {
                 name: "met",
                 kind: "text",
                 source: ("person", "met"),
@@ -149,6 +156,13 @@ pub const KINDS: &[ChatKind] = &[
                 source: ("event", "status"),
                 unit: None,
                 values: &verbatim(centraid_vault::lookups::EventStatus::CODES),
+            },
+            ChatField {
+                name: "ends",
+                kind: "date",
+                source: ("event", "ends"),
+                unit: None,
+                values: &[],
             },
             ChatField {
                 name: "duration",
@@ -267,6 +281,13 @@ pub const KINDS: &[ChatKind] = &[
                 values: &[],
             },
             ChatField {
+                name: "journal_on",
+                kind: "date",
+                source: ("note", "journal_on"),
+                unit: None,
+                values: &[],
+            },
+            ChatField {
                 name: "starred",
                 kind: "bool",
                 source: ("entity", "starred_at"),
@@ -301,13 +322,22 @@ pub const KINDS: &[ChatKind] = &[
         pk: "id",
         name_source: ("entity", "title"),
         date: Some(("created", ("entity", "created_at"))),
-        fields: &[ChatField {
-            name: "starred",
-            kind: "bool",
-            source: ("entity", "starred_at"),
-            unit: None,
-            values: &[],
-        }],
+        fields: &[
+            ChatField {
+                name: "expires_on",
+                kind: "date",
+                source: ("document", "expires_on"),
+                unit: None,
+                values: &[],
+            },
+            ChatField {
+                name: "starred",
+                kind: "bool",
+                source: ("entity", "starred_at"),
+                unit: None,
+                values: &[],
+            },
+        ],
         links: &[ChatLink {
             kind: "folder",
             label: "folder",
@@ -335,11 +365,18 @@ pub const KINDS: &[ChatKind] = &[
             unit: None,
             values: &[],
         }],
-        links: &[ChatLink {
-            kind: "album",
-            label: "albums",
-            via: "entry",
-        }],
+        links: &[
+            ChatLink {
+                kind: "album",
+                label: "albums",
+                via: "entry",
+            },
+            ChatLink {
+                kind: "person",
+                label: "people",
+                via: "depicts",
+            },
+        ],
         trash: true,
         container: false,
         writable: true,

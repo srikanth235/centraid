@@ -56,6 +56,8 @@ pub struct RoomRuntime {
     time_zone: Mutex<Option<String>>,
     facts: Mutex<Option<wire::RoomDeviceFacts>>,
     progress: Mutex<BTreeMap<String, wire::RoomDownloadProgress>>,
+    prepare_due: AtomicBool,
+    backgrounded: AtomicBool,
 }
 
 type RoomDevice = Arc<centraid_core::device::Checked<centraid_core::device::DirStore>>;
@@ -93,6 +95,21 @@ impl RoomRuntime {
             time_zone: Mutex::new(None),
             facts: Mutex::new(None),
             progress: Mutex::new(BTreeMap::new()),
+            prepare_due: AtomicBool::new(true),
+            backgrounded: AtomicBool::new(false),
+        }
+    }
+
+    /// The launch's one preparation, held until the phone has said its facts and the vaults
+    /// are open.
+    fn prepare_once(&self, ctx: &dyn RoomCtx) {
+        let told = self
+            .facts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some();
+        if told && !ctx.opening() && self.prepare_due.swap(false, Ordering::AcqRel) {
+            super::chat_live::prepare_model(&CtxDoor { ctx, runtime: self });
         }
     }
 
@@ -1627,7 +1644,13 @@ impl RoomHost for RoomRuntime {
             }
             Some(K::Facts(facts)) => {
                 *self.facts.lock().unwrap_or_else(PoisonError::into_inner) = Some(facts.clone());
-                rooms.device(&door)
+                // A chat room told while the app is away would load the model again; the
+                // return tells it.
+                if self.backgrounded.load(Ordering::Acquire) {
+                    Vec::new()
+                } else {
+                    rooms.device(&door)
+                }
             }
             Some(K::Progress(progress)) => {
                 self.progress
@@ -1644,15 +1667,24 @@ impl RoomHost for RoomRuntime {
                             desk.end_any();
                         }
                         fill_effects = rooms.close_fill();
+                        self.backgrounded.store(true, Ordering::Release);
+                        self.prepare_due.store(false, Ordering::Release);
                         let shown = rooms.background(&door, || ctx.locker_lock());
                         if ctx.locker_epoch() == epoch {
                             ctx.locker_cancel_check();
                         }
+                        super::chat_live::unload_model(&door);
                         shown
                     }
                     Some(wire::room_lifecycle::Phase::Foreground) => {
                         self.update_biometry(&lifecycle.biometry);
-                        rooms.returned(&door, || ctx.locker_lock())
+                        self.backgrounded.store(false, Ordering::Release);
+                        self.prepare_due.store(false, Ordering::Release);
+                        super::chat_live::prepare_model(&door);
+                        let mut shown = rooms.returned(&door, || ctx.locker_lock());
+                        merge_shown(&mut shown, rooms.device(&door));
+                        shown.extend(rooms.take_transitions());
+                        shown
                     }
                     Some(wire::room_lifecycle::Phase::Idle) => {
                         let mut shown = if !expired && !ctx.locker_unlocked() {
@@ -1679,6 +1711,7 @@ impl RoomHost for RoomRuntime {
                 shown.push(wall);
             }
         }
+        self.prepare_once(ctx);
         rooms.retire_expired_locker(&door, &mut shown);
         if !rooms.reviews_an_import() {
             ctx.locker_import_forget();
@@ -1761,6 +1794,7 @@ impl RoomHost for RoomRuntime {
         let door = CtxDoor { ctx, runtime: self };
         let (shown, effects) = {
             let mut rooms = self.rooms.lock().unwrap_or_else(PoisonError::into_inner);
+            self.prepare_once(ctx);
             if let Some(shown) = self.transition_vault(ctx, &mut rooms) {
                 (shown, rooms.take_effects())
             } else {
@@ -1823,6 +1857,21 @@ impl RoomHost for RoomRuntime {
             let mut shown = each.wire();
             shown.secure_epoch = ctx.locker_epoch();
             ctx.push(shown);
+        }
+    }
+}
+
+fn merge_shown(shown: &mut Vec<super::rooms::Shown>, later: Vec<super::rooms::Shown>) {
+    for mut next in later {
+        match shown
+            .iter_mut()
+            .find(|held| held.tab == next.tab && held.instance == next.instance)
+        {
+            Some(held) => {
+                next.movement = held.movement;
+                *held = next;
+            }
+            None => shown.push(next),
         }
     }
 }

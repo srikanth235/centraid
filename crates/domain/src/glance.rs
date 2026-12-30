@@ -177,7 +177,6 @@ fn duration_ms(event: &calendar::EventSummary) -> rusqlite::Result<i64> {
         None => Err(glance_error("a recurring event has an invalid duration")),
     }
 }
-
 fn glance_error(message: &str) -> rusqlite::Error {
     rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::other(message.to_owned())))
 }

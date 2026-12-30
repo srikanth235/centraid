@@ -122,7 +122,10 @@ internal object AppSession {
         val scope: CoroutineScope,
         val effects: ShellEffects,
         private val context: Context,
+        private val startChatFacts: () -> Unit = {},
     ) {
+        private var chatFactsStarted = false
+
         /** Prompt rendezvous survive Activity/Compose recreation while this session stays pinned. */
         val uiAsks = UiEffectAsks()
         val notificationOwner = NotifyOwner {
@@ -209,6 +212,10 @@ internal object AppSession {
             effects.shareReturned()
             effects.observeStoreAccess()
             if (withRooms) rooms.foreground()
+            if (!chatFactsStarted) {
+                chatFactsStarted = true
+                startChatFacts()
+            }
             AppSession.environment(context, screens)
             drainShareInbox()
             refreshWidgets(refreshNotifications = true)
@@ -476,7 +483,7 @@ internal object AppSession {
             effects.resetThumbnails(false)
             chatFacts.stop()
         }
-        val open = Open(core, screens, rooms, scope, effects, context.applicationContext)
+        val open = Open(core, screens, rooms, scope, effects, context.applicationContext) { chatFacts.start() }
         val documentText = DocumentTextIndex(context.applicationContext, core)
         scope.launch { documentText.run(OwnerPrompt.resumed) }
         effects.start()
@@ -504,7 +511,6 @@ internal object AppSession {
         }
         // The event stream has no replay. Attach its session consumers before the first read.
         core.startReader()
-        chatFacts.start()
         environment(context, screens)
         watchClockSetting(context, screens, scope)
         screens.start()

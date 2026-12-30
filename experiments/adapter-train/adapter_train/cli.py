@@ -52,6 +52,8 @@ def _execute(a: argparse.Namespace, work: Path) -> int:
 
     halt = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: halt.set())
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, lambda *_: halt.set())
     result = trainer.run(job, work, stop=halt.is_set)
     print(json.dumps({k: v for k, v in result.items() if k != "adapted_modules"}))
     return 0

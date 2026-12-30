@@ -284,10 +284,15 @@ pub(super) fn message(
         _ => None,
     };
     match msg.outcome.as_str() {
-        "proposed" => chips.push(blocks::chip(
-            &words::outcome_proposed(EN),
-            wire::RoomTone::Seam,
-        )),
+        "proposed" => {
+            let label = msg.text.trim();
+            let chip_text = if label.is_empty() {
+                words::outcome_proposed(EN)
+            } else {
+                format!("{}: {label}", words::outcome_proposed(EN))
+            };
+            chips.push(blocks::chip(&chip_text, wire::RoomTone::Seam));
+        }
         "applied" if !parts.steps.contains_key(&msg.ordinal) => chips.push(blocks::chip(
             &words::outcome_applied(EN),
             wire::RoomTone::Neutral,

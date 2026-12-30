@@ -260,10 +260,10 @@ fn a_file_is_nowhere_but_on_its_item() {
         }
     }
     assert!(searched(handle, "home", "Quillmark").contains("Quillmark ledger"));
-    let (found, _) = handle
-        .assist_door()
-        .grounding("find Quillmark", &SessionState::default())
-        .expect("grounds");
+    let found =
+        handle
+            .assist_door()
+            .ground_matches("find Quillmark", &SessionState::default(), "UTC");
     assert!(found.iter().any(|hit| hit.title == "Quillmark ledger"));
     assert!(
         found

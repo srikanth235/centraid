@@ -10,8 +10,8 @@ use serde_json::Value as Json;
 
 use super::blocks;
 use super::chat::{
-    app_from_route, app_of_kind, app_words, assist_route_to_room_key, chat_item,
-    finished_which_for_file, format_bytes,
+    app_from_route, app_of_kind, app_words, assist_route_to_room_key, finished_which_for_file,
+    format_bytes,
 };
 use super::door::Door;
 use super::field::Fields;
@@ -89,6 +89,11 @@ struct Starter {
     question: String,
     meta: String,
     app: String,
+}
+
+enum Question {
+    Typed(String),
+    Starter(String),
 }
 
 /// Which earlier question an Edit or a Try again replaces.
@@ -220,6 +225,53 @@ pub(super) fn unload_model(door: &dyn Door) {
         door,
         wire::assist_request::Kind::Unload(wire::AssistUnloadRequest {}),
     );
+}
+
+fn load_request(plan: &wire::AssistPlan, cache_dir: &str) -> wire::assist_request::Kind {
+    wire::assist_request::Kind::Load(wire::AssistLoadRequest {
+        model_path: plan.load_path.clone(),
+        projector_path: plan.projector_path.clone(),
+        adapter_path: plan.adapter_path.clone(),
+        cache_dir: cache_dir.to_owned(),
+        detach: true,
+    })
+}
+
+/// Start loading the model the phone already holds. Never downloads or asks.
+pub(super) fn prepare_model(door: &dyn Door) {
+    let Some(facts) = door.device_facts() else {
+        return;
+    };
+    let Some(wire::assist_response::Kind::Plan(plan)) = assist_call(
+        door,
+        wire::assist_request::Kind::Plan(wire::AssistPlanRequest {
+            models_dir: facts.models_dir,
+            facts: facts.facts,
+            intent: wire::AssistIntent::Status as i32,
+            mobile_data: wire::AssistMobileData::Keep as i32,
+        }),
+    ) else {
+        return;
+    };
+    let usable = matches!(
+        plan.stand(),
+        wire::AssistStand::UseCurrent | wire::AssistStand::UsePrevious
+    );
+    if plan.mock || !plan.fetch.is_empty() || !usable || plan.load_path.is_empty() {
+        return;
+    }
+    // A load with no engine linked would hash the bundle and then mark it unhealthy.
+    let status = assist_call(
+        door,
+        wire::assist_request::Kind::Status(wire::AssistStatusRequest {
+            model_path: plan.load_path.clone(),
+            projector_path: plan.projector_path.clone(),
+        }),
+    );
+    if matches!(status, Some(wire::assist_response::Kind::Status(s)) if s.state() != wire::AssistModelState::NoEngine)
+    {
+        let _ = assist_call(door, load_request(&plan, &facts.cache_dir));
+    }
 }
 
 /// Whether a model this release runs is on the phone already, from the phone's last facts.
@@ -583,16 +635,7 @@ impl AssistChatState {
         self.load = Some(match state {
             wire::AssistModelState::NoEngine => engine(Engine::NoEngine),
             _ => {
-                let started = assist_call(
-                    door,
-                    wire::assist_request::Kind::Load(wire::AssistLoadRequest {
-                        model_path: plan.load_path.clone(),
-                        projector_path: plan.projector_path.clone(),
-                        adapter_path: plan.adapter_path.clone(),
-                        cache_dir: self.cache_dir.clone(),
-                        detach: true,
-                    }),
-                );
+                let started = assist_call(door, load_request(plan, &self.cache_dir));
                 match started {
                     Some(wire::assist_response::Kind::Status(s))
                         if s.state() == wire::AssistModelState::Ready =>
@@ -619,6 +662,35 @@ impl AssistChatState {
                 wire::AssistIntent::Status,
                 wire::AssistMobileData::Keep,
             );
+        }
+    }
+
+    pub(super) fn tap_stored_chip(
+        &mut self,
+        door: &dyn Door,
+        thread_id: &str,
+        chip_id: &str,
+    ) -> Option<Outcome> {
+        let session_id = self.ensure_session(door, Some(thread_id))?;
+        self.next_turn_id = self.next_turn_id.saturating_add(1);
+        let turn_id = self.next_turn_id;
+        let resp = assist_call(
+            door,
+            wire::assist_request::Kind::ChipTap(wire::AssistChipTapRequest {
+                session_id,
+                turn_id,
+                chip_id: chip_id.to_owned(),
+                tz: tz(door),
+                field_name: String::new(),
+                value: String::new(),
+            }),
+        );
+        let Some(wire::assist_response::Kind::Sent(sent)) = resp else {
+            return Some(Outcome::refuse(&words::failed_notice(EN)));
+        };
+        match sent.outcome {
+            Some(wire::assist_sent::Outcome::Answered(_)) => Some(Outcome::default()),
+            _ => Some(Outcome::refuse(&words::failed_notice(EN))),
         }
     }
 
@@ -735,7 +807,9 @@ impl AssistChatState {
             return None;
         }
         match plan.refusal() {
-            wire::AssistPlanRefusal::NoMemory => return Some(P::Unsupported),
+            wire::AssistPlanRefusal::NoMemory | wire::AssistPlanRefusal::UnsupportedPhone => {
+                return Some(P::Unsupported);
+            }
             wire::AssistPlanRefusal::NoSpace => return Some(P::LowStorage),
             _ => {}
         }
@@ -1162,15 +1236,23 @@ impl AssistChatState {
                 }),
                 ..wire::RoomChatMessage::default()
             });
-            out.push(self.answer_message(b, &turn, is_newest));
+            let details: Vec<Option<String>> = turn
+                .answer
+                .as_ref()
+                .map_or(turn.cards.as_slice(), |a| a.cards.as_slice())
+                .iter()
+                .map(|card| super::chat::card_detail(b, &card.entity, &card.id, &card.subtitle))
+                .collect();
+            out.push(self.answer_message(&mut b.sel, &turn, &details, is_newest));
         }
         out
     }
 
     fn answer_message(
         &self,
-        b: &mut Build<'_>,
+        sel: &mut Sel,
         turn: &LiveTurn,
+        details: &[Option<String>],
         is_newest: bool,
     ) -> wire::RoomChatMessage {
         let id = turn.turn_id;
@@ -1186,16 +1268,17 @@ impl AssistChatState {
             .as_ref()
             .map_or(turn.cards.as_slice(), |a| a.cards.as_slice());
         for (idx, card) in cards.iter().enumerate() {
-            message.items.push(chat_item(
-                b,
+            let detail = details.get(idx).map_or(Some(""), Option::as_deref);
+            message.items.push(super::chat::chat_item_with_detail(
+                sel,
                 &format!("live/{id}/card/{idx}"),
                 &card.title,
                 &card.meta,
                 &card.entity,
                 &card.id,
+                detail,
             ));
         }
-        let sel = &mut b.sel;
         if let Some(answer) = &turn.answer {
             if answer
                 .notices
@@ -1224,6 +1307,26 @@ impl AssistChatState {
             }
             for (idx, chip) in answer.chips.iter().enumerate() {
                 if !is_newest && chip.kind() != wire::AssistChipKind::OpenRoute {
+                    continue;
+                }
+                if chip.kind() == wire::AssistChipKind::OpenRoute
+                    && answer
+                        .guide
+                        .as_ref()
+                        .is_some_and(|g| g.route == chip.payload)
+                {
+                    continue;
+                }
+                if chip.kind() == wire::AssistChipKind::ResolveSlot
+                    && turn.change.as_ref().is_some_and(|ch| {
+                        ch.state == ChangeState::Proposed
+                            && ch.pending.fields.iter().any(|f| {
+                                f.options
+                                    .iter()
+                                    .any(|o| o.value == chip.payload || o.label == chip.label)
+                            })
+                    })
+                {
                     continue;
                 }
                 let handler = match chip.kind() {
@@ -1353,6 +1456,10 @@ impl AssistChatState {
                 } else {
                     app
                 };
+                if activity.planned {
+                    turn.activity = fill(&words::activity(EN), &[("app", &app)]);
+                    return Some(Outcome::default());
+                }
                 let preview = centraid_domain::catalogue::ACTIONS
                     .iter()
                     .any(|a| a.name() == activity.tool);
@@ -1372,8 +1479,15 @@ impl AssistChatState {
                 turn.activity.clear();
                 turn.text.push_str(&token.text);
             }
-            K::Pending(pending) => turn.change = Some(proposed(pending.clone())),
+            K::Pending(pending) => {
+                self.dismiss_earlier(event.turn_id);
+                if let Some(turn) = self.turn_mut(event.turn_id) {
+                    turn.change = Some(proposed(pending.clone()));
+                }
+            }
             K::Answer(answer) => {
+                self.dismiss_earlier(event.turn_id);
+                let turn = self.turn_mut(event.turn_id)?;
                 turn.activity.clear();
                 turn.end = End::Answered;
                 turn.text = if answer.pending.is_some() {
@@ -1390,6 +1504,19 @@ impl AssistChatState {
             K::Saved(_) | K::Loaded(_) => {}
         }
         Some(Outcome::default())
+    }
+
+    /// A new message dismisses the card that was waiting (R-1088-10).
+    fn dismiss_earlier(&mut self, turn_id: u64) {
+        for change in self
+            .live_turns
+            .iter_mut()
+            .filter(|turn| turn.turn_id != turn_id)
+            .filter_map(|turn| turn.change.as_mut())
+            .filter(|change| change.state == ChangeState::Proposed)
+        {
+            change.state = ChangeState::Dismissed;
+        }
     }
 
     fn failed(
@@ -1646,11 +1773,15 @@ impl AssistChatState {
         &mut self,
         door: &dyn Door,
         thread: Option<&str>,
-        question: String,
+        question: Question,
         attachments: Vec<wire::AssistAttachment>,
         retry: Option<Last>,
         origin: &super::ui::ChatOrigin,
     ) -> Outcome {
+        let (question, starter) = match question {
+            Question::Starter(text) => (text, true),
+            Question::Typed(text) => (text, false),
+        };
         let Some(session_id) = self.ensure_session(door, thread) else {
             return Outcome::refuse(&words::failed_notice(EN));
         };
@@ -1713,6 +1844,7 @@ impl AssistChatState {
             wire::assist_request::Kind::Send(wire::AssistSendRequest {
                 session_id,
                 text: question,
+                starter,
                 tz: tz(door),
                 regenerate,
                 turn_id,
@@ -1998,7 +2130,14 @@ impl AssistChatState {
                 self.in_place = false;
                 let attachments = std::mem::take(&mut self.picked);
                 let retry = self.editing.take();
-                return Some(self.send(door, thread, text, attachments, retry, &e.ui.chat_origin));
+                return Some(self.send(
+                    door,
+                    thread,
+                    Question::Typed(text),
+                    attachments,
+                    retry,
+                    &e.ui.chat_origin,
+                ));
             }
             "chat:send" => {
                 if self.streaming() {
@@ -2020,7 +2159,14 @@ impl AssistChatState {
                 set_draft(&mut e.ui.fields, "");
                 let attachments = std::mem::take(&mut self.picked);
                 let retry = self.editing.take();
-                return Some(self.send(door, thread, text, attachments, retry, &e.ui.chat_origin));
+                return Some(self.send(
+                    door,
+                    thread,
+                    Question::Typed(text),
+                    attachments,
+                    retry,
+                    &e.ui.chat_origin,
+                ));
             }
             _ => {}
         }
@@ -2034,7 +2180,14 @@ impl AssistChatState {
                 .get(i.parse::<usize>().ok()?)?
                 .question
                 .clone();
-            return Some(self.send(door, thread, question, Vec::new(), None, &e.ui.chat_origin));
+            return Some(self.send(
+                door,
+                thread,
+                Question::Starter(question),
+                Vec::new(),
+                None,
+                &e.ui.chat_origin,
+            ));
         }
         if let Some(rest) = tag.strip_prefix("chat:copy:") {
             let (which, id) = rest.split_once(':')?;
@@ -2100,7 +2253,7 @@ impl AssistChatState {
             return Some(self.send(
                 door,
                 thread,
-                question,
+                Question::Typed(question),
                 attachments,
                 Some(last),
                 &e.ui.chat_origin,
@@ -2400,8 +2553,15 @@ fn shown_changes(raw: &str) -> String {
     raw.lines()
         .filter_map(|line| {
             let (name, moved) = line.split_once(": ")?;
-            let (from, _) = moved.split_once(" → ")?;
-            (from != "empty" && !INTERNAL_COLUMNS.contains(&name)).then_some(line)
+            if INTERNAL_COLUMNS.contains(&name.to_ascii_lowercase().as_str()) {
+                return None;
+            }
+            let Some((from, to)) = moved.split_once(" → ") else {
+                return (!name.is_empty() && !moved.trim().is_empty()).then_some(line);
+            };
+            let body_add =
+                from == "empty" && matches!(name, "Text" | "Notes") && !to.trim().is_empty();
+            (from != "empty" || body_add).then_some(line)
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -2490,7 +2650,7 @@ pub(super) fn step_words_of(verb: &str, step_kind: &str, when: &str) -> Option<S
     let kind = kind_word(step_kind);
     let result_kind = crate::strings::enum_words(&kind);
     let (heading, primary, result) = match verb {
-        "add" | "create" => (
+        "add" | "create" | "log" | "propose" => (
             words::change_new(EN),
             words::primary_add(EN),
             words::change_added(EN),
@@ -2533,6 +2693,26 @@ pub(super) fn step_words_of(verb: &str, step_kind: &str, when: &str) -> Option<S
             words::change_cancel(EN),
             words::change_cancel(EN),
             words::change_canceled(EN),
+        ),
+        "archive" => (
+            words::change_archive(EN),
+            words::primary_archive(EN),
+            words::change_archived(EN),
+        ),
+        "unarchive" => (
+            words::change_unarchive(EN),
+            words::primary_unarchive(EN),
+            words::change_unarchived(EN),
+        ),
+        "star" => (
+            words::change_star(EN),
+            words::primary_star(EN),
+            words::change_starred(EN),
+        ),
+        "unstar" => (
+            words::change_unstar(EN),
+            words::primary_unstar(EN),
+            words::change_unstarred(EN),
         ),
         _ => return None,
     };
@@ -2592,9 +2772,16 @@ fn change_card(sel: &mut Sel, turn_id: u64, change: &Change) -> wire::RoomChatCh
             format!("{} · {app_label}", step.when)
         };
         let one = step_words(step);
+        let note_item_step = step.kind == "note"
+            && (step.summary.starts_with("add \"")
+                || step.summary.starts_with("remove \"")
+                || step.summary.starts_with("toggle \""));
         let mut row = wire::RoomChatChangeStep {
             title: match &one {
-                _ if step.title.is_empty() => step.summary.clone(),
+                _ if step.title.is_empty() => capitalised(&step.summary),
+                _ if total > 1 && change.state == ChangeState::Proposed && note_item_step => {
+                    capitalised(&step.summary)
+                }
                 None if !step.summary.is_empty() => step.summary.clone(),
                 Some(one) if total > 1 && change.state == ChangeState::Proposed => fill(
                     &words::change_step(EN),
@@ -3089,6 +3276,7 @@ mod tests {
         let lookup = push(K::Activity(wire::AssistActivity {
             app: "calendar".into(),
             tool: "event".into(),
+            ..wire::AssistActivity::default()
         }));
         state.on_assist(&mut event, &lookup);
         assert_eq!(state.live_turns[0].activity, "Looking in Calendar…");
@@ -3116,6 +3304,51 @@ mod tests {
             answer.ended.as_ref().map(|e| e.label.as_str()),
             Some("Stopped")
         );
+    }
+
+    #[test]
+    fn a_planned_lookup_shows_its_words_and_leaves_no_work() {
+        use wire::assist_event::Kind as K;
+        let mut turn = a_turn("Spent?");
+        turn.end = End::Streaming;
+        let turn_id = turn.turn_id;
+        let mut state = AssistChatState {
+            session_id: Some(7),
+            live_turns: vec![turn],
+            ..Default::default()
+        };
+        let door = ProposalDoor {
+            sends: RefCell::default(),
+            chip_taps: RefCell::default(),
+            next_pending: Default::default(),
+        };
+        let mut ui = Ui::default();
+        let mut event = Event {
+            ui: &mut ui,
+            door: &door,
+        };
+        let push = |kind| wire::AssistEvent {
+            session_id: 7,
+            turn_id,
+            kind: Some(kind),
+        };
+        let planned = push(K::Activity(wire::AssistActivity {
+            app: "money".into(),
+            planned: true,
+            ..wire::AssistActivity::default()
+        }));
+        state.on_assist(&mut event, &planned);
+        assert_eq!(state.live_turns[0].activity, "Looking in Money…");
+        assert!(state.live_turns[0].activity_steps.is_empty());
+        assert!(state.live_turns[0].apps.is_empty());
+        let answer = push(K::Answer(Box::new(wire::AssistAnswer {
+            text: "Which account?".into(),
+            ..Default::default()
+        })));
+        state.on_assist(&mut event, &answer);
+        assert!(state.live_turns[0].activity.is_empty());
+        assert!(state.live_turns[0].activity_steps.is_empty());
+        assert!(state.live_turns[0].apps.is_empty());
     }
 
     #[test]
@@ -3218,14 +3451,45 @@ mod tests {
 
     #[test]
     fn a_plain_add_shows_no_column_diffs() {
-        let raw = "Bring Ana a card\narchived: empty → false\nposition: empty → 1796153788.0\ntitle: empty → Bring Ana a card";
+        let raw = "Bring Ana a card\nArchived: empty → no\nPosition: empty → 1796153788.0\nTitle: empty → Bring Ana a card";
         assert_eq!(shown_changes(raw), "");
     }
 
     #[test]
     fn an_edit_keeps_the_values_that_moved_and_drops_bookkeeping() {
-        let raw = "Call plumber\ndue: today → Fri 9 Oct\nposition: 1.0 → 2.0\npriority: empty → 2";
-        assert_eq!(shown_changes(raw), "due: today → Fri 9 Oct");
+        let raw = "Call plumber\nDue: today → Fri 9 Oct\nPosition: 1.0 → 2.0\nPriority: empty → 2";
+        assert_eq!(shown_changes(raw), "Due: today → Fri 9 Oct");
+    }
+
+    #[test]
+    fn note_item_edits_keep_appended_text_and_distinct_step_titles() {
+        assert_eq!(
+            shown_changes("Adds to note: \"milk\""),
+            "Adds to note: \"milk\""
+        );
+        let step1 = wire::AssistPendingStep {
+            verb: "edit".into(),
+            kind: "note".into(),
+            title: "Groceries".into(),
+            summary: "add \"milk\" to \"Groceries\"".into(),
+            changes: "Adds to note: \"milk\"".into(),
+            ..Default::default()
+        };
+        let step2 = wire::AssistPendingStep {
+            verb: "edit".into(),
+            kind: "note".into(),
+            title: "Groceries".into(),
+            summary: "add \"eggs\" to \"Groceries\"".into(),
+            changes: "Adds to note: \"eggs\"".into(),
+            ..Default::default()
+        };
+        let mut pending = two_steps();
+        pending.steps = vec![step1, step2];
+        let card = change_card(&mut Sel::new(), 1, &proposed(pending));
+        assert_eq!(card.steps[0].title, "Add \"milk\" to \"Groceries\"");
+        assert_eq!(card.steps[0].changes, "Adds to note: \"milk\"");
+        assert_eq!(card.steps[1].title, "Add \"eggs\" to \"Groceries\"");
+        assert_eq!(card.steps[1].changes, "Adds to note: \"eggs\"");
     }
 
     #[test]
@@ -3407,5 +3671,208 @@ mod tests {
             change_card(&mut Sel::new(), 1, &again).steps[0].meta,
             "Money"
         );
+    }
+
+    #[test]
+    fn note_body_addition_is_shown_and_log_propose_use_natural_verbs() {
+        let raw = "Weekend ideas\nTitle: empty → Weekend ideas\nText: empty → Visit the pottery market\nArchived: empty → no";
+        assert_eq!(shown_changes(raw), "Text: empty → Visit the pottery market");
+
+        let log = step_words_of("log", "workout", "").expect("log words");
+        assert_eq!(log.primary, "Add");
+        let propose = step_words_of("propose", "event", "").expect("propose words");
+        assert_eq!(propose.primary, "Add");
+    }
+
+    #[test]
+    fn a_newer_answer_retires_the_card_that_was_waiting() {
+        for pending in [Some(incomplete_pending()), None] {
+            newer_answer(pending);
+        }
+    }
+
+    fn newer_answer(pending: Option<wire::AssistPending>) {
+        let mut state = AssistChatState {
+            session_id: Some(1),
+            ..AssistChatState::default()
+        };
+        state.live_turns.push(LiveTurn {
+            turn_id: 1,
+            saved_ordinal: None,
+            retry_of: None,
+            question: "Remind me at 5 pm".into(),
+            attachments: Vec::new(),
+            text: String::new(),
+            activity: String::new(),
+            activity_steps: Vec::new(),
+            apps: Vec::new(),
+            revises: false,
+            group: None,
+            end: End::Answered,
+            answer: None,
+            cards: Vec::new(),
+            change: Some(proposed(incomplete_pending())),
+        });
+        state.live_turns.push(LiveTurn {
+            turn_id: 2,
+            saved_ordinal: None,
+            retry_of: None,
+            question: "Make it 7 pm".into(),
+            attachments: Vec::new(),
+            text: String::new(),
+            activity: String::new(),
+            activity_steps: Vec::new(),
+            apps: Vec::new(),
+            revises: false,
+            group: None,
+            end: End::Streaming,
+            answer: None,
+            cards: Vec::new(),
+            change: None,
+        });
+
+        let door = ProposalDoor {
+            sends: RefCell::default(),
+            chip_taps: RefCell::new(Vec::new()),
+            next_pending: incomplete_pending(),
+        };
+        let mut ui = Ui::default();
+        let mut event = Event {
+            ui: &mut ui,
+            door: &door,
+        };
+        let _ = state.on_assist(
+            &mut event,
+            &wire::AssistEvent {
+                session_id: 1,
+                turn_id: 2,
+                kind: Some(wire::assist_event::Kind::Answer(Box::new(
+                    wire::AssistAnswer {
+                        text: "Nothing today.".into(),
+                        pending: pending.clone(),
+                        ..Default::default()
+                    },
+                ))),
+            },
+        );
+        assert_eq!(
+            state.live_turns[0].change.as_ref().unwrap().state,
+            ChangeState::Dismissed
+        );
+        let newer = &state.live_turns[1];
+        assert_eq!(
+            newer.change.as_ref().map(|c| c.state.clone()),
+            pending.is_some().then_some(ChangeState::Proposed)
+        );
+        assert_eq!(newer.text.is_empty(), pending.is_some());
+    }
+
+    #[test]
+    fn proposed_choice_card_does_not_duplicate_resolve_slot_chips() {
+        let mut pending = incomplete_pending();
+        pending.fields = vec![wire::AssistProposalField {
+            name: "id".into(),
+            label: "Item".into(),
+            ambiguous: true,
+            question: "Which reminder matching \"Ada\" did you mean?".into(),
+            options: vec![
+                wire::AssistProposalOption {
+                    id: "opt1".into(),
+                    label: "Call Ada".into(),
+                    value: "0:id=entity:t1".into(),
+                },
+                wire::AssistProposalOption {
+                    id: "opt2".into(),
+                    label: "Email Ada".into(),
+                    value: "0:id=entity:t2".into(),
+                },
+            ],
+            ..Default::default()
+        }];
+        let turn = LiveTurn {
+            turn_id: 7,
+            saved_ordinal: None,
+            retry_of: None,
+            question: "mark ada done".into(),
+            attachments: Vec::new(),
+            text: "Which reminder matching \"Ada\" did you mean?".into(),
+            activity: String::new(),
+            activity_steps: Vec::new(),
+            apps: Vec::new(),
+            revises: false,
+            group: None,
+            end: End::Answered,
+            answer: Some(wire::AssistAnswer {
+                chips: vec![
+                    wire::AssistChip {
+                        id: "opt1".into(),
+                        label: "Call Ada".into(),
+                        kind: wire::AssistChipKind::ResolveSlot as i32,
+                        payload: "0:id=entity:t1".into(),
+                    },
+                    wire::AssistChip {
+                        id: "opt2".into(),
+                        label: "Email Ada".into(),
+                        kind: wire::AssistChipKind::ResolveSlot as i32,
+                        payload: "0:id=entity:t2".into(),
+                    },
+                ],
+                ..Default::default()
+            }),
+            cards: Vec::new(),
+            change: Some(proposed(pending)),
+        };
+        let state = AssistChatState {
+            session_id: Some(1),
+            live_turns: vec![turn],
+            ..AssistChatState::default()
+        };
+        let mut sel = Sel::new();
+        let msg = state.answer_message(&mut sel, &state.live_turns[0], &[], true);
+        assert!(msg.reply_chips.is_empty(), "{:?}", msg.reply_chips);
+        assert_eq!(msg.change.unwrap().fields[0].choices.len(), 2);
+    }
+
+    #[test]
+    fn guide_open_route_chip_is_deduplicated() {
+        let turn = LiveTurn {
+            turn_id: 8,
+            saved_ordinal: None,
+            retry_of: None,
+            question: "show me the wifi password".into(),
+            attachments: Vec::new(),
+            text: "Open Locker to view it.".into(),
+            activity: String::new(),
+            activity_steps: Vec::new(),
+            apps: Vec::new(),
+            revises: false,
+            group: None,
+            end: End::Answered,
+            answer: Some(wire::AssistAnswer {
+                guide: Some(wire::AssistGuide {
+                    id: "locker.wall".into(),
+                    title: "Open Locker".into(),
+                    route: "@screen.locker".into(),
+                }),
+                chips: vec![wire::AssistChip {
+                    id: "open_locker_wall".into(),
+                    label: "Open Locker".into(),
+                    kind: wire::AssistChipKind::OpenRoute as i32,
+                    payload: "@screen.locker".into(),
+                }],
+                ..Default::default()
+            }),
+            cards: Vec::new(),
+            change: None,
+        };
+        let state = AssistChatState {
+            session_id: Some(1),
+            live_turns: vec![turn],
+            ..AssistChatState::default()
+        };
+        let mut sel = Sel::new();
+        let msg = state.answer_message(&mut sel, &state.live_turns[0], &[], true);
+        assert_eq!(msg.items.len(), 1);
+        assert!(msg.reply_chips.is_empty(), "{:?}", msg.reply_chips);
     }
 }

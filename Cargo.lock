@@ -664,9 +664,13 @@ dependencies = [
  "anyhow",
  "centraid-assist",
  "centraid-assist-llama",
+ "centraid-core",
+ "centraid-demo",
  "centraid-domain",
+ "centraid-vault",
  "clap",
  "hex",
+ "jiff",
  "llama-cpp-2",
  "serde",
  "serde_json",
@@ -772,10 +776,14 @@ dependencies = [
  "blake3",
  "centraid-assist",
  "centraid-assist-eval",
+ "centraid-core",
+ "centraid-domain",
+ "centraid-vault",
  "clap",
  "fancy-regex",
  "hex",
  "image",
+ "jiff",
  "serde",
  "serde_json",
  "tempfile",
@@ -1390,7 +1398,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c54e03a951783e8b327515db3f2a2fd0e3bed362a96b066f341ce66ed49b4ead"
 dependencies = [
  "data-encoding",
- "syn 3.0.5",
+ "syn 2.0.119",
 ]
 
 [[package]]

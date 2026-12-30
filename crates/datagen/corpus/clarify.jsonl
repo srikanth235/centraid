@@ -1,0 +1,420 @@
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "terse", "text": "change {shop} to {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "terse", "text": "fix {shop} -> {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "terse", "text": "{shop} expense {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "terse", "text": "set {shop} bill {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "terse", "text": "update {shop} amount {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "plain", "text": "fix the {shop} charge to {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "plain", "text": "update my {shop} payment to {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "plain", "text": "edit the amount spent at {shop} to {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "plain", "text": "adjust that {shop} receipt figure to {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "plain", "text": "correct my {shop} transaction to {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "plain", "text": "change the total logged for {shop} to {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "plain", "text": "revise one of my {shop} entries to {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "conversational", "text": "I noticed a mismatch on my statement, so change the {shop} charge over to {amt}."}
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "conversational", "text": "Looking through my spending log, one {shop} entry looks off and should actually read {amt}."}
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "conversational", "text": "Pretty sure I mistyped the digits while rushing, fix my {shop} expense to {amt} instead."}
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "conversational", "text": "Checked my paper slip just now, and the {shop} debit really ought to be {amt}."}
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "conversational", "text": "Something looks wrong in my ledger, can we switch that {shop} spend to {amt}?"}
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "conversational", "text": "I shopped at {shop} a few times, yet one receipt needs correcting over to {amt}."}
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "conversational", "text": "Before I balance my budget, go update the wrong {shop} charge so it shows {amt}."}
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "indirect", "text": "one of my {shop} charges should actually be {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "indirect", "text": "pretty sure a {shop} entry got logged wrong instead of {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "indirect", "text": "a purchase from {shop} needs its total swapped to {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "indirect", "text": "my {shop} tab doesn't match the receipt for {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "indirect", "text": "wrong amount sitting on a {shop} payment, ought to be {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "indirect", "text": "might have fat-fingered the {shop} figure instead of {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "implicit", "text": "{shop} total is off, real price was {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "implicit", "text": "overlogged a {shop} debit, actual figure {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "implicit", "text": "saved the wrong number at {shop}, really {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "regional", "text": "mate, sort that dodgy {shop} bill out to {amt} will you"}
+{"family": "clarify_ambiguous_payment", "group": "A", "register": "regional", "text": "do one thing, rectify my {shop} entry to {amt} only"}
+{"family": "clarify_ambiguous_payment", "group": "B1", "register": "terse", "text": "edit {shop} total {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "B1", "register": "plain", "text": "replace the price on my {shop} receipt with {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "B1", "register": "conversational", "text": "My wallet receipt shows a different figure, so switch a {shop} expense in here to {amt}."}
+{"family": "clarify_ambiguous_payment", "group": "B1", "register": "indirect", "text": "seems a {shop} spend needs tweaking to {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "B1", "register": "implicit", "text": "typo on a {shop} charge, should read {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "B1", "register": "regional", "text": "y'all gotta swap that {shop} tab real quick to {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "B2", "register": "terse", "text": "rewrite {shop} debit {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "B2", "register": "plain", "text": "modify the logged cost for {shop} to read {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "B2", "register": "conversational", "text": "Double-checking my card tally right now, and one {shop} line item clearly needs changing to {amt}."}
+{"family": "clarify_ambiguous_payment", "group": "B2", "register": "indirect", "text": "need a {shop} transaction corrected over to {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "B2", "register": "implicit", "text": "bad figure under {shop}, true cost {amt}"}
+{"family": "clarify_ambiguous_payment", "group": "B2", "register": "regional", "text": "fancy fixing my {shop} spend straight to {amt}, cheers"}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "terse", "text": "cancel {ev} booking"}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "terse", "text": "drop {ev} slot"}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "terse", "text": "call off {ev} session"}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "terse", "text": "scrap {ev}"}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "terse", "text": "bump {ev}"}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "plain", "text": "take {ev} off my agenda"}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "plain", "text": "delete the {ev} booking"}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "plain", "text": "cancel my {ev} session"}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "plain", "text": "remove {ev} from the schedule"}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "plain", "text": "move {ev} on my calendar"}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "plain", "text": "shift the {ev} appointment"}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "plain", "text": "clear out {ev} from my diary"}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "conversational", "text": "My week suddenly blew up out of nowhere, so go ahead and cancel {ev}."}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "conversational", "text": "Something came up on my end, I need to call off the {ev} session."}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "conversational", "text": "Looks like I won't be able to make it, drop {ev} off my schedule."}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "conversational", "text": "We decided to skip it after all, clear {ev} off the calendar for good."}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "conversational", "text": "Things got completely reshuffled here, I have to shift {ev} to something else."}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "conversational", "text": "I'm double-booked and totally stressed, can we move {ev} off its current spot?"}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "conversational", "text": "Checking my calendar just threw a wrench in things, better scrap {ev} completely."}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "conversational", "text": "Plans shifted around unexpectedly, help me push {ev} out of its current slot."}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "indirect", "text": "I can't make {ev} anymore"}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "indirect", "text": "we ought to call off {ev}"}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "indirect", "text": "{ev} needs coming off my schedule"}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "indirect", "text": "won't be needing the {ev} slot anymore"}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "indirect", "text": "probably best to shift {ev} around"}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "implicit", "text": "no longer doing {ev}"}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "implicit", "text": "{ev} is off the table"}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "implicit", "text": "skip {ev}, plans fell through"}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "regional", "text": "bin the {ev} booking for us, cheers"}
+{"family": "clarify_ambiguous_event", "group": "A", "register": "regional", "text": "kindly scrub {ev} from my schedule yaar"}
+{"family": "clarify_ambiguous_event", "group": "B1", "register": "terse", "text": "unbook {ev}"}
+{"family": "clarify_ambiguous_event", "group": "B1", "register": "plain", "text": "delete {ev} from my calendar entries"}
+{"family": "clarify_ambiguous_event", "group": "B1", "register": "conversational", "text": "Had a sudden conflict pop up on my end, so pull {ev} straight off my calendar."}
+{"family": "clarify_ambiguous_event", "group": "B1", "register": "indirect", "text": "time to ditch {ev} off my agenda"}
+{"family": "clarify_ambiguous_event", "group": "B1", "register": "implicit", "text": "done with {ev}, take it down"}
+{"family": "clarify_ambiguous_event", "group": "B1", "register": "regional", "text": "gonna have to nix {ev} off my calendar real quick"}
+{"family": "clarify_ambiguous_event", "group": "B2", "register": "terse", "text": "ditch {ev}"}
+{"family": "clarify_ambiguous_event", "group": "B2", "register": "plain", "text": "wipe the {ev} event off my calendar"}
+{"family": "clarify_ambiguous_event", "group": "B2", "register": "conversational", "text": "The whole plan fell apart just now, so let's strike {ev} right off the schedule."}
+{"family": "clarify_ambiguous_event", "group": "B2", "register": "indirect", "text": "looking to postpone {ev} off its spot"}
+{"family": "clarify_ambiguous_event", "group": "B2", "register": "implicit", "text": "no {ev} happening now"}
+{"family": "clarify_ambiguous_event", "group": "B2", "register": "regional", "text": "scrap that {ev} slot from my diary, mate"}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "terse", "text": "add {item} to list"}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "terse", "text": "{item} -> my list"}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "terse", "text": "list: {item}"}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "terse", "text": "append {item} to the list"}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "terse", "text": "put {item} on list"}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "plain", "text": "add {item} to the list"}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "plain", "text": "put {item} on my list"}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "plain", "text": "stick {item} onto the list"}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "plain", "text": "include {item} in my list"}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "plain", "text": "save {item} on the checklist"}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "plain", "text": "tack {item} onto our list"}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "plain", "text": "slip {item} into a list"}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "plain", "text": "write {item} onto my checklist"}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "conversational", "text": "Before it slips out of my head completely, throw {item} onto the list."}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "conversational", "text": "Just remembered I still need this sorted, pop {item} onto my list."}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "conversational", "text": "I'm away from my desk right now, add {item} straight to the list."}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "conversational", "text": "Don't want to blank on it again, toss {item} onto my list."}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "conversational", "text": "Doing a quick mental sweep over here, jot {item} down on the list."}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "conversational", "text": "While I'm thinking about it, drop {item} into my checklist for me."}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "conversational", "text": "Keeping track of everything in one spot, tuck {item} onto our list."}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "indirect", "text": "{item} should go on my list"}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "indirect", "text": "need {item} added to the list"}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "indirect", "text": "might forget {item} unless it joins the list"}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "indirect", "text": "looking to track {item} on a list"}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "indirect", "text": "want {item} sitting on the checklist"}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "implicit", "text": "don't let me forget {item} on the list"}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "implicit", "text": "{item} belongs on my list"}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "implicit", "text": "missing {item} from the list"}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "regional", "text": "pop {item} onto the list, ta"}
+{"family": "clarify_ambiguous_list", "group": "A", "register": "regional", "text": "toss {item} on my list real quick y'all"}
+{"family": "clarify_ambiguous_list", "group": "B1", "register": "terse", "text": "checklist += {item}"}
+{"family": "clarify_ambiguous_list", "group": "B1", "register": "plain", "text": "record {item} inside my list"}
+{"family": "clarify_ambiguous_list", "group": "B1", "register": "conversational", "text": "It just popped into my mind, so log {item} straight onto my list before I forget."}
+{"family": "clarify_ambiguous_list", "group": "B1", "register": "indirect", "text": "trying to get {item} onto the list"}
+{"family": "clarify_ambiguous_list", "group": "B1", "register": "implicit", "text": "{item} still isn't on my list"}
+{"family": "clarify_ambiguous_list", "group": "B1", "register": "regional", "text": "kindly add {item} into the list once"}
+{"family": "clarify_ambiguous_list", "group": "B2", "register": "terse", "text": "insert {item} list"}
+{"family": "clarify_ambiguous_list", "group": "B2", "register": "plain", "text": "note down {item} on the list"}
+{"family": "clarify_ambiguous_list", "group": "B2", "register": "conversational", "text": "My hands are tied for a second, so go stick {item} onto the checklist."}
+{"family": "clarify_ambiguous_list", "group": "B2", "register": "indirect", "text": "ought to capture {item} on our list"}
+{"family": "clarify_ambiguous_list", "group": "B2", "register": "implicit", "text": "gotta see {item} on the list"}
+{"family": "clarify_ambiguous_list", "group": "B2", "register": "regional", "text": "chuck {item} on my list for us, proper job"}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "terse", "text": "check {topic}"}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "terse", "text": "open {topic}"}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "terse", "text": "show {topic}"}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "terse", "text": "find {topic}"}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "terse", "text": "{topic} lookup"}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "plain", "text": "anything saved on {topic}?"}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "plain", "text": "pull up {topic}"}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "plain", "text": "look up {topic} in my vault"}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "plain", "text": "bring up {topic}"}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "plain", "text": "what do I have for {topic}?"}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "plain", "text": "search my vault for {topic}"}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "plain", "text": "display whatever I kept on {topic}"}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "conversational", "text": "Someone just brought this up out of the blue, so check {topic} for me."}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "conversational", "text": "I know I saved something about it somewhere, pull up {topic} right now."}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "conversational", "text": "Drawing a total blank on what I have stored, open {topic} so I can see."}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "conversational", "text": "Trying to get caught up fast, show me whatever exists on {topic}."}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "conversational", "text": "Before I dive back into this, dig up my stuff covering {topic}."}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "conversational", "text": "I barely recall where I put it, search around inside my vault for {topic}."}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "conversational", "text": "Let's see what we're dealing with here, grab anything tied to {topic}."}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "indirect", "text": "curious what's stored under {topic}"}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "indirect", "text": "wonder if anything mentions {topic}"}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "indirect", "text": "checking what I kept about {topic}"}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "indirect", "text": "need a quick peek at {topic}"}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "indirect", "text": "trying to trace everything linked to {topic}"}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "indirect", "text": "wondering what turned up for {topic}"}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "implicit", "text": "status on {topic}"}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "implicit", "text": "anything sitting around for {topic}"}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "implicit", "text": "blanking on my {topic} stuff"}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "regional", "text": "have a quick gander at {topic} for us"}
+{"family": "clarify_ambiguous_cross_kind", "group": "A", "register": "regional", "text": "check what all is kept for {topic} once"}
+{"family": "clarify_ambiguous_cross_kind", "group": "B1", "register": "terse", "text": "fetch {topic}"}
+{"family": "clarify_ambiguous_cross_kind", "group": "B1", "register": "plain", "text": "surface whatever matches {topic}"}
+{"family": "clarify_ambiguous_cross_kind", "group": "B1", "register": "conversational", "text": "It slipped my mind where I stashed it, so browse my vault for {topic}."}
+{"family": "clarify_ambiguous_cross_kind", "group": "B1", "register": "indirect", "text": "hoping to inspect anything about {topic}"}
+{"family": "clarify_ambiguous_cross_kind", "group": "B1", "register": "implicit", "text": "lost track of {topic}"}
+{"family": "clarify_ambiguous_cross_kind", "group": "B1", "register": "regional", "text": "pull up that {topic} stuff real quick"}
+{"family": "clarify_ambiguous_cross_kind", "group": "B2", "register": "terse", "text": "peek {topic}"}
+{"family": "clarify_ambiguous_cross_kind", "group": "B2", "register": "plain", "text": "retrieve my saved items matching {topic}"}
+{"family": "clarify_ambiguous_cross_kind", "group": "B2", "register": "conversational", "text": "Before we keep going on this, check whether I still have anything saved for {topic}."}
+{"family": "clarify_ambiguous_cross_kind", "group": "B2", "register": "indirect", "text": "looking for details attached to {topic}"}
+{"family": "clarify_ambiguous_cross_kind", "group": "B2", "register": "implicit", "text": "need eyes on {topic}"}
+{"family": "clarify_ambiguous_cross_kind", "group": "B2", "register": "regional", "text": "show me the lot on {topic}, cheers"}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "terse", "text": "reschedule {ev}"}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "terse", "text": "retime {ev}"}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "terse", "text": "move {ev}"}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "terse", "text": "rebook {ev}"}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "terse", "text": "shift {ev}"}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "plain", "text": "change the time of {ev}"}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "plain", "text": "update the date for {ev}"}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "plain", "text": "switch the slot on {ev}"}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "plain", "text": "modify when {ev} starts"}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "plain", "text": "adjust the timing of {ev}"}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "plain", "text": "rearrange {ev} on my schedule"}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "plain", "text": "pick a different slot for {ev}"}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "conversational", "text": "Something just clashed with my original plan, so I need to reschedule {ev}."}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "conversational", "text": "That old timing won't work out anymore, change the start time for {ev}."}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "conversational", "text": "My calendar is getting way too tight, help me move {ev} to another slot."}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "conversational", "text": "I just got asked to switch things up, so update the date on {ev}."}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "conversational", "text": "Caught a snag in my lineup, we have to rebook {ev} for a different time."}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "conversational", "text": "Nothing lines up properly right now, can we adjust when {ev} is scheduled?"}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "conversational", "text": "Still sorting out my schedule from scratch, better shift the timing of {ev}."}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "conversational", "text": "I promised I'd move things around, let's rearrange {ev} to a fresh spot."}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "indirect", "text": "the slot for {ev} needs changing"}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "indirect", "text": "looking to switch {ev} to a new time"}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "indirect", "text": "want to alter when {ev} runs"}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "indirect", "text": "{ev} doesn't fit where it sits right now"}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "indirect", "text": "ought to slide {ev} onto a different day"}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "implicit", "text": "{ev} needs a new time"}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "implicit", "text": "current timing for {ev} is dead"}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "implicit", "text": "gotta redo the slot on {ev}"}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "regional", "text": "prepone or shift {ev} timing kindly"}
+{"family": "clarify_missing_edit_value", "group": "A", "register": "regional", "text": "reckon we should re-slot {ev}, mate"}
+{"family": "clarify_missing_edit_value", "group": "B1", "register": "terse", "text": "alter {ev} timing"}
+{"family": "clarify_missing_edit_value", "group": "B1", "register": "plain", "text": "change when {ev} is booked"}
+{"family": "clarify_missing_edit_value", "group": "B1", "register": "conversational", "text": "My lineup fell apart unexpectedly, so I'm trying to move {ev} onto a fresh slot."}
+{"family": "clarify_missing_edit_value", "group": "B1", "register": "indirect", "text": "need a fresh start time for {ev}"}
+{"family": "clarify_missing_edit_value", "group": "B1", "register": "implicit", "text": "old time on {ev} won't fly"}
+{"family": "clarify_missing_edit_value", "group": "B1", "register": "regional", "text": "fixin' to bump {ev} to some other slot"}
+{"family": "clarify_missing_edit_value", "group": "B2", "register": "terse", "text": "change {ev} date"}
+{"family": "clarify_missing_edit_value", "group": "B2", "register": "plain", "text": "assign a different time to {ev}"}
+{"family": "clarify_missing_edit_value", "group": "B2", "register": "conversational", "text": "Things changed on my side pretty fast, so let's switch the slot for {ev}."}
+{"family": "clarify_missing_edit_value", "group": "B2", "register": "indirect", "text": "thinking of relocating {ev} on my calendar"}
+{"family": "clarify_missing_edit_value", "group": "B2", "register": "implicit", "text": "{ev} can't stay put where it is"}
+{"family": "clarify_missing_edit_value", "group": "B2", "register": "regional", "text": "swap the timing for {ev} once, yaar"}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "terse", "text": "delete that one"}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "terse", "text": "star this one"}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "terse", "text": "rename it"}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "terse", "text": "archive those"}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "terse", "text": "trash them"}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "plain", "text": "move it to Friday"}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "plain", "text": "how much did that cost?"}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "plain", "text": "mark this one complete"}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "plain", "text": "shift that to tomorrow morning"}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "plain", "text": "put those into the archive"}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "plain", "text": "unpin that one for me"}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "plain", "text": "bump the priority on it"}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "plain", "text": "double the amount on that"}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "conversational", "text": "I spotted a small mistake while scrolling by, so go ahead and fix that one."}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "conversational", "text": "Pretty sure we wrapped it up earlier today, please tick that one off now."}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "conversational", "text": "Not sure I still want to keep it around, drag that one straight into trash."}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "conversational", "text": "I'm spacing on the exact details right now, pull up how much that ran."}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "conversational", "text": "Wait a second before you forget about it, slide this one over to Monday."}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "conversational", "text": "My head is spinning from everything queued up, check whether I already finished it."}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "conversational", "text": "Looks like we don't need those hanging around anymore, clear them out right away."}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "indirect", "text": "wondering what I spent on that one"}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "indirect", "text": "need this one moved to next Tuesday"}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "indirect", "text": "probably ought to archive that"}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "indirect", "text": "curious if it's still pinned"}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "indirect", "text": "might need to revise that amount"}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "implicit", "text": "still owe anything on it?"}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "implicit", "text": "done with that one"}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "implicit", "text": "wrong title on this one"}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "regional", "text": "shift that one to Wednesday proper, mate"}
+{"family": "clarify_missing_target_pronoun", "group": "A", "register": "regional", "text": "do one thing, delete this one once"}
+{"family": "clarify_missing_target_pronoun", "group": "B1", "register": "terse", "text": "duplicate it"}
+{"family": "clarify_missing_target_pronoun", "group": "B1", "register": "plain", "text": "push that to next Thursday"}
+{"family": "clarify_missing_target_pronoun", "group": "B1", "register": "conversational", "text": "Honestly I'm totally rushing out the door, just flag this one so I spot it."}
+{"family": "clarify_missing_target_pronoun", "group": "B1", "register": "indirect", "text": "trying to recall the price on that"}
+{"family": "clarify_missing_target_pronoun", "group": "B1", "register": "implicit", "text": "better scrap those"}
+{"family": "clarify_missing_target_pronoun", "group": "B1", "register": "regional", "text": "go on and bump that one real quick y'all"}
+{"family": "clarify_missing_target_pronoun", "group": "B2", "register": "terse", "text": "unstar this"}
+{"family": "clarify_missing_target_pronoun", "group": "B2", "register": "plain", "text": "change the due date on it to Sunday"}
+{"family": "clarify_missing_target_pronoun", "group": "B2", "register": "conversational", "text": "Something doesn't look right in what I remember, open that one so I can check."}
+{"family": "clarify_missing_target_pronoun", "group": "B2", "register": "indirect", "text": "want to split the cost of that evenly"}
+{"family": "clarify_missing_target_pronoun", "group": "B2", "register": "implicit", "text": "kept meaning to finish it"}
+{"family": "clarify_missing_target_pronoun", "group": "B2", "register": "regional", "text": "stick that one in the bin for us, cheers"}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "terse", "text": "forecast {cat} next year"}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "terse", "text": "predict {cat} spend"}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "terse", "text": "{cat} vs national avg"}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "terse", "text": "{cat} inflation model"}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "terse", "text": "benchmark {cat} costs"}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "plain", "text": "predict my {cat} spending next year"}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "plain", "text": "compare my {cat} spend to the national average"}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "plain", "text": "forecast my {cat} budget for 2028"}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "plain", "text": "rank my {cat} expenses against people my age"}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "plain", "text": "estimate my {cat} carbon footprint"}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "plain", "text": "model how inflation affects my {cat} bills"}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "plain", "text": "show the city median for {cat} next to mine"}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "conversational", "text": "I'm trying to plan way ahead financially, so forecast what my {cat} costs will hit."}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "conversational", "text": "Out of curiosity about normal households, compare my {cat} spending to the national average."}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "conversational", "text": "If prices keep climbing like this, project my {cat} budget five years from now."}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "conversational", "text": "Been wondering how frugal I really am, benchmark my {cat} spend against my city."}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "conversational", "text": "Before locking in next year's savings goal, run a regression on my {cat} expenses."}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "conversational", "text": "Reading the news got me nervous, estimate how CPI shifts impact my {cat} outlays."}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "conversational", "text": "Thinking about future tax planning, model the probability my {cat} costs blow past target."}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "indirect", "text": "wonder how my {cat} spend stacks up nationwide"}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "indirect", "text": "curious what my {cat} bills will look like in three years"}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "indirect", "text": "trying to see my percentile rank for {cat}"}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "indirect", "text": "want to project {cat} growth under higher inflation"}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "indirect", "text": "hoping to match my {cat} costs against peer averages"}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "indirect", "text": "interested in a seasonal ML forecast for {cat}"}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "implicit", "text": "normal people spend less on {cat}?"}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "implicit", "text": "where's my {cat} trend headed in 2029"}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "implicit", "text": "odds of overshooting {cat} next year"}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "regional", "text": "reckon my {cat} spend beats the UK average?"}
+{"family": "clarify_unsupported_analytics", "group": "A", "register": "regional", "text": "compare my {cat} bills with metro median once"}
+{"family": "clarify_unsupported_analytics", "group": "B1", "register": "terse", "text": "monte carlo {cat}"}
+{"family": "clarify_unsupported_analytics", "group": "B1", "register": "plain", "text": "project my {cat} costs against wage growth"}
+{"family": "clarify_unsupported_analytics", "group": "B1", "register": "conversational", "text": "Trying to get smarter about long-term savings, predict how much {cat} will drain in 2030."}
+{"family": "clarify_unsupported_analytics", "group": "B1", "register": "indirect", "text": "wondering if my {cat} spending correlates with oil prices"}
+{"family": "clarify_unsupported_analytics", "group": "B1", "register": "implicit", "text": "tax savings if {cat} rises?"}
+{"family": "clarify_unsupported_analytics", "group": "B1", "register": "regional", "text": "how does my {cat} tab stack up to the US average, y'all?"}
+{"family": "clarify_unsupported_analytics", "group": "B2", "register": "terse", "text": "{cat} percentile rank"}
+{"family": "clarify_unsupported_analytics", "group": "B2", "register": "plain", "text": "benchmark my {cat} habits against consumer surveys"}
+{"family": "clarify_unsupported_analytics", "group": "B2", "register": "conversational", "text": "Saw a survey online about household budgets, so line up my {cat} totals beside it."}
+{"family": "clarify_unsupported_analytics", "group": "B2", "register": "indirect", "text": "looking for an inflation-adjusted projection on {cat}"}
+{"family": "clarify_unsupported_analytics", "group": "B2", "register": "implicit", "text": "climate impact of my {cat} outlays"}
+{"family": "clarify_unsupported_analytics", "group": "B2", "register": "regional", "text": "kindly forecast my {cat} outlay for next decade"}
+{"family": "clarify_unsupported_column", "group": "A", "register": "terse", "text": "current credit score"}
+{"family": "clarify_unsupported_column", "group": "A", "register": "terse", "text": "photo shutter speed"}
+{"family": "clarify_unsupported_column", "group": "A", "register": "terse", "text": "calories in my photo"}
+{"family": "clarify_unsupported_column", "group": "A", "register": "terse", "text": "blood oxygen SpO2"}
+{"family": "clarify_unsupported_column", "group": "A", "register": "terse", "text": "blood glucose reading"}
+{"family": "clarify_unsupported_column", "group": "A", "register": "plain", "text": "which photos did I edit on my laptop?"}
+{"family": "clarify_unsupported_column", "group": "A", "register": "plain", "text": "show my unread letters from this morning"}
+{"family": "clarify_unsupported_column", "group": "A", "register": "plain", "text": "what's my current credit score?"}
+{"family": "clarify_unsupported_column", "group": "A", "register": "plain", "text": "how many calories are in my dinner photo?"}
+{"family": "clarify_unsupported_column", "group": "A", "register": "plain", "text": "list every photo shot with a wide-angle lens"}
+{"family": "clarify_unsupported_column", "group": "A", "register": "plain", "text": "check my camera shutter count"}
+{"family": "clarify_unsupported_column", "group": "A", "register": "plain", "text": "show my blood oxygen SpO2 trend from last night"}
+{"family": "clarify_unsupported_column", "group": "A", "register": "conversational", "text": "I'm applying for a new card shortly, so pull up my latest CIBIL credit score."}
+{"family": "clarify_unsupported_column", "group": "A", "register": "conversational", "text": "Sorting through my camera roll right now, show which pictures had high ISO settings."}
+{"family": "clarify_unsupported_column", "group": "A", "register": "conversational", "text": "Trying to tighten up my nutrition tracking, count the protein grams in my lunch photo."}
+{"family": "clarify_unsupported_column", "group": "A", "register": "conversational", "text": "Before heading out to the meeting, tell me the live traffic ETA to get there."}
+{"family": "clarify_unsupported_column", "group": "A", "register": "conversational", "text": "Double-checking my travel paperwork now, pull up the boarding gate and seat number assigned."}
+{"family": "clarify_unsupported_column", "group": "A", "register": "conversational", "text": "Not sure if my card synced properly, read back my current FICO credit utilization ratio."}
+{"family": "clarify_unsupported_column", "group": "A", "register": "conversational", "text": "Checking on an order I placed online, show the courier tracking number and delivery ETA."}
+{"family": "clarify_unsupported_column", "group": "A", "register": "conversational", "text": "Trying to tidy up my phone storage, list every picture cropped on my desktop app."}
+{"family": "clarify_unsupported_column", "group": "A", "register": "indirect", "text": "wondering what aperture my sunset photo used"}
+{"family": "clarify_unsupported_column", "group": "A", "register": "indirect", "text": "curious who RSVP'd yes to the office party"}
+{"family": "clarify_unsupported_column", "group": "A", "register": "indirect", "text": "trying to see my airline miles balance right now"}
+{"family": "clarify_unsupported_column", "group": "A", "register": "indirect", "text": "hoping to check my battery health percentage"}
+{"family": "clarify_unsupported_column", "group": "A", "register": "indirect", "text": "need to know my blood type from my contacts"}
+{"family": "clarify_unsupported_column", "group": "A", "register": "implicit", "text": "who's smiling in my beach shots?"}
+{"family": "clarify_unsupported_column", "group": "A", "register": "implicit", "text": "unread notifications sitting on my phone"}
+{"family": "clarify_unsupported_column", "group": "A", "register": "implicit", "text": "front door still locked?"}
+{"family": "clarify_unsupported_column", "group": "A", "register": "regional", "text": "what's my MOT expiry and car tyre pressure, mate?"}
+{"family": "clarify_unsupported_column", "group": "A", "register": "regional", "text": "kindly show my CIBIL score and card limit"}
+{"family": "clarify_unsupported_column", "group": "B1", "register": "terse", "text": "wifi signal dBm"}
+{"family": "clarify_unsupported_column", "group": "B1", "register": "plain", "text": "what's the current value of my stock portfolio?"}
+{"family": "clarify_unsupported_column", "group": "B1", "register": "conversational", "text": "About to head to the airport soon, so check my flight's live gate change status."}
+{"family": "clarify_unsupported_column", "group": "B1", "register": "indirect", "text": "curious how many story points remain on my sprint"}
+{"family": "clarify_unsupported_column", "group": "B1", "register": "implicit", "text": "VO2 max after Tuesday's run"}
+{"family": "clarify_unsupported_column", "group": "B1", "register": "regional", "text": "pull up my checking routing number real quick"}
+{"family": "clarify_unsupported_column", "group": "B2", "register": "terse", "text": "printer ink level"}
+{"family": "clarify_unsupported_column", "group": "B2", "register": "plain", "text": "show which contacts are currently online right now"}
+{"family": "clarify_unsupported_column", "group": "B2", "register": "conversational", "text": "Reviewing old paperwork right now, tell me the exact font used in my signed contract."}
+{"family": "clarify_unsupported_column", "group": "B2", "register": "indirect", "text": "wondering my card's APR and rewards cashback rate"}
+{"family": "clarify_unsupported_column", "group": "B2", "register": "implicit", "text": "reading grade level of my essay"}
+{"family": "clarify_unsupported_column", "group": "B2", "register": "regional", "text": "check my thermostat temp for us, cheers"}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "terse", "text": "schedule {ev} sometime"}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "terse", "text": "book {ev} soon"}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "terse", "text": "set up {ev} later"}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "terse", "text": "plan {ev} eventually"}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "terse", "text": "add {ev} whenever"}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "plain", "text": "schedule {ev} for sometime soon"}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "plain", "text": "put {ev} on my calendar at some point"}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "plain", "text": "book {ev} when there's an open slot"}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "plain", "text": "arrange {ev} one of these days"}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "plain", "text": "pencil in {ev} down the line"}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "plain", "text": "create a calendar booking for {ev} shortly"}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "plain", "text": "set up {ev} with whoever is available"}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "plain", "text": "slot {ev} in whenever I'm free"}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "conversational", "text": "I really shouldn't keep putting this off, let's schedule {ev} sometime when things calm down."}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "conversational", "text": "Everyone keeps asking about getting together, so book {ev} soon before we forget completely."}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "conversational", "text": "My head is full of half-made plans, drop {ev} onto the calendar at some point."}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "conversational", "text": "Been meaning to handle this for ages, set up {ev} whenever an open spot appears."}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "conversational", "text": "We talked about catching up properly, arrange {ev} with someone as soon as convenient."}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "conversational", "text": "Don't know my exact availability just yet, still want to pencil in {ev} one day."}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "conversational", "text": "Before this falls through the cracks again, throw {ev} onto my schedule down the line."}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "indirect", "text": "ought to get {ev} booked sometime"}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "indirect", "text": "meaning to set up {ev} before too long"}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "indirect", "text": "should probably fit {ev} in eventually"}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "indirect", "text": "want to organize {ev} on a spare slot"}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "indirect", "text": "thinking of putting {ev} on the calendar soonish"}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "implicit", "text": "still haven't booked {ev}"}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "implicit", "text": "{ev} needs scheduling one day"}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "implicit", "text": "overdue to set up {ev}"}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "regional", "text": "pop {ev} in my diary sometime soon, cheers"}
+{"family": "clarify_missing_who_or_when", "group": "A", "register": "regional", "text": "kindly fix {ev} slot whenever possible once"}
+{"family": "clarify_missing_who_or_when", "group": "B1", "register": "terse", "text": "pencil {ev} someday"}
+{"family": "clarify_missing_who_or_when", "group": "B1", "register": "plain", "text": "add an event for {ev} at some future point"}
+{"family": "clarify_missing_who_or_when", "group": "B1", "register": "conversational", "text": "No clue what my schedule even looks like, yet I ought to book {ev} eventually."}
+{"family": "clarify_missing_who_or_when", "group": "B1", "register": "indirect", "text": "hoping to carve out space for {ev} shortly"}
+{"family": "clarify_missing_who_or_when", "group": "B1", "register": "implicit", "text": "haven't picked a time for {ev} yet"}
+{"family": "clarify_missing_who_or_when", "group": "B1", "register": "regional", "text": "gonna need {ev} on the books real soon y'all"}
+{"family": "clarify_missing_who_or_when", "group": "B2", "register": "terse", "text": "queue {ev} soonish"}
+{"family": "clarify_missing_who_or_when", "group": "B2", "register": "plain", "text": "plan {ev} on an open calendar slot"}
+{"family": "clarify_missing_who_or_when", "group": "B2", "register": "conversational", "text": "Things are super hectic right now, so help me set up {ev} later on."}
+{"family": "clarify_missing_who_or_when", "group": "B2", "register": "indirect", "text": "would love to arrange {ev} with the right person"}
+{"family": "clarify_missing_who_or_when", "group": "B2", "register": "implicit", "text": "{ev} still unbooked"}
+{"family": "clarify_missing_who_or_when", "group": "B2", "register": "regional", "text": "slot {ev} in whenever you reckon, mate"}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "terse", "text": "call {twin_first} {when} {time}"}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "terse", "text": "meet {twin_first} {when} {time}"}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "terse", "text": "log chat {twin_first} {when} {time}"}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "terse", "text": "note {twin_first} {when} {time}"}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "terse", "text": "sync {twin_first} {when} {time}"}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "plain", "text": "schedule a meeting with {twin_first} {when} at {time}"}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "plain", "text": "book a call with {twin_first} {when} at {time}"}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "plain", "text": "log a catch-up with {twin_first} {when} at {time}"}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "plain", "text": "set up a check-in with {twin_first} {when} at {time}"}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "plain", "text": "add a catch-up note for {twin_first} {when} at {time}"}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "plain", "text": "pencil in a coffee chat with {twin_first} {time} {when}"}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "plain", "text": "record a quick call log with {twin_first} {when} around {time}"}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "conversational", "text": "We need to go over the details properly, schedule a call with {twin_first} {when} at {time}."}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "conversational", "text": "Before my week gets completely packed, put down a meeting with {twin_first} {when} at {time}."}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "conversational", "text": "Want to keep my contact history neat, log a catch-up with {twin_first} {when} at {time}."}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "conversational", "text": "Just got off a quick phone check, jot a note about {twin_first} {when} at {time}."}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "conversational", "text": "Making sure nothing gets forgotten here, set up a 1-on-1 with {twin_first} {time} {when}."}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "conversational", "text": "We promised to touch base properly, arrange a video call with {twin_first} {when} at {time}."}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "conversational", "text": "Trying to stay organized across my contacts, record a meeting note with {twin_first} {when} at {time}."}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "indirect", "text": "need to get a call booked with {twin_first} {when} at {time}"}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "indirect", "text": "want a catch-up recorded for {twin_first} {when} at {time}"}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "indirect", "text": "hoping to fit a sync with {twin_first} {when} around {time}"}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "indirect", "text": "meaning to save a note with {twin_first} {when} at {time}"}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "indirect", "text": "ought to slot a lunch meeting with {twin_first} {time} {when}"}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "indirect", "text": "looking to log a briefing with {twin_first} {when} from {time}"}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "implicit", "text": "catch-up note for {twin_first}, {when} {time}"}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "implicit", "text": "call slot with {twin_first} {when} {time}"}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "implicit", "text": "coffee check-in, {twin_first} {when} at {time}"}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "regional", "text": "pop a call with {twin_first} in my diary {when} at {time}, mate"}
+{"family": "clarify_ambiguous_twin_write", "group": "A", "register": "regional", "text": "kindly note my catch-up with {twin_first} {when} at {time} once"}
+{"family": "clarify_ambiguous_twin_write", "group": "B1", "register": "terse", "text": "briefing {twin_first} {when} {time}"}
+{"family": "clarify_ambiguous_twin_write", "group": "B1", "register": "plain", "text": "create a phone call event with {twin_first} {when} at {time}"}
+{"family": "clarify_ambiguous_twin_write", "group": "B1", "register": "conversational", "text": "Keeping a proper trail of my chats, add a quick note for {twin_first} {when} at {time}."}
+{"family": "clarify_ambiguous_twin_write", "group": "B1", "register": "indirect", "text": "need a check-in placed with {twin_first} {time} {when}"}
+{"family": "clarify_ambiguous_twin_write", "group": "B1", "register": "implicit", "text": "1-on-1 with {twin_first}, {when} around {time}"}
+{"family": "clarify_ambiguous_twin_write", "group": "B1", "register": "regional", "text": "throw a quick sync with {twin_first} down {when} at {time} y'all"}
+{"family": "clarify_ambiguous_twin_write", "group": "B2", "register": "terse", "text": "catch-up {twin_first} {when} {time}"}
+{"family": "clarify_ambiguous_twin_write", "group": "B2", "register": "plain", "text": "record a meeting entry with {twin_first} {when} at {time}"}
+{"family": "clarify_ambiguous_twin_write", "group": "B2", "register": "conversational", "text": "Still lining up my schedule cleanly, book a quick walkthrough with {twin_first} {when} at {time}."}
+{"family": "clarify_ambiguous_twin_write", "group": "B2", "register": "indirect", "text": "trying to jot down a call note with {twin_first} {when} at {time}"}
+{"family": "clarify_ambiguous_twin_write", "group": "B2", "register": "implicit", "text": "coffee log, {twin_first} {when} at {time}"}
+{"family": "clarify_ambiguous_twin_write", "group": "B2", "register": "regional", "text": "slot a proper review with {twin_first} {when} at {time}, cheers"}

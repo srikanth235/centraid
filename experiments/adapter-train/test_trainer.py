@@ -1,7 +1,6 @@
 """The trainer on a tiny random Qwen3.5 on the CPU: what it freezes, where the adapters land, what it writes, and that a resume is exact."""
 import hashlib
 import json
-import os
 import random
 import shutil
 import tempfile
@@ -324,6 +323,88 @@ class RunTest(Base):
         self.assertEqual((cnt1, hit1), (cnt2, hit2))
         self.assertLess(abs(tot1 - tot2), 1e-5)
         self.assertLess(max_gdiff, 1e-5)
+
+    def test_label_smoothing_applies_to_training_loss_and_leaves_eval_unsmoothed(self):
+        recs = [
+            {"input_ids": [5, 6, 7, 8, 9, 10, 11, 12], "labels": [-100] * 5 + [10, 11, 12], "weights": [0.0] * 5 + [1.0, 3.0, 1.0]},
+            {"input_ids": [5, 6, 7, 8, 9, 13, 14, 15, 16, 17, 18], "labels": [-100] * 7 + [15, 16, 17, 18], "weights": [0.0] * 7 + [1.0, 1.0, 3.0, 1.0]},
+            {"input_ids": [5, 6, 7, 8, 9, 19, 20, 21, 22], "labels": [-100] * 6 + [20, 21, 22], "weights": [0.0] * 6 + [2.0, 1.0, 1.0]},
+        ]
+        m, _ = trainer.wrap(tiny_model(), self.job())
+        m.eval()
+        with torch.no_grad():
+            seq_tot = 0.0
+            seq_cnt = seq_hit = 0
+            for rec in recs:
+                loss, k, c = trainer.record_loss(m, rec, "cpu", label_smoothing=0.1)
+                seq_tot += float(loss.detach())
+                seq_cnt += k
+                seq_hit += c
+            batched_ls, bat_cnt, bat_hit = trainer.batch_text_loss(m, recs, "cpu", label_smoothing=0.1)
+            batched_raw, _, _ = trainer.batch_text_loss(m, recs, "cpu", label_smoothing=0.0)
+        self.assertEqual((seq_cnt, seq_hit), (bat_cnt, bat_hit))
+        self.assertLess(abs(seq_tot - float(batched_ls.detach())), 1e-5)
+        self.assertGreater(abs(float(batched_ls.detach()) - float(batched_raw.detach())), 1e-5)
+
+        job = self.job("ls", steps=2, label_smoothing=0.05)
+        with mock.patch.object(trainer, "batch_text_loss", wraps=trainer.batch_text_loss) as spy:
+            self.go(job, "w-ls")
+        self.assertEqual(spy.call_count, 3)
+        for call in spy.call_args_list[:2]:
+            self.assertEqual(call.kwargs.get("label_smoothing"), 0.05)
+        self.assertEqual(spy.call_args_list[2].kwargs.get("label_smoothing", 0.0), 0.0)
+
+    def test_shared_prefix_fork_matches_full_sequence_loss_and_gradients(self):
+        rng = random.Random(7)
+        prefix = [rng.randrange(2, VOCAB) for _ in range(20)]
+        recs = []
+        for sl in (10, 14, 8, 12):
+            suf = [rng.randrange(2, VOCAB) for _ in range(sl)]
+            ids = prefix + suf
+            weights = [0.0] * (len(prefix) + sl - 4) + [1.0, 3.0, 1.0, 2.0]
+            labels = [t if w > 0.0 else datagen.IGNORE for t, w in zip(ids, weights)]
+            recs.append({"input_ids": ids, "labels": labels, "weights": weights})
+        mass = sum(sum(r["weights"][1:]) for r in recs)
+
+        m, _ = trainer.wrap(tiny_model(seed=11), self.job(steps=2))
+        with torch.no_grad():
+            for n, p in m.named_parameters():
+                if "lora_B" in n:
+                    p.normal_(0, 0.1)
+        m.train()
+
+        m.zero_grad(set_to_none=True)
+        l_ref, n_ref, h_ref = trainer._batch_text_loss_full(m, recs, "cpu", label_smoothing=0.05)
+        (l_ref / mass).backward()
+        g_ref = {n: p.grad.clone() for n, p in m.named_parameters() if p.requires_grad}
+
+        m.zero_grad(set_to_none=True)
+        l_fk, n_fk, h_fk = trainer.batch_text_loss(m, recs, "cpu", label_smoothing=0.05, min_prefix=8)
+        (l_fk / mass).backward()
+        g_fk = {n: p.grad.clone() for n, p in m.named_parameters() if p.requires_grad}
+
+        self.assertEqual((n_ref, h_ref), (n_fk, h_fk))
+        self.assertLess(abs(float(l_ref.detach()) - float(l_fk.detach())) / mass, 1e-4)
+        tot_num = sum(float((g_ref[n] - g_fk[n]).norm() ** 2) for n in g_ref)
+        tot_den = sum(float(g_ref[n].norm() ** 2) for n in g_ref)
+        self.assertLess((tot_num ** 0.5) / ((tot_den ** 0.5) + 1e-8), 1e-3)
+
+    def test_prefix_cached_evaluate_matches_uncached(self):
+        rng = random.Random(13)
+        prefix = [rng.randrange(2, VOCAB) for _ in range(18)]
+        recs = []
+        for sl in (9, 11, 13, 10, 12):
+            suf = [rng.randrange(2, VOCAB) for _ in range(sl)]
+            ids = prefix + suf
+            weights = [0.0] * (len(prefix) + sl - 3) + [1.0, 2.0, 1.0]
+            labels = [t if w > 0.0 else datagen.IGNORE for t, w in zip(ids, weights)]
+            recs.append({"input_ids": ids, "labels": labels, "weights": weights})
+        m, _ = trainer.wrap(tiny_model(seed=17), self.job(steps=2))
+        cached = trainer.evaluate(m, recs, "cpu", batch_size=2, min_prefix=8)
+        uncached = trainer.evaluate(m, recs, "cpu", batch_size=2, min_prefix=10**9)
+        self.assertEqual(cached["val_records"], uncached["val_records"])
+        self.assertAlmostEqual(cached["val_loss"], uncached["val_loss"], places=4)
+        self.assertAlmostEqual(cached["val_token_accuracy"], uncached["val_token_accuracy"], places=4)
 
 
 if __name__ == "__main__":

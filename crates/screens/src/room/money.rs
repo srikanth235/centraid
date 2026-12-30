@@ -4,7 +4,10 @@ use super::mint_uuid_v7;
 use super::screen::LastPage;
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{entity as entity_reads, money as reads};
-use centraid_domain::money::{self as fmt_money, CURRENCIES as CURRENCY_CODES, currency_name};
+use centraid_domain::money::{
+    self as fmt_money, BUDGET_HISTORY, BudgetMonth, CURRENCIES as CURRENCY_CODES, carried_into,
+    currency_name, shift_ym,
+};
 use centraid_domain::read::{Args, Read};
 use centraid_vault::commands::txn_import::{
     self as statement_import, ImportRow, SignChoice, csv as statement_csv, date::DateOrder,
@@ -980,13 +983,6 @@ fn current_ym(door: &dyn Door) -> (i32, u32) {
     let today = door.today();
     let part = |range: std::ops::Range<usize>| today.get(range).and_then(|part| part.parse().ok());
     (part(0..4).unwrap_or(1970), part(5..7).unwrap_or(1) as u32)
-}
-
-fn shift_ym(year: i32, month: u32, delta: i32) -> (i32, u32) {
-    let total = year * 12 + (month as i32 - 1) + delta;
-    let y = total.div_euclid(12);
-    let m = total.rem_euclid(12) as u32 + 1;
-    (y, m)
 }
 
 fn ym_string(year: i32, month: u32) -> String {
@@ -2157,30 +2153,6 @@ fn cashflow_months(
     }
     Ok(by_currency)
 }
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct BudgetMonth {
-    /// The month's budget and whether its unused money carries, if it has one.
-    budget: Option<(i64, bool)>,
-    spent: i64,
-}
-
-/// What carries into the month after `months` (oldest first): each month that carries passes on
-/// what is left of its budget and of what it was handed; a month that does not carries nothing.
-fn carried_into(months: &[BudgetMonth]) -> i64 {
-    months
-        .iter()
-        .fold(0_i64, |carried, month| match month.budget {
-            Some((amount, true)) => amount
-                .saturating_add(carried)
-                .saturating_sub(month.spent)
-                .max(0),
-            _ => 0,
-        })
-}
-
-/// How many earlier months the budget sheet averages and walks for carried money.
-const BUDGET_HISTORY: i32 = 6;
 
 #[derive(Default)]
 struct BudgetSheet {

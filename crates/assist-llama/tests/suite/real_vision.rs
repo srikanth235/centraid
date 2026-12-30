@@ -45,6 +45,7 @@ fn vision_bundle_loads_and_describes_image() {
         dynamic_prompt: format!(
             "<|im_start|>user\n{MEDIA_MARKER}What color is this?<|im_end|>\n<|im_start|>assistant\n"
         ),
+        prompt_head: 0,
         gbnf_grammar: None,
         lora_mode: LoraMode::Off,
         kv_cartridge: None,
