@@ -128,16 +128,16 @@ internal fun ChatTranscript(thread: RoomChatThread, env: ChatEnv, modifier: Modi
         Column(
             Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp),
         ) {
-            thread.earlier?.let { ChatChips(listOf(it), env.onTap, Modifier.padding(bottom = 12.dp)) }
+            thread.earlier?.let { ChatButtons(listOf(it), env.onTap, Modifier.padding(bottom = 16.dp)) }
             if (head.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(20.dp)) { head.forEach { ChatMessageView(it, env) } }
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) { head.forEach { ChatMessageView(it, env) } }
             }
             Column(
                 Modifier
-                    .padding(top = if (head.isNotEmpty()) 20.dp else 0.dp)
+                    .padding(top = if (head.isNotEmpty()) 16.dp else 0.dp)
                     .onSizeChanged { tailPx = it.height }
                     .onGloballyPositioned { tailTop = it.positionInParent().y.toInt() },
-                verticalArrangement = Arrangement.spacedBy(20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) { tail.forEach { ChatMessageView(it, env) } }
             Spacer(Modifier.height(spacer))
         }

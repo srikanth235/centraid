@@ -1,8 +1,6 @@
 package org.centraid.android.room.chat
 
 import centraid.core.v1.RoomAction
-import centraid.core.v1.RoomChatChange
-import centraid.core.v1.RoomChatChangeState
 import centraid.core.v1.RoomChatComposer
 import centraid.core.v1.RoomChatMessage
 import centraid.core.v1.RoomChatThread
@@ -11,7 +9,10 @@ internal enum class ChatBody { EARLIER, GREETING, STARTERS, MESSAGES }
 
 internal enum class ChatFoot { SETUP, BANNER, ERROR, COMPOSER }
 
-internal enum class ChatPart { QUESTION, EDIT, VERSIONS, WORK, ANSWER, STATUS, SOURCES, CHANGE, REPLY_CHIPS, ENDED, ACTIONS }
+internal enum class ChatPart {
+    QUESTION, EDIT, VERSIONS,
+    LOOKING, TALK, LEAD, STATUS, ITEMS, CHANGE, GRAPH, ROWS, PHOTOS, FACES, MORE, ADD, SOURCE, NOTE, BUTTONS, ENDED,
+}
 
 internal enum class ComposerKey { SEND, STOP }
 
@@ -36,35 +37,31 @@ internal fun chatFoot(thread: RoomChatThread): List<ChatFoot> = buildList {
     if (thread.composer != null) add(ChatFoot.COMPOSER)
 }
 
-internal enum class ChatChangeDraw { CARD, RECEIPTS, NOTHING }
-
-internal fun changeDraw(change: RoomChatChange): ChatChangeDraw = when (change.state) {
-    RoomChatChangeState.ROOM_CHAT_CHANGE_STATE_PROPOSED,
-    RoomChatChangeState.ROOM_CHAT_CHANGE_STATE_NEEDS_INPUT -> ChatChangeDraw.CARD
-    RoomChatChangeState.ROOM_CHAT_CHANGE_STATE_DONE,
-    RoomChatChangeState.ROOM_CHAT_CHANGE_STATE_UNDONE,
-    RoomChatChangeState.ROOM_CHAT_CHANGE_STATE_NOT_DONE ->
-        if (change.steps.any { it.receipt.isNotEmpty() }) ChatChangeDraw.RECEIPTS else ChatChangeDraw.NOTHING
-    RoomChatChangeState.ROOM_CHAT_CHANGE_STATE_DISMISSED,
-    RoomChatChangeState.ROOM_CHAT_CHANGE_STATE_UNSPECIFIED -> ChatChangeDraw.NOTHING
-}
-
 internal fun chatParts(message: RoomChatMessage): List<ChatPart> = buildList {
     if (message.mine) {
         add(if (message.edit != null) ChatPart.EDIT else ChatPart.QUESTION)
         if (message.versions != null && message.edit == null) add(ChatPart.VERSIONS)
         return@buildList
     }
-    if (message.work != null) add(ChatPart.WORK)
-    if (message.parts.isNotEmpty() || message.text.isNotEmpty() || (message.streaming && message.work == null)) {
-        add(ChatPart.ANSWER)
-    }
+    val reply = message.reply
+    if (message.looking.isNotEmpty()) add(ChatPart.LOOKING)
+    if (message.parts.isNotEmpty() || (message.streaming && message.looking.isEmpty())) add(ChatPart.TALK)
+    if (reply?.lead != null) add(ChatPart.LEAD)
     if (message.chips.isNotEmpty()) add(ChatPart.STATUS)
-    if (message.items.isNotEmpty()) add(ChatPart.SOURCES)
-    message.change?.let { if (changeDraw(it) != ChatChangeDraw.NOTHING) add(ChatPart.CHANGE) }
-    if (message.reply_chips.isNotEmpty()) add(ChatPart.REPLY_CHIPS)
+    if (message.items.isNotEmpty()) add(ChatPart.ITEMS)
+    if (message.change != null) add(ChatPart.CHANGE)
+    if (reply != null) {
+        if (reply.graph != null) add(ChatPart.GRAPH)
+        if (reply.rows.isNotEmpty()) add(ChatPart.ROWS)
+        if (reply.photos != null) add(ChatPart.PHOTOS)
+        if (reply.faces.isNotEmpty()) add(ChatPart.FACES)
+        if (reply.more != null) add(ChatPart.MORE)
+        if (reply.add != null) add(ChatPart.ADD)
+        if (reply.source != null) add(ChatPart.SOURCE)
+        if (reply.note.isNotEmpty()) add(ChatPart.NOTE)
+        if (reply.buttons.isNotEmpty()) add(ChatPart.BUTTONS)
+    }
     if (message.ended != null) add(ChatPart.ENDED)
-    if (message.actions.isNotEmpty() && !message.streaming) add(ChatPart.ACTIONS)
 }
 
 internal sealed interface ChatMenuEntry {
@@ -112,7 +109,3 @@ internal fun plusEntries(composer: RoomChatComposer, canVoice: Boolean): List<Ch
     if (composer.attach_selector_id.isNotEmpty() || composer.attach_label.isNotEmpty()) add(ChatPlus.PHOTO)
     if (canVoice && composer.voice_label.isNotEmpty()) add(ChatPlus.VOICE)
 }
-
-/** Each column's share of a table's width, by its longest cell: an amount and its currency stay on one line. */
-internal fun columnShares(rows: List<List<String>>): List<Float> =
-    List(rows.maxOfOrNull { it.size } ?: 0) { column -> rows.maxOf { it.getOrNull(column).orEmpty().length } + 2f }

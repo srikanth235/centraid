@@ -43,8 +43,6 @@ import centraid.core.v1.RoomCalendarView
 import centraid.core.v1.RoomCategoryGrid
 import centraid.core.v1.RoomCategoryTile
 import centraid.core.v1.RoomChatBanner
-import centraid.core.v1.RoomChatChange
-import centraid.core.v1.RoomChatChangeState
 import centraid.core.v1.RoomChatPhase
 import centraid.core.v1.RoomChatSetup
 import centraid.core.v1.RoomChip
@@ -84,7 +82,7 @@ import org.centraid.android.kit.Surface
 import org.centraid.android.kit.UndoPill
 import org.centraid.android.kit.appAccent
 import org.centraid.android.room.chat.ChatBannerCard
-import org.centraid.android.room.chat.ChatChangeView
+import org.centraid.android.room.chat.ChatButtons
 import org.centraid.android.room.chat.ChatGlyphKey
 import org.centraid.android.room.chat.ChatPill
 import org.centraid.android.room.chat.ChatSetupCard
@@ -340,20 +338,19 @@ class RoomCardPressTest {
         fun action(label: String) = RoomAction(label = label, selector_id = label, enabled = true)
         val save = RoomExplicitSave(save_enabled = true, save_selector_id = "save", save_label = "Save")
         val setup = RoomChatSetup(phase = RoomChatPhase.ROOM_CHAT_PHASE_OFFER, title = "Chat", actions = listOf(action("Download")))
-        val change = RoomChatChange(state = RoomChatChangeState.ROOM_CHAT_CHANGE_STATE_PROPOSED, actions = listOf(action("Confirm")))
         inBothThemes(
             content = {
                 RoomSheetHeader("Event", save, "", taps::add)
                 HeaderKey("Sliders", "Filter", "filter", active = true) { taps += "filter" }
                 ChatSetupCard(setup, taps::add)
                 ChatBannerCard(RoomChatBanner(title = "Chat", action = action("Update")), taps::add)
-                ChatChangeView(change, taps::add)
+                ChatButtons(listOf(action("Eating out").copy(primary = true)), taps::add)
                 val ink = appAccent("")
                 ChatGlyphKey("ArrowUp", "Send", "send", ink.onFill, fill = ink.fill) { taps += "send" }
                 ChatGlyphKey("ArrowUp", "Send", "disabled", Surface.meta, enabled = false, fill = Surface.border) { taps += "disabled" }
             },
             check = {
-                for (id in listOf("save", "filter", "Download", "Update", "Confirm", "send", "disabled")) {
+                for (id in listOf("save", "filter", "Download", "Update", "Eating out", "send", "disabled")) {
                     val node = rule.onNodeWithTag(id).assertIsDisplayed()
                     val bounds = node.fetchSemanticsNode().boundsInRoot
                     val inset = with(rule.density) { if (id == "send" || id == "filter") 14.dp.toPx() else 11.dp.toPx() }
