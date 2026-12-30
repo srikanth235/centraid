@@ -54,4 +54,30 @@
         <item name="android:textFontWeight" tools:targetApi="28">600</item>
         <item name="android:letterSpacing">-0.02</item>
     </style>
+
+    <style name="MemberPrompt">
+        <item name="android:background">@drawable/member_surface</item>
+        <item name="android:clipToOutline" tools:targetApi="31">true</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:padding">16dp</item>
+    </style>
+
+    <style name="MemberWords.Plain.Prompt">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:importantForAccessibility">yes</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textColor">@color/centraid_text_body</item>
+        <item name="android:textSize">15sp</item>
+    </style>
+
+    <style name="MemberWords.Big.Prompt">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:importantForAccessibility">yes</item>
+        <item name="android:maxLines">3</item>
+        <item name="android:textColor">@color/centraid_text_ink</item>
+        <item name="android:textSize">20sp</item>
+    </style>
 </resources>

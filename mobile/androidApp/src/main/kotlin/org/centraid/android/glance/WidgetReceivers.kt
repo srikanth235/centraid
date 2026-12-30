@@ -51,6 +51,12 @@ public class MediumWidget : YourWidget()
 
 public class LargeWidget : YourWidget()
 
+public class TodayWidget : YourWidget()
+
+public class RemindersWidget : YourWidget()
+
+public class HealthWidget : YourWidget()
+
 public class ConfirmWidget : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val slot = intent.getIntExtra(MemberWidgets.SLOT, 0)
@@ -82,7 +88,7 @@ public class ChooseWidgetActivity : ComponentActivity() {
         val slot = intent.getIntExtra(MemberWidgets.SLOT, 0)
         val response = Intent().putExtra(MemberWidgets.SLOT, slot)
         setResult(RESULT_CANCELED, response)
-        if (!MemberWidgets.unlocked(this) || slot !in MemberWidgets.placed(this) ||
+        if (!MemberWidgets.unlocked(this) || slot !in MemberWidgets.chosen(this) ||
             getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked == true
         ) return finish()
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)

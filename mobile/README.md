@@ -124,7 +124,7 @@ Start at the [Android session](androidApp/src/main/kotlin/org/centraid/android/s
 
 ### Home Screen widgets
 
-The phone gallery offers Today, Reminders, Health and Your widget. For Your widget, use Settings → Widgets or choose Add as widget from a reminder list, saved filter, note, person, savings goal or album. The [room](../crates/screens/src/room/member_widgets) supplies the preview, controls and placement instructions. Saving a recipe updates its placed copies. Each phone keeps its own placements.
+The phone gallery offers Today, Reminders, Health and Your widget. The first three need no choice: the phone asks for them by key, and [Rust](../crates/domain/src/apps/widgets/shipped.rs) decides what they show. For Your widget, use Settings → Widgets or choose Add as widget from a reminder list, saved filter, note, person, savings goal or album. The [room](../crates/screens/src/room/member_widgets) supplies the preview, controls and placement instructions. Saving a recipe updates its placed copies. Each phone keeps its own placements.
 
 The [Rust widget protocol](../crates/core/src/device/member_widgets.rs) supplies the rendered rows, action tokens and refresh boundaries. The [Android provider](androidApp/src/main/kotlin/org/centraid/android/glance/WidgetReceivers.kt) runs private button broadcasts through the existing app session. Android launchers can disable widgets on force-stop. Open Centraid to resume updates. The [iPhone extension](iosApp/Widgets/YourWidget.swift) reads a protected display snapshot. Its [intents](iosApp/Shared/MemberWidgets.swift) hand the operation to the app. If a newly selected card has no current snapshot, Refresh asks the app for a fresh one.
 

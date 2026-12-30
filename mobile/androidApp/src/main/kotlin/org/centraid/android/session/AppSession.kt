@@ -17,17 +17,12 @@ import android.Manifest
 import org.centraid.android.backup.LinkFacts
 import org.centraid.android.notify.Notify
 import org.centraid.android.notify.NotifyOwner
-import org.centraid.android.glance.GlanceSnapshot
-import org.centraid.android.glance.GlanceWidgets
 import org.centraid.android.glance.MemberWidgets
-import org.centraid.android.glance.HealthSnapshot
-import org.centraid.android.glance.HealthWidget
+import org.centraid.android.glance.QuickAddShortcut
 import org.centraid.android.room.RoomClient
 import org.centraid.android.share.ShareInboxWriter
 import org.centraid.android.theme.LastAppearance
 import org.centraid.core.CentraidCore
-import centraid.core.v1.DeviceGet
-import centraid.core.v1.DeviceRequest
 import centraid.core.v1.Envelope
 import centraid.core.v1.Request
 import centraid.core.v1.RoomChange
@@ -57,7 +52,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 
 /**
  * THE PROCESS'S ONE CORE AND ITS SCREEN RUNTIME, WHOEVER ARRIVES FIRST (#1080; #1135).
@@ -156,29 +150,9 @@ internal object AppSession {
 
         suspend fun refreshWidgets(refreshNotifications: Boolean) = widgetLock.withLock {
             val owner = if (refreshNotifications) notificationOwner.refresh() else activeVaultOwnerId
-            val validOwner = owner.takeIf(String::isNotEmpty)
-            GlanceSnapshot.store(context, currentDeviceValue(GlanceSnapshot.KEY, validOwner))
-            HealthSnapshot.store(context, currentDeviceValue(HealthSnapshot.KEY, validOwner))
-            GlanceWidgets.reload(context)
-            HealthWidget.reload(context)
-            if (owner.isNotEmpty() || notificationOwner.none) MemberWidgets.update(context, this, owner)
-        }
-
-        private suspend fun currentDeviceValue(key: String, owner: String?): String? {
-            if (owner == null) return null
-            val outcome = core.call(
-                Envelope(
-                    request_id = 0,
-                    request = Request(device = DeviceRequest(get_ = DeviceGet(key = key))),
-                ),
-            )
-            val value = when (outcome) {
-                is CoreOutcome.Answered -> outcome.value.response?.device?.takeIf { it.found }?.value_
-                is CoreOutcome.Failed -> null
-            } ?: return null
-            return runCatching {
-                value.takeIf { JSONObject(it).optString("owner_vault_id") == owner }
-            }.getOrNull()
+            if (owner.isEmpty() && !notificationOwner.none) return@withLock
+            QuickAddShortcut.refresh(context, owner)
+            MemberWidgets.update(context, this, owner)
         }
 
         suspend fun unloadAssistModel() {
@@ -443,10 +417,7 @@ internal object AppSession {
 
     /** The vault did not open: nothing saved from it stays on the Home Screen as if it were current. */
     fun vaultUnread(context: Context) {
-        GlanceSnapshot.store(context, null)
-        HealthSnapshot.store(context, null)
-        GlanceWidgets.reload(context)
-        HealthWidget.reload(context)
+        QuickAddShortcut.refresh(context, "")
         MemberWidgets.unopened(context)
     }
 

@@ -33,6 +33,7 @@ import org.centraid.design.KitWords
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -41,7 +42,10 @@ internal data class Slots(val owner: String, val ids: Map<Int, String>) {
         Slots(active, if (active == owner) ids.filterKeys { it in placed } else emptyMap())
 
     fun assign(slot: Int, id: String): Slots? =
-        copy(ids = ids + (slot to id)).takeIf { id.isNotEmpty() && it.ids.values.distinct().size <= 32 }
+        copy(ids = ids + (slot to id)).takeIf { id.isNotEmpty() && it.fits }
+
+    /** The core draws up to 32 chosen widgets, and the ready ones beside them. */
+    private val fits get() = ids.values.filterNot(ReadyWidget::isReady).distinct().size <= 32
 
     fun accepts(slot: Int, active: String, id: String): Boolean =
         owner.isNotEmpty() && owner == active && ids[slot] == id
@@ -67,7 +71,7 @@ internal data class Slots(val owner: String, val ids: Map<Int, String>) {
             val data = JSONObject(file.readFully().decodeToString())
             val slots = data.getJSONObject("slots")
             Slots(data.getString("owner"), slots.keys().asSequence().associate { it.toInt() to slots.getString(it) })
-                .takeIf { it.ids.values.distinct().size <= 32 }
+                .takeIf { it.fits }
         }.getOrNull() ?: Slots("", emptyMap())
     }
 }
@@ -102,6 +106,32 @@ internal class Drawn {
     fun forget() = tiles.clear()
 }
 
+/** The widgets that need no choice. The core knows what each one shows by its id. */
+internal enum class ReadyWidget(val provider: Class<*>, val title: String) {
+    TODAY(TodayWidget::class.java, KitWords.WIDGET_TODAY),
+    REMINDERS(RemindersWidget::class.java, KitWords.WIDGET_REMINDERS),
+    HEALTH(HealthWidget::class.java, KitWords.WIDGET_HEALTH);
+
+    fun size(place: SizeF?): MemberWidgetSize = when {
+        this == HEALTH || place == null || place.width < 220 -> MemberWidgetSize.MEMBER_WIDGET_SIZE_SMALL
+        this == TODAY && place.height > place.width * 0.75f -> MemberWidgetSize.MEMBER_WIDGET_SIZE_LARGE
+        else -> MemberWidgetSize.MEMBER_WIDGET_SIZE_MEDIUM
+    }
+
+    fun id(place: SizeF?): String {
+        val size = when (size(place)) {
+            MemberWidgetSize.MEMBER_WIDGET_SIZE_LARGE -> "large"
+            MemberWidgetSize.MEMBER_WIDGET_SIZE_MEDIUM -> "medium"
+            else -> "small"
+        }
+        return "${name.lowercase(Locale.ROOT)}/$size"
+    }
+
+    companion object {
+        fun isReady(id: String): Boolean = '/' in id
+    }
+}
+
 internal object MemberWidgets {
     private val lock = Mutex()
     private val drawn = Drawn()
@@ -122,10 +152,24 @@ internal object MemberWidgets {
 
     fun unlocked(context: Context) = context.getSystemService(UserManager::class.java)?.isUserUnlocked == true
 
-    fun placed(context: Context): Set<Int> {
-        val manager = AppWidgetManager.getInstance(context)
-        return sizes.values.flatMap { manager.getAppWidgetIds(ComponentName(context, it)).toList() }.toSet()
+    private fun slots(context: Context, provider: Class<*>): List<Int> =
+        AppWidgetManager.getInstance(context).getAppWidgetIds(ComponentName(context, provider)).toList()
+
+    fun chosen(context: Context): Set<Int> = sizes.values.flatMap { slots(context, it) }.toSet()
+
+    private fun ready(context: Context): Map<Int, ReadyWidget> =
+        ReadyWidget.entries.flatMap { widget -> slots(context, widget.provider).map { it to widget } }.toMap()
+
+    fun placed(context: Context): Set<Int> = chosen(context) + ready(context).keys
+
+    private fun kept(context: Context, owner: String, slots: Set<Int>): Slots {
+        val saved = Slots.read(file(context)).retained(owner, slots)
+        val ready = ready(context).filterKeys { it in slots }
+        return saved.copy(ids = saved.ids + ready.mapValues { (slot, widget) -> widget.id(place(context, slot)) })
     }
+
+    private fun place(context: Context, slot: Int): SizeF? =
+        sizes(AppWidgetManager.getInstance(context).getAppWidgetOptions(slot)).firstOrNull()
 
     /** Text size, light or dark, language and direction, and the colors of the wallpaper: a widget's words are in its picture. */
     const val LOOKS = ActivityInfo.CONFIG_FONT_SCALE or ActivityInfo.CONFIG_UI_MODE or ActivityInfo.CONFIG_LOCALE or
@@ -147,6 +191,10 @@ internal object MemberWidgets {
         val name = AppWidgetManager.getInstance(context).getAppWidgetInfo(slot)?.provider?.className
         return sizes.entries.firstOrNull { it.value.name == name }?.key
     }
+
+    private fun blank(context: Context, slot: Int, ready: ReadyWidget?, ask: String): MemberWidgetCard =
+        if (ready == null) MemberViews.blank(sizeOf(context, slot), ask)
+        else MemberViews.blank(ready.size(place(context, slot)), KitWords.WIDGET_OPEN, ready.title)
 
     fun canPin(context: Context): Boolean = Build.VERSION.SDK_INT >= 26 &&
         AppWidgetManager.getInstance(context).isRequestPinAppWidgetSupported
@@ -206,7 +254,7 @@ internal object MemberWidgets {
     /** The vault in front is [owner]'s now, or there is none: what another vault left goes. */
     fun front(context: Context, owner: String, slots: Set<Int> = placed(context)): Slots {
         val saved = Slots.read(file(context))
-        val next = saved.retained(owner, slots)
+        val next = kept(context, owner, slots)
         if (saved.owner != owner) clear(context, slots, if (owner.isEmpty()) KitWords.WIDGET_OPEN else KitWords.WIDGET_CHOOSE)
         if (owner.isEmpty()) file(context).delete() else if (saved != next) next.write(file(context))
         return next
@@ -233,8 +281,8 @@ internal object MemberWidgets {
         if (owner.isEmpty() || session.notificationOwner.awaitOwner() != owner) return false
         return lock.withLock {
             val slots = placed(context)
-            if (slot !in slots || session.activeVaultOwnerId != owner) return@withLock false
-            val saved = Slots.read(file(context)).retained(owner, slots)
+            if (slot !in chosen(context) || session.activeVaultOwnerId != owner) return@withLock false
+            val saved = kept(context, owner, slots)
             val next = saved.assign(slot, recipe) ?: return@withLock false
             val result = session.core.widgetRequest(MemberWidgetRequest(owner_vault_id = owner, replace = next.placements()))
             val snapshot = result?.snapshot ?: return@withLock false
@@ -255,7 +303,7 @@ internal object MemberWidgets {
         if (!unlocked(context) || session.notificationOwner.awaitOwner() != owner) return false
         val answer = lock.withLock {
             val slots = placed(context)
-            val saved = Slots.read(file(context)).retained(owner, slots)
+            val saved = kept(context, owner, slots)
             if (!saved.accepts(slot, session.activeVaultOwnerId, id) || saved.owner != owner) return false
             val request = MemberWidgetRequest(owner_vault_id = owner)
             val fresh = session.core.widgetRequest(request.copy(replace = saved.placements()))?.snapshot ?: return false
@@ -285,13 +333,14 @@ internal object MemberWidgets {
         val images = widgetPictures(context, session.rooms, cards.values)
         val manager = AppWidgetManager.getInstance(context)
         if (session.activeVaultOwnerId != saved.owner || !unlocked(context)) return clear(context, slots)
+        val ready = ready(context)
         for (slot in slots.intersect(placed(context))) {
             val id = saved.ids[slot]
             val card = cards[id]
-            val shown = card ?: MemberViews.blank(sizeOf(context, slot), if (id == null) KitWords.WIDGET_CHOOSE else KitWords.WIDGET_CHOOSE_ANOTHER)
+            val shown = card ?: blank(context, slot, ready[slot], if (id == null) KitWords.WIDGET_CHOOSE else KitWords.WIDGET_CHOOSE_ANOTHER)
             val sizes = sizes(manager.getAppWidgetOptions(slot))
             drawn.changed(slot, saved.owner, shown, sizes, images.keys.toSet()) {
-                val tap = if (card == null) chooser(context, slot) else null
+                val tap = if (card == null) (if (slot in ready) app(context) else chooser(context, slot)) else null
                 manager.updateAppWidget(slot, MemberViews.draw(context, shown, images, saved.owner, slot, sizes, tap))
             }
         }
@@ -320,6 +369,9 @@ internal object MemberWidgets {
         return told.filter { it.width >= 40 && it.height >= 40 }.distinct()
     }
 
+    private fun app(context: Context): PendingIntent =
+        PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+
     private fun chooser(context: Context, slot: Int): PendingIntent {
         val choose = Intent(context, ChooseWidgetActivity::class.java)
             .setAction(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE)
@@ -335,11 +387,12 @@ internal object MemberWidgets {
 
     private fun clear(context: Context, slots: Set<Int>, ask: String = KitWords.WIDGET_OPEN) {
         val manager = AppWidgetManager.getInstance(context)
-        val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val ready = ready(context)
         for (slot in slots) {
             drawn.forget(slot)
-            val blank = MemberViews.blank(sizeOf(context, slot), ask)
-            manager.updateAppWidget(slot, MemberViews.draw(context, blank, emptyMap(), "", slot, sizes(manager.getAppWidgetOptions(slot)), open))
+            val blank = blank(context, slot, ready[slot], ask)
+            val sizes = sizes(manager.getAppWidgetOptions(slot))
+            manager.updateAppWidget(slot, MemberViews.draw(context, blank, emptyMap(), "", slot, sizes, app(context)))
         }
         schedule(context, null)
     }

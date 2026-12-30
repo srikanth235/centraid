@@ -294,39 +294,33 @@
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/member_large" />
         </receiver>
-        <!-- Home-screen widgets (`glance/`): home_screen only (never keyguard). -->
+        <!-- The widgets that need no choice. No widget is ever offered for a locked phone. -->
         <receiver
-            android:name="org.centraid.android.glance.UpNextWidget"
-            android:exported="true"
+            android:name=".glance.TodayWidget"
+            android:exported="false"
             android:label="@string/widget_today">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/glance_up_next_info" />
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/ready_today" />
         </receiver>
         <receiver
-            android:name="org.centraid.android.glance.RemindersWidget"
-            android:exported="true"
+            android:name=".glance.RemindersWidget"
+            android:exported="false"
             android:label="@string/widget_reminders">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/glance_reminders_info" />
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/ready_reminders" />
         </receiver>
         <receiver
-            android:name="org.centraid.android.glance.HealthWidget"
-            android:exported="true"
+            android:name=".glance.HealthWidget"
+            android:exported="false"
             android:label="@string/widget_health">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/glance_health_info" />
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/ready_health" />
         </receiver>
 
         <!-- THE TWO WAYS "BACK UP NOW" KEEPS THE PROCESS ALIVE (#1080). Neither

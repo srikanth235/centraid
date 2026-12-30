@@ -18,6 +18,7 @@ import android.widget.Chronometer
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.view.children
 import centraid.core.v1.MemberWidgetBar
 import centraid.core.v1.MemberWidgetButton
@@ -31,6 +32,7 @@ import centraid.core.v1.MemberWidgetRow
 import centraid.core.v1.MemberWidgetSize
 import centraid.core.v1.MemberWidgetSpan
 import org.centraid.android.R
+import org.centraid.android.session.AppSession
 import org.centraid.design.KitWords
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -88,30 +90,71 @@ class MemberWidgetTest {
         val full = Slots("a", (1..32).associateWith { it.toString() })
         assertNull(full.assign(33, "new"))
         assertEquals(32, full.assign(33, "1")?.placements()?.ids?.size)
+        assertEquals(33, full.assign(33, ReadyWidget.HEALTH.id(null))?.placements()?.ids?.size)
     }
 
     @Test
     fun openingAnotherVaultOrNoneLeavesNothingOfTheFirst() {
         val manager = AppWidgetManager.getInstance(context)
         val file = MemberWidgets.file(context)
-        val place = AppWidgetProviderInfo().apply { provider = ComponentName(context, SmallWidget::class.java) }
+        fun place(slot: Int, kind: Class<*>) = shadowOf(manager).addBoundWidget(
+            slot, AppWidgetProviderInfo().apply { provider = ComponentName(context, kind) },
+        )
         for ((index, owner) in listOf("a", "b", "", null).withIndex()) {
-            val slot = index + 1
-            shadowOf(manager).addBoundWidget(slot, place)
-            val first = Slots("a", mapOf(slot to "x"))
+            val chosen = index * 10
+            val ready = ReadyWidget.entries.associateBy { chosen + 1 + it.ordinal }
+            place(chosen, SmallWidget::class.java)
+            for ((slot, widget) in ready) place(slot, widget.provider)
+            val slots = ready.keys + chosen
+            val first = MemberWidgets.front(context, "a", slots).assign(chosen, "x")!!
+            assertEquals("today/small", first.ids[chosen + 1])
+            assertEquals(ready.size + 1, first.ids.size)
             first.write(file)
             val shown = card.copy(size = MemberWidgetSize.MEMBER_WIDGET_SIZE_SMALL)
-            manager.updateAppWidget(slot, MemberViews.draw(context, shown, emptyMap(), "a", slot))
-            fun spoken() = all(shadowOf(manager).getViewFor(slot)).mapNotNull { it.contentDescription?.toString() }
-            assertTrue(spoken().containsAll(listOf(card.spoken, card.rows[0].button!!.spoken)))
-            if (owner == null) MemberWidgets.unopened(context) else MemberWidgets.front(context, owner)
-            val ask = if (owner == "b") KitWords.WIDGET_CHOOSE else KitWords.WIDGET_OPEN
-            if (owner == "a") assertTrue(card.spoken in spoken())
-            else assertEquals(listOf("${KitWords.WIDGET_MEMBER}. $ask"), spoken())
-            val kept = if (owner == "a" || owner == null) first else Slots(owner, emptyMap())
+            for (slot in slots) manager.updateAppWidget(slot, MemberViews.draw(context, shown, emptyMap(), "a", slot))
+            fun spoken(slot: Int) = all(shadowOf(manager).getViewFor(slot)).mapNotNull { it.contentDescription?.toString() }
+            for (slot in slots) assertTrue(spoken(slot).containsAll(listOf(card.spoken, card.rows[0].button!!.spoken)))
+            if (owner == null) MemberWidgets.unopened(context) else MemberWidgets.front(context, owner, slots)
+            for (slot in slots) {
+                if (owner == "a") {
+                    assertTrue(card.spoken in spoken(slot))
+                    continue
+                }
+                val ask = if (owner == "b" && slot == chosen) KitWords.WIDGET_CHOOSE else KitWords.WIDGET_OPEN
+                assertEquals(listOf("${ready[slot]?.title ?: KitWords.WIDGET_MEMBER}. $ask"), spoken(slot))
+            }
+            val kept = when (owner) {
+                "" -> Slots("", emptyMap())
+                "b" -> Slots("b", first.ids - chosen)
+                else -> first
+            }
             assertEquals(kept, Slots.read(file))
             assertEquals(owner != "", file.baseFile.exists())
         }
+    }
+
+    @Test
+    fun aReadyWidgetShowsWhatFillsItsPlaceBest() {
+        val places = listOf(null, SizeF(180f, 200f), SizeF(340f, 200f), SizeF(340f, 460f), SizeF(270f, 300f))
+        fun ids(widget: ReadyWidget) = places.map { widget.id(it).substringAfter("/") }
+        assertEquals(listOf("small", "small", "medium", "large", "large"), ids(ReadyWidget.TODAY))
+        assertEquals(listOf("small", "small", "medium", "medium", "medium"), ids(ReadyWidget.REMINDERS))
+        assertEquals(List(places.size) { "small" }, ids(ReadyWidget.HEALTH))
+        assertEquals("reminders/medium", ReadyWidget.REMINDERS.id(places[2]))
+    }
+
+    @Test
+    fun theLauncherAddsAReminderOnlyWhileItsVaultIsOpen() {
+        fun link() = ShortcutManagerCompat.getDynamicShortcuts(context).singleOrNull()?.intent?.dataString
+        QuickAddShortcut.refresh(context, "vault/one")
+        assertEquals("centraid://open/task/new?owner_vault_id=vault%2Fone", link())
+        QuickAddShortcut.refresh(context, "two")
+        assertEquals("centraid://open/task/new?owner_vault_id=two", link())
+        AppSession.vaultUnread(context)
+        assertNull(link())
+        QuickAddShortcut.refresh(context, "two")
+        QuickAddShortcut.refresh(context, "")
+        assertNull(link())
     }
 
     @Test

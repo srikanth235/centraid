@@ -77,11 +77,11 @@ internal fun widgetPaint(
 /** Every widget, on the Home Screen and inside Centraid. */
 internal object MemberViews {
     /** What stands where no widget is chosen, where the chosen one was deleted, or where it cannot be read. */
-    fun blank(size: MemberWidgetSize?, ask: String): MemberWidgetCard {
+    fun blank(size: MemberWidgetSize?, ask: String, title: String = KitWords.WIDGET_MEMBER): MemberWidgetCard {
         return MemberWidgetCard(
             size = size ?: MemberWidgetSize.MEMBER_WIDGET_SIZE_SMALL, drawing = MemberWidgetDrawing.MEMBER_WIDGET_DRAWING_SAY,
-            tone = MemberWidgetTone.MEMBER_WIDGET_TONE_QUIET, label = KitWords.WIDGET_MEMBER, answer = ask,
-            spoken = "${KitWords.WIDGET_MEMBER}. $ask",
+            tone = MemberWidgetTone.MEMBER_WIDGET_TONE_QUIET, label = title, answer = ask,
+            spoken = "$title. $ask",
         )
     }
 
