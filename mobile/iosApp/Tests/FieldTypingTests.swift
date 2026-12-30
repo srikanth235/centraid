@@ -188,7 +188,7 @@ final class FieldTypingTests: XCTestCase {
         reply.field.text.acceptedSeq = 13
         let controller = try XCTUnwrap(window.rootViewController as? UIHostingController<RoomFactsBlock>)
         controller.rootView = block(reply)
-        turn(0.3)
+        _ = try drawn { sent.isEmpty ? nil : true }
         XCTAssertEqual(sent, [edit.autosaveSelectorID])
         XCTAssertEqual(input.text, "abcd")
         reply.field.text.value = "abcd"

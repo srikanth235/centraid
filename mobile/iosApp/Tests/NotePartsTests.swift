@@ -480,8 +480,8 @@ final class NoteWritingTests: XCTestCase {
         try askForALink(core, in: window)
         answerWithALink(core)
         core.asks = false
-        let words = try drawn { editors(in: window).first { $0.isFirstResponder } }
-        XCTAssertEqual(words.selectedRange, NSRange(location: 25, length: 0))
+        let after = NSRange(location: 25, length: 0)
+        _ = try drawn { editors(in: window).first { $0.isFirstResponder && $0.selectedRange == after } }
     }
 
     func testAChangeAfterACancelledSheetDoesNotOpenTheKeyboard() throws {
