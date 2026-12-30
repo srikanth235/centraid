@@ -56,10 +56,12 @@ struct ChatPhotosView: View {
     }
 
     private func cell(_ tile: Centraid_Core_V1_RoomPhotoTile, _ width: CGFloat, _ height: CGFloat) -> some View {
-        Button { onTap(tile.selectorID) } label: {
+        let place = places[tile.thumb.ref]
+        let last = photos.hasMore && tile.selectorID == tiles.last?.selectorID
+        return Button { onTap(tile.selectorID) } label: {
             ZStack {
                 Surface.fill
-                if let place = places[tile.thumb.ref] {
+                if let place {
                     ContentImage(
                         path: place.path,
                         assetIdentifier: place.assetIdentifier,
@@ -71,13 +73,14 @@ struct ChatPhotosView: View {
             }
             .frame(width: width, height: height)
             .clipped()
+            .photoTileMarks(tile, duration: last ? "" : tile.durationLabel, drawn: place != nil)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(tile.a11YLabel)
         .accessibilityIdentifier(tile.selectorID)
         .overlay(alignment: .bottomTrailing) {
-            if photos.hasMore, tile.selectorID == tiles.last?.selectorID { more }
+            if last { more }
         }
     }
 

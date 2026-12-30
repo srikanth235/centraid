@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Column
@@ -30,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -51,6 +53,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import centraid.core.v1.RoomChange
@@ -78,6 +81,7 @@ internal class ChatEnv(
 
 private class ChatHeld {
     var open by mutableStateOf(false)
+    var at by mutableIntStateOf(0)
     var selecting by mutableStateOf(false)
 }
 
@@ -122,7 +126,7 @@ internal fun ChatMessageView(message: RoomChatMessage, env: ChatEnv, modifier: M
             column(Modifier)
         } else {
             column(Modifier.chatHold(menu))
-            ChatMessageMenu(message, menu)
+            Box(Modifier.offset { IntOffset(0, menu.held.at) }) { ChatMessageMenu(message, menu) }
         }
     }
 }
@@ -168,7 +172,8 @@ private fun Modifier.chatHold(menu: ChatMenu): Modifier {
     if (menu.entries.isEmpty()) return this
     val haptics = LocalHapticFeedback.current
     return pointerInput(menu.held) {
-        detectTapGestures(onLongPress = {
+        detectTapGestures(onLongPress = { at ->
+            menu.held.at = at.y.toInt()
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
             menu.held.open = true
         })

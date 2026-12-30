@@ -892,44 +892,11 @@ private struct PhotoTileView: View {
         .frame(width: item.side, height: item.side)
         .clipped()
         .overlay { if tile.existing { Surface.page.opacity(0.55) } }
-        .overlay(alignment: .bottomLeading) {
-            if tile.starred {
-                CentraidIconView(iconKey: "Star", tint: Color.white, size: 14, solid: true)
-                    .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
-                    .padding(6)
-            }
-        }
-        .overlay(alignment: .bottomTrailing) {
-            HStack(spacing: 4) {
-                let duration = tile.durationLabel.isEmpty && tile.kind == .video ? movieClock : tile.durationLabel
-                if !duration.isEmpty {
-                    Text(duration)
-                        .kitType(.badge)
-                        .kitHeld()
-                        .kitStrong()
-                        .foregroundStyle(imageLocation == nil ? Surface.meta : Color.white)
-                        .shadow(color: .black.opacity(imageLocation == nil ? 0 : 0.5), radius: 2, y: 1)
-                }
-                if !tile.badge.isEmpty {
-                    Text(tile.badge)
-                        .kitType(.badge)
-                        .kitHeld()
-                        .kitStrong()
-                        .foregroundStyle(Surface.ink)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Surface.card, in: Capsule())
-                }
-                if tile.originalComing {
-                    CentraidIconView(iconKey: "ArrowDown", tint: Surface.ink, size: 12)
-                        .frame(width: 22, height: 22)
-                        .background(Surface.card.opacity(0.8), in: Circle())
-                }
-            }
-            .padding(6)
-        }
+        .photoTileMarks(
+            tile,
+            duration: tile.durationLabel.isEmpty && tile.kind == .video ? movieClock : tile.durationLabel,
+            drawn: imageLocation != nil
+        )
         .overlay(alignment: .topTrailing) {
             if mark == .existing {
                 CentraidIconView(iconKey: "Check", tint: Surface.meta, size: 12)
@@ -1621,6 +1588,49 @@ private struct PhotoFootEdge: ViewModifier {
             content.clearBottomScrollEdge()
         } else {
             content.softBottomScrollEdge()
+        }
+    }
+}
+
+extension View {
+    /// The star, a video's length and what else a photo's tile says in its lower corners.
+    func photoTileMarks(_ tile: Centraid_Core_V1_RoomPhotoTile, duration: String, drawn: Bool) -> some View {
+        overlay(alignment: .bottomLeading) {
+            if tile.starred {
+                CentraidIconView(iconKey: "Star", tint: Color.white, size: 14, solid: true)
+                    .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
+                    .padding(6)
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            HStack(spacing: 4) {
+                if !duration.isEmpty {
+                    Text(duration)
+                        .kitType(.badge)
+                        .kitHeld()
+                        .kitStrong()
+                        .foregroundStyle(drawn ? Color.white : Surface.meta)
+                        .shadow(color: .black.opacity(drawn ? 0.5 : 0), radius: 2, y: 1)
+                }
+                if !tile.badge.isEmpty {
+                    Text(tile.badge)
+                        .kitType(.badge)
+                        .kitHeld()
+                        .kitStrong()
+                        .foregroundStyle(Surface.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Surface.card, in: Capsule())
+                }
+                if tile.originalComing {
+                    CentraidIconView(iconKey: "ArrowDown", tint: Surface.ink, size: 12)
+                        .frame(width: 22, height: 22)
+                        .background(Surface.card.opacity(0.8), in: Circle())
+                }
+            }
+            .padding(6)
         }
     }
 }

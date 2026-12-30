@@ -59,11 +59,21 @@ struct ChatChangeView: View {
         if !change.fields.isEmpty {
             KitWrapLayout(spacing: 8, lineSpacing: 8, constrainToWidth: true) {
                 ForEach(Array(change.fields.enumerated()), id: \.offset) { _, field in
-                    ChatFieldKey(field: field, onTap: onTap)
+                    ChatFieldKey(field: field, hueKey: hueKey, onTap: onTap)
                 }
             }
         }
         if change.hasConfirm { confirm(change.confirm) }
+    }
+
+    private var hueKey: String {
+        switch change.rows.first?.mark.kind {
+        case .check(let mark)?: mark.hueKey
+        case .glyph(let mark)?: mark.hueKey
+        case .initials(let mark)?: mark.hueKey
+        case .dot(let mark)?: mark.hueKey
+        default: ""
+        }
     }
 
     private func confirm(_ action: Centraid_Core_V1_RoomAction) -> some View {
@@ -234,7 +244,10 @@ private struct ChatKeepMark: View {
 /// A detail as a key: it opens a menu, or the small sheet the core draws.
 private struct ChatFieldKey: View {
     let field: Centraid_Core_V1_RoomChatChangeField
+    let hueKey: String
     let onTap: (String) -> Void
+
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         if field.hasMenu {
@@ -257,11 +270,16 @@ private struct ChatFieldKey: View {
         field.a11YLabel.isEmpty || field.a11YLabel == field.label ? field.label : "\(field.a11YLabel), \(field.label)"
     }
 
+    private var tint: Color {
+        if let app = KitHue.appId(hueKey) { return AppAccent(app).text }
+        return KitHue.color(hueKey, scheme: scheme) ?? Surface.meta
+    }
+
     private func face(opens: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         return HStack(spacing: 7) {
             if !field.icon.isEmpty {
-                CentraidIconView(iconKey: field.icon, tint: Surface.body, size: 16, grows: true)
+                CentraidIconView(iconKey: field.icon, tint: tint, size: 16, grows: true)
             }
             Text(field.label)
                 .kitScaledFont(15, weight: .semibold)

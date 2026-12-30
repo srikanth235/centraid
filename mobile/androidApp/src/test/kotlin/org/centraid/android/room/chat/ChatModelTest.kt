@@ -45,6 +45,13 @@ class ChatModelTest {
     }
 
     @Test
+    fun theKeyToTheLatestStandsOnlyOverMoreThanAThirdOfAPage() {
+        assertFalse(offersLatest(hidden = 200, viewport = 600))
+        assertTrue(offersLatest(hidden = 201, viewport = 600))
+        assertFalse(offersLatest(hidden = 100, viewport = 0))
+    }
+
+    @Test
     fun aChatWithMessagesDrawsNoGreeting() {
         val thread = RoomChatThread(
             messages = listOf(RoomChatMessage(key = "1", mine = true)),

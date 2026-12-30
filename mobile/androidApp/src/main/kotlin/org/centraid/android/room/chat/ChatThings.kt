@@ -40,6 +40,7 @@ import centraid.core.v1.RoomMark
 import org.centraid.android.kit.CentraidIcon
 import org.centraid.android.kit.KitGeometry
 import org.centraid.android.kit.KitText
+import org.centraid.android.kit.HoldGridText
 import org.centraid.android.kit.KitType
 import org.centraid.android.kit.LocalRowGround
 import org.centraid.android.kit.Surface
@@ -149,7 +150,16 @@ private fun ChatMorePhotos(more: RoomAction, onTap: (String) -> Unit, modifier: 
         Box(
             Modifier.heightIn(min = 28.dp).clip(CircleShape).background(Surface.ink).padding(horizontal = 10.dp),
             contentAlignment = Alignment.Center,
-        ) { Text(more.label, style = kitTextStyle(KitType.Subtitle).copy(fontWeight = FontWeight.SemiBold).asWritten(), color = Surface.page) }
+        ) {
+            HoldGridText {
+                Text(
+                    more.label,
+                    style = kitTextStyle(KitType.Subtitle).copy(fontWeight = FontWeight.SemiBold).asWritten(),
+                    color = Surface.page,
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }
 

@@ -139,6 +139,9 @@ enum ChatThreadScroll {
     /// bottom only for a reader who went there.
     static func followsBottom(atBottom: Bool, held: Bool, streaming: Bool) -> Bool { atBottom && !held && streaming }
 
+    /// The key to the latest covers the page, so it stands only over more than a third of a page unread.
+    static func offersLatest(hidden: CGFloat, viewport: CGFloat) -> Bool { viewport > 0 && hidden > viewport / 3 }
+
     static func lastQuestionKey(_ messages: [Centraid_Core_V1_RoomChatMessage]) -> String? {
         messages.last(where: \.mine)?.key
     }

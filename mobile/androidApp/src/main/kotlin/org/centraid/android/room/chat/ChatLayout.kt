@@ -194,7 +194,7 @@ internal fun ChatHeader(header: RoomHeader, onTap: (String) -> Unit) {
                         lineHeight = 22.sp,
                         fontWeight = FontWeight.SemiBold,
                         textAlign = TextAlign.Center,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false).semantics { heading() },
                     )

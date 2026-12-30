@@ -194,6 +194,8 @@ final class ChatShellTests: XCTestCase {
         XCTAssertFalse(ChatThreadScroll.followsBottom(atBottom: false, held: false, streaming: true))
         XCTAssertFalse(ChatThreadScroll.followsBottom(atBottom: true, held: false, streaming: false))
         XCTAssertFalse(ChatThreadScroll.followsBottom(atBottom: true, held: true, streaming: true))
+        XCTAssertFalse(ChatThreadScroll.offersLatest(hidden: 200, viewport: 600))
+        XCTAssertTrue(ChatThreadScroll.offersLatest(hidden: 201, viewport: 600))
 
         let messages = [
             answer { $0.key = "q1"; $0.mine = true },

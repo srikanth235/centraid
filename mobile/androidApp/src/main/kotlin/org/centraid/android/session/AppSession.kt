@@ -318,26 +318,18 @@ internal object AppSession {
         android.util.Log.i("CentraidDev", "ready")
     }
 
-    /**
-     * `say:What is due?` asks Chat a question and waits for the whole answer. The room can still be settling
-     * just after a launch, so a question the thread does not show is sent again.
-     */
+    /** `say:What is due?` asks Chat a question and waits for the whole answer. */
     private suspend fun say(rooms: RoomClient, question: String) {
         fun thread(shown: Map<String, RoomShown>): RoomChatThread? =
             shown[rooms.activeTab.value]?.room?.ready?.blocks?.firstNotNullOfOrNull { it.chat_thread }
-        fun asked(): Int = thread(rooms.tabs.value)?.messages.orEmpty().size
-        val before = asked()
-        repeat(20) {
-            if (asked() > before) return@repeat
-            val shown = rooms.tabs.first { thread(it)?.composer?.enabled == true }
-            val instance = shown[rooms.activeTab.value]?.instance ?: return
-            val composer = thread(shown)?.composer ?: return
-            val seq = (composer.draft?.accepted_seq ?: 0L) + 1
-            rooms.change(instance, RoomChange(selector_id = composer.text_selector_id, seq = seq, text = question))
-            rooms.tap(instance, composer.send_selector_id, composer.text_selector_id, seq + 1)
-        }
-        rooms.tabs.first { shown ->
-            thread(shown)?.let { it.composer?.streaming != true && it.messages.lastOrNull()?.mine == false } == true
+        val shown = rooms.tabs.first { thread(it)?.composer?.enabled == true }
+        val instance = shown[rooms.activeTab.value]?.instance ?: return
+        val composer = thread(shown)?.composer ?: return
+        val seq = (composer.draft?.accepted_seq ?: 0L) + 1
+        rooms.change(instance, RoomChange(selector_id = composer.text_selector_id, seq = seq, text = question))
+        rooms.tap(instance, composer.send_selector_id, composer.text_selector_id, seq + 1)
+        rooms.tabs.first { now ->
+            thread(now)?.let { it.composer?.streaming != true && it.messages.lastOrNull()?.mine == false } == true
         }
     }
 

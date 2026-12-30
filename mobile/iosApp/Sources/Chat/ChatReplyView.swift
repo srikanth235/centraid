@@ -68,6 +68,7 @@ struct ChatRowsCard: View {
 
     private var last: Int { reply.rows.count - 1 }
     private var hasKeys: Bool { reply.hasMore || reply.hasAdd }
+    private var marked: Bool { reply.rows.contains(where: \.hasMark) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -88,8 +89,9 @@ struct ChatRowsCard: View {
     private func key(_ action: Centraid_Core_V1_RoomAction) -> some View {
         Button { onTap(action.selectorID) } label: {
             HStack(spacing: 12) {
-                if !action.icon.isEmpty {
+                if marked || !action.icon.isEmpty {
                     CentraidIconView(iconKey: action.icon, tint: Surface.body, size: 20)
+                        .opacity(action.icon.isEmpty ? 0 : 1)
                         .frame(width: 32)
                         .accessibilityHidden(true)
                 }

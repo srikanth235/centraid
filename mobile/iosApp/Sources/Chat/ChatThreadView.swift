@@ -16,6 +16,7 @@ struct RoomChatThreadBlock: View {
     @State private var draft = ""
     @State private var sync = RoomTextSync()
     @State private var atBottom = true
+    @State private var farBelow = false
     @State private var layout = ChatLayoutBox()
     @State private var viewportHeight: CGFloat = 0
     @State private var dictation = ChatDictation()
@@ -205,6 +206,8 @@ struct RoomChatThreadBlock: View {
     private func refreshBottom() {
         let near = layout.edge <= layout.viewport + 40
         if near != atBottom { atBottom = near }
+        let far = ChatThreadScroll.offersLatest(hidden: layout.edge - layout.viewport, viewport: layout.viewport)
+        if far != farBelow { farBelow = far }
     }
 
     // MARK: foot
@@ -234,7 +237,7 @@ struct RoomChatThreadBlock: View {
 
     @ViewBuilder
     private func latestKey(_ toLatest: (() -> Void)?) -> some View {
-        if let toLatest, !atBottom, !thread.latestLabel.isEmpty, !thread.messages.isEmpty {
+        if let toLatest, farBelow, !thread.latestLabel.isEmpty, !thread.messages.isEmpty {
             Button(action: toLatest) {
                 CentraidIconView(iconKey: "ArrowDown", tint: Surface.ink, size: 18)
                     .frame(width: 44, height: 44)

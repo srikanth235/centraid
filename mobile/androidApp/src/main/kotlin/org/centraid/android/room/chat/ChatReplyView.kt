@@ -119,7 +119,7 @@ internal fun ChatSource(source: RoomChatSource, onTap: (String) -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        CentraidCatalog.byId[source.app_key]?.let { CentraidIcon(it.iconKey, tint = appAccent(source.app_key).text, size = 16.dp.grown()) }
+        CentraidCatalog.byId[source.app_key]?.let { CentraidIcon(it.iconKey.removeSuffix("Filled"), tint = appAccent(source.app_key).text, size = 16.dp.grown()) }
         Text(source.text, style = style, color = Surface.body, modifier = Modifier.weight(1f, fill = false))
         CentraidIcon(LocalLayoutDirection.current.navigationChevron(back = false), tint = Surface.meta, size = 13.dp.grown())
     }
