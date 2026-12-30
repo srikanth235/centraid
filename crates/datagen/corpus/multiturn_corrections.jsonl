@@ -1,0 +1,756 @@
+{"family": "mt_pending_fix_time", "group": "A", "register": "terse", "text": "meant {time}"}
+{"family": "mt_pending_fix_time", "group": "A", "register": "terse", "text": "no, {time}"}
+{"family": "mt_pending_fix_time", "group": "A", "register": "terse", "text": "at {time}"}
+{"family": "mt_pending_fix_time", "group": "A", "register": "terse", "text": "time: {time}"}
+{"family": "mt_pending_fix_time", "group": "A", "register": "terse", "text": "make it {time}"}
+{"family": "mt_pending_fix_time", "group": "A", "register": "plain", "text": "sorry, i meant {time}"}
+{"family": "mt_pending_fix_time", "group": "A", "register": "plain", "text": "make that {time} instead"}
+{"family": "mt_pending_fix_time", "group": "A", "register": "plain", "text": "fix the time to {time}"}
+{"family": "mt_pending_fix_time", "group": "A", "register": "plain", "text": "update that card to {time}"}
+{"family": "mt_pending_fix_time", "group": "A", "register": "plain", "text": "put it at {time} instead"}
+{"family": "mt_pending_fix_time", "group": "A", "register": "plain", "text": "set that start time to {time}"}
+{"family": "mt_pending_fix_time", "group": "A", "register": "plain", "text": "shift that time over to {time}"}
+{"family": "mt_pending_fix_time", "group": "A", "register": "conversational", "text": "Sorry, I typed the wrong hour earlier, so please update that card to {time}."}
+{"family": "mt_pending_fix_time", "group": "A", "register": "conversational", "text": "Wait, I misread my own clock just now, can you make that {time} instead?"}
+{"family": "mt_pending_fix_time", "group": "A", "register": "conversational", "text": "Hold on, my meeting runs slightly over, so push that pending slot to {time}."}
+{"family": "mt_pending_fix_time", "group": "A", "register": "conversational", "text": "I realized I am double booked then, so moving it to {time} works better."}
+{"family": "mt_pending_fix_time", "group": "A", "register": "conversational", "text": "Before we save that card, let's fix the scheduled time over to {time} please."}
+{"family": "mt_pending_fix_time", "group": "A", "register": "conversational", "text": "Actually that earlier hour is too tight for lunch, put it down for {time}."}
+{"family": "mt_pending_fix_time", "group": "A", "register": "conversational", "text": "Just noticed the timing on that preview, switch the start over to {time} instead."}
+{"family": "mt_pending_fix_time", "group": "A", "register": "indirect", "text": "that should actually be {time}"}
+{"family": "mt_pending_fix_time", "group": "A", "register": "indirect", "text": "i need it moved to {time}"}
+{"family": "mt_pending_fix_time", "group": "A", "register": "indirect", "text": "could you make it {time} instead?"}
+{"family": "mt_pending_fix_time", "group": "A", "register": "indirect", "text": "thinking {time} makes way more sense"}
+{"family": "mt_pending_fix_time", "group": "A", "register": "indirect", "text": "might be safer at {time}"}
+{"family": "mt_pending_fix_time", "group": "A", "register": "indirect", "text": "let's go with {time} instead"}
+{"family": "mt_pending_fix_time", "group": "A", "register": "implicit", "text": "wrong hour, {time}"}
+{"family": "mt_pending_fix_time", "group": "A", "register": "implicit", "text": "not then, {time}"}
+{"family": "mt_pending_fix_time", "group": "A", "register": "implicit", "text": "better make it {time}"}
+{"family": "mt_pending_fix_time", "group": "A", "register": "regional", "text": "Kindly shift that timing to {time} itself."}
+{"family": "mt_pending_fix_time", "group": "A", "register": "regional", "text": "Pop that down for {time} instead, cheers."}
+{"family": "mt_pending_fix_time", "group": "B1", "register": "terse", "text": "actually {time}"}
+{"family": "mt_pending_fix_time", "group": "B1", "register": "plain", "text": "correct the pending time to {time}"}
+{"family": "mt_pending_fix_time", "group": "B1", "register": "conversational", "text": "Oops, my brain picked an old slot earlier, please revise the card time to {time}."}
+{"family": "mt_pending_fix_time", "group": "B1", "register": "indirect", "text": "i'd prefer {time} on that card"}
+{"family": "mt_pending_fix_time", "group": "B1", "register": "implicit", "text": "make it {time} sharp"}
+{"family": "mt_pending_fix_time", "group": "B1", "register": "regional", "text": "My bad, bump that slot over to {time} real quick."}
+{"family": "mt_pending_fix_time", "group": "B2", "register": "terse", "text": "set {time}"}
+{"family": "mt_pending_fix_time", "group": "B2", "register": "plain", "text": "change that draft time to {time}"}
+{"family": "mt_pending_fix_time", "group": "B2", "register": "conversational", "text": "Hold up, I meant an hour off when I spoke, swap the time to {time}."}
+{"family": "mt_pending_fix_time", "group": "B2", "register": "indirect", "text": "should read {time} before i save"}
+{"family": "mt_pending_fix_time", "group": "B2", "register": "implicit", "text": "closer to {time}, thanks"}
+{"family": "mt_pending_fix_time", "group": "B2", "register": "regional", "text": "Do one thing, make that timing {time} once."}
+{"family": "mt_pending_fix_date", "group": "A", "register": "terse", "text": "no, {when} instead"}
+{"family": "mt_pending_fix_date", "group": "A", "register": "terse", "text": "swap: {when}"}
+{"family": "mt_pending_fix_date", "group": "A", "register": "terse", "text": "move to {when}"}
+{"family": "mt_pending_fix_date", "group": "A", "register": "terse", "text": "actually {when}"}
+{"family": "mt_pending_fix_date", "group": "A", "register": "terse", "text": "try {when}"}
+{"family": "mt_pending_fix_date", "group": "A", "register": "plain", "text": "actually put it {when}"}
+{"family": "mt_pending_fix_date", "group": "A", "register": "plain", "text": "change that pending date to {when}"}
+{"family": "mt_pending_fix_date", "group": "A", "register": "plain", "text": "move that card to {when}"}
+{"family": "mt_pending_fix_date", "group": "A", "register": "plain", "text": "shift the entry to {when} instead"}
+{"family": "mt_pending_fix_date", "group": "A", "register": "plain", "text": "sorry, i meant {when}"}
+{"family": "mt_pending_fix_date", "group": "A", "register": "plain", "text": "update that draft's date to {when}"}
+{"family": "mt_pending_fix_date", "group": "A", "register": "plain", "text": "set that one for {when}"}
+{"family": "mt_pending_fix_date", "group": "A", "register": "plain", "text": "switch that booking over to {when}"}
+{"family": "mt_pending_fix_date", "group": "A", "register": "conversational", "text": "Sorry, I looked at the wrong calendar row, so please move that card to {when}."}
+{"family": "mt_pending_fix_date", "group": "A", "register": "conversational", "text": "Hold on, I won't be back in town yet, let's put it {when} instead."}
+{"family": "mt_pending_fix_date", "group": "A", "register": "conversational", "text": "Before I confirm that draft, can we shift the whole thing over to {when}?"}
+{"family": "mt_pending_fix_date", "group": "A", "register": "conversational", "text": "Wait, that day is already packed with errands, change the pending date to {when}."}
+{"family": "mt_pending_fix_date", "group": "A", "register": "conversational", "text": "I mixed up which day we agreed on, so actually schedule it for {when}."}
+{"family": "mt_pending_fix_date", "group": "A", "register": "conversational", "text": "Oh, I got the weekday completely backward just now, switch that entry to {when}."}
+{"family": "mt_pending_fix_date", "group": "A", "register": "conversational", "text": "Let's keep that off the wrong day, update the draft date over to {when}."}
+{"family": "mt_pending_fix_date", "group": "A", "register": "indirect", "text": "actually {when} is the right day"}
+{"family": "mt_pending_fix_date", "group": "A", "register": "indirect", "text": "i meant to save that for {when}"}
+{"family": "mt_pending_fix_date", "group": "A", "register": "indirect", "text": "would {when} work better for that?"}
+{"family": "mt_pending_fix_date", "group": "A", "register": "indirect", "text": "let's put that down for {when}"}
+{"family": "mt_pending_fix_date", "group": "A", "register": "indirect", "text": "maybe move that card out to {when}"}
+{"family": "mt_pending_fix_date", "group": "A", "register": "implicit", "text": "wrong day, {when}"}
+{"family": "mt_pending_fix_date", "group": "A", "register": "implicit", "text": "not that day, {when}"}
+{"family": "mt_pending_fix_date", "group": "A", "register": "implicit", "text": "save it for {when}"}
+{"family": "mt_pending_fix_date", "group": "A", "register": "regional", "text": "Kindly shift that draft to {when} itself."}
+{"family": "mt_pending_fix_date", "group": "A", "register": "regional", "text": "Stick that down for {when} instead, mate."}
+{"family": "mt_pending_fix_date", "group": "B1", "register": "terse", "text": "make it {when}"}
+{"family": "mt_pending_fix_date", "group": "B1", "register": "plain", "text": "correct that card's date to {when}"}
+{"family": "mt_pending_fix_date", "group": "B1", "register": "conversational", "text": "Just glanced at my wall planner again, please redo that pending card for {when}."}
+{"family": "mt_pending_fix_date", "group": "B1", "register": "indirect", "text": "i am actually aiming for {when}"}
+{"family": "mt_pending_fix_date", "group": "B1", "register": "implicit", "text": "shift to {when} please"}
+{"family": "mt_pending_fix_date", "group": "B1", "register": "regional", "text": "Flip that pending card over to {when} real quick."}
+{"family": "mt_pending_fix_date", "group": "B2", "register": "terse", "text": "new date: {when}"}
+{"family": "mt_pending_fix_date", "group": "B2", "register": "plain", "text": "revise the pending date to {when}"}
+{"family": "mt_pending_fix_date", "group": "B2", "register": "conversational", "text": "Wait a second, I had the wrong week in mind, put that draft {when}."}
+{"family": "mt_pending_fix_date", "group": "B2", "register": "indirect", "text": "that really belongs under {when}"}
+{"family": "mt_pending_fix_date", "group": "B2", "register": "implicit", "text": "better off {when}"}
+{"family": "mt_pending_fix_date", "group": "B2", "register": "regional", "text": "Move that card date to {when} once, please."}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "terse", "text": "{amt} instead"}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "terse", "text": "amt: {amt}"}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "terse", "text": "make it {amt}"}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "terse", "text": "actually {amt} flat"}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "terse", "text": "sum {amt}"}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "plain", "text": "actually it was {amt}"}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "plain", "text": "fix the amount to {amt}"}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "plain", "text": "update the draft amount to {amt}"}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "plain", "text": "make that card {amt} instead"}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "plain", "text": "set that entry total to {amt}"}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "plain", "text": "put {amt} on that pending card"}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "plain", "text": "correct that expense figure to {amt}"}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "conversational", "text": "Sorry, I misspoke the price a moment ago, so change that card to {amt}."}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "conversational", "text": "Hold on, the cashier added a small bag fee, so the amount is {amt}."}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "conversational", "text": "Wait, I read the wrong line on the bill, please put {amt} down instead."}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "conversational", "text": "Before saving that expense card, bump the figure to {amt} because tax wasn't included."}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "conversational", "text": "Actually there was a coupon applied at checkout, so revise that total to {amt}."}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "conversational", "text": "I accidentally dropped a digit when I typed that, make the amount {amt} please."}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "conversational", "text": "My bank text just buzzed with the real figure, update that entry to {amt}."}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "conversational", "text": "Let's fix that draft before I tap save, the receipt actually reads {amt} total."}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "indirect", "text": "turns out it cost {amt}"}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "indirect", "text": "i actually paid {amt} there"}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "indirect", "text": "the final charge was {amt}"}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "indirect", "text": "should be {amt} on that card"}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "indirect", "text": "my alert says {amt} went out"}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "implicit", "text": "not that much, {amt}"}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "implicit", "text": "typo, meant {amt}"}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "implicit", "text": "with tax it's {amt}"}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "regional", "text": "Kindly change that figure to {amt} only."}
+{"family": "mt_pending_fix_amount", "group": "A", "register": "regional", "text": "Sort that total out to {amt} instead, cheers."}
+{"family": "mt_pending_fix_amount", "group": "B1", "register": "terse", "text": "amount {amt}"}
+{"family": "mt_pending_fix_amount", "group": "B1", "register": "plain", "text": "replace the card amount with {amt}"}
+{"family": "mt_pending_fix_amount", "group": "B1", "register": "conversational", "text": "Oh, I forgot we had a discount code active, so adjust that draft to {amt}."}
+{"family": "mt_pending_fix_amount", "group": "B1", "register": "indirect", "text": "that ought to show {amt}"}
+{"family": "mt_pending_fix_amount", "group": "B1", "register": "implicit", "text": "rounded up: {amt}"}
+{"family": "mt_pending_fix_amount", "group": "B1", "register": "regional", "text": "Shoot, swap that total out for {amt} real quick."}
+{"family": "mt_pending_fix_amount", "group": "B2", "register": "terse", "text": "meant {amt}"}
+{"family": "mt_pending_fix_amount", "group": "B2", "register": "plain", "text": "change that pending total to {amt}"}
+{"family": "mt_pending_fix_amount", "group": "B2", "register": "conversational", "text": "Just looked properly at the paper bill, can you correct that entry to {amt}?"}
+{"family": "mt_pending_fix_amount", "group": "B2", "register": "indirect", "text": "they billed me {amt} instead"}
+{"family": "mt_pending_fix_amount", "group": "B2", "register": "implicit", "text": "real figure: {amt}"}
+{"family": "mt_pending_fix_amount", "group": "B2", "register": "regional", "text": "Stick {amt} on that draft instead, mate."}
+{"family": "mt_pending_fix_title", "group": "A", "register": "terse", "text": "rename: {new_title}"}
+{"family": "mt_pending_fix_title", "group": "A", "register": "terse", "text": "{new_title} instead"}
+{"family": "mt_pending_fix_title", "group": "A", "register": "terse", "text": "title {new_title}"}
+{"family": "mt_pending_fix_title", "group": "A", "register": "terse", "text": "call it {new_title}"}
+{"family": "mt_pending_fix_title", "group": "A", "register": "terse", "text": "retitle {new_title}"}
+{"family": "mt_pending_fix_title", "group": "A", "register": "plain", "text": "call it {new_title} instead"}
+{"family": "mt_pending_fix_title", "group": "A", "register": "plain", "text": "rename that to {new_title}"}
+{"family": "mt_pending_fix_title", "group": "A", "register": "plain", "text": "change the title to {new_title}"}
+{"family": "mt_pending_fix_title", "group": "A", "register": "plain", "text": "update the card name to {new_title}"}
+{"family": "mt_pending_fix_title", "group": "A", "register": "plain", "text": "set the draft title to {new_title}"}
+{"family": "mt_pending_fix_title", "group": "A", "register": "plain", "text": "make that heading {new_title} instead"}
+{"family": "mt_pending_fix_title", "group": "A", "register": "plain", "text": "swap the card title to {new_title}"}
+{"family": "mt_pending_fix_title", "group": "A", "register": "plain", "text": "replace the pending label with {new_title}"}
+{"family": "mt_pending_fix_title", "group": "A", "register": "conversational", "text": "Sorry, that title sounds a bit messy, please rename the pending card to {new_title}."}
+{"family": "mt_pending_fix_title", "group": "A", "register": "conversational", "text": "Wait, I want to find this easily later, so call it {new_title} instead."}
+{"family": "mt_pending_fix_title", "group": "A", "register": "conversational", "text": "Hold on before saving that item, let's change the heading over to {new_title}."}
+{"family": "mt_pending_fix_title", "group": "A", "register": "conversational", "text": "Actually that label doesn't match what I meant, could you put {new_title} there?"}
+{"family": "mt_pending_fix_title", "group": "A", "register": "conversational", "text": "Looking at the preview card now, {new_title} is a much clearer name for it."}
+{"family": "mt_pending_fix_title", "group": "A", "register": "conversational", "text": "Before we lock that draft in, update the wording on top to {new_title}."}
+{"family": "mt_pending_fix_title", "group": "A", "register": "conversational", "text": "Oh, I typed a rough shorthand earlier, replace that title with {new_title} please."}
+{"family": "mt_pending_fix_title", "group": "A", "register": "indirect", "text": "i meant to call it {new_title}"}
+{"family": "mt_pending_fix_title", "group": "A", "register": "indirect", "text": "maybe name that card {new_title}"}
+{"family": "mt_pending_fix_title", "group": "A", "register": "indirect", "text": "should actually read {new_title}"}
+{"family": "mt_pending_fix_title", "group": "A", "register": "indirect", "text": "{new_title} would sound much nicer"}
+{"family": "mt_pending_fix_title", "group": "A", "register": "indirect", "text": "let's label that entry {new_title}"}
+{"family": "mt_pending_fix_title", "group": "A", "register": "implicit", "text": "wrong name, {new_title}"}
+{"family": "mt_pending_fix_title", "group": "A", "register": "implicit", "text": "better label: {new_title}"}
+{"family": "mt_pending_fix_title", "group": "A", "register": "implicit", "text": "actually read {new_title}"}
+{"family": "mt_pending_fix_title", "group": "A", "register": "regional", "text": "Kindly change the name to {new_title} once."}
+{"family": "mt_pending_fix_title", "group": "A", "register": "regional", "text": "Stick {new_title} on as the title instead, cheers."}
+{"family": "mt_pending_fix_title", "group": "B1", "register": "terse", "text": "name: {new_title}"}
+{"family": "mt_pending_fix_title", "group": "B1", "register": "plain", "text": "correct the card title to {new_title}"}
+{"family": "mt_pending_fix_title", "group": "B1", "register": "conversational", "text": "Hang on, that draft title is way too vague, mind switching it over to {new_title}?"}
+{"family": "mt_pending_fix_title", "group": "B1", "register": "indirect", "text": "{new_title} fits that note better"}
+{"family": "mt_pending_fix_title", "group": "B1", "register": "implicit", "text": "shorter title: {new_title}"}
+{"family": "mt_pending_fix_title", "group": "B1", "register": "regional", "text": "Let's swap that card title to {new_title} real quick."}
+{"family": "mt_pending_fix_title", "group": "B2", "register": "terse", "text": "label {new_title}"}
+{"family": "mt_pending_fix_title", "group": "B2", "register": "plain", "text": "overwrite that title with {new_title}"}
+{"family": "mt_pending_fix_title", "group": "B2", "register": "conversational", "text": "Just spotted a weird phrasing on that preview, so let's call the card {new_title}."}
+{"family": "mt_pending_fix_title", "group": "B2", "register": "indirect", "text": "i'd rather see {new_title} there"}
+{"family": "mt_pending_fix_title", "group": "B2", "register": "implicit", "text": "use {new_title} instead"}
+{"family": "mt_pending_fix_title", "group": "B2", "register": "regional", "text": "Pop {new_title} on that heading for us, mate."}
+{"family": "mt_pending_fix_account", "group": "A", "register": "terse", "text": "use {acct}"}
+{"family": "mt_pending_fix_account", "group": "A", "register": "terse", "text": "account: {acct}"}
+{"family": "mt_pending_fix_account", "group": "A", "register": "terse", "text": "via {acct}"}
+{"family": "mt_pending_fix_account", "group": "A", "register": "terse", "text": "on {acct}"}
+{"family": "mt_pending_fix_account", "group": "A", "register": "terse", "text": "from {acct}"}
+{"family": "mt_pending_fix_account", "group": "A", "register": "plain", "text": "put that on {acct} instead"}
+{"family": "mt_pending_fix_account", "group": "A", "register": "plain", "text": "no, paid using {acct}"}
+{"family": "mt_pending_fix_account", "group": "A", "register": "plain", "text": "switch the account to {acct}"}
+{"family": "mt_pending_fix_account", "group": "A", "register": "plain", "text": "change the payment account to {acct}"}
+{"family": "mt_pending_fix_account", "group": "A", "register": "plain", "text": "move that expense onto {acct}"}
+{"family": "mt_pending_fix_account", "group": "A", "register": "plain", "text": "update the card to {acct}"}
+{"family": "mt_pending_fix_account", "group": "A", "register": "plain", "text": "log that entry under {acct}"}
+{"family": "mt_pending_fix_account", "group": "A", "register": "conversational", "text": "Sorry, I grabbed the wrong card at checkout, so put that expense on {acct}."}
+{"family": "mt_pending_fix_account", "group": "A", "register": "conversational", "text": "Wait, that payment didn't leave my main balance, switch the draft account to {acct}."}
+{"family": "mt_pending_fix_account", "group": "A", "register": "conversational", "text": "Hold on before saving that transaction, it was actually charged directly to {acct}."}
+{"family": "mt_pending_fix_account", "group": "A", "register": "conversational", "text": "I realized I tapped a different wallet there, can you log it under {acct}?"}
+{"family": "mt_pending_fix_account", "group": "A", "register": "conversational", "text": "Actually my bank SMS shows the other card, so change the account to {acct}."}
+{"family": "mt_pending_fix_account", "group": "A", "register": "conversational", "text": "Before I confirm that spend, move the debit over to {acct} so it reconciles."}
+{"family": "mt_pending_fix_account", "group": "A", "register": "conversational", "text": "Oops, wrong funding source on that preview, please mark it paid from {acct}."}
+{"family": "mt_pending_fix_account", "group": "A", "register": "indirect", "text": "that actually went through {acct}"}
+{"family": "mt_pending_fix_account", "group": "A", "register": "indirect", "text": "i paid for that with {acct}"}
+{"family": "mt_pending_fix_account", "group": "A", "register": "indirect", "text": "should be billed to {acct}"}
+{"family": "mt_pending_fix_account", "group": "A", "register": "indirect", "text": "it came out of {acct} instead"}
+{"family": "mt_pending_fix_account", "group": "A", "register": "indirect", "text": "charge belongs under {acct}"}
+{"family": "mt_pending_fix_account", "group": "A", "register": "indirect", "text": "let's record that against {acct}"}
+{"family": "mt_pending_fix_account", "group": "A", "register": "implicit", "text": "wrong card, {acct}"}
+{"family": "mt_pending_fix_account", "group": "A", "register": "implicit", "text": "different account: {acct}"}
+{"family": "mt_pending_fix_account", "group": "A", "register": "implicit", "text": "swiped {acct} actually"}
+{"family": "mt_pending_fix_account", "group": "A", "register": "regional", "text": "Kindly shift that debit to {acct} itself."}
+{"family": "mt_pending_fix_account", "group": "A", "register": "regional", "text": "Chuck that one onto {acct} instead, cheers."}
+{"family": "mt_pending_fix_account", "group": "B1", "register": "terse", "text": "{acct} instead"}
+{"family": "mt_pending_fix_account", "group": "B1", "register": "plain", "text": "assign that pending spend to {acct}"}
+{"family": "mt_pending_fix_account", "group": "B1", "register": "conversational", "text": "Hang on, I checked my statement app just now, and that charge hit {acct}."}
+{"family": "mt_pending_fix_account", "group": "B1", "register": "indirect", "text": "i used {acct} for that bill"}
+{"family": "mt_pending_fix_account", "group": "B1", "register": "implicit", "text": "came off {acct}"}
+{"family": "mt_pending_fix_account", "group": "B1", "register": "regional", "text": "Toss that charge onto {acct} real quick."}
+{"family": "mt_pending_fix_account", "group": "B2", "register": "terse", "text": "card: {acct}"}
+{"family": "mt_pending_fix_account", "group": "B2", "register": "plain", "text": "correct the payment method to {acct}"}
+{"family": "mt_pending_fix_account", "group": "B2", "register": "conversational", "text": "Just remembered I used my spare wallet earlier, switch that pending card to {acct}."}
+{"family": "mt_pending_fix_account", "group": "B2", "register": "indirect", "text": "might need {acct} on that entry"}
+{"family": "mt_pending_fix_account", "group": "B2", "register": "implicit", "text": "used {acct} instead"}
+{"family": "mt_pending_fix_account", "group": "B2", "register": "regional", "text": "Pop that onto {acct} for me, mate."}
+{"family": "mt_prev_month_before", "group": "A", "register": "terse", "text": "and the month before?"}
+{"family": "mt_prev_month_before", "group": "A", "register": "terse", "text": "one earlier?"}
+{"family": "mt_prev_month_before", "group": "A", "register": "terse", "text": "prior month"}
+{"family": "mt_prev_month_before", "group": "A", "register": "terse", "text": "month back"}
+{"family": "mt_prev_month_before", "group": "A", "register": "terse", "text": "previous one?"}
+{"family": "mt_prev_month_before", "group": "A", "register": "plain", "text": "what about the previous month?"}
+{"family": "mt_prev_month_before", "group": "A", "register": "plain", "text": "how about the prior month?"}
+{"family": "mt_prev_month_before", "group": "A", "register": "plain", "text": "check the month before that too"}
+{"family": "mt_prev_month_before", "group": "A", "register": "plain", "text": "now show me the preceding month"}
+{"family": "mt_prev_month_before", "group": "A", "register": "plain", "text": "do that again for the month before"}
+{"family": "mt_prev_month_before", "group": "A", "register": "plain", "text": "pull the previous month as well"}
+{"family": "mt_prev_month_before", "group": "A", "register": "plain", "text": "same check for the month prior"}
+{"family": "mt_prev_month_before", "group": "A", "register": "conversational", "text": "That helps a lot, now show me the exact same thing for the month before."}
+{"family": "mt_prev_month_before", "group": "A", "register": "conversational", "text": "Alright, I want to compare backwards, so pull that up for the previous month."}
+{"family": "mt_prev_month_before", "group": "A", "register": "conversational", "text": "Hold on, let me see how consistent that is by checking the prior month."}
+{"family": "mt_prev_month_before", "group": "A", "register": "conversational", "text": "Okay cool, can you shift that exact same view back to the preceding month?"}
+{"family": "mt_prev_month_before", "group": "A", "register": "conversational", "text": "Now that I have this total, run the same lookup for one month earlier."}
+{"family": "mt_prev_month_before", "group": "A", "register": "conversational", "text": "Wait, I missed the baseline, so give me those numbers from a month before."}
+{"family": "mt_prev_month_before", "group": "A", "register": "conversational", "text": "Interesting result there, let's roll back one calendar month and check it again."}
+{"family": "mt_prev_month_before", "group": "A", "register": "conversational", "text": "Before I make a budget tweak, show me how the month before turned out."}
+{"family": "mt_prev_month_before", "group": "A", "register": "indirect", "text": "how did the month before look?"}
+{"family": "mt_prev_month_before", "group": "A", "register": "indirect", "text": "what was it a month earlier?"}
+{"family": "mt_prev_month_before", "group": "A", "register": "indirect", "text": "could we go one month back?"}
+{"family": "mt_prev_month_before", "group": "A", "register": "indirect", "text": "any chance of checking the prior month?"}
+{"family": "mt_prev_month_before", "group": "A", "register": "indirect", "text": "same thing one month back"}
+{"family": "mt_prev_month_before", "group": "A", "register": "implicit", "text": "step back one month"}
+{"family": "mt_prev_month_before", "group": "A", "register": "implicit", "text": "go one month earlier"}
+{"family": "mt_prev_month_before", "group": "A", "register": "implicit", "text": "now one month back"}
+{"family": "mt_prev_month_before", "group": "A", "register": "regional", "text": "Kindly show the previous month also once."}
+{"family": "mt_prev_month_before", "group": "A", "register": "regional", "text": "Have a quick look at the month before too, mate."}
+{"family": "mt_prev_month_before", "group": "B1", "register": "terse", "text": "month earlier?"}
+{"family": "mt_prev_month_before", "group": "B1", "register": "plain", "text": "look up the month before that one"}
+{"family": "mt_prev_month_before", "group": "B1", "register": "conversational", "text": "Great, now slide that window backward by one month so I can spot trends."}
+{"family": "mt_prev_month_before", "group": "B1", "register": "indirect", "text": "curious what the month before shows"}
+{"family": "mt_prev_month_before", "group": "B1", "register": "implicit", "text": "and one before?"}
+{"family": "mt_prev_month_before", "group": "B1", "register": "regional", "text": "Lemme see the month before too, real quick."}
+{"family": "mt_prev_month_before", "group": "B2", "register": "terse", "text": "prev one"}
+{"family": "mt_prev_month_before", "group": "B2", "register": "plain", "text": "repeat that for the preceding month"}
+{"family": "mt_prev_month_before", "group": "B2", "register": "conversational", "text": "Right, just out of curiosity, pull the matching readout from the month right before."}
+{"family": "mt_prev_month_before", "group": "B2", "register": "indirect", "text": "wonder what came a month earlier"}
+{"family": "mt_prev_month_before", "group": "B2", "register": "implicit", "text": "prior month too"}
+{"family": "mt_prev_month_before", "group": "B2", "register": "regional", "text": "Do the month before as well, cheers."}
+{"family": "mt_prev_difference", "group": "A", "register": "terse", "text": "what's the difference?"}
+{"family": "mt_prev_difference", "group": "A", "register": "terse", "text": "gap between the two?"}
+{"family": "mt_prev_difference", "group": "A", "register": "terse", "text": "how much changed?"}
+{"family": "mt_prev_difference", "group": "A", "register": "terse", "text": "net change?"}
+{"family": "mt_prev_difference", "group": "A", "register": "terse", "text": "the delta?"}
+{"family": "mt_prev_difference", "group": "A", "register": "plain", "text": "how much did that change?"}
+{"family": "mt_prev_difference", "group": "A", "register": "plain", "text": "give me the difference between them"}
+{"family": "mt_prev_difference", "group": "A", "register": "plain", "text": "compare the two figures for me"}
+{"family": "mt_prev_difference", "group": "A", "register": "plain", "text": "show the change between those totals"}
+{"family": "mt_prev_difference", "group": "A", "register": "plain", "text": "calculate the gap between the two"}
+{"family": "mt_prev_difference", "group": "A", "register": "plain", "text": "tell me the difference right there"}
+{"family": "mt_prev_difference", "group": "A", "register": "plain", "text": "work out how far apart they are"}
+{"family": "mt_prev_difference", "group": "A", "register": "conversational", "text": "Looking at both numbers together, can you tell me how big the difference is?"}
+{"family": "mt_prev_difference", "group": "A", "register": "conversational", "text": "Hold on, do the quick math for me, how much did that actually change?"}
+{"family": "mt_prev_difference", "group": "A", "register": "conversational", "text": "Okay I see both periods now, what's the exact gap between those two totals?"}
+{"family": "mt_prev_difference", "group": "A", "register": "conversational", "text": "Before I guess in my head, calculate the difference between the two amounts shown."}
+{"family": "mt_prev_difference", "group": "A", "register": "conversational", "text": "Wait, did I go up or down overall, and by how much exactly?"}
+{"family": "mt_prev_difference", "group": "A", "register": "conversational", "text": "Those look pretty close to me, so subtract one from the other right now."}
+{"family": "mt_prev_difference", "group": "A", "register": "conversational", "text": "Just to keep it simple, give me the net difference across those two figures."}
+{"family": "mt_prev_difference", "group": "A", "register": "indirect", "text": "is that higher or lower, by how much?"}
+{"family": "mt_prev_difference", "group": "A", "register": "indirect", "text": "how far off are those two?"}
+{"family": "mt_prev_difference", "group": "A", "register": "indirect", "text": "mind telling me the variance?"}
+{"family": "mt_prev_difference", "group": "A", "register": "indirect", "text": "i'd like to know the gap"}
+{"family": "mt_prev_difference", "group": "A", "register": "indirect", "text": "how much up or down is that?"}
+{"family": "mt_prev_difference", "group": "A", "register": "indirect", "text": "any big jump between them?"}
+{"family": "mt_prev_difference", "group": "A", "register": "implicit", "text": "subtract those two"}
+{"family": "mt_prev_difference", "group": "A", "register": "implicit", "text": "up or down?"}
+{"family": "mt_prev_difference", "group": "A", "register": "implicit", "text": "spread between them"}
+{"family": "mt_prev_difference", "group": "A", "register": "regional", "text": "Kindly calculate the exact difference between those two."}
+{"family": "mt_prev_difference", "group": "A", "register": "regional", "text": "Work out the gap between them for us, cheers."}
+{"family": "mt_prev_difference", "group": "B1", "register": "terse", "text": "diff?"}
+{"family": "mt_prev_difference", "group": "B1", "register": "plain", "text": "find the exact delta between them"}
+{"family": "mt_prev_difference", "group": "B1", "register": "conversational", "text": "Alright, I don't want to do mental arithmetic, show the net change between those."}
+{"family": "mt_prev_difference", "group": "B1", "register": "indirect", "text": "wonder how much it moved"}
+{"family": "mt_prev_difference", "group": "B1", "register": "implicit", "text": "difference there?"}
+{"family": "mt_prev_difference", "group": "B1", "register": "regional", "text": "Run the spread between those two by me."}
+{"family": "mt_prev_difference", "group": "B2", "register": "terse", "text": "variance?"}
+{"family": "mt_prev_difference", "group": "B2", "register": "plain", "text": "tell me how much that went up or down"}
+{"family": "mt_prev_difference", "group": "B2", "register": "conversational", "text": "Looking back at those two results side by side, what's the actual change there?"}
+{"family": "mt_prev_difference", "group": "B2", "register": "indirect", "text": "how big is that swing?"}
+{"family": "mt_prev_difference", "group": "B2", "register": "implicit", "text": "amount of change"}
+{"family": "mt_prev_difference", "group": "B2", "register": "regional", "text": "Just tell us how far apart those are, mate."}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "terse", "text": "what about {cat}?"}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "terse", "text": "and for {cat}?"}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "terse", "text": "switch to {cat}"}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "terse", "text": "try {cat}"}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "terse", "text": "{cat} instead"}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "plain", "text": "same thing for {cat}"}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "plain", "text": "now check {cat} instead"}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "plain", "text": "run that again for {cat}"}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "plain", "text": "show me the {cat} category instead"}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "plain", "text": "do the same lookup for {cat}"}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "plain", "text": "pull those numbers for {cat}"}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "plain", "text": "switch that category filter to {cat}"}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "plain", "text": "swap over to {cat} for that query"}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "conversational", "text": "Okay that covers that bucket, now run the exact same check on {cat}."}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "conversational", "text": "Wait, let's pivot to another category, give me the same readout for {cat}."}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "conversational", "text": "Good to know, can you repeat that exact breakdown under the {cat} category?"}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "conversational", "text": "Before we close this topic, let's see what that looks like for {cat}."}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "conversational", "text": "Hold on, swap out that category filter and check {cat} over the same window."}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "conversational", "text": "Interesting, now shift the focus to {cat} so I can compare spending buckets."}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "conversational", "text": "I'm curious about a different category now, pull those same details for {cat}."}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "indirect", "text": "how does {cat} look instead?"}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "indirect", "text": "could we peek at {cat} too?"}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "indirect", "text": "wonder how {cat} compares"}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "indirect", "text": "any numbers for {cat} there?"}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "indirect", "text": "maybe check {cat} next"}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "implicit", "text": "now {cat}"}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "implicit", "text": "flip to {cat}"}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "implicit", "text": "same for {cat} bucket"}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "regional", "text": "Kindly show the same thing for {cat} also."}
+{"family": "mt_prev_switch_cat", "group": "A", "register": "regional", "text": "Give us a quick look at {cat} instead, cheers."}
+{"family": "mt_prev_switch_cat", "group": "B1", "register": "terse", "text": "category: {cat}"}
+{"family": "mt_prev_switch_cat", "group": "B1", "register": "plain", "text": "repeat that view for the {cat} category"}
+{"family": "mt_prev_switch_cat", "group": "B1", "register": "conversational", "text": "Right, keep the same dates locked in, just swap the spending bucket to {cat}."}
+{"family": "mt_prev_switch_cat", "group": "B1", "register": "indirect", "text": "would love to see {cat} next"}
+{"family": "mt_prev_switch_cat", "group": "B1", "register": "implicit", "text": "next bucket: {cat}"}
+{"family": "mt_prev_switch_cat", "group": "B1", "register": "regional", "text": "Switch that bucket over to {cat} real quick."}
+{"family": "mt_prev_switch_cat", "group": "B2", "register": "terse", "text": "{cat} next"}
+{"family": "mt_prev_switch_cat", "group": "B2", "register": "plain", "text": "change the filter to {cat} instead"}
+{"family": "mt_prev_switch_cat", "group": "B2", "register": "conversational", "text": "Great, now let's keep everything identical and run that same summary on {cat}."}
+{"family": "mt_prev_switch_cat", "group": "B2", "register": "indirect", "text": "how about checking {cat} too?"}
+{"family": "mt_prev_switch_cat", "group": "B2", "register": "implicit", "text": "just {cat} now"}
+{"family": "mt_prev_switch_cat", "group": "B2", "register": "regional", "text": "Pop {cat} up with the same view, mate."}
+{"family": "mt_prev_switch_person", "group": "A", "register": "terse", "text": "what about {p}?"}
+{"family": "mt_prev_switch_person", "group": "A", "register": "terse", "text": "and with {p}?"}
+{"family": "mt_prev_switch_person", "group": "A", "register": "terse", "text": "try {p}"}
+{"family": "mt_prev_switch_person", "group": "A", "register": "terse", "text": "{p} instead"}
+{"family": "mt_prev_switch_person", "group": "A", "register": "terse", "text": "switch to {p}"}
+{"family": "mt_prev_switch_person", "group": "A", "register": "plain", "text": "same check for {p}"}
+{"family": "mt_prev_switch_person", "group": "A", "register": "plain", "text": "now run that for {p}"}
+{"family": "mt_prev_switch_person", "group": "A", "register": "plain", "text": "do the same lookup with {p}"}
+{"family": "mt_prev_switch_person", "group": "A", "register": "plain", "text": "show me the results for {p} instead"}
+{"family": "mt_prev_switch_person", "group": "A", "register": "plain", "text": "swap that person out for {p}"}
+{"family": "mt_prev_switch_person", "group": "A", "register": "plain", "text": "check the same thing with {p}"}
+{"family": "mt_prev_switch_person", "group": "A", "register": "plain", "text": "pull that up for {p} too"}
+{"family": "mt_prev_switch_person", "group": "A", "register": "conversational", "text": "Alright that's clear, now run that exact same check for {p} instead."}
+{"family": "mt_prev_switch_person", "group": "A", "register": "conversational", "text": "Wait, let's check someone else too, show me those same details for {p}."}
+{"family": "mt_prev_switch_person", "group": "A", "register": "conversational", "text": "Good, keep the exact same filters running and swap the contact over to {p}."}
+{"family": "mt_prev_switch_person", "group": "A", "register": "conversational", "text": "Before I move on, pull that identical history up for {p} as well."}
+{"family": "mt_prev_switch_person", "group": "A", "register": "conversational", "text": "Hold on, I meant to check another person, repeat that query with {p}."}
+{"family": "mt_prev_switch_person", "group": "A", "register": "conversational", "text": "Okay nice, now let's look at how things stand with {p} instead."}
+{"family": "mt_prev_switch_person", "group": "A", "register": "conversational", "text": "Now that we checked them, do the exact same lookup involving {p}."}
+{"family": "mt_prev_switch_person", "group": "A", "register": "conversational", "text": "Let's compare across contacts real quick, give me the matching readout for {p}."}
+{"family": "mt_prev_switch_person", "group": "A", "register": "indirect", "text": "how about checking with {p}?"}
+{"family": "mt_prev_switch_person", "group": "A", "register": "indirect", "text": "could we see the same for {p}?"}
+{"family": "mt_prev_switch_person", "group": "A", "register": "indirect", "text": "wonder what shows up for {p}"}
+{"family": "mt_prev_switch_person", "group": "A", "register": "indirect", "text": "anything similar involving {p}?"}
+{"family": "mt_prev_switch_person", "group": "A", "register": "indirect", "text": "mind switching over to {p}?"}
+{"family": "mt_prev_switch_person", "group": "A", "register": "implicit", "text": "now {p}"}
+{"family": "mt_prev_switch_person", "group": "A", "register": "implicit", "text": "same with {p}"}
+{"family": "mt_prev_switch_person", "group": "A", "register": "implicit", "text": "flip to {p}"}
+{"family": "mt_prev_switch_person", "group": "A", "register": "regional", "text": "Kindly run that same check for {p} once."}
+{"family": "mt_prev_switch_person", "group": "A", "register": "regional", "text": "Have a quick look with {p} as well, mate."}
+{"family": "mt_prev_switch_person", "group": "B1", "register": "terse", "text": "with {p}"}
+{"family": "mt_prev_switch_person", "group": "B1", "register": "plain", "text": "repeat that exact query for {p}"}
+{"family": "mt_prev_switch_person", "group": "B1", "register": "conversational", "text": "Oh nice, keep the timeframe identical and let's see what turns up for {p}."}
+{"family": "mt_prev_switch_person", "group": "B1", "register": "indirect", "text": "how does it look for {p}?"}
+{"family": "mt_prev_switch_person", "group": "B1", "register": "implicit", "text": "next person: {p}"}
+{"family": "mt_prev_switch_person", "group": "B1", "register": "regional", "text": "Flip that lookup over to {p} real quick."}
+{"family": "mt_prev_switch_person", "group": "B2", "register": "terse", "text": "for {p}"}
+{"family": "mt_prev_switch_person", "group": "B2", "register": "plain", "text": "change that contact filter to {p}"}
+{"family": "mt_prev_switch_person", "group": "B2", "register": "conversational", "text": "Just to compare notes properly, run the exact same check involving {p} please."}
+{"family": "mt_prev_switch_person", "group": "B2", "register": "indirect", "text": "curious what turns up with {p}"}
+{"family": "mt_prev_switch_person", "group": "B2", "register": "implicit", "text": "try {p} next"}
+{"family": "mt_prev_switch_person", "group": "B2", "register": "regional", "text": "Check the same thing with {p} too, cheers."}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "terse", "text": "who else is coming?"}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "terse", "text": "where is it?"}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "terse", "text": "when is that due?"}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "terse", "text": "what's their number?"}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "terse", "text": "which folder holds it?"}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "plain", "text": "what's on the checklist for that?"}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "plain", "text": "what is the address for it?"}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "plain", "text": "show me the notes attached to it"}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "plain", "text": "who is listed on that item?"}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "plain", "text": "what email do we have for them?"}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "plain", "text": "which album is that saved inside?"}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "plain", "text": "what else is written in that note?"}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "conversational", "text": "Before I head out the door, can you tell me where that is happening?"}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "conversational", "text": "I'm double checking before replying, so what phone number is saved for them?"}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "conversational", "text": "Wait, I can't remember the full list, what items sit on that checklist?"}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "conversational", "text": "Before I start digging through folders, which notebook or folder actually holds it?"}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "conversational", "text": "Just to make sure I don't miss anyone, who else is invited to that?"}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "conversational", "text": "I skimmed it too fast earlier, what does the description say on this?"}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "conversational", "text": "Oh before I commit to going, remind me what exact date that is set for?"}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "indirect", "text": "who's joining me for that?"}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "indirect", "text": "where am i supposed to be for it?"}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "indirect", "text": "do we have an email for them?"}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "indirect", "text": "what's inside that note right now?"}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "indirect", "text": "any extra details saved on this?"}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "indirect", "text": "how do i reach them again?"}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "implicit", "text": "location for that?"}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "implicit", "text": "their contact info?"}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "implicit", "text": "items on it?"}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "regional", "text": "Kindly tell me which folder that sits in once."}
+{"family": "mt_focus_detail_followup", "group": "A", "register": "regional", "text": "Give us the address for it, cheers."}
+{"family": "mt_focus_detail_followup", "group": "B1", "register": "terse", "text": "what's their email?"}
+{"family": "mt_focus_detail_followup", "group": "B1", "register": "plain", "text": "read out the details on that item"}
+{"family": "mt_focus_detail_followup", "group": "B1", "register": "conversational", "text": "Quick thing while we have it open, what account did that go through?"}
+{"family": "mt_focus_detail_followup", "group": "B1", "register": "indirect", "text": "did i attach a reminder to it?"}
+{"family": "mt_focus_detail_followup", "group": "B1", "register": "implicit", "text": "notes on this?"}
+{"family": "mt_focus_detail_followup", "group": "B1", "register": "regional", "text": "Heads up, who else is on that one?"}
+{"family": "mt_focus_detail_followup", "group": "B2", "register": "terse", "text": "what's its date?"}
+{"family": "mt_focus_detail_followup", "group": "B2", "register": "plain", "text": "list the subtasks inside that item"}
+{"family": "mt_focus_detail_followup", "group": "B2", "register": "conversational", "text": "I forgot half of what I put there, read the body of that note."}
+{"family": "mt_focus_detail_followup", "group": "B2", "register": "indirect", "text": "any phone line stored for them?"}
+{"family": "mt_focus_detail_followup", "group": "B2", "register": "implicit", "text": "where's that saved?"}
+{"family": "mt_focus_detail_followup", "group": "B2", "register": "regional", "text": "Check when that one is due for us, mate."}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "terse", "text": "{op_word} the {ord} one"}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "terse", "text": "{op_word} {ord} item"}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "terse", "text": "{op_word} #{ord}"}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "terse", "text": "{ord} one — {op_word}"}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "plain", "text": "Go ahead and {op_word} the {ord} item."}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "plain", "text": "Please {op_word} the {ord} one from that list."}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "plain", "text": "{op_word} the {ord} entry shown above."}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "plain", "text": "Take care of the {ord} one — {op_word} it."}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "plain", "text": "Run that action on the {ord} result: {op_word} it."}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "plain", "text": "Choose the {ord} result and {op_word} it."}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "plain", "text": "I want to {op_word} the {ord} item you listed."}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "plain", "text": "Apply {op_word} to the {ord} result."}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "conversational", "text": "Out of the ones you just pulled up, {op_word} the {ord} one."}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "conversational", "text": "Thanks for showing those — go ahead and {op_word} the {ord} one."}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "conversational", "text": "That {ord} entry is the one I meant, {op_word} it right away."}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "conversational", "text": "No need to touch the rest, only {op_word} the {ord} item above."}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "conversational", "text": "Looking at that list, let's {op_word} the {ord} one."}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "conversational", "text": "Specifically the {ord} line you returned — {op_word} it."}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "conversational", "text": "I picked the {ord} item from the results, please {op_word} it."}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "indirect", "text": "Could you {op_word} the {ord} one?"}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "indirect", "text": "Mind if we {op_word} the {ord} item listed?"}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "indirect", "text": "Any chance you can {op_word} the {ord} result?"}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "indirect", "text": "Think you could {op_word} the {ord} one there?"}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "indirect", "text": "How about we {op_word} the {ord} item?"}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "implicit", "text": "the {ord} one needs to be acted on: {op_word}"}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "implicit", "text": "talking about the {ord} row above, {op_word} it"}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "implicit", "text": "just the {ord} entry — {op_word}"}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "implicit", "text": "focus on the {ord} one and {op_word}"}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "regional", "text": "Go on and {op_word} the {ord} one there, cheers."}
+{"family": "mt2_select_to_do_result", "group": "A", "register": "regional", "text": "Kindly {op_word} the {ord} item shown above."}
+{"family": "mt2_select_to_do_result", "group": "B1", "register": "terse", "text": "{op_word} result {ord}"}
+{"family": "mt2_select_to_do_result", "group": "B1", "register": "plain", "text": "Please {op_word} the {ord} entry from those results."}
+{"family": "mt2_select_to_do_result", "group": "B1", "register": "conversational", "text": "From what you just listed, the {ord} one is right — {op_word} it."}
+{"family": "mt2_select_to_do_result", "group": "B1", "register": "indirect", "text": "Care to {op_word} the {ord} item?"}
+{"family": "mt2_select_to_do_result", "group": "B1", "register": "implicit", "text": "it's the {ord} row I meant, {op_word}"}
+{"family": "mt2_select_to_do_result", "group": "B1", "register": "regional", "text": "Do the {ord} one, {op_word} it, ta."}
+{"family": "mt2_select_to_do_result", "group": "B2", "register": "terse", "text": "act on {ord}: {op_word}"}
+{"family": "mt2_select_to_do_result", "group": "B2", "register": "plain", "text": "Select the {ord} item above and {op_word} it."}
+{"family": "mt2_select_to_do_result", "group": "B2", "register": "conversational", "text": "Ignoring the other results, go ahead and {op_word} the {ord} one."}
+{"family": "mt2_select_to_do_result", "group": "B2", "register": "indirect", "text": "Would you {op_word} the {ord} entry you showed?"}
+{"family": "mt2_select_to_do_result", "group": "B2", "register": "implicit", "text": "pick the {ord} line and {op_word}"}
+{"family": "mt2_select_to_do_result", "group": "B2", "register": "regional", "text": "Execute {op_word} against the {ord} result."}
+{"family": "mt2_do_to_select", "group": "A", "register": "terse", "text": "show saved {noun}?"}
+{"family": "mt2_do_to_select", "group": "A", "register": "terse", "text": "read back {noun}"}
+{"family": "mt2_do_to_select", "group": "A", "register": "terse", "text": "check {noun} now"}
+{"family": "mt2_do_to_select", "group": "A", "register": "terse", "text": "list {noun} for {when}"}
+{"family": "mt2_do_to_select", "group": "A", "register": "plain", "text": "Read back what's saved on {noun}."}
+{"family": "mt2_do_to_select", "group": "A", "register": "plain", "text": "Show me the {noun} I have right now."}
+{"family": "mt2_do_to_select", "group": "A", "register": "plain", "text": "Let me double-check {noun} after that."}
+{"family": "mt2_do_to_select", "group": "A", "register": "plain", "text": "Display my {noun} for {when}."}
+{"family": "mt2_do_to_select", "group": "A", "register": "plain", "text": "Pull up {noun} so I can verify it."}
+{"family": "mt2_do_to_select", "group": "A", "register": "plain", "text": "Verify what is stored under {noun}."}
+{"family": "mt2_do_to_select", "group": "A", "register": "plain", "text": "Fetch the current {noun} entries."}
+{"family": "mt2_do_to_select", "group": "A", "register": "plain", "text": "Show what else is listed for {noun} {when}."}
+{"family": "mt2_do_to_select", "group": "A", "register": "conversational", "text": "Just to be sure it looks right, show me {noun}."}
+{"family": "mt2_do_to_select", "group": "A", "register": "conversational", "text": "Let me inspect my {noun} after that change."}
+{"family": "mt2_do_to_select", "group": "A", "register": "conversational", "text": "Wait, before I confirm, pull up what's already on {noun}."}
+{"family": "mt2_do_to_select", "group": "A", "register": "conversational", "text": "Seeing everything together helps — display {noun} for {when}."}
+{"family": "mt2_do_to_select", "group": "A", "register": "conversational", "text": "Now let me review my saved {noun}."}
+{"family": "mt2_do_to_select", "group": "A", "register": "conversational", "text": "Just double-checking my records here, show {noun}."}
+{"family": "mt2_do_to_select", "group": "A", "register": "conversational", "text": "Want to see the full picture around {noun} {when}."}
+{"family": "mt2_do_to_select", "group": "A", "register": "indirect", "text": "Could you read back {noun}?"}
+{"family": "mt2_do_to_select", "group": "A", "register": "indirect", "text": "Mind showing me what's saved for {noun}?"}
+{"family": "mt2_do_to_select", "group": "A", "register": "indirect", "text": "Any chance you can pull up {noun} for {when}?"}
+{"family": "mt2_do_to_select", "group": "A", "register": "indirect", "text": "Think you could check my {noun} right now?"}
+{"family": "mt2_do_to_select", "group": "A", "register": "indirect", "text": "How about listing {noun} so I can verify?"}
+{"family": "mt2_do_to_select", "group": "A", "register": "implicit", "text": "want to verify {noun} right now"}
+{"family": "mt2_do_to_select", "group": "A", "register": "implicit", "text": "checking how {noun} looks"}
+{"family": "mt2_do_to_select", "group": "A", "register": "implicit", "text": "need a peek at {noun} for {when}"}
+{"family": "mt2_do_to_select", "group": "A", "register": "implicit", "text": "curious what else sits on {noun}"}
+{"family": "mt2_do_to_select", "group": "A", "register": "regional", "text": "Let's see what's on {noun} now, cheers."}
+{"family": "mt2_do_to_select", "group": "A", "register": "regional", "text": "Check back on {noun} for me, kindly."}
+{"family": "mt2_do_to_select", "group": "B1", "register": "terse", "text": "verify {noun}"}
+{"family": "mt2_do_to_select", "group": "B1", "register": "plain", "text": "Show me the saved {noun} for {when}."}
+{"family": "mt2_do_to_select", "group": "B1", "register": "conversational", "text": "Before I tap confirm, let me check what's already in {noun}."}
+{"family": "mt2_do_to_select", "group": "B1", "register": "indirect", "text": "Care to read back {noun}?"}
+{"family": "mt2_do_to_select", "group": "B1", "register": "implicit", "text": "double-checking {noun} right now"}
+{"family": "mt2_do_to_select", "group": "B1", "register": "regional", "text": "Bring up {noun} for a quick look, ta."}
+{"family": "mt2_do_to_select", "group": "B2", "register": "terse", "text": "show {noun} ({when})"}
+{"family": "mt2_do_to_select", "group": "B2", "register": "plain", "text": "Retrieve my {noun} entries for {when}."}
+{"family": "mt2_do_to_select", "group": "B2", "register": "conversational", "text": "Let me review what is recorded under {noun} right now."}
+{"family": "mt2_do_to_select", "group": "B2", "register": "indirect", "text": "Would you display {noun} so I can double-check?"}
+{"family": "mt2_do_to_select", "group": "B2", "register": "implicit", "text": "quick peek at {noun}"}
+{"family": "mt2_do_to_select", "group": "B2", "register": "regional", "text": "Kindly show my {noun} entries."}
+{"family": "mt2_agg_to_list", "group": "A", "register": "terse", "text": "list them"}
+{"family": "mt2_agg_to_list", "group": "A", "register": "terse", "text": "show each one"}
+{"family": "mt2_agg_to_list", "group": "A", "register": "terse", "text": "which ones?"}
+{"family": "mt2_agg_to_list", "group": "A", "register": "terse", "text": "break those down"}
+{"family": "mt2_agg_to_list", "group": "A", "register": "plain", "text": "List every item behind that number."}
+{"family": "mt2_agg_to_list", "group": "A", "register": "plain", "text": "Show the individual rows that make that up."}
+{"family": "mt2_agg_to_list", "group": "A", "register": "plain", "text": "Display each entry from that total."}
+{"family": "mt2_agg_to_list", "group": "A", "register": "plain", "text": "Drill into that figure and list the rows."}
+{"family": "mt2_agg_to_list", "group": "A", "register": "plain", "text": "Show me all of them one by one."}
+{"family": "mt2_agg_to_list", "group": "A", "register": "plain", "text": "List those matching entries in full."}
+{"family": "mt2_agg_to_list", "group": "A", "register": "plain", "text": "Pull up the underlying items behind that result."}
+{"family": "mt2_agg_to_list", "group": "A", "register": "plain", "text": "Show the full list instead of the summary."}
+{"family": "mt2_agg_to_list", "group": "A", "register": "conversational", "text": "Didn't expect that number — show me each item that went into it."}
+{"family": "mt2_agg_to_list", "group": "A", "register": "conversational", "text": "That total looks bigger than I thought, list the individual rows."}
+{"family": "mt2_agg_to_list", "group": "A", "register": "conversational", "text": "Rather than just the count, walk me through every item in it."}
+{"family": "mt2_agg_to_list", "group": "A", "register": "conversational", "text": "I want to check which exact entries counted toward that figure."}
+{"family": "mt2_agg_to_list", "group": "A", "register": "conversational", "text": "Let me inspect the raw list behind what you just calculated."}
+{"family": "mt2_agg_to_list", "group": "A", "register": "conversational", "text": "Instead of the aggregate, display every row inside it."}
+{"family": "mt2_agg_to_list", "group": "A", "register": "conversational", "text": "Let's see the actual items making up that answer."}
+{"family": "mt2_agg_to_list", "group": "A", "register": "indirect", "text": "Could you list those out individually?"}
+{"family": "mt2_agg_to_list", "group": "A", "register": "indirect", "text": "Mind showing each item behind that total?"}
+{"family": "mt2_agg_to_list", "group": "A", "register": "indirect", "text": "Any chance you can break those rows down for me?"}
+{"family": "mt2_agg_to_list", "group": "A", "register": "indirect", "text": "Think you could display the full list of them?"}
+{"family": "mt2_agg_to_list", "group": "A", "register": "indirect", "text": "How about pulling up the actual items?"}
+{"family": "mt2_agg_to_list", "group": "A", "register": "implicit", "text": "curious which ones are in there"}
+{"family": "mt2_agg_to_list", "group": "A", "register": "implicit", "text": "want the itemised view of those"}
+{"family": "mt2_agg_to_list", "group": "A", "register": "implicit", "text": "need to see the rows themselves"}
+{"family": "mt2_agg_to_list", "group": "A", "register": "implicit", "text": "surprised by that figure — which ones?"}
+{"family": "mt2_agg_to_list", "group": "A", "register": "regional", "text": "Show us every one of those rows, cheers."}
+{"family": "mt2_agg_to_list", "group": "A", "register": "regional", "text": "Let's have the full list behind that, kindly."}
+{"family": "mt2_agg_to_list", "group": "B1", "register": "terse", "text": "show all rows"}
+{"family": "mt2_agg_to_list", "group": "B1", "register": "plain", "text": "List the specific items behind that summary."}
+{"family": "mt2_agg_to_list", "group": "B1", "register": "conversational", "text": "Give me the detailed entries that added up to that number."}
+{"family": "mt2_agg_to_list", "group": "B1", "register": "indirect", "text": "Care to show every row in that group?"}
+{"family": "mt2_agg_to_list", "group": "B1", "register": "implicit", "text": "want to see which entries made that up"}
+{"family": "mt2_agg_to_list", "group": "B1", "register": "regional", "text": "Break that number down into rows, ta."}
+{"family": "mt2_agg_to_list", "group": "B2", "register": "terse", "text": "drill in"}
+{"family": "mt2_agg_to_list", "group": "B2", "register": "plain", "text": "Return the underlying records for that figure."}
+{"family": "mt2_agg_to_list", "group": "B2", "register": "conversational", "text": "Skip the summary now and show each entry individually."}
+{"family": "mt2_agg_to_list", "group": "B2", "register": "indirect", "text": "Would you list the items behind that count?"}
+{"family": "mt2_agg_to_list", "group": "B2", "register": "implicit", "text": "need the breakdown of those"}
+{"family": "mt2_agg_to_list", "group": "B2", "register": "regional", "text": "Kindly itemise every entry from that result."}
+{"family": "mt2_note_op_switch", "group": "A", "register": "terse", "text": "actually remove {item}"}
+{"family": "mt2_note_op_switch", "group": "A", "register": "terse", "text": "actually check off {item}"}
+{"family": "mt2_note_op_switch", "group": "A", "register": "terse", "text": "instead cross off {item}"}
+{"family": "mt2_note_op_switch", "group": "A", "register": "terse", "text": "tick {item} instead"}
+{"family": "mt2_note_op_switch", "group": "A", "register": "plain", "text": "Remove {item} from that list instead."}
+{"family": "mt2_note_op_switch", "group": "A", "register": "plain", "text": "Actually tick {item} off on that same note."}
+{"family": "mt2_note_op_switch", "group": "A", "register": "plain", "text": "Cross {item} off the checklist now."}
+{"family": "mt2_note_op_switch", "group": "A", "register": "plain", "text": "Delete the line {item} from that note."}
+{"family": "mt2_note_op_switch", "group": "A", "register": "plain", "text": "Check off {item} on that list as well."}
+{"family": "mt2_note_op_switch", "group": "A", "register": "plain", "text": "Take {item} back off that checklist."}
+{"family": "mt2_note_op_switch", "group": "A", "register": "plain", "text": "Mark {item} done on the same note."}
+{"family": "mt2_note_op_switch", "group": "A", "register": "plain", "text": "Scratch {item} out of that list."}
+{"family": "mt2_note_op_switch", "group": "A", "register": "conversational", "text": "While we're still on that checklist, go ahead and remove {item}."}
+{"family": "mt2_note_op_switch", "group": "A", "register": "conversational", "text": "Wait — also tick {item} off that same list."}
+{"family": "mt2_note_op_switch", "group": "A", "register": "conversational", "text": "Now that I checked the cupboard, drop {item} from the list."}
+{"family": "mt2_note_op_switch", "group": "A", "register": "conversational", "text": "Switching to another line on that note: check off {item}."}
+{"family": "mt2_note_op_switch", "group": "A", "register": "conversational", "text": "Actually I already grabbed {item}, so toggle it on that list."}
+{"family": "mt2_note_op_switch", "group": "A", "register": "conversational", "text": "Don't leave {item} hanging there, remove it from that note."}
+{"family": "mt2_note_op_switch", "group": "A", "register": "conversational", "text": "On that exact same checklist, tick off {item} please."}
+{"family": "mt2_note_op_switch", "group": "A", "register": "indirect", "text": "Could you remove {item} from that note now?"}
+{"family": "mt2_note_op_switch", "group": "A", "register": "indirect", "text": "Mind checking off {item} on that same list?"}
+{"family": "mt2_note_op_switch", "group": "A", "register": "indirect", "text": "Any chance we can drop {item} from the checklist?"}
+{"family": "mt2_note_op_switch", "group": "A", "register": "indirect", "text": "Think you could tick {item} off there too?"}
+{"family": "mt2_note_op_switch", "group": "A", "register": "indirect", "text": "How about removing {item} from that list?"}
+{"family": "mt2_note_op_switch", "group": "A", "register": "implicit", "text": "no longer need {item} on that note"}
+{"family": "mt2_note_op_switch", "group": "A", "register": "implicit", "text": "already sorted {item} on that checklist"}
+{"family": "mt2_note_op_switch", "group": "A", "register": "implicit", "text": "{item} can come off that list now"}
+{"family": "mt2_note_op_switch", "group": "A", "register": "implicit", "text": "checkbox {item} is done on that note"}
+{"family": "mt2_note_op_switch", "group": "A", "register": "regional", "text": "Take {item} off that list as well, cheers."}
+{"family": "mt2_note_op_switch", "group": "A", "register": "regional", "text": "Tick {item} off the same checklist, kindly."}
+{"family": "mt2_note_op_switch", "group": "B1", "register": "terse", "text": "drop {item} instead"}
+{"family": "mt2_note_op_switch", "group": "B1", "register": "plain", "text": "Take {item} off that same checklist."}
+{"family": "mt2_note_op_switch", "group": "B1", "register": "conversational", "text": "While that list is open, check off {item}."}
+{"family": "mt2_note_op_switch", "group": "B1", "register": "indirect", "text": "Care to remove {item} from that note?"}
+{"family": "mt2_note_op_switch", "group": "B1", "register": "implicit", "text": "{item} is already in my bag on that list"}
+{"family": "mt2_note_op_switch", "group": "B1", "register": "regional", "text": "Cross {item} off that list too, ta."}
+{"family": "mt2_note_op_switch", "group": "B2", "register": "terse", "text": "also tick {item}"}
+{"family": "mt2_note_op_switch", "group": "B2", "register": "plain", "text": "Toggle {item} on that checklist note."}
+{"family": "mt2_note_op_switch", "group": "B2", "register": "conversational", "text": "Since we just edited that list, take {item} off it."}
+{"family": "mt2_note_op_switch", "group": "B2", "register": "indirect", "text": "Would you check off {item} on that note?"}
+{"family": "mt2_note_op_switch", "group": "B2", "register": "implicit", "text": "done with {item} on the same list"}
+{"family": "mt2_note_op_switch", "group": "B2", "register": "regional", "text": "Kindly remove {item} from that checklist."}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "terse", "text": "halve it"}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "terse", "text": "split that by {num}"}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "terse", "text": "divide by {num}"}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "terse", "text": "half of that?"}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "plain", "text": "Split that amount equally among {num} people."}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "plain", "text": "Halve that figure."}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "plain", "text": "Divide that result by {num}."}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "plain", "text": "What is half of that number?"}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "plain", "text": "Share that total across {num} ways."}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "plain", "text": "Cut that value in half."}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "plain", "text": "Work out each person's share splitting that by {num}."}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "plain", "text": "Compute that figure divided by {num}."}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "conversational", "text": "We're splitting it evenly between {num} of us, how much is each share?"}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "conversational", "text": "Only paying half of that myself — what's half of the result?"}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "conversational", "text": "Take that previous answer and divide it {num} ways."}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "conversational", "text": "Just got another friend joining, split that figure across {num}."}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "conversational", "text": "If I split that down the middle, what do I get?"}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "conversational", "text": "Take the number you just gave me and divide by {num}."}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "conversational", "text": "Halving that previous result gives what exact amount?"}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "indirect", "text": "Could you halve that figure?"}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "indirect", "text": "Mind dividing that result by {num}?"}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "indirect", "text": "Any chance you can split that between {num}?"}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "indirect", "text": "Think you could cut that answer in half?"}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "indirect", "text": "How about sharing that across {num} people?"}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "implicit", "text": "half of the previous number"}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "implicit", "text": "each share out of {num} people"}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "implicit", "text": "split that evenly {num} ways"}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "implicit", "text": "cut that previous total in two"}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "regional", "text": "Split that lot between {num} of us, cheers."}
+{"family": "mt2_eval_prev_share", "group": "A", "register": "regional", "text": "Halve the number you just worked out, kindly."}
+{"family": "mt2_eval_prev_share", "group": "B1", "register": "terse", "text": "split {num} ways"}
+{"family": "mt2_eval_prev_share", "group": "B1", "register": "plain", "text": "Divide the previous figure by {num}."}
+{"family": "mt2_eval_prev_share", "group": "B1", "register": "conversational", "text": "If {num} people split that evenly, what does each pay?"}
+{"family": "mt2_eval_prev_share", "group": "B1", "register": "indirect", "text": "Care to halve that previous answer?"}
+{"family": "mt2_eval_prev_share", "group": "B1", "register": "implicit", "text": "need half of that figure"}
+{"family": "mt2_eval_prev_share", "group": "B1", "register": "regional", "text": "Split that by {num}, ta."}
+{"family": "mt2_eval_prev_share", "group": "B2", "register": "terse", "text": "cut in half"}
+{"family": "mt2_eval_prev_share", "group": "B2", "register": "plain", "text": "Compute that result shared across {num}."}
+{"family": "mt2_eval_prev_share", "group": "B2", "register": "conversational", "text": "Take that last figure and cut it right in half."}
+{"family": "mt2_eval_prev_share", "group": "B2", "register": "indirect", "text": "Would you divide that number by {num}?"}
+{"family": "mt2_eval_prev_share", "group": "B2", "register": "implicit", "text": "per-person share if {num} split it"}
+{"family": "mt2_eval_prev_share", "group": "B2", "register": "regional", "text": "Kindly halve that result."}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "terse", "text": "add {num}% tip"}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "terse", "text": "plus {num}% tax"}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "terse", "text": "take {num}% off that"}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "terse", "text": "{num}% of that?"}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "plain", "text": "Add {num}% tip to that total."}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "plain", "text": "Include {num}% tax on that figure."}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "plain", "text": "Subtract a {num}% discount from that amount."}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "plain", "text": "What is {num}% of that previous result?"}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "plain", "text": "Work out that amount plus {num}%."}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "plain", "text": "Apply {num}% off that price."}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "plain", "text": "Calculate just {num}% of that number."}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "plain", "text": "Add a {num}% service charge onto that figure."}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "conversational", "text": "Before we pay the bill, add {num}% tip onto what you just calculated."}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "conversational", "text": "Forgot the sales tax — add {num}% onto that previous figure."}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "conversational", "text": "There's a coupon knocking {num}% off that result, what's the new total?"}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "conversational", "text": "Only need the tip itself: how much is {num}% of that answer?"}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "conversational", "text": "Adjust that last figure upward by {num}%."}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "conversational", "text": "Apply a {num}% reduction to the number you just gave."}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "conversational", "text": "Show me just {num}% of that last value."}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "indirect", "text": "Could you add {num}% tax to that?"}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "indirect", "text": "Mind taking {num}% off that result?"}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "indirect", "text": "Any chance you can calculate {num}% of that figure?"}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "indirect", "text": "Think you could tack on a {num}% tip to that?"}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "indirect", "text": "How about subtracting {num}% from that amount?"}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "implicit", "text": "new total after {num}% discount on that"}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "implicit", "text": "previous number with {num}% tax included"}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "implicit", "text": "just {num}% slice of the last answer"}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "implicit", "text": "that figure plus {num}% gratuity"}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "regional", "text": "Stick {num}% tip onto that figure, cheers."}
+{"family": "mt2_eval_prev_pct", "group": "A", "register": "regional", "text": "Knock {num}% off that last total, kindly."}
+{"family": "mt2_eval_prev_pct", "group": "B1", "register": "terse", "text": "with {num}% tax"}
+{"family": "mt2_eval_prev_pct", "group": "B1", "register": "plain", "text": "Add {num}% onto the previous figure."}
+{"family": "mt2_eval_prev_pct", "group": "B1", "register": "conversational", "text": "We have a {num}% discount voucher, take it off that number."}
+{"family": "mt2_eval_prev_pct", "group": "B1", "register": "indirect", "text": "Care to compute {num}% of that result?"}
+{"family": "mt2_eval_prev_pct", "group": "B1", "register": "implicit", "text": "total if {num}% tip goes on that"}
+{"family": "mt2_eval_prev_pct", "group": "B1", "register": "regional", "text": "Take {num}% off that last amount, ta."}
+{"family": "mt2_eval_prev_pct", "group": "B2", "register": "terse", "text": "less {num}%"}
+{"family": "mt2_eval_prev_pct", "group": "B2", "register": "plain", "text": "Apply {num}% off the previous total."}
+{"family": "mt2_eval_prev_pct", "group": "B2", "register": "conversational", "text": "Include {num}% tax on top of that last value."}
+{"family": "mt2_eval_prev_pct", "group": "B2", "register": "indirect", "text": "Would you find {num}% of that answer?"}
+{"family": "mt2_eval_prev_pct", "group": "B2", "register": "implicit", "text": "amount after {num}% tax on that"}
+{"family": "mt2_eval_prev_pct", "group": "B2", "register": "regional", "text": "Kindly add {num}% tip to that."}
+{"family": "mt2_free_at_shift", "group": "A", "register": "terse", "text": "what about {time}?"}
+{"family": "mt2_free_at_shift", "group": "A", "register": "terse", "text": "how about {time}?"}
+{"family": "mt2_free_at_shift", "group": "A", "register": "terse", "text": "and {time}?"}
+{"family": "mt2_free_at_shift", "group": "A", "register": "terse", "text": "open {time}?"}
+{"family": "mt2_free_at_shift", "group": "A", "register": "plain", "text": "Check if {time} is free that same day."}
+{"family": "mt2_free_at_shift", "group": "A", "register": "plain", "text": "Is {time} open instead?"}
+{"family": "mt2_free_at_shift", "group": "A", "register": "plain", "text": "Verify my availability at {time} on that day."}
+{"family": "mt2_free_at_shift", "group": "A", "register": "plain", "text": "See whether {time} works instead."}
+{"family": "mt2_free_at_shift", "group": "A", "register": "plain", "text": "How about checking {time} on the same day?"}
+{"family": "mt2_free_at_shift", "group": "A", "register": "plain", "text": "Tell me if {time} is clear then."}
+{"family": "mt2_free_at_shift", "group": "A", "register": "plain", "text": "Check {time} on that date as well."}
+{"family": "mt2_free_at_shift", "group": "A", "register": "plain", "text": "Am I free around {time} that day?"}
+{"family": "mt2_free_at_shift", "group": "A", "register": "conversational", "text": "If that earlier slot doesn't fit, what about {time}?"}
+{"family": "mt2_free_at_shift", "group": "A", "register": "conversational", "text": "Shifting a bit on that same day — am I open at {time}?"}
+{"family": "mt2_free_at_shift", "group": "A", "register": "conversational", "text": "Maybe a different hour works better, check {time} on that day."}
+{"family": "mt2_free_at_shift", "group": "A", "register": "conversational", "text": "Sticking with the exact same day, is {time} unbooked?"}
+{"family": "mt2_free_at_shift", "group": "A", "register": "conversational", "text": "Would {time} be free instead on that day?"}
+{"family": "mt2_free_at_shift", "group": "A", "register": "conversational", "text": "They suggested moving it to {time} instead — am I free then?"}
+{"family": "mt2_free_at_shift", "group": "A", "register": "conversational", "text": "Just checking another hour that day: {time}?"}
+{"family": "mt2_free_at_shift", "group": "A", "register": "indirect", "text": "Could you check {time} instead that day?"}
+{"family": "mt2_free_at_shift", "group": "A", "register": "indirect", "text": "Mind seeing if {time} is clear then?"}
+{"family": "mt2_free_at_shift", "group": "A", "register": "indirect", "text": "Any chance {time} is open that same day?"}
+{"family": "mt2_free_at_shift", "group": "A", "register": "indirect", "text": "Think you could check availability at {time}?"}
+{"family": "mt2_free_at_shift", "group": "A", "register": "indirect", "text": "How about trying {time} on that day?"}
+{"family": "mt2_free_at_shift", "group": "A", "register": "implicit", "text": "same day, just curious about {time}"}
+{"family": "mt2_free_at_shift", "group": "A", "register": "implicit", "text": "alternative slot that day: {time}?"}
+{"family": "mt2_free_at_shift", "group": "A", "register": "implicit", "text": "maybe {time} is unbooked then"}
+{"family": "mt2_free_at_shift", "group": "A", "register": "implicit", "text": "still that day — free at {time}?"}
+{"family": "mt2_free_at_shift", "group": "A", "register": "regional", "text": "Have a peek if {time} is clear then, cheers."}
+{"family": "mt2_free_at_shift", "group": "A", "register": "regional", "text": "Check if {time} sits free that same day, kindly."}
+{"family": "mt2_free_at_shift", "group": "B1", "register": "terse", "text": "{time} free?"}
+{"family": "mt2_free_at_shift", "group": "B1", "register": "plain", "text": "Am I available at {time} on that same day?"}
+{"family": "mt2_free_at_shift", "group": "B1", "register": "conversational", "text": "Same day, different hour — check whether {time} is clear."}
+{"family": "mt2_free_at_shift", "group": "B1", "register": "indirect", "text": "Care to verify {time} that day?"}
+{"family": "mt2_free_at_shift", "group": "B1", "register": "implicit", "text": "could {time} work instead then?"}
+{"family": "mt2_free_at_shift", "group": "B1", "register": "regional", "text": "Check {time} on that day too, ta."}
+{"family": "mt2_free_at_shift", "group": "B2", "register": "terse", "text": "check slot {time}"}
+{"family": "mt2_free_at_shift", "group": "B2", "register": "plain", "text": "See if {time} is open on that date."}
+{"family": "mt2_free_at_shift", "group": "B2", "register": "conversational", "text": "What if we look at {time} instead on the same day?"}
+{"family": "mt2_free_at_shift", "group": "B2", "register": "indirect", "text": "Would {time} be free then?"}
+{"family": "mt2_free_at_shift", "group": "B2", "register": "implicit", "text": "checking {time} as a backup slot"}
+{"family": "mt2_free_at_shift", "group": "B2", "register": "regional", "text": "Kindly verify whether {time} is free that day."}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "terse", "text": "priority {prio}"}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "terse", "text": "make it {prio}"}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "terse", "text": "draft amt {amt}"}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "terse", "text": "switch time {time}"}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "plain", "text": "Actually set its priority to {prio}."}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "plain", "text": "Change the pending priority to {prio}."}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "plain", "text": "Make that draft {amt} instead."}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "plain", "text": "Move that pending event to {time}."}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "plain", "text": "Switch the time on that draft to {time}."}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "plain", "text": "Update the amount on the pending expense to {amt}."}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "plain", "text": "Call it {title} instead."}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "plain", "text": "Change the pending title to {title}."}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "conversational", "text": "Wait before I confirm, bump the priority to {prio}."}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "conversational", "text": "Misspoke on the price — make that expense {amt}."}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "conversational", "text": "Forgot we start later, shift that event to {time}."}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "conversational", "text": "Actually that title is vague, rename the draft to {title}."}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "conversational", "text": "Let's keep everything else in the preview, just set priority to {prio}."}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "conversational", "text": "Same expense draft, just fix the total to {amt}."}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "conversational", "text": "Leave the date untouched, switch that draft to {time}."}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "indirect", "text": "Could you make its priority {prio}?"}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "indirect", "text": "Mind updating that draft to {amt}?"}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "indirect", "text": "Any chance we can move the draft to {time}?"}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "indirect", "text": "Think you could rename the preview to {title}?"}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "indirect", "text": "How about changing the priority to {prio}?"}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "implicit", "text": "actually meant {amt} on that draft"}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "implicit", "text": "make the preview {title} instead"}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "implicit", "text": "better time for that draft: {time}"}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "implicit", "text": "should be {prio} priority before saving"}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "regional", "text": "Bump that draft to {prio} priority, cheers."}
+{"family": "mt2_pending_patch_extra", "group": "A", "register": "regional", "text": "Fix the draft amount to {amt}, kindly."}
+{"family": "mt2_pending_patch_extra", "group": "B1", "register": "terse", "text": "swap amt {amt}"}
+{"family": "mt2_pending_patch_extra", "group": "B1", "register": "plain", "text": "Set the draft's priority to {prio}."}
+{"family": "mt2_pending_patch_extra", "group": "B1", "register": "conversational", "text": "Hold on — change that pending expense amount to {amt}."}
+{"family": "mt2_pending_patch_extra", "group": "B1", "register": "indirect", "text": "Care to push that draft event to {time}?"}
+{"family": "mt2_pending_patch_extra", "group": "B1", "register": "implicit", "text": "rename that pending item to {title}"}
+{"family": "mt2_pending_patch_extra", "group": "B1", "register": "regional", "text": "Switch the draft to {time}, ta."}
+{"family": "mt2_pending_patch_extra", "group": "B2", "register": "terse", "text": "draft -> {title}"}
+{"family": "mt2_pending_patch_extra", "group": "B2", "register": "plain", "text": "Adjust the pending item's amount to {amt}."}
+{"family": "mt2_pending_patch_extra", "group": "B2", "register": "conversational", "text": "Keep the rest identical, just make the priority {prio}."}
+{"family": "mt2_pending_patch_extra", "group": "B2", "register": "indirect", "text": "Would you retitle that draft to {title}?"}
+{"family": "mt2_pending_patch_extra", "group": "B2", "register": "implicit", "text": "draft time should actually be {time}"}
+{"family": "mt2_pending_patch_extra", "group": "B2", "register": "regional", "text": "Kindly update the preview priority to {prio}."}

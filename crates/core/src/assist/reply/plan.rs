@@ -48,7 +48,7 @@ pub(in crate::assist) fn plan(
         apps: read.apps.to_vec(),
     };
     if kind.id == "transaction"
-        && read.reduced.is_some_and(|reduced| reduced.op != "count")
+        && read.reduced.is_some_and(|reduced| reduced.op == "sum")
         && let Some(answer) = spending(conn, cx, &filters, &asked)
         && (answer.is_some() || total == 0)
     {
@@ -317,11 +317,12 @@ fn spending(
     asked: &Asked,
 ) -> Option<Option<(Reply, Vec<Item>)>> {
     if filters.0.iter().any(|filter| {
-        !matches!(
+        !(matches!(
             filter.name.as_str(),
             "category" | "title" | "query" | "text" | "field"
-        ) && !filter.name.starts_with("posted")
-            && !filter.name.starts_with("date")
+        ) || (filter.name == "flow" && filter.value == "outflow")
+            || filter.name.starts_with("posted")
+            || filter.name.starts_with("date"))
     }) {
         return None;
     }

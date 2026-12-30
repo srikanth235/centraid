@@ -14,6 +14,7 @@ pub struct Card {
     pub title: String,
     pub subtitle: String,
     pub meta: String,
+    pub said: String,
 }
 
 impl Card {
@@ -32,6 +33,7 @@ impl Card {
             title: title.into(),
             subtitle: String::new(),
             meta: String::new(),
+            said: String::new(),
         }
     }
 
@@ -50,6 +52,12 @@ impl Card {
     #[must_use]
     pub fn qualifier(mut self, qualifier: impl Into<String>) -> Self {
         self.qualifier = qualifier.into();
+        self
+    }
+
+    #[must_use]
+    pub fn said(mut self, said: impl Into<String>) -> Self {
+        self.said = said.into();
         self
     }
 }

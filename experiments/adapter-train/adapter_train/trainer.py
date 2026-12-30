@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import random
 import shutil
 import tempfile
@@ -88,9 +87,6 @@ def wrap(model: transformers.PreTrainedModel, job: config.Job) -> tuple[peft.Pef
     for p in model.parameters():
         p.requires_grad_(False)
     model.config.use_cache = False
-    gc_env = os.environ.get("ADAPTER_TRAIN_GRAD_CKPT", "1").strip().lower()
-    if gc_env not in ("0", "false", "off", "no"):
-        model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     model.enable_input_require_grads()
     if next(model.parameters()).is_cuda:
         torch.backends.cuda.matmul.allow_tf32 = True
@@ -113,7 +109,9 @@ def wrap(model: transformers.PreTrainedModel, job: config.Job) -> tuple[peft.Pef
 
 
 def record_loss(
-    model: torch.nn.Module, rec: dict, device: str, processor: transformers.ProcessorMixin | None = None,
+    model: torch.nn.Module, rec: dict, device: str,
+    processor: transformers.ProcessorMixin | None = None,
+    label_smoothing: float = 0.0,
 ) -> tuple[torch.Tensor, int, int]:
     """Return the weighted causal loss, label count and correct-token count."""
     import torch
@@ -128,14 +126,236 @@ def record_loss(
     logits = model(**inputs, logits_to_keep=pos, use_cache=False).logits[0].float()
     tgt = y[pos]
     w = torch.tensor(weights[1:], dtype=torch.float32, device=device)[pos]
-    ce = torch.nn.functional.cross_entropy(logits, tgt, reduction="none")
+    ce = torch.nn.functional.cross_entropy(logits, tgt, reduction="none", label_smoothing=float(label_smoothing))
     return (ce * w).sum(), int(pos.numel()), int((logits.argmax(-1) == tgt).sum())
 
 
-def batch_text_loss(
+_MIN_SHARED_PREFIX = 64
+
+
+def _make_oop_linear_cls(linear_base):
+    class _OutOfPlaceLinearLayer(linear_base):
+        def update_conv_state(self, conv_states, state_idx=0, conv_kernel_size=None, **kwargs):
+            import torch
+
+            if not self.is_conv_states_initialized[state_idx]:
+                if self.device is None:
+                    self.dtype, self.device = conv_states.dtype, conv_states.device
+                if state_idx == 0:
+                    self.cumulative_length_linear = self.cumulative_length_linear.to(self.device)
+                self.conv_kernel_size[state_idx] = (
+                    conv_states.shape[-1] if conv_kernel_size is None else conv_kernel_size
+                )
+                self.is_conv_states_initialized[state_idx] = True
+            if state_idx == 0:
+                self.cumulative_length_linear = self.cumulative_length_linear + conv_states.shape[-1]
+            if not self.has_previous_state[state_idx]:
+                full_conv_states = conv_states
+                self.has_previous_state[state_idx] = True
+                k = self.conv_kernel_size[state_idx]
+                if full_conv_states.shape[-1] < k:
+                    full_conv_states = torch.nn.functional.pad(
+                        full_conv_states, (k - full_conv_states.shape[-1], 0), value=0
+                    )
+            else:
+                full_conv_states = torch.cat([self.conv_states[state_idx], conv_states], dim=-1)
+            k = self.conv_kernel_size[state_idx]
+            self.conv_states[state_idx] = full_conv_states[..., -k:]
+            return full_conv_states
+
+        def update_recurrent_state(self, recurrent_states, state_idx=0, **kwargs):
+            import torch
+
+            last_state = recurrent_states if isinstance(recurrent_states, torch.Tensor) else recurrent_states[-1]
+            self.is_recurrent_states_initialized[state_idx] = True
+            self.recurrent_states[state_idx] = last_state
+            return last_state
+
+    return _OutOfPlaceLinearLayer
+
+
+def _cache_types():
+    try:
+        from transformers.cache_utils import DynamicCache, DynamicLayer, LinearAttentionLayer
+    except ImportError:
+        return None
+    return DynamicCache, DynamicLayer, LinearAttentionLayer
+
+
+def _text_config(model: torch.nn.Module):
+    cfg = getattr(model, "config", None)
+    if cfg is None:
+        return None
+    tc = getattr(cfg, "text_config", None)
+    return tc if tc is not None else cfg
+
+
+def _make_forkable_cache(model: torch.nn.Module):
+    types = _cache_types()
+    tc = _text_config(model)
+    if types is None or tc is None:
+        return None
+    dynamic_cache_cls, dynamic_layer_cls, linear_layer_cls = types
+    try:
+        cache = dynamic_cache_cls(config=tc)
+    except Exception:
+        return None
+    if not getattr(cache, "layers", None):
+        return None
+    oop_cls = _make_oop_linear_cls(linear_layer_cls)
+    for i, layer in enumerate(cache.layers):
+        if isinstance(layer, linear_layer_cls):
+            cache.layers[i] = oop_cls(number_of_states=layer.number_of_states)
+        elif not isinstance(layer, dynamic_layer_cls):
+            return None
+    return cache, oop_cls
+
+
+def _expand_container(obj, bs: int):
+    import torch
+
+    if isinstance(obj, dict):
+        return {k: (v.expand(bs, *v.shape[1:]) if isinstance(v, torch.Tensor) else v) for k, v in obj.items()}
+    return [v.expand(bs, *v.shape[1:]) if isinstance(v, torch.Tensor) else v for v in obj]
+
+
+def _fork_cache(src, bs: int, oop_cls):
+    dynamic_cache_cls, dynamic_layer_cls, linear_layer_cls = _cache_types()
+    dst = dynamic_cache_cls()
+    dst.layers = []
+    for layer in src.layers:
+        if isinstance(layer, linear_layer_cls):
+            nl = oop_cls(number_of_states=layer.number_of_states)
+            nl.device = layer.device
+            nl.dtype = layer.dtype
+            nl.conv_kernel_size = dict(layer.conv_kernel_size) if isinstance(layer.conv_kernel_size, dict) else list(layer.conv_kernel_size)
+            nl.is_conv_states_initialized = (
+                dict(layer.is_conv_states_initialized)
+                if isinstance(layer.is_conv_states_initialized, dict)
+                else list(layer.is_conv_states_initialized)
+            )
+            nl.is_recurrent_states_initialized = (
+                dict(layer.is_recurrent_states_initialized)
+                if isinstance(layer.is_recurrent_states_initialized, dict)
+                else list(layer.is_recurrent_states_initialized)
+            )
+            nl.has_previous_state = (
+                dict(layer.has_previous_state)
+                if isinstance(layer.has_previous_state, dict)
+                else list(layer.has_previous_state)
+            )
+            nl.cumulative_length_linear = layer.cumulative_length_linear.clone()
+            nl.conv_states = _expand_container(layer.conv_states, bs)
+            nl.recurrent_states = _expand_container(layer.recurrent_states, bs)
+            dst.layers.append(nl)
+        elif isinstance(layer, dynamic_layer_cls):
+            nl = dynamic_layer_cls()
+            nl.is_initialized = layer.is_initialized
+            if layer.is_initialized:
+                nl.device = layer.device
+                nl.keys = layer.keys.expand(bs, *layer.keys.shape[1:])
+                nl.values = layer.values.expand(bs, *layer.values.shape[1:])
+            dst.layers.append(nl)
+        else:
+            raise TypeError(type(layer))
+    return dst
+
+
+def _common_prefix_len(recs: Sequence[dict]) -> int:
+    ignore = datagen.IGNORE
+    first = recs[0]["input_ids"]
+    p = len(first) - 2
+    min_label = min(j for j, lab in enumerate(recs[0]["labels"]) if lab != ignore)
+    for rec in recs[1:]:
+        ids = rec["input_ids"]
+        limit = min(p, len(ids) - 2)
+        k = 0
+        while k < limit and first[k] == ids[k]:
+            k += 1
+        p = k
+        ml = min(j for j, lab in enumerate(rec["labels"]) if lab != ignore)
+        if ml < min_label:
+            min_label = ml
+    return min(p, min_label - 1)
+
+
+def _cache_kwarg(model: torch.nn.Module) -> str:
+    import inspect
+
+    target = model
+    for attr in ("base_model", "model"):
+        nxt = getattr(target, attr, None)
+        if nxt is not None and nxt is not target and hasattr(nxt, "forward"):
+            target = nxt
+    try:
+        params = inspect.signature(target.forward).parameters
+    except (TypeError, ValueError):
+        return "cache"
+    return "cache" if "cache" in params else "past_key_values"
+
+
+def _score_with_prefix_cache(
+    model: torch.nn.Module,
+    recs: Sequence[dict],
+    device: str,
+    prefix_len: int,
+    prefix_cache,
+    oop_cls,
+    label_smoothing: float = 0.0,
+) -> tuple[torch.Tensor, int, int]:
+    import torch
+
+    ignore = datagen.IGNORE
+    bs = len(recs)
+    suf_lens = [len(r["input_ids"]) - prefix_len for r in recs]
+    max_s = max(suf_lens)
+    min_pos_s = min(
+        min(j for j, lab in enumerate(r["labels"][prefix_len + 1:]) if lab != ignore)
+        for r in recs
+    )
+    tail_k = max_s - min_pos_s
+    suf_ids = torch.zeros((bs, max_s), dtype=torch.long)
+    attention_mask = torch.zeros((bs, prefix_len + max_s), dtype=torch.long)
+    y_mat = torch.full((bs, max_s - 1), ignore, dtype=torch.long)
+    w_mat = torch.zeros((bs, max_s - 1), dtype=torch.float32)
+    for b, rec in enumerate(recs):
+        sl = suf_lens[b]
+        suf_ids[b, :sl] = torch.tensor(rec["input_ids"][prefix_len:], dtype=torch.long)
+        attention_mask[b, :prefix_len + sl] = 1
+        y_mat[b, :sl - 1] = torch.tensor(rec["labels"][prefix_len + 1:], dtype=torch.long)
+        w_mat[b, :sl - 1] = torch.tensor(rec["weights"][prefix_len + 1:], dtype=torch.float32)
+    fcache = _fork_cache(prefix_cache, bs, oop_cls)
+    kw = _cache_kwarg(model)
+    pos_ids = (
+        torch.arange(prefix_len, prefix_len + max_s, dtype=torch.long, device=device)
+        .view(1, -1)
+        .expand(bs, -1)
+    )
+    logits = model(
+        input_ids=suf_ids.to(device),
+        attention_mask=attention_mask.to(device),
+        position_ids=pos_ids,
+        logits_to_keep=tail_k,
+        use_cache=True,
+        **{kw: fcache},
+    ).logits.float()
+    logits_pred = logits[:, :-1, :]
+    y_tail = y_mat[:, min_pos_s:].to(device)
+    w_tail = w_mat[:, min_pos_s:].to(device)
+    valid = y_tail != ignore
+    tgt = y_tail[valid]
+    pred_logits = logits_pred[valid]
+    ce = torch.nn.functional.cross_entropy(
+        pred_logits, tgt, reduction="none", label_smoothing=float(label_smoothing)
+    )
+    loss = (ce * w_tail[valid]).sum()
+    return loss, int(valid.sum()), int((pred_logits.argmax(-1) == tgt).sum())
+
+
+def _batch_text_loss_full(
     model: torch.nn.Module, recs: Sequence[dict], device: str,
+    label_smoothing: float = 0.0,
 ) -> tuple[torch.Tensor | None, int, int]:
-    """Return the combined weighted causal loss, label count and correct-token count for a batch of text-only records."""
     import torch
 
     ignore = datagen.IGNORE
@@ -146,32 +366,88 @@ def batch_text_loss(
     min_pos = min(min(j for j, lab in enumerate(r["labels"][1:]) if lab != ignore) for r in active)
     tail_k = max_len - min_pos
     bs = len(active)
-    input_ids = torch.zeros((bs, max_len), dtype=torch.long, device=device)
-    attention_mask = torch.zeros((bs, max_len), dtype=torch.long, device=device)
-    y_mat = torch.full((bs, max_len - 1), ignore, dtype=torch.long, device=device)
-    w_mat = torch.zeros((bs, max_len - 1), dtype=torch.float32, device=device)
+    input_ids = torch.zeros((bs, max_len), dtype=torch.long)
+    attention_mask = torch.zeros((bs, max_len), dtype=torch.long)
+    y_mat = torch.full((bs, max_len - 1), ignore, dtype=torch.long)
+    w_mat = torch.zeros((bs, max_len - 1), dtype=torch.float32)
     for b, rec in enumerate(active):
         ids = rec["input_ids"]
         n = len(ids)
-        input_ids[b, :n] = torch.tensor(ids, dtype=torch.long, device=device)
+        input_ids[b, :n] = torch.tensor(ids, dtype=torch.long)
         attention_mask[b, :n] = 1
-        y_mat[b, :n - 1] = torch.tensor(rec["labels"][1:], dtype=torch.long, device=device)
-        w_mat[b, :n - 1] = torch.tensor(rec["weights"][1:], dtype=torch.float32, device=device)
-    logits = model(input_ids=input_ids, attention_mask=attention_mask, logits_to_keep=tail_k, use_cache=False).logits.float()
+        y_mat[b, :n - 1] = torch.tensor(rec["labels"][1:], dtype=torch.long)
+        w_mat[b, :n - 1] = torch.tensor(rec["weights"][1:], dtype=torch.float32)
+    pos_ids = torch.arange(max_len, dtype=torch.long, device=device).view(1, -1).expand(bs, -1)
+    logits = model(
+        input_ids=input_ids.to(device),
+        attention_mask=attention_mask.to(device),
+        position_ids=pos_ids,
+        logits_to_keep=tail_k,
+        use_cache=False,
+    ).logits.float()
     logits_pred = logits[:, :-1, :]
-    y_tail = y_mat[:, min_pos:]
-    w_tail = w_mat[:, min_pos:]
+    y_tail = y_mat[:, min_pos:].to(device)
+    w_tail = w_mat[:, min_pos:].to(device)
     valid = y_tail != ignore
     tgt = y_tail[valid]
     pred_logits = logits_pred[valid]
-    ce = torch.nn.functional.cross_entropy(pred_logits, tgt, reduction="none")
+    ce = torch.nn.functional.cross_entropy(
+        pred_logits, tgt, reduction="none", label_smoothing=float(label_smoothing)
+    )
     loss = (ce * w_tail[valid]).sum()
     return loss, int(valid.sum()), int((pred_logits.argmax(-1) == tgt).sum())
 
 
+def _layer_populated(layer) -> bool:
+    if getattr(layer, "is_initialized", False):
+        return True
+    rec = getattr(layer, "is_recurrent_states_initialized", None)
+    if isinstance(rec, dict):
+        return any(rec.values())
+    if isinstance(rec, (list, tuple)):
+        return any(rec)
+    return False
+
+
+def batch_text_loss(
+    model: torch.nn.Module, recs: Sequence[dict], device: str,
+    label_smoothing: float = 0.0,
+    min_prefix: int = _MIN_SHARED_PREFIX,
+) -> tuple[torch.Tensor | None, int, int]:
+    """Return the combined weighted causal loss, label count and correct-token count for a batch of text-only records."""
+    import torch
+
+    ignore = datagen.IGNORE
+    active = [r for r in recs if any(lab != ignore for lab in r["labels"][1:])]
+    if not active:
+        return None, 0, 0
+    if len(active) >= 2:
+        prefix_len = _common_prefix_len(active)
+        if prefix_len >= min_prefix:
+            built = _make_forkable_cache(model)
+            if built is not None:
+                pcache, oop_cls = built
+                prefix_ids = torch.tensor([active[0]["input_ids"][:prefix_len]], dtype=torch.long, device=device)
+                prefix_pos = torch.arange(prefix_len, dtype=torch.long, device=device).view(1, -1)
+                kw = _cache_kwarg(model)
+                model(
+                    input_ids=prefix_ids,
+                    position_ids=prefix_pos,
+                    use_cache=True,
+                    logits_to_keep=1,
+                    **{kw: pcache},
+                )
+                if all(_layer_populated(layer) for layer in pcache.layers):
+                    return _score_with_prefix_cache(
+                        model, active, device, prefix_len, pcache, oop_cls, label_smoothing=label_smoothing
+                    )
+    return _batch_text_loss_full(model, active, device, label_smoothing=label_smoothing)
+
+
 def evaluate(
     model: torch.nn.Module, records: Sequence[dict], device: str,
-    processor: transformers.ProcessorMixin | None = None, batch_size: int = 8,
+    processor: transformers.ProcessorMixin | None = None, batch_size: int = 32,
+    min_prefix: int = _MIN_SHARED_PREFIX,
 ) -> dict[str, float | int | None]:
     import torch
 
@@ -179,9 +455,49 @@ def evaluate(
     tot = mass = n = hit = 0.0
     text_recs = [r for r in records if not (r.get("image_png") or r.get("image_path"))]
     img_recs = [r for r in records if r.get("image_png") or r.get("image_path")]
+    ignore = datagen.IGNORE
     with torch.no_grad():
-        for start in range(0, len(text_recs), batch_size):
-            chunk = text_recs[start:start + batch_size]
+        buckets: dict[tuple[int, ...], list[dict]] = {}
+        fallback: list[dict] = []
+        for r in text_recs:
+            if len(r["input_ids"]) >= min_prefix + 2 and any(lab != ignore for lab in r["labels"][1:]):
+                buckets.setdefault(tuple(r["input_ids"][:min_prefix]), []).append(r)
+            else:
+                fallback.append(r)
+
+        kw = _cache_kwarg(model)
+        for bucket in buckets.values():
+            if len(bucket) < 2:
+                fallback.extend(bucket)
+                continue
+            prefix_len = _common_prefix_len(bucket)
+            built = _make_forkable_cache(model) if prefix_len >= min_prefix else None
+            if built is None:
+                fallback.extend(bucket)
+                continue
+            pcache, oop_cls = built
+            prefix_ids = torch.tensor([bucket[0]["input_ids"][:prefix_len]], dtype=torch.long, device=device)
+            prefix_pos = torch.arange(prefix_len, dtype=torch.long, device=device).view(1, -1)
+            model(
+                input_ids=prefix_ids,
+                position_ids=prefix_pos,
+                use_cache=True,
+                logits_to_keep=1,
+                **{kw: pcache},
+            )
+            if not all(_layer_populated(layer) for layer in pcache.layers):
+                fallback.extend(bucket)
+                continue
+            for start in range(0, len(bucket), batch_size):
+                chunk = bucket[start:start + batch_size]
+                s, k, c = _score_with_prefix_cache(model, chunk, device, prefix_len, pcache, oop_cls)
+                tot += float(s.detach())
+                mass += float(sum(sum(r["weights"][1:]) for r in chunk))
+                n += k
+                hit += c
+
+        for start in range(0, len(fallback), batch_size):
+            chunk = fallback[start:start + batch_size]
             s, k, c = batch_text_loss(model, chunk, device)
             if s is not None:
                 tot += float(s.detach())
@@ -321,12 +637,12 @@ def run(
         text_recs = [r for r in step_recs if not (r.get("image_png") or r.get("image_path"))]
         img_recs = [r for r in step_recs if r.get("image_png") or r.get("image_path")]
         if text_recs:
-            loss, _, _ = batch_text_loss(peft_model, text_recs, device)
+            loss, _, _ = batch_text_loss(peft_model, text_recs, device, label_smoothing=s.label_smoothing)
             if loss is not None:
                 (loss / mass).backward()
                 total += float(loss.detach()) / mass
         for rec in img_recs:
-            loss, _, _ = record_loss(peft_model, rec, device, processor)
+            loss, _, _ = record_loss(peft_model, rec, device, processor, label_smoothing=s.label_smoothing)
             (loss / mass).backward()
             total += float(loss.detach()) / mass
         torch.nn.utils.clip_grad_norm_(params, s.grad_clip)

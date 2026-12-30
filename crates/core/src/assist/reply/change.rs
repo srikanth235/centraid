@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_assist::ir::{ActCall, Handle, SlotValue};
+use centraid_assist::exec::{ActCall, Handle, SlotValue};
 use centraid_domain::apps::cards;
 
 use super::lists::noun;

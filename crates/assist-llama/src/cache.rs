@@ -278,6 +278,48 @@ impl<V> ImageCache<V> {
     }
 }
 
+/// What the second sequence holds: a static prefix, then the dynamic prompt's repeated head unless
+/// `head` is empty.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pin<T> {
+    pub mode: LoraMode,
+    pub hash: [u8; 32],
+    pub head: Vec<T>,
+    pub tokens: u32,
+}
+
+/// What a request does with the pin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PinClaim {
+    /// Start from the pinned cells.
+    Use,
+    /// Run beside them.
+    Keep,
+    Release,
+}
+
+/// Recurrent state cannot be rolled back, so a pin serves only a request that continues from all of
+/// it. A request that will not pin its own prefix (`pins`) leaves the pin in place while the context
+/// holds both its `cells` and the pin's, which are not shared.
+#[must_use]
+pub fn claim_pin<T: PartialEq>(
+    context: u32,
+    cells: u32,
+    pins: bool,
+    mode: LoraMode,
+    hash: Option<[u8; 32]>,
+    head: &[T],
+    pin: &Pin<T>,
+) -> PinClaim {
+    if pin.mode == mode && Some(pin.hash) == hash && (pin.head.is_empty() || pin.head == head) {
+        PinClaim::Use
+    } else if !pins && cells.saturating_add(pin.tokens) <= context {
+        PinClaim::Keep
+    } else {
+        PinClaim::Release
+    }
+}
+
 /// Sequence state checkpoint captured immediately before a low-margin mid-stream decision token.
 #[derive(Debug, Clone)]
 pub struct DecisionCheckpoint<S, T> {
@@ -323,6 +365,47 @@ mod tests {
         cache.clear();
         assert!(!cache.has(LoraMode::On));
         assert!(!cache.has(LoraMode::Off));
+    }
+
+    fn pin(head: &[u16]) -> Pin<u16> {
+        Pin {
+            mode: LoraMode::On,
+            hash: [1; 32],
+            head: head.to_vec(),
+            tokens: 100,
+        }
+    }
+
+    #[test]
+    fn a_pin_is_used_only_by_a_request_that_continues_from_all_of_it() {
+        let claim = |held: &[u16], mode, hash: u8, head: &[u16]| {
+            claim_pin(1000, 2000, true, mode, Some([hash; 32]), head, &pin(held))
+        };
+        assert_eq!(claim(&[7, 8], LoraMode::On, 1, &[7, 8]), PinClaim::Use);
+        assert_eq!(claim(&[], LoraMode::On, 1, &[7, 8]), PinClaim::Use);
+        assert_eq!(claim(&[], LoraMode::On, 1, &[]), PinClaim::Use);
+        assert_eq!(claim(&[7, 8], LoraMode::On, 1, &[7, 9]), PinClaim::Release);
+        assert_eq!(claim(&[7, 8], LoraMode::On, 1, &[]), PinClaim::Release);
+        assert_eq!(claim(&[], LoraMode::On, 2, &[]), PinClaim::Release);
+        assert_eq!(claim(&[], LoraMode::Off, 1, &[]), PinClaim::Release);
+    }
+
+    #[test]
+    fn a_request_that_pins_nothing_keeps_the_pin_up_to_the_last_cell() {
+        let claim = |cells| {
+            claim_pin::<u16>(
+                1000,
+                cells,
+                false,
+                LoraMode::Off,
+                Some([2; 32]),
+                &[],
+                &pin(&[]),
+            )
+        };
+        assert_eq!(claim(900), PinClaim::Keep);
+        assert_eq!(claim(901), PinClaim::Release);
+        assert_eq!(claim(u32::MAX), PinClaim::Release);
     }
 
     #[test]

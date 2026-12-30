@@ -324,9 +324,30 @@ impl Vault {
         let Some(id) = crate::id::try_parse_id_bytes(thread_id) else {
             return Ok(None);
         };
-        self.read(|conn|Ok(conn.prepare_cached(&format!(
-            "SELECT {THREAD_COLUMNS},t.turn_context,(SELECT text FROM message m WHERE m.thread_id=e.id AND m.role='assistant' AND m.outcome='answered' ORDER BY ordinal DESC LIMIT 1) {THREAD_FROM} AND e.id=?1"
-        ))?.query_row([id],|r|Ok(ResumeThread{thread:thread_row(r)?,turn_context:r.get(5)?,last_reply:r.get(6)?})).optional()?))
+        self.read(|conn| {
+            let base = conn
+                .prepare_cached(&format!(
+                    "SELECT {THREAD_COLUMNS},t.turn_context,\
+                     (SELECT text FROM message m WHERE m.thread_id=e.id AND m.role='assistant' AND m.outcome='answered' ORDER BY ordinal DESC LIMIT 1) \
+                     {THREAD_FROM} AND e.id=?1"
+                ))?
+                .query_row([id], |r| {
+                    Ok((
+                        thread_row(r)?,
+                        r.get::<_, Option<Vec<u8>>>(5)?,
+                        r.get::<_, Option<String>>(6)?,
+                    ))
+                })
+                .optional()?;
+            let Some((thread, turn_context, last_reply)) = base else {
+                return Ok(None);
+            };
+            Ok(Some(ResumeThread {
+                thread,
+                turn_context,
+                last_reply,
+            }))
+        })
     }
 
     /// The two most recent answered exchanges, newest versions only, for a session that reopens or

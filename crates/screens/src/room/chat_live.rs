@@ -83,6 +83,11 @@ struct Starter {
     app: String,
 }
 
+enum Question {
+    Typed(String),
+    Starter(String),
+}
+
 /// Which earlier question an Edit or a Try again replaces.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Last {
@@ -223,6 +228,51 @@ pub(super) fn unload_model(door: &dyn Door) {
         door,
         wire::assist_request::Kind::Unload(wire::AssistUnloadRequest {}),
     );
+}
+
+fn load_request(plan: &wire::AssistPlan, cache_dir: &str) -> wire::assist_request::Kind {
+    wire::assist_request::Kind::Load(wire::AssistLoadRequest {
+        model_path: plan.load_path.clone(),
+        projector_path: plan.projector_path.clone(),
+        adapter_path: plan.adapter_path.clone(),
+        cache_dir: cache_dir.to_owned(),
+        detach: true,
+    })
+}
+
+pub(super) fn prepare_model(door: &dyn Door) {
+    let Some(facts) = door.device_facts() else {
+        return;
+    };
+    let Some(wire::assist_response::Kind::Plan(plan)) = assist_call(
+        door,
+        wire::assist_request::Kind::Plan(wire::AssistPlanRequest {
+            models_dir: facts.models_dir,
+            facts: facts.facts,
+            intent: wire::AssistIntent::Status as i32,
+            mobile_data: wire::AssistMobileData::Keep as i32,
+        }),
+    ) else {
+        return;
+    };
+    let usable = matches!(
+        plan.stand(),
+        wire::AssistStand::UseCurrent | wire::AssistStand::UsePrevious
+    );
+    if plan.mock || !plan.fetch.is_empty() || !usable || plan.load_path.is_empty() {
+        return;
+    }
+    let status = assist_call(
+        door,
+        wire::assist_request::Kind::Status(wire::AssistStatusRequest {
+            model_path: plan.load_path.clone(),
+            projector_path: plan.projector_path.clone(),
+        }),
+    );
+    if matches!(status, Some(wire::assist_response::Kind::Status(s)) if s.state() != wire::AssistModelState::NoEngine)
+    {
+        let _ = assist_call(door, load_request(&plan, &facts.cache_dir));
+    }
 }
 
 /// Whether a model this release runs is on the phone already, from the phone's last facts.
@@ -606,16 +656,7 @@ impl AssistChatState {
         self.load = Some(match state {
             wire::AssistModelState::NoEngine => engine(Engine::NoEngine),
             _ => {
-                let started = assist_call(
-                    door,
-                    wire::assist_request::Kind::Load(wire::AssistLoadRequest {
-                        model_path: plan.load_path.clone(),
-                        projector_path: plan.projector_path.clone(),
-                        adapter_path: plan.adapter_path.clone(),
-                        cache_dir: self.cache_dir.clone(),
-                        detach: true,
-                    }),
-                );
+                let started = assist_call(door, load_request(plan, &self.cache_dir));
                 match started {
                     Some(wire::assist_response::Kind::Status(s))
                         if s.state() == wire::AssistModelState::Ready =>
@@ -764,7 +805,9 @@ impl AssistChatState {
             return None;
         }
         match plan.refusal() {
-            wire::AssistPlanRefusal::NoMemory => return Some(P::Unsupported),
+            wire::AssistPlanRefusal::NoMemory | wire::AssistPlanRefusal::UnsupportedPhone => {
+                return Some(P::Unsupported);
+            }
             wire::AssistPlanRefusal::NoSpace => return Some(P::LowStorage),
             _ => {}
         }
@@ -953,7 +996,13 @@ impl AssistChatState {
                 setup.body = if self
                     .plan
                     .as_ref()
-                    .is_some_and(|plan| plan.refusal() == wire::AssistPlanRefusal::NoMemory)
+                    .is_some_and(|plan| {
+                        matches!(
+                            plan.refusal(),
+                            wire::AssistPlanRefusal::NoMemory
+                                | wire::AssistPlanRefusal::UnsupportedPhone
+                        )
+                    })
                 {
                     words::memory_body(EN)
                 } else {
@@ -1389,6 +1438,10 @@ impl AssistChatState {
                 } else {
                     app
                 };
+                if activity.planned {
+                    turn.activity = fill(&words::activity(EN), &[("app", &app)]);
+                    return Some(Outcome::default());
+                }
                 let preview = centraid_domain::catalogue::ACTIONS
                     .iter()
                     .any(|a| a.name() == activity.tool);
@@ -1403,8 +1456,15 @@ impl AssistChatState {
                 turn.activity.clear();
                 turn.text.push_str(&token.text);
             }
-            K::Pending(pending) => turn.change = Some(Change::new(pending.clone())),
+            K::Pending(pending) => {
+                self.dismiss_earlier(event.turn_id);
+                if let Some(turn) = self.turn_mut(event.turn_id) {
+                    turn.change = Some(Change::new(pending.clone()));
+                }
+            }
             K::Answer(answer) => {
+                self.dismiss_earlier(event.turn_id);
+                let turn = self.turn_mut(event.turn_id)?;
                 turn.activity.clear();
                 turn.end = End::Answered;
                 turn.text = if answer.pending.is_some() {
@@ -1421,6 +1481,16 @@ impl AssistChatState {
             K::Saved(_) | K::Loaded(_) => {}
         }
         Some(Outcome::default())
+    }
+
+    fn dismiss_earlier(&mut self, turn_id: u64) {
+        for turn in &mut self.live_turns {
+            if turn.turn_id < turn_id
+                && let Some(change) = &mut turn.change
+            {
+                change.dismiss();
+            }
+        }
     }
 
     fn failed(
@@ -1678,11 +1748,15 @@ impl AssistChatState {
         &mut self,
         door: &dyn Door,
         thread: Option<&str>,
-        question: String,
+        question: Question,
         attachments: Vec<wire::AssistAttachment>,
         retry: Option<Last>,
         origin: &super::ui::ChatOrigin,
     ) -> Outcome {
+        let (question, starter) = match question {
+            Question::Starter(text) => (text, true),
+            Question::Typed(text) => (text, false),
+        };
         let Some(session_id) = self.ensure_session(door, thread) else {
             return Outcome::refuse(&words::failed_notice(EN));
         };
@@ -1751,6 +1825,7 @@ impl AssistChatState {
                 detach: true,
                 focused_entity_id: about.unwrap_or_else(|| origin.focused.clone()),
                 visible_entity_ids: origin.visible.clone(),
+                starter,
             }),
         );
         if !matches!(sent, Some(wire::assist_response::Kind::Sent(_)))
@@ -2016,7 +2091,7 @@ impl AssistChatState {
                 self.in_place = false;
                 let attachments = std::mem::take(&mut self.picked);
                 let retry = self.editing.take();
-                return Some(self.send(door, thread, text, attachments, retry, &e.ui.chat_origin));
+                return Some(self.send(door, thread, Question::Typed(text), attachments, retry, &e.ui.chat_origin));
             }
             "chat:send" => {
                 if self.streaming() {
@@ -2038,7 +2113,7 @@ impl AssistChatState {
                 set_draft(&mut e.ui.fields, "");
                 let attachments = std::mem::take(&mut self.picked);
                 let retry = self.editing.take();
-                return Some(self.send(door, thread, text, attachments, retry, &e.ui.chat_origin));
+                return Some(self.send(door, thread, Question::Typed(text), attachments, retry, &e.ui.chat_origin));
             }
             _ => {}
         }
@@ -2052,7 +2127,7 @@ impl AssistChatState {
                 .get(i.parse::<usize>().ok()?)?
                 .question
                 .clone();
-            return Some(self.send(door, thread, question, Vec::new(), None, &e.ui.chat_origin));
+            return Some(self.send(door, thread, Question::Starter(question), Vec::new(), None, &e.ui.chat_origin));
         }
         if let Some(rest) = tag.strip_prefix("chat:copy:") {
             let (which, id) = rest.split_once(':')?;
@@ -2118,7 +2193,7 @@ impl AssistChatState {
             return Some(self.send(
                 door,
                 thread,
-                question,
+                Question::Typed(question),
                 attachments,
                 Some(last),
                 &e.ui.chat_origin,
@@ -2800,6 +2875,7 @@ mod tests {
         let lookup = push(K::Activity(wire::AssistActivity {
             app: "calendar".into(),
             tool: "event".into(),
+            ..Default::default()
         }));
         state.on_assist(&mut event, &lookup);
         let (messages, _) = drawn(&mut state, &door);
@@ -2822,6 +2898,40 @@ mod tests {
             answer.ended.as_ref().map(|e| e.label.as_str()),
             Some("Stopped")
         );
+    }
+
+    #[test]
+    fn a_planned_lookup_shows_its_words_and_leaves_no_work() {
+        use wire::assist_event::Kind as K;
+        let mut state = AssistChatState {
+            session_id: Some(7),
+            live_turns: vec![a_turn("Spent?")],
+            ..Default::default()
+        };
+        let door = door(Default::default());
+        let mut ui = Ui::default();
+        let mut event = Event {
+            ui: &mut ui,
+            door: &door,
+        };
+        let push = |kind| wire::AssistEvent {
+            session_id: 7,
+            turn_id: 1,
+            kind: Some(kind),
+        };
+        let planned = push(K::Activity(wire::AssistActivity {
+            app: "money".into(),
+            planned: true,
+            ..Default::default()
+        }));
+        state.on_assist(&mut event, &planned);
+        assert_eq!(state.live_turns[0].activity, "Looking in Money…");
+        let answer = push(K::Answer(Box::new(wire::AssistAnswer {
+            text: "Which account?".into(),
+            ..Default::default()
+        })));
+        state.on_assist(&mut event, &answer);
+        assert!(state.live_turns[0].activity.is_empty());
     }
 
     fn turn_with(pending: wire::AssistPending) -> AssistChatState {

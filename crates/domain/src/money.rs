@@ -246,6 +246,35 @@ pub fn amount_text(minor: i64, exponent: u32) -> String {
     format!("{sign}{whole}.{fraction}")
 }
 
+pub const BUDGET_HISTORY: i32 = 6;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BudgetMonth {
+    pub budget: Option<(i64, bool)>,
+    pub spent: i64,
+}
+
+#[must_use]
+pub fn shift_ym(year: i32, month: u32, delta: i32) -> (i32, u32) {
+    let total = year * 12 + (month as i32 - 1) + delta;
+    let y = total.div_euclid(12);
+    let m = total.rem_euclid(12) as u32 + 1;
+    (y, m)
+}
+
+#[must_use]
+pub fn carried_into(months: &[BudgetMonth]) -> i64 {
+    months
+        .iter()
+        .fold(0_i64, |carried, month| match month.budget {
+            Some((amount, true)) => amount
+                .saturating_add(carried)
+                .saturating_sub(month.spent)
+                .max(0),
+            _ => 0,
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

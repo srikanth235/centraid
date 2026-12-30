@@ -3,8 +3,8 @@
 
 use centraid_domain::chat::{ChatKind, KINDS};
 use centraid_domain::chat_query::{
-    Aggregate, AggregateShape, Bind, Boundary, Compiled, Filter, Matched, Predicate, Sort, Stamp,
-    Window, matched,
+    Aggregate, AggregateShape, Bind, Boundary, Compiled, EventRows, Filter, Matched, Predicate,
+    Sort, Stamp, Window, child_rows, event_rows, matched,
 };
 use centraid_domain::read::plan::{Line, explain};
 use rusqlite::Connection;
@@ -72,11 +72,112 @@ fn predicates(kind: &ChatKind) -> Vec<(String, Predicate)> {
             ),
         ));
     }
+    if kind.id == "transaction" {
+        out.push(("related category".into(), filter(kind, "related", "fuel")));
+        out.push(("related titles".into(), filter(kind, "related", "pharmacy")));
+    }
+    if kind.id == "budget" {
+        out.push(("category".into(), filter(kind, "category", "Food")));
+    }
+    if kind.id == "photo" {
+        out.push((
+            "in_album id".into(),
+            filter(kind, "in_album", "01890000-0000-7000-8000-000000000001"),
+        ));
+        out.push(("in_album title".into(), filter(kind, "in_album", "Goa")));
+        out.push((
+            "in_album null".into(),
+            filter(kind, "in_album_null", "true"),
+        ));
+        out.push((
+            "at_place id".into(),
+            filter(kind, "at_place", "01890000-0000-7000-8000-000000000001"),
+        ));
+        out.push(("at_place title".into(), filter(kind, "at_place", "Goa")));
+        out.push((
+            "with_person id".into(),
+            filter(kind, "with_person", "01890000-0000-7000-8000-000000000001"),
+        ));
+        out.push((
+            "with_person title".into(),
+            filter(kind, "with_person", "Ada"),
+        ));
+    }
+    if kind.id == "note" {
+        out.push((
+            "in_notebook id".into(),
+            filter(kind, "in_notebook", "01890000-0000-7000-8000-000000000001"),
+        ));
+        out.push((
+            "in_notebook title".into(),
+            filter(kind, "in_notebook", "Travel"),
+        ));
+        out.push((
+            "about_person id".into(),
+            filter(kind, "about_person", "01890000-0000-7000-8000-000000000001"),
+        ));
+        out.push((
+            "about_person title".into(),
+            filter(kind, "about_person", "Ada"),
+        ));
+    }
+    if kind.id == "document" {
+        out.push((
+            "in_folder id".into(),
+            filter(kind, "in_folder", "01890000-0000-7000-8000-000000000001"),
+        ));
+        out.push(("in_folder title".into(), filter(kind, "in_folder", "Tax")));
+    }
+    if kind.id == "event" {
+        out.push((
+            "with_person id".into(),
+            filter(kind, "with_person", "01890000-0000-7000-8000-000000000001"),
+        ));
+        out.push((
+            "with_person title".into(),
+            filter(kind, "with_person", "Ada"),
+        ));
+        out.push((
+            "at_place id".into(),
+            filter(kind, "at_place", "01890000-0000-7000-8000-000000000001"),
+        ));
+        out.push(("at_place title".into(), filter(kind, "at_place", "Goa")));
+    }
+    if kind.id == "daily_figure" {
+        let mut weighed = filter(kind, "metric", "weight_kg");
+        out.push(("reading".into(), weighed.clone()));
+        weighed
+            .fields
+            .extend(filter(kind, "day", "2026-11-04").fields);
+        out.push(("reading on a day".into(), weighed));
+    }
     if kind.id == "task" {
         let mut due = filter(kind, "status", "open");
         due.fields
             .extend(filter(kind, "due_before", "2026-11-05").fields);
         out.push(("open and due by".into(), due));
+        out.push(("due null".into(), filter(kind, "due_null", "true")));
+        out.push((
+            "in_list id".into(),
+            filter(kind, "in_list", "01890000-0000-7000-8000-000000000001"),
+        ));
+        out.push(("in_list title".into(), filter(kind, "in_list", "Work")));
+        out.push((
+            "parent_task id".into(),
+            filter(kind, "parent_task", "01890000-0000-7000-8000-000000000001"),
+        ));
+        out.push((
+            "parent_task title".into(),
+            filter(kind, "parent_task", "Trip"),
+        ));
+        out.push((
+            "about_person id".into(),
+            filter(kind, "about_person", "01890000-0000-7000-8000-000000000001"),
+        ));
+        out.push((
+            "about_person title".into(),
+            filter(kind, "about_person", "Ada"),
+        ));
     }
     out.push((
         "only".into(),
@@ -184,8 +285,75 @@ fn bound(
     }
 }
 
+fn event_statements() -> Vec<(&'static str, Compiled)> {
+    let kind = KINDS.iter().find(|k| k.id == "event").expect("events");
+    let dated = filter(kind, "start", "2026-11-04");
+    let mut upcoming = filter(kind, "upcoming", "2026-11-04T09:00");
+    upcoming.fields.extend(filter(kind, "title", "x").fields);
+    let titled = filter(kind, "title", "x");
+    let first = || "2026-11-04".to_owned();
+    let single = |descending| EventRows::Single {
+        descending,
+        limit: 1001,
+    };
+    [
+        ("once on a day", &dated, single(false)),
+        ("once upcoming", &upcoming, single(true)),
+        ("series", &titled, EventRows::Series { limit: 500 }),
+        (
+            "ongoing short",
+            &titled,
+            EventRows::OngoingShort {
+                low: "2026-10-28".to_owned(),
+                first: first(),
+            },
+        ),
+        (
+            "ongoing long",
+            &titled,
+            EventRows::OngoingLong { first: first() },
+        ),
+    ]
+    .into_iter()
+    .map(|(label, predicate, rows)| (label, event_rows(predicate, &rows).expect("an event read")))
+    .collect()
+}
+
+fn child_statements() -> Vec<(&'static str, Compiled)> {
+    let kind = KINDS.iter().find(|k| k.id == "task").expect("tasks");
+    let under = filter(kind, "parent", "01890000-0000-7000-8000-000000000001");
+    let m = matched(&under).expect("a task read");
+    vec![
+        ("children", child_rows(&under, 1001).expect("children")),
+        ("children count", m.count(1001)),
+        ("children ids", m.ids(1000).expect("ids")),
+    ]
+}
+
 pub fn explained(connection: &Connection) -> Vec<Shape> {
     let mut out = Vec::new();
+    for (label, compiled) in child_statements() {
+        let plan = explain(connection, &compiled.sql, bound(&compiled))
+            .unwrap_or_else(|e| panic!("task {label}: {e}\n{}", compiled.sql));
+        out.push(Shape {
+            kind: "task",
+            label: label.to_owned(),
+            shape: label.to_owned(),
+            sql: compiled.sql,
+            plan,
+        });
+    }
+    for (label, compiled) in event_statements() {
+        let plan = explain(connection, &compiled.sql, bound(&compiled))
+            .unwrap_or_else(|e| panic!("event {label}: {e}\n{}", compiled.sql));
+        out.push(Shape {
+            kind: "event",
+            label: label.to_owned(),
+            shape: label.to_owned(),
+            sql: compiled.sql,
+            plan,
+        });
+    }
     for kind in KINDS.iter().filter(|k| k.app != "locker") {
         for (label, predicate) in predicates(kind) {
             let Ok(m) = matched(&predicate) else { continue };

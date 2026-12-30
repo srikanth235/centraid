@@ -1,5 +1,5 @@
 use centraid_api_proto::core_v1 as wire;
-use centraid_assist::ir::{Handle, SlotValue};
+use centraid_assist::exec::{Handle, SlotValue};
 use centraid_assist::manifest::{FieldType, compiled_manifest};
 use centraid_assist::state::{Proposal, ProposalField};
 use centraid_domain::apps::{calendar, money, reminders};

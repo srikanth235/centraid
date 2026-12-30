@@ -1,6 +1,6 @@
 # `centraid-datagen`
 
-This offline generator builds synthetic English examples from the [assistant catalogue](../assist/src/manifest.rs). The [compiler](src/lib.rs) records the source revision, hashes, dataset version and seed. Reproduce a build with the same inputs.
+This offline deterministic dataset compiler pairs human-authored English prompt families ([`corpus/`](corpus/) loaded via [`src/corpus.rs`](src/corpus.rs)) with disjoint procedural live SQLite worlds ([`src/worlds.rs`](src/worlds.rs)), grounded through real `TurnEngine` and FTS5 search ([`src/planner.rs`](src/planner.rs)) and orchestrated by [`src/synth.rs`](src/synth.rs). It validates every row against the runtime schema and GBNF grammar for SQL `SELECT` reads, `EVAL` calculations and typed `do(...)` actions. Reproduce a build with the same source revision, seed and excluded prompts.
 
 ## Build and verify locally
 
@@ -9,11 +9,12 @@ Run from the repository root. Choose a new output directory for each build. Thes
 ```sh
 cargo run --locked -p centraid-datagen --bin datagen -- catalog
 out=$(mktemp -d)
-cargo run --locked -p centraid-datagen --bin datagen -- build --version local --seed 42 --out "$out"
+cargo run --locked -p centraid-datagen --bin datagen -- build --seed 42 --out "$out" [--forbidden-file PATH] [--only-split train|val|test]
+cargo run --locked -p centraid-datagen --bin datagen -- eval-prep --in specs.jsonl --out inputs.jsonl
 cargo run --locked -p centraid-datagen --bin datagen -- verify --in "$out"
 ```
 
-The output separates `train-repo` (training and validation) from `heldout-repo` (test). Verification checks digests, split separation, Locker leaks and whether generated actions parse and satisfy the grammar. Keep worlds disjoint and validation and test answers private. Training-data authors must never open those answers. Use only blind inputs for [prediction](../assist-eval/README.md).
+The output separates `train-repo` (training and validation) from `heldout-repo` (test). Verification checks split directory contents, prompt separation, Locker leaks and whether generated actions parse and satisfy the grammar. Keep worlds disjoint and validation and test answers private. Training-data authors must never open those answers. Use only blind inputs for [prediction](../assist-eval/README.md).
 
 Review the [model policy](../../.agents/skills/assistant/model.md) before training, evaluation or publication. The [trainer](../../experiments/adapter-train/README.md) preserves lineage when exporting an adapter.
 

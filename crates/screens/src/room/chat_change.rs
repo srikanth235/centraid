@@ -307,6 +307,12 @@ impl Change {
         };
     }
 
+    pub(super) fn dismiss(&mut self) {
+        if self.waiting() {
+            self.state = State::Ended(words::nothing_changed(EN));
+        }
+    }
+
     fn kept_items(&self) -> Vec<Item> {
         self.pending
             .steps

@@ -217,7 +217,7 @@ pub(crate) fn app_of_kind(kind: &str) -> (&'static str, String) {
     match kind {
         "event" | "calendar" => ("calendar", home_words::app_calendar(EN)),
         "task" | "task_list" | "list" => ("reminders", home_words::app_reminders(EN)),
-        "person" => ("people", home_words::app_people(EN)),
+        "person" | "touch" => ("people", home_words::app_people(EN)),
         "note" | "notebook" => ("notes", home_words::app_notes(EN)),
         "document" | "folder" => ("docs", home_words::app_docs(EN)),
         "photo" | "album" | "place" => ("photos", home_words::app_photos(EN)),

@@ -1,3 +1,4 @@
+use super::said::Said;
 use centraid_domain::apps::{chat, entity, health, money};
 use centraid_domain::read::{Args, Read, ReadError, door::run_on};
 use centraid_vault::{VaultError, rusqlite::Connection};
@@ -285,6 +286,7 @@ pub(super) fn protect_measurement(
 }
 
 pub(super) fn auxiliary_changes(
+    conn: &Connection,
     output: &Value,
     pre: &mut std::collections::BTreeMap<String, String>,
 ) -> Vec<String> {
@@ -293,7 +295,7 @@ pub(super) fn auxiliary_changes(
         let encoded = serde_json::to_string(&key).expect("serializable receipt key");
         pre.entry(format!("aux:{encoded}"))
             .or_insert_with(|| digest(before));
-        changes.push(describe(before, after));
+        changes.extend(key.line(conn, before, after));
     };
     if let Some(v) = output.get("measurement_undo")
         && let (Some(person), Some(day), Some(metric)) = (
@@ -344,6 +346,71 @@ pub(super) fn auxiliary_changes(
         }
     }
     changes
+}
+
+impl Auxiliary {
+    fn line(&self, conn: &Connection, before: &Value, after: &Value) -> Option<String> {
+        let (name, from, to) = match self {
+            Self::Measurement { metric, .. } => {
+                let figure = |state: &Value| {
+                    state
+                        .get("value")
+                        .unwrap_or(state)
+                        .as_f64()
+                        .map_or_else(|| "empty".to_owned(), |value| Said::figure(metric, value))
+                };
+                (
+                    Said::human_metric_title(metric),
+                    figure(before),
+                    figure(after),
+                )
+            }
+            Self::Budget { currency, .. } => {
+                let amount = |state: &Value| {
+                    state
+                        .get("amount_minor")
+                        .unwrap_or(state)
+                        .as_i64()
+                        .map_or_else(|| "empty".to_owned(), |minor| money_text(minor, currency))
+                };
+                ("Budget".to_owned(), amount(before), amount(after))
+            }
+            Self::Checkpoint { account, .. } => {
+                let currency = currency_of(conn, account);
+                let amount = |state: &Value| {
+                    state
+                        .get("balance_minor")
+                        .unwrap_or(state)
+                        .as_i64()
+                        .map_or_else(
+                            || "empty".to_owned(),
+                            |minor| money_text(minor, currency.as_deref().unwrap_or_default()),
+                        )
+                };
+                ("Balance".to_owned(), amount(before), amount(after))
+            }
+        };
+        (from != to).then(|| format!("{name}: {from} → {to}"))
+    }
+}
+
+fn money_text(minor: i64, code: &str) -> String {
+    let exponent = u32::from(centraid_domain::money::minor_units(code));
+    centraid_domain::money::format(
+        &centraid_domain::money::Amount::new(minor, code, exponent),
+        "en",
+    )
+}
+
+fn currency_of(conn: &Connection, account: &str) -> Option<String> {
+    one(
+        conn,
+        &money::CURRENCY_OF,
+        &Args::new().text("account", account).text("id", ""),
+    )
+    .ok()
+    .flatten()
+    .map(|row| row.currency)
 }
 
 pub(super) fn digest(state: &Value) -> String {

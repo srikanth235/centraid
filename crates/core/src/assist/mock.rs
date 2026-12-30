@@ -5,8 +5,8 @@
 //! | The question holds | The turn |
 //! | --- | --- |
 //! | `remind me to <x>` | proposes a reminder titled `<x>` (a change card) |
-//! | a phrase of [`COMMANDS`] | its command, on the date the question names when it names one |
-//! | `move them to <a date>` | a new date for what the answer before listed (one card, every row) |
+//! | a phrase of [`COMMANDS`] | its SQL+do command, on the date the question names when it names one |
+//! | `move them to <a date>` | a new date for open tasks (one card, every row) |
 //! | `weather` | a route no one can read ("I didn’t understand. Did you mean:") |
 //! | `break the model` | a model failure ("Didn’t finish.") |
 //! | anything else | a short reply, streamed word by word (`CENTRAID_MOCK_MODEL_PACE_MS` slows it) |
@@ -26,24 +26,24 @@ pub fn wanted() -> bool {
     std::env::var(ENV).is_ok_and(|value| value == "1")
 }
 
-/// What a question holds and the command it becomes. ` [name]` is replaced by the date the question
-/// names, or left out.
-const COMMANDS: &[(&str, &str)] = &[
-    ("plumber", "find(event, query=\"plumber\")"),
-    ("than last month", "find(workout, start=@d1)"),
-    ("due", "find(task, status=open[due])"),
-    ("sleep", "find(daily_figure, metric=sleep_min[day])"),
-    ("steps", "find(daily_figure, metric=steps[day])"),
+const COMMANDS: &[(&str, &str, &str, &str)] = &[
+    ("plumber", "*", "events", "about('plumber')"),
+    ("than last month", "*", "workouts", ""),
+    ("due", "*", "tasks", "status = 'open'"),
+    ("sleep", "*", "daily_figures", "metric = 'sleep_min'"),
+    ("steps", "*", "daily_figures", "metric = 'steps'"),
     (
         "eating out",
-        "calc(find(transaction, category=\"eating out\"[posted]), sum, amount)",
+        "sum(amount)",
+        "transactions",
+        "flow = 'spending' AND category = 'eating out'",
     ),
-    ("spend", "calc(find(transaction[posted]), sum, amount)"),
-    ("photos", "find(photo[taken])"),
-    ("ravi", "find(person, query=\"Ravi\")"),
-    ("lunch", "find(event, query=\"Lunch with Ana\")"),
-    ("lease", "find(note, query=\"lease\")"),
-    ("today", "find(event[start])"),
+    ("spend", "sum(amount)", "transactions", "flow = 'spending'"),
+    ("photos", "*", "photos", ""),
+    ("ravi", "*", "people", "about('Ravi')"),
+    ("lunch", "*", "events", "about('Lunch with Ana')"),
+    ("lease", "*", "notes", "about('lease')"),
+    ("today", "*", "events", ""),
 ];
 
 pub struct MockModel;
@@ -59,12 +59,11 @@ impl Model for MockModel {
         }
         let typed = resolved(&request.dynamic_prompt);
         let asked = typed.to_lowercase();
-        let dated = request.dynamic_prompt.contains("@d1=");
         if asked.contains("break the model") {
             return Err(ModelError::Engine("asked to fail".to_owned()));
         }
         if request.gbnf_grammar.is_some() {
-            return Ok(output(route(&typed, dated)));
+            return Ok(output(route(&typed)));
         }
         let pace = std::env::var(PACE_ENV)
             .ok()
@@ -122,41 +121,80 @@ fn resolved(prompt: &str) -> String {
     asked
 }
 
-fn route(typed: &str, dated: bool) -> String {
+fn date_phrase(asked: &str) -> Option<String> {
+    for phrase in [
+        "day after tomorrow",
+        "day before yesterday",
+        "this week",
+        "last week",
+        "next week",
+        "this month",
+        "last month",
+        "next month",
+        "this year",
+        "last year",
+        "tomorrow",
+        "yesterday",
+        "today",
+    ] {
+        if asked.contains(phrase) {
+            return Some(phrase.to_owned());
+        }
+    }
+    asked
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .find(|tok| {
+            tok.len() == 10
+                && tok.as_bytes()[4] == b'-'
+                && tok.as_bytes()[7] == b'-'
+                && tok
+                    .bytes()
+                    .enumerate()
+                    .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
+        })
+        .map(str::to_owned)
+}
+
+fn route(typed: &str) -> String {
     let asked = typed.to_ascii_lowercase();
     if let Some(at) = asked.find("remind me to ") {
         let title: String = typed[at + "remind me to ".len()..]
             .trim()
             .trim_end_matches(['.', '?', '!'])
             .chars()
-            .filter(|c| !matches!(c, '"' | '\\'))
+            .filter(|c| !matches!(c, '\'' | '\\'))
             .collect();
         let title = if title.is_empty() {
             "A reminder".to_owned()
         } else {
             title
         };
-        return format!("do(task.add(title=\"{title}\"))");
+        return format!("do(task.add(title='{title}'))");
     }
     if asked.contains("weather") {
         return "no tool fits".to_owned();
     }
-    if asked.contains("move them to") {
-        return "do(task.edit(id=@s1, due=@d1))".to_owned();
+    if let Some(at) = asked.find("move them to ") {
+        let when = asked[at + "move them to ".len()..]
+            .trim()
+            .trim_end_matches(['.', '?', '!']);
+        let when = date_phrase(when).unwrap_or_else(|| when.to_owned());
+        return format!(
+            "do(task.edit(id=(SELECT id FROM tasks WHERE status = 'open'), due=at('{when}')))"
+        );
     }
-    let Some((_, command)) = COMMANDS.iter().find(|(held, _)| asked.contains(held)) else {
-        return "chat()".to_owned();
+    let Some((_, cols, table, base_where)) = COMMANDS.iter().find(|(held, ..)| asked.contains(held))
+    else {
+        return "CHAT()".to_owned();
     };
-    match command.split_once('[') {
-        Some((before, rest)) => {
-            let (name, after) = rest.split_once(']').unwrap_or((rest, ""));
-            if dated {
-                format!("{before}, {name}=@d1{after}")
-            } else {
-                format!("{before}{after}")
-            }
+    let during = date_phrase(&asked).map(|phrase| format!("during('{phrase}')"));
+    match (base_where.is_empty(), during) {
+        (true, None) => centraid_domain::chat_dialect::select_cols(cols, table),
+        (true, Some(d)) => centraid_domain::chat_dialect::select_where(cols, table, &d),
+        (false, None) => centraid_domain::chat_dialect::select_where(cols, table, base_where),
+        (false, Some(d)) => {
+            centraid_domain::chat_dialect::select_where(cols, table, &format!("{base_where} AND {d}"))
         }
-        None => (*command).to_owned(),
     }
 }
 
@@ -173,15 +211,18 @@ mod tests {
     #[test]
     fn each_set_prompt_routes_to_its_turn() {
         assert_eq!(
-            route("Remind me to bring Ana a card.", false),
-            "do(task.add(title=\"bring Ana a card\"))"
+            route("Remind me to bring Ana a card."),
+            "do(task.add(title='bring Ana a card'))"
         );
-        assert!(route("when did i last see the plumber?", false).starts_with("find(event"));
+        assert!(route("when did i last see the plumber?").contains("FROM events"));
         assert_eq!(
-            route("what is due this week?", true),
-            "find(task, status=open, due=@d1)"
+            route("what is due this week?"),
+            "SELECT * FROM tasks WHERE status = 'open' AND during('this week')"
         );
-        assert_eq!(route("what is due?", false), "find(task, status=open)");
-        assert_eq!(route("hello", false), "chat()");
+        assert_eq!(
+            route("what is due?"),
+            "SELECT * FROM tasks WHERE status = 'open'"
+        );
+        assert_eq!(route("hello"), "CHAT()");
     }
 }

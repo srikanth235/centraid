@@ -26,6 +26,14 @@ The owner’s rules of 2026-12-30 (#1301), drawn on the Chat boards:
 - A list holds the live rows of its app. A graph keeps the dates it was asked for, so an old chat never moves. Its figures come from the reads the app’s own page uses, so both always say the same number.
 - Say which of three things happened: nothing was found and where it looked, the question cannot be answered yet, or it was not understood. Offer buttons that work.
 
+## What should the member see?
+
+- Use the same spending definition as Home. Exclude linked transfers, card repayments and unposted holds from totals and rankings.
+- Ask which item the member means when several items of the requested kind match a write. Chat may rename a note or change checklist items. Keep whole-note rewrites in the editor. For repeating events, a named day edits or skips only that occurrence; cancelling the whole series warns explicitly.
+- Calculate directly from numbers the member supplies using exact decimal arithmetic. Show the working and avoid a vault query.
+- Quote up to three intact matching blocks in document and note answers without generative paraphrase. Keep headings and table headers and provide a card to open the document.
+- Keep drafting, pasted-text summaries, grounded vault/attachment turns, capability boundaries, practical explanations/planning and simple greetings on local chat; abstain cleanly on ungrounded closed-book world trivia.
+
 ## Locker
 
 Never ask for a secret in Chat. Stored secrets stay out of model input, results, training and transcripts. Arbitrary member input may reach the local model. Recognized text requests receive a guide. Direct the member to [Locker](../product/rulings/locker.md) to add or change a secret. Check [current guide routing](../../../scripts/skill-evals/review.md) before promising a shortcut. A protected card already present can offer a local Reveal after an owner check. Clear the value on departure or relock.

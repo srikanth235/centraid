@@ -81,6 +81,7 @@ class Schedule:
     keep_checkpoints: int = 2
     eval_every: int = 0  # 0 = only at the end
     grad_clip: float = 1.0
+    label_smoothing: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -220,6 +221,9 @@ def parse(obj: object) -> Job:
         v = getattr(schedule, k)
         if type(v) not in (int, float) or not 0 < v <= sys.float_info.max:
             raise ConfigError(f"train.{k} must be finite and positive")
+    ls = schedule.label_smoothing
+    if type(ls) not in (int, float) or not (0.0 <= ls < 1.0):
+        raise ConfigError("train.label_smoothing must be in [0, 1)")
     has_val = bool(data.get("val")) or ("hf" in data and data.get("with_val", True))
     if data.get("val_sha256") and not has_val:
         raise ConfigError("data.val_sha256 needs a validation split")
