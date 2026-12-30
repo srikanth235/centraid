@@ -5,6 +5,8 @@ use super::{
 use centraid_domain::read::Read;
 use centraid_vault::commands::widget::MY_DAY;
 
+const HUE: &str = "graphite";
+
 /// One thing the vault holds, or one of its kinds. `pick/…` answers the page under it with a part;
 /// `from/…` opens the page that makes a widget of what is chosen.
 pub(super) struct Picker {
@@ -88,7 +90,7 @@ impl RoomScreen for Picker {
                         &label(src),
                         handler,
                     )
-                    .mark(blocks::glyph_mark(icon(src), "graphite"))
+                    .mark(blocks::glyph_mark(icon(src), HUE))
                     .chevron()
                     .into_block()
                 })
@@ -188,7 +190,7 @@ impl RoomScreen for Make {
                 &name(src),
                 Handler::Open(page),
             )
-            .mark(blocks::glyph_mark(icon(src), "graphite"))
+            .mark(blocks::glyph_mark(icon(src), HUE))
             .chevron()
             .into_block()
         });

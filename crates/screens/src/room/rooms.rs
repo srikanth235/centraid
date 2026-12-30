@@ -2789,6 +2789,10 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
                 }
             }
         }
+        room.foot = room
+            .foot
+            .take()
+            .filter(|foot| sel.handles(&foot.selector_id));
         if let Some(search) = room.search.as_mut() {
             search.recent.clear();
             search.containers.clear();
