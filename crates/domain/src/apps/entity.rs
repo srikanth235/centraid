@@ -281,6 +281,13 @@ pub const HAS_OWN_ITEM: Read<bool> = read(
     |row| row.get(0),
 );
 
+/// Kinds shown by Home, setup, People or the replacement warning.
+macro_rules! displayed_kinds {
+    () => {
+        "('person','event','task','photo','txn','account','document','workout','reading','touch','note','locker_item')"
+    };
+}
+
 /// The live member-owned counts Home shows, across every parent. The founding person and trusted
 /// teaching notes are excluded by their stored provenance, never by title.
 pub const LIVE_COUNTS_BY_KIND: Read<Held> = read(
@@ -290,7 +297,30 @@ pub const LIVE_COUNTS_BY_KIND: Read<Held> = read(
         sql: concat!(
             "SELECT e.kind AS kind, count(*) AS count ",
             live_member_rows!(),
-            " AND e.kind > '' AND e.kind <> 'cycle_day' GROUP BY e.kind"
+            " AND e.kind IN ",
+            displayed_kinds!(),
+            " GROUP BY e.kind"
+        ),
+        params: &[],
+        reads: &["entity", "note"],
+        across: &["vault"],
+        bound: 25,
+        cursor: &[],
+    },
+    Held::of,
+);
+
+/// The rest of the shelf's inventory. Cycle entries stay private to Health.
+pub const OTHER_LIVE_COUNTS_BY_KIND: Read<Held> = read(
+    ReadDecl {
+        name: "entity.other_live_counts_by_kind",
+        shape: Shape::Aggregate,
+        sql: concat!(
+            "SELECT e.kind AS kind, count(*) AS count ",
+            live_member_rows!(),
+            " AND e.kind > '' AND e.kind <> 'cycle_day' AND e.kind NOT IN ",
+            displayed_kinds!(),
+            " GROUP BY e.kind"
         ),
         params: &[],
         reads: &["entity", "note"],
@@ -1170,6 +1200,7 @@ pub const READS: &[ReadDecl] = &[
     IN_HOME.decl,
     HELD_COUNTS.decl,
     LIVE_COUNTS_BY_KIND.decl,
+    OTHER_LIVE_COUNTS_BY_KIND.decl,
     OUTSIDE_LIBRARY.decl,
     LIVE_OF_KIND.decl,
     HAS_LIVE_MEMBER_ITEM.decl,

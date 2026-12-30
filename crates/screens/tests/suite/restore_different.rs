@@ -454,6 +454,50 @@ fn a_vault_nobody_used_gives_way_without_a_question_of_its_own() {
     assert_ne!(phone.shelf.foreground_id(), Some(mine_id));
 }
 
+#[test]
+fn the_replacement_warning_keeps_other_kinds_in_order_and_cycle_private() {
+    use crate::room_support::command;
+    use centraid_vault::clock::{Ids as _, SeededIds};
+    use serde_json::json;
+
+    let dir = scratch();
+    let phone = made(&dir, &words_a());
+    let ids = SeededIds::new("held-kinds");
+    let (_, core) = front(&phone);
+    let theirs = phone.dir.join("vault-elsewhere");
+    let here = || phone.shelf.vault_here(std::slice::from_ref(&theirs));
+    assert!(here().is_none());
+    command(
+        &core,
+        "cycle_day.add",
+        json!({"id": ids.next(), "day": "2026-11-26", "bleeding": "medium"}),
+        "private",
+    );
+    let private = here().expect("a vault with private entries must not be replaced silently");
+    assert_eq!(private.stop(), Stop::NoBackup);
+    assert!(private.held.iter().all(|row| row.kind != "cycle_day"));
+    command(
+        &core,
+        "medicine.add",
+        json!({"id": ids.next(), "name": "Example", "zone": "UTC", "plan": {
+            "starts_on": "2026-01-01", "dose": "1 tablet", "rule": "FREQ=DAILY", "times": ["08:00"]
+        }}),
+        "medicine",
+    );
+    note(&core, "First");
+    note(&core, "Second");
+    let inventory = here().expect("the vault still needs a backup").held;
+    assert!(inventory.windows(2).all(|pair| pair[0].kind < pair[1].kind));
+    assert_eq!(
+        inventory
+            .iter()
+            .filter(|row| matches!(row.kind.as_str(), "cycle_day" | "medicine" | "note"))
+            .map(|row| (row.kind.as_str(), row.count))
+            .collect::<Vec<_>>(),
+        [("medicine", 1), ("note", 2)]
+    );
+}
+
 fn stopped_at(phone: &mut Phone, gateway: &Gateway) -> (u64, wire::WordsEnterState) {
     let before = front(phone).0;
     let (at, stopped) = restore_typed(phone, &words_b(), &gateway.payload());
