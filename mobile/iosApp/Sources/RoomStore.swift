@@ -288,7 +288,7 @@ final class RoomStore: ObservableObject {
                     await self?.observeStoreAccess()
                 }
                 if change.table == "shelf" || change.table == "vault", let self {
-                    if change.table == "vault" { self.clearWidgetSnapshots() }
+                    if change.table == "vault" { self.clearGlances() }
                     await Notifications.launch(core: self.core)
                     await self.refreshWidgetSnapshots()
                 } else if change.table == "widget.snapshots" {
@@ -872,10 +872,14 @@ final class RoomStore: ObservableObject {
     }
 
     func clearWidgetSnapshots() {
+        clearGlances()
+        WidgetSession.clear()
+    }
+
+    private func clearGlances() {
         widgetSyncGeneration &+= 1
         TodayGlanceWriter.clear()
         HealthGlanceWriter.clear()
-        WidgetSession.clear()
     }
 
     private func resetPhotoContent() {
