@@ -1462,7 +1462,7 @@ impl AssistChatState {
                 turn.end = End::Failed;
                 return Some(Outcome::refuse(&words::photo_unreadable(EN)));
             }
-            R::Unparsable => {
+            R::Unparsable | R::NoToolFits | R::QueryFailed => {
                 turn.end = End::Answered;
                 turn.unclear = true;
                 turn.text = words::not_understood(EN);
@@ -2655,6 +2655,29 @@ mod tests {
             fields.value(DRAFT).unwrap_or_default(),
             "Something I typed meanwhile"
         );
+    }
+
+    #[test]
+    fn a_command_that_cannot_run_is_not_understood_and_only_a_broken_run_did_not_finish() {
+        use wire::AssistRefusalReason as R;
+        for (reason, unclear) in [
+            (R::Unparsable, true),
+            (R::NoToolFits, true),
+            (R::QueryFailed, true),
+            (R::ModelFailed, false),
+            (R::Unspecified, false),
+        ] {
+            let mut state = AssistChatState::default();
+            state.live_turns.push(a_turn("Move them to tomorrow"));
+            let refusal = wire::AssistRefusal {
+                reason: reason as i32,
+                ..Default::default()
+            };
+            let _ = state.failed(&mut Fields::default(), 1, &refusal);
+            let turn = &state.live_turns[0];
+            assert_eq!(turn.unclear, unclear, "{reason:?}");
+            assert_eq!(turn.end == End::Failed, !unclear, "{reason:?}");
+        }
     }
 
     #[test]

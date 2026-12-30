@@ -61,19 +61,14 @@ fn when_of(cx: &Context, of: &str, asked: &Asked) -> Option<String> {
 }
 
 fn listed(cx: &Context, of: &str, n: u64, asked: &Asked) -> String {
-    if (of, asked.state, &asked.about) == ("task", Some(State::Overdue), &None) {
-        return if n == 1 {
-            words::reply_overdue_one().to_owned()
-        } else {
-            fill(
-                words::reply_overdue_many(),
-                &[("n", &say::opening(&counted(n)))],
-            )
-        };
-    }
     let when = when_of(cx, of, asked);
     let about = about_of(of, asked);
+    let is_due = of == "task" && asked.state != Some(State::Done);
     let template = match (&about, &when) {
+        (None, Some(_)) if is_due && n == 1 => words::reply_is_when(),
+        (None, Some(_)) if is_due => words::reply_are_when(),
+        (Some(_), Some(_)) if is_due && n == 1 => words::reply_is_about_when(),
+        (Some(_), Some(_)) if is_due => words::reply_are_about_when(),
         (None, None) => words::reply_listed(),
         (None, Some(_)) => words::reply_listed_when(),
         (Some(_), None) => words::reply_listed_about(),
@@ -320,22 +315,34 @@ fn tasks(
         vec![Piece::text(listed(cx, "task", total, asked))]
     };
     let soonest = open()
-        .filter_map(|row| facts::due_day(cx, row).map(|day| (day, row)))
+        .filter_map(|row| facts::due_wall(cx, row).map(|due| (due, row)))
+        .filter(|(due, _)| {
+            asked
+                .days
+                .as_ref()
+                .is_none_or(|days| due.get(..10) <= Some(days.to.as_str()))
+        })
         .min_by(|a, b| a.0.cmp(&b.0));
     if rows.len() > 1
-        && let Some((day, row)) = soonest
+        && let Some((due, row)) = soonest
     {
-        let template = if day < cx.today {
-            words::reply_was_for()
-        } else {
-            words::reply_is_for()
+        let late = facts::is_late(cx, &due);
+        let date = due.get(..10).unwrap_or(&due);
+        let day = cx.day(date);
+        let when = match cx.clock(&due).filter(|_| !late || date == cx.today) {
+            Some(time) => fill(words::reply_at_time(), &[("day", &day), ("time", &time)]),
+            None => day,
         };
         lead.push(Piece::next());
         lead.extend(phrase(
-            template,
+            if late {
+                words::reply_oldest()
+            } else {
+                words::reply_is_for()
+            },
             &[
                 ("title", Piece::link(&row.title, "task", &row.id)),
-                ("when", Piece::text(cx.day(&day))),
+                ("when", Piece::text(when)),
             ],
         ));
     }

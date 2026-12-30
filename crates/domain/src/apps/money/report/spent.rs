@@ -12,6 +12,7 @@ const EDGES: [&str; BUCKETS + 1] = [
 pub struct SpentRow {
     pub category_id: Option<String>,
     pub title: Option<String>,
+    pub several: bool,
     pub amounts: [Option<i64>; BUCKETS],
 }
 
@@ -36,7 +37,7 @@ pub struct Spending {
     pub total_minor: i64,
     /// What each run of days adds to the total; `None` when nothing moved in it.
     pub bars: Vec<Option<i64>>,
-    /// The category with the most spending: its id, its name and what it adds.
+    /// The category with the most spending in more than one payment: its id, its name and what it adds.
     pub top: Option<(String, String, i64)>,
 }
 
@@ -104,6 +105,7 @@ pub fn spending(
         out.total_minor = out.total_minor.saturating_add(adds);
         if let (Some(id), Some(title)) = (row.category_id, row.title)
             && adds > 0
+            && row.several
             && out.top.as_ref().is_none_or(|(_, _, most)| adds > *most)
         {
             out.top = Some((id, title, adds));

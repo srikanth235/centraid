@@ -103,6 +103,20 @@ impl Context {
     pub(super) fn range(&self, days: &Days) -> String {
         let (from, to) = (days.from.as_str(), days.to.as_str());
         let spelled = self.needs_year(from) || self.needs_year(to);
+        if spelled && from.get(..4) != to.get(..4) {
+            let short = |day: &str| {
+                format!(
+                    "{} {} {}",
+                    number_of_day(day),
+                    month_short(day),
+                    day.get(..4).unwrap_or_default()
+                )
+            };
+            return fill(
+                words::reply_range(),
+                &[("from", &short(from)), ("to", &short(to))],
+            );
+        }
         let year = if spelled {
             format!(" {}", to.get(..4).unwrap_or_default())
         } else {
@@ -114,10 +128,8 @@ impl Context {
         }
         let start = if from.get(..7) == to.get(..7) {
             number_of_day(from).to_owned()
-        } else if from.get(..4) == to.get(..4) || !spelled {
-            format!("{} {}", number_of_day(from), month(from))
         } else {
-            format!("{} {} {}", number_of_day(from), month(from), &from[..4])
+            format!("{} {}", number_of_day(from), month(from))
         };
         fill(words::reply_range(), &[("from", &start), ("to", &end)])
     }

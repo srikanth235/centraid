@@ -859,7 +859,10 @@ fn pick(name: &str, at: usize) -> Press {
 
 fn initials(face: &Face) -> Option<wire::RoomInitials> {
     match super::people::avatar(&face.name, &face.id).kind {
-        Some(wire::room_mark::Kind::Initials(initials)) => Some(initials),
+        Some(wire::room_mark::Kind::Initials(initials)) => Some(wire::RoomInitials {
+            hue_key: "people".to_owned(),
+            ..initials
+        }),
         _ => None,
     }
 }

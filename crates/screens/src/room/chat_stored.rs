@@ -257,7 +257,7 @@ pub(super) fn message(
     } else if !mine {
         let kind = msg.reply.as_deref().and_then(Reply::read);
         match (msg.outcome.as_str(), msg.refusal.as_deref()) {
-            ("refused", Some("unparsable")) => {
+            ("refused", Some("unparsable" | "no_tool_fits" | "query_failed")) => {
                 text = words::not_understood(EN);
                 reply = Some(chat_reply::saying(&text));
                 drawing.feet.insert(key.clone(), Foot::Unclear);

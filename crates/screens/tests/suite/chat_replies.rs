@@ -155,7 +155,13 @@ fn sleep_is_a_graph_that_steps_and_widens_in_place_and_opens_health_on_the_same_
     assert_eq!(graph.bars.len(), 7);
     assert_eq!(graph.bars.iter().filter(|bar| bar.absent).count(), 4);
     assert!(graph.bars[6].bright && graph.bars[6].height_milli == 1000);
-    assert!(!graph.a11y_label.is_empty());
+    assert!(
+        graph
+            .a11y_label
+            .ends_with("Highest 8 h today, lowest 7 h on Friday 20 November."),
+        "{}",
+        graph.a11y_label
+    );
     assert!(!graph.later.as_ref().unwrap().enabled);
     let source = reply(&shown).source.expect("the page");
     assert_eq!(source.text, "Sleep, 20 to 26 November");
@@ -197,7 +203,7 @@ fn spending_is_a_graph_and_one_button_narrows_it_and_takes_that_back() {
         "food",
     );
     for (n, (day, minor, title, category)) in [
-        ("2026-11-02", -2_000, "Rent", Some(&home)),
+        ("2026-11-02", -9_000, "Rent", Some(&home)),
         ("2026-11-10", -3_000, "Noma Bar", Some(&food)),
         ("2026-11-20", -1_250, "Cafe Lume", Some(&food)),
         ("2026-11-21", 90_000, "Payroll", None),
@@ -219,7 +225,7 @@ fn spending_is_a_graph_and_one_button_narrows_it_and_takes_that_back() {
     );
     assert_eq!(
         lead(&shown),
-        "You spent $62.50 so far in November. The largest was Noma Bar, $30."
+        "You spent $132.50 so far in November. The largest was Rent, $90."
     );
     let drawn = reply(&shown);
     assert_eq!(drawn.graph.as_ref().unwrap().ground, "navy");
@@ -236,6 +242,13 @@ fn spending_is_a_graph_and_one_button_narrows_it_and_takes_that_back() {
         "{page}"
     );
 
+    assert!(
+        reply(&shown)
+            .buttons
+            .iter()
+            .all(|button| button.label != "Only home"),
+        "one payment is no graph"
+    );
     let only = press(&handle, &shown, "Only eating out");
     assert_eq!(
         lead(&only),
@@ -294,6 +307,59 @@ fn reminders_are_ticked_in_the_answer_and_one_list_takes_another() {
     assert_eq!(add.label, "Add something");
     let form = opened(&handle, &mut ticked, &add.selector_id);
     assert!(form.contains(&list), "{form}");
+}
+
+#[test]
+fn what_was_due_is_not_named_once_it_is_moved_past_the_days_asked() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "chat-reply-moved");
+    let tasks = ["Buy milk", "Post the letter"].map(|title| {
+        made(
+            &handle,
+            "task.add",
+            json!({"title": title, "due": "2026-11-26"}),
+            title,
+        )
+    });
+    let shown = saved(
+        &handle,
+        json!({"kind": "items", "of": "task", "total": 2, "state": "due",
+            "days": {"from": "2026-11-26", "to": "2026-11-26"}}),
+        &[&tasks[0], &tasks[1]],
+    );
+    assert_eq!(
+        lead(&shown),
+        "Two reminders are due by today. Buy milk is for today."
+    );
+    let late = made(
+        &handle,
+        "task.add",
+        json!({"title": "Catch up with Dana", "due": "2026-11-20"}),
+        "late",
+    );
+    let overdue = saved(
+        &handle,
+        json!({"kind": "items", "of": "task", "total": 3, "state": "due",
+            "days": {"from": "2026-11-26", "to": "2026-11-26"}}),
+        &[&tasks[0], &late, &tasks[1]],
+    );
+    assert_eq!(
+        lead(&overdue),
+        "Three reminders are due by today. The oldest is Catch up with Dana, from Friday 20 November."
+    );
+    for id in &tasks {
+        command(
+            &handle,
+            "task.edit",
+            json!({"id": id, "due": "2026-11-27"}),
+            &format!("move-{id}"),
+        );
+    }
+    let key = shown.room.expect("a chat").key;
+    assert_eq!(
+        lead(&open(&handle, &key, true)),
+        "Two reminders are due by today."
+    );
 }
 
 #[test]

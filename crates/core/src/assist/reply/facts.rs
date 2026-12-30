@@ -288,9 +288,16 @@ fn event(reads: &mut impl Reads, cx: &Context, id: &str) -> Option<Told> {
     Some(told)
 }
 
-pub(super) fn due_day(cx: &Context, task: &TaskSummary) -> Option<String> {
+pub(super) fn due_wall(cx: &Context, task: &TaskSummary) -> Option<String> {
     cx.wall(task.due.as_deref()?)
-        .and_then(|due| due.get(..10).map(str::to_owned))
+}
+
+pub(super) fn is_late(cx: &Context, wall: &str) -> bool {
+    if wall.len() > 10 {
+        wall < cx.now().as_str()
+    } else {
+        wall < cx.today.as_str()
+    }
 }
 
 fn task(cx: &Context, task: &TaskSummary) -> Vec<Piece> {
@@ -315,17 +322,7 @@ fn task(cx: &Context, task: &TaskSummary) -> Vec<Piece> {
         "cancelled" => (words::reply_task_cancelled(), String::new()),
         _ => match task.due.as_deref().and_then(when) {
             Some(when) => {
-                let late = task
-                    .due
-                    .as_deref()
-                    .and_then(|due| cx.wall(due))
-                    .is_some_and(|due| {
-                        if due.len() > 10 {
-                            due < cx.now()
-                        } else {
-                            due < cx.today
-                        }
-                    });
+                let late = due_wall(cx, task).is_some_and(|due| is_late(cx, &due));
                 let template = if late {
                     words::reply_task_overdue()
                 } else {

@@ -1630,7 +1630,7 @@ reach = "manual: needs a mock-model run or a staged chat state, not a launch"
 
 [ChatCardsMore]
 room = "chat"
-events = ["say:What is due?", "say:Move them to tomorrow"]
+events = ["say:What is due today?", "say:Move them to tomorrow"]
 world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"
@@ -1729,7 +1729,7 @@ reach = "manual: needs a slow mock model, and is gone once the answer is here"
 
 [ChatCardsDone]
 room = "chat"
-events = ["say:What is due?", "say:Move them to tomorrow", "live/2/a/confirm"]
+events = ["say:What is due today?", "say:Move them to tomorrow", "live/2/a/confirm"]
 world = "demo"
 platforms = ["ios", "android"]
 reach = "launch"

@@ -179,16 +179,6 @@ fn labels(bars: &[(Days, Option<f64>)]) -> Vec<String> {
         .collect()
 }
 
-fn named(cx: &Context, bars: &[(Days, Option<f64>)], days: &Days) -> String {
-    if single_months(bars) {
-        say::month(&days.from).to_owned()
-    } else if days.from == days.to {
-        say::opening(&cx.day(&days.from))
-    } else {
-        cx.range(days)
-    }
-}
-
 fn spoken(cx: &Context, bars: &[(Days, Option<f64>)], said: impl Fn(f64) -> String) -> String {
     let measured = || {
         bars.iter()
@@ -200,18 +190,13 @@ fn spoken(cx: &Context, bars: &[(Days, Option<f64>)], said: impl Fn(f64) -> Stri
     ) else {
         return words::reply_graph_empty().to_owned();
     };
-    let template = if single_months(bars) {
-        words::reply_graph_spoken_month()
-    } else {
-        words::reply_graph_spoken()
-    };
     fill(
-        template,
+        words::reply_graph_spoken(),
         &[
             ("high", &said(high.1)),
-            ("high_day", &named(cx, bars, high.0)),
+            ("high_day", &cx.during(high.0)),
             ("low", &said(low.1)),
-            ("low_day", &named(cx, bars, low.0)),
+            ("low_day", &cx.during(low.0)),
         ],
     )
 }

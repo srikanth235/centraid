@@ -1054,7 +1054,7 @@ fn run_turn(handle: &Handle, asked: &wire::AssistSendRequest, running: &Running)
                 if saved.is_none() {
                     *locked(&slot.last_pending_wire) = None;
                     return Ok(Reply::refused(
-                        wire::AssistRefusalReason::QueryFailed,
+                        wire::AssistRefusalReason::Unspecified,
                         String::new(),
                     ));
                 }
@@ -1092,6 +1092,7 @@ fn run_turn(handle: &Handle, asked: &wire::AssistSendRequest, running: &Running)
             let wire_reason = match reason.as_str() {
                 "unparsable" | "ast_guard" => wire::AssistRefusalReason::Unparsable,
                 "query_failed" => wire::AssistRefusalReason::QueryFailed,
+                "grounding_failed" => wire::AssistRefusalReason::Unspecified,
                 _ => wire::AssistRefusalReason::NoToolFits,
             };
             Ok(Reply::refused(wire_reason, detail))

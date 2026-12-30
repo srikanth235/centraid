@@ -324,6 +324,9 @@ impl RoomScreen for ChatRootRoom {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if b.door.opening() {
+            return chat_frame(b, CHAT, "", None, None).loading().build();
+        }
         let mut blocks_out = Vec::new();
         let question = b.ui.search_term().trim().to_owned();
         if !self.assist.has_live() && !question.is_empty() {
@@ -1534,11 +1537,16 @@ fn all_thread_ids(b: &mut Build<'_>) -> Result<Vec<String>, super::door::Refused
 mod scope_tests {
     use super::*;
 
-    struct NoReader;
+    struct NoReader {
+        opening: bool,
+    }
 
     impl Door for NoReader {
         fn undo_generation(&self) -> u64 {
             0
+        }
+        fn opening(&self) -> bool {
+            self.opening
         }
         fn now_ms(&self) -> i64 {
             0
@@ -1552,6 +1560,17 @@ mod scope_tests {
     }
 
     #[test]
+    fn chat_takes_no_question_until_the_vault_is_open() {
+        let mut ui = super::super::ui::Ui::default();
+        let mut chat = ChatRootRoom {
+            assist: AssistChatState::default(),
+        };
+        let door = NoReader { opening: true };
+        let room = chat.build(&mut Build::new(&mut ui, &door, 1));
+        assert!(matches!(room.state, Some(wire::room::State::Loading(_))));
+    }
+
+    #[test]
     fn redraw_reuses_history_and_a_failed_earlier_page_remains_retryable() {
         let mut history = ChatHistory {
             pages: 1,
@@ -1559,7 +1578,7 @@ mod scope_tests {
             ..Default::default()
         };
         let mut ui = super::super::ui::Ui::default();
-        let mut build = Build::new(&mut ui, &NoReader, 1);
+        let mut build = Build::new(&mut ui, &NoReader { opening: false }, 1);
         history.load(&mut build, "thread", i64::MAX, 1).unwrap();
         let parts = build.into_parts();
         let (reads, failed) = (parts.reads, parts.read_failed);
@@ -1567,7 +1586,7 @@ mod scope_tests {
         for table in ["message", "message_part", "entity"] {
             assert!(reads.intersects([table]));
         }
-        let mut build = Build::new(&mut ui, &NoReader, 1);
+        let mut build = Build::new(&mut ui, &NoReader { opening: false }, 1);
         assert!(history.load(&mut build, "thread", i64::MAX, 2).is_err());
         assert_eq!(history.pages, 1);
         assert!(history.earlier);

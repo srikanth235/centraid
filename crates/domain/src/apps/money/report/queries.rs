@@ -210,7 +210,9 @@ pub const SPENT: Read<SpentRow> = read(
         name: "money.spent",
         shape: Shape::PagedList,
         sql: concat!(
-            "SELECT s.category_id AS category_key, s.category_id, c.title",
+            "SELECT s.category_id AS category_key, s.category_id, c.title, \
+                    coalesce(MIN(t.id) FILTER (WHERE s.amount_minor < 0) \
+                      <> MAX(t.id) FILTER (WHERE s.amount_minor < 0), 0) AS several",
             buckets!("s.amount_minor"),
             " FROM txn_split s INDEXED BY txn_split_by_category \
               CROSS JOIN txn t ON t.id = s.txn_id \
@@ -221,7 +223,7 @@ pub const SPENT: Read<SpentRow> = read(
             " AND s.category_id > :after_id AND c.deleted_at IS NULL \
               GROUP BY s.category_id COLLATE BINARY \
               UNION ALL \
-              SELECT x'00', NULL, NULL",
+              SELECT x'00', NULL, NULL, COUNT(*) > 1",
             buckets!("t.amount_minor"),
             " FROM txn t INDEXED BY txn_by_day CROSS JOIN entity e ON e.id = t.id ",
             posted!(),
@@ -259,11 +261,12 @@ pub const SPENT: Read<SpentRow> = read(
     |row| {
         let mut amounts = [None; BUCKETS];
         for (at, amount) in amounts.iter_mut().enumerate() {
-            *amount = row.get(3 + at)?;
+            *amount = row.get(4 + at)?;
         }
         Ok(SpentRow {
             category_id: opt_id(row, "category_id")?,
             title: row.get("title")?,
+            several: row.get("several")?,
             amounts,
         })
     },
