@@ -834,7 +834,10 @@ reach = "manual: secure room: the owner check runs first"
 reach = "manual: secure room: the owner check runs first"
 
 [PhotoEditor]
-reach = "manual: needs an item id or a staged state"
+room = "photos/photo/{photo:The new desk}/edit"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [MoneyTransaction]
 room = "money/txn/{txn:Olive Beach}"
@@ -2015,16 +2018,32 @@ reach = "manual: needs an item id, typed text or a staged state"
 reach = "manual: needs an item id, typed text or a staged state"
 
 [PhotoEditAdjust]
-reach = "manual: not built yet (target)"
+room = "photos/photo/{photo:The new desk}/edit"
+events = ["#edit/tool/adjust"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [PhotoEditAuto]
-reach = "manual: not built yet (target)"
+room = "photos/photo/{photo:The new desk}/edit"
+events = ["#edit/tool/adjust", "#edit/adjust/auto"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [PhotoEditFilters]
-reach = "manual: not built yet (target)"
+room = "photos/photo/{photo:The new desk}/edit"
+events = ["#edit/tool/filters"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [PhotoEditDraw]
-reach = "manual: not built yet (target)"
+room = "photos/photo/{photo:The new desk}/edit"
+events = ["#edit/tool/draw"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [VideoEditAdjust]
 reach = "manual: not built yet (target)"
@@ -2042,7 +2061,10 @@ reach = "manual: not built yet (target)"
 reach = "manual: not built yet (target)"
 
 [PhotoLive]
-reach = "manual: not built yet (target)"
+room = "photos/photo/{photo:Waves at the beach}"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [DocFind]
 room = "docs/doc/{document:Lease agreement}/find"
