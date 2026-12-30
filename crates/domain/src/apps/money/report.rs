@@ -2,8 +2,12 @@ use crate::read::Args;
 use centraid_vault::time::zone::parse_wall_iso;
 
 mod queries;
+mod spent;
 
-pub use queries::{CATEGORY, OVERVIEW};
+pub use queries::{CATEGORY, LARGEST, OVERVIEW, SPENT};
+pub use spent::{
+    BUCKETS, Days, Largest, Spending, SpentRow, args as spent_args, spending as spending_of,
+};
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum ReportError {

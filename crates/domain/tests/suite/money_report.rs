@@ -1,8 +1,9 @@
 use crate::common::World;
 use centraid_domain::apps::money::report::{
-    CATEGORY, CategoryReport, OVERVIEW, Overview, ReportError, Window,
+    CATEGORY, CategoryReport, Days, LARGEST, OVERVIEW, Overview, ReportError, SPENT, Spending,
+    Window, spending_of, spent_args,
 };
-use centraid_domain::read::Reader;
+use centraid_domain::read::{Args, Reader};
 use centraid_vault::id::parse_id_bytes;
 use rusqlite::{Connection, params};
 use serde_json::json;
@@ -34,6 +35,18 @@ fn detail(reader: &Reader, window: &Window, category: Option<&str>) -> CategoryR
                 .expect("payee groups"),
         )
         .expect("category report")
+}
+
+fn spent(reader: &Reader, bars: &[Days], title: &str, only: Option<&str>) -> Spending {
+    let args = spent_args(bars, "USD", title).expect("bars in one view");
+    spending_of(reader.all(&SPENT, &args).expect("bars"), bars, only)
+}
+
+fn days(from: &str, to: &str) -> Days {
+    Days {
+        from: from.to_owned(),
+        to: to.to_owned(),
+    }
 }
 
 #[test]
@@ -165,6 +178,60 @@ fn monthly_spending_and_category_pages_agree_through_splits_refunds_and_trash() 
     assert_eq!(one.largest[0].amount_minor, 700);
     assert_eq!(one.largest[1].id, split);
     assert_eq!(one.largest[1].amount_minor, 500);
+    let months = [
+        days("2025-11-01", "2025-11-30"),
+        days("2025-12-01", "2025-12-31"),
+        days("2026-01-01", "2026-01-13"),
+    ];
+    let bars = spent(&reader, &months, "", None);
+    assert_eq!(Some(bars.total_minor), all.summary.total_minor);
+    assert_eq!(bars.bars, [Some(900), None, Some(1000)]);
+    assert_eq!(
+        bars.top
+            .as_ref()
+            .map(|(id, _, minor)| (id.as_str(), *minor)),
+        Some((FOOD, 1300))
+    );
+    let food_bars = spent(&reader, &months, "", Some(FOOD));
+    assert_eq!(Some(food_bars.total_minor), one.summary.total_minor);
+    let weeks = [
+        days("2026-01-01", "2026-01-04"),
+        days("2026-01-05", "2026-01-11"),
+        days("2026-01-12", "2026-01-13"),
+    ];
+    assert_eq!(
+        spent(&reader, &weeks, "", None).bars,
+        [None, Some(900), Some(100)]
+    );
+    assert_eq!(spent(&reader, &months, "MARKET", None).total_minor, 1600);
+    let most = |category: &str, title: &str| {
+        reader
+            .run(
+                &LARGEST,
+                &Args::new()
+                    .text("currency", "USD")
+                    .text("title", title)
+                    .day("from_day", "2025-11-01")
+                    .day("to_day", "2026-01-13")
+                    .text("category", category),
+            )
+            .expect("largest")
+            .rows
+            .into_iter()
+            .next()
+    };
+    let largest = most(FOOD, "").expect("a payment");
+    assert_eq!(
+        (largest.id.as_str(), largest.payments),
+        (biggest.as_str(), 3)
+    );
+    assert_eq!(largest.amount_minor, 700);
+    let whole = most("", "").expect("a payment");
+    assert_eq!(
+        (whole.id.as_str(), whole.amount_minor),
+        (split.as_str(), 1000)
+    );
+    assert!(most("", "nowhere").is_none());
     let unfiled = detail(&reader, &window, None);
     assert_eq!(unfiled.summary.total_minor, Some(100));
     assert_eq!(unfiled.largest.len(), 1);
