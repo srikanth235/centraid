@@ -95,6 +95,54 @@ fn health_enrolment_asks_only_for_what_health_shows() {
     );
 }
 
+#[test]
+fn health_resumes_the_workout_cursor_regardless_of_the_readings_origins_sort_order() {
+    for (workouts, readings) in [
+        ("health-connect:workouts", "health-connect:readings"),
+        ("healthkit", "healthkit-readings"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.db");
+        let handle = open(&path);
+        let mut ask = enrol_store(&handle, "health");
+        for cursor in ["first", "second"] {
+            let result = pass_store(
+                &handle,
+                "health",
+                &ask,
+                json!({
+                    "workouts": {
+                        "origin": {"ref": workouts, "label":"Health", "cursor": cursor},
+                        "records": [], "complete": false, "gone": []
+                    },
+                    "readings": {
+                        "origin": {"ref": readings, "label":"Health"},
+                        "records": [], "complete": false
+                    }
+                }),
+            );
+            assert!(!result.stale && !result.declined, "{result:?}");
+            handle.resume_follow();
+            ask = next_store_read(&handle, "health");
+            let Some(wire::shell_effect::Kind::StoreRead(read)) = &ask.kind else {
+                panic!("expected a Health read");
+            };
+            assert!(!read.ask_permission);
+            assert_eq!(read.cursor, cursor, "{workouts}");
+        }
+        drop(handle);
+        let reopened = open(&path);
+        reopened.resume_follow();
+        let Some(wire::shell_effect::Kind::StoreRead(read)) =
+            next_store_read(&reopened, "health").kind
+        else {
+            panic!("expected a Health read after restart");
+        };
+        assert!(!read.ask_permission);
+        assert_eq!(read.cursor, "second", "{workouts}");
+    }
+}
+
 fn enrol(handle: &Handle) -> wire::ShellEffect {
     enrol_store(handle, "contacts")
 }

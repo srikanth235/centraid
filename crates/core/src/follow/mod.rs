@@ -398,12 +398,12 @@ impl crate::handle::HandleState {
         origins
             .rows
             .into_iter()
-            .find(|row| {
+            .filter(|row| {
                 row.retired_at.is_none()
                     && row.device_id.as_deref() == Some(install.as_str())
                     && (store != Store::CameraRoll || row.r#ref == "camera-roll")
             })
-            .and_then(|row| row.cursor)
+            .find_map(|row| row.cursor.filter(|cursor| !cursor.is_empty()))
             .unwrap_or_default()
     }
 
