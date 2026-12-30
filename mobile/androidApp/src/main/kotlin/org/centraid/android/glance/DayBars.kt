@@ -83,7 +83,8 @@ internal fun DayBars(
                 )
                 words.color = if (bar.now) paint.text else paint.soft
                 val x = if (mirrored) size.width - middles[index] else middles[index]
-                target.drawText(bar.label, x, size.height - 3.dp.toPx(), words)
+                val half = min(words.measureText(bar.label), size.width) / 2
+                target.drawText(bar.label, x.coerceIn(half, size.width - half), size.height - 3.dp.toPx(), words)
             }
         }
     }

@@ -102,6 +102,7 @@ final class MemberWidgetTests: XCTestCase {
         let card = try XCTUnwrap(MemberCard(sample(), owner: "one"))
         let cases: [(WidgetLaunchCore, stays: Bool)] = [
             (.init(owner: "one"), true), (.init(owner: "two"), false), (.init(owner: nil), false),
+            (.init(owner: nil, refusal: .vaultNotOpen), true),
         ]
         for (core, stays) in cases {
             try WidgetSession.publish(.init(owner: "one", choices: [], cards: [card]), in: dir) {}
@@ -168,15 +169,19 @@ final class MemberWidgetTests: XCTestCase {
     }
 }
 
-/// Answers a launch for one vault, or that there is none.
+/// Answers a launch for one vault, or why there is no vault to answer for.
 private actor WidgetLaunchCore: ScreenCore {
     nonisolated let updates = AsyncStream<Centraid_Core_V1_ScreenUpdate> { $0.finish() }
     private let owner: String?
+    private let refusal: Centraid_Core_V1_ErrorCode
 
-    init(owner: String?) { self.owner = owner }
+    init(owner: String?, refusal: Centraid_Core_V1_ErrorCode = .noVault) {
+        self.owner = owner
+        self.refusal = refusal
+    }
 
     func call(_ request: Centraid_Core_V1_Request) async throws -> Centraid_Core_V1_Response {
-        guard let owner else { throw Core.Failure.refused(.with { $0.code = .noVault }) }
+        guard let owner else { throw Core.Failure.refused(.with { $0.code = refusal }) }
         guard case .notify(let notify)? = request.kind, case .launched? = notify.kind else { return .init() }
         return .with { $0.notify.schedule = .with { $0.ownerVaultID = owner } }
     }

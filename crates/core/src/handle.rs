@@ -1525,6 +1525,10 @@ impl HandleState {
         self.vaults.get()
     }
 
+    pub(crate) fn vault_unopened(&self) -> bool {
+        self.vaults.get().is_some_and(|shelf| shelf.unopened())
+    }
+
     /// THE VAULT IN FRONT, when this core is a shelf's door and the phone holds
     /// one. A core that is not a door answers its own requests, and so does a
     /// door with nothing in front: it holds no vault, so a read says

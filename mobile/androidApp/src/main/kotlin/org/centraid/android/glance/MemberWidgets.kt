@@ -34,6 +34,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 internal data class Slots(val owner: String, val ids: Map<Int, String>) {
     fun retained(active: String, placed: Set<Int>): Slots =
@@ -79,8 +80,32 @@ internal fun MemberWidgetCard.allows(token: String, navigation: Boolean): Boolea
     }
 }
 
+/** What each place shows since this process drew it, so that a refresh draws only what changed. */
+internal class Drawn {
+    private data class Tile(val owner: String, val card: MemberWidgetCard, val sizes: List<SizeF>, val pictures: Set<String>)
+
+    private val tiles = ConcurrentHashMap<Int, Tile>()
+
+    fun changed(
+        slot: Int, owner: String, card: MemberWidgetCard, sizes: List<SizeF>, pictures: Set<String>, draw: () -> Unit,
+    ) {
+        val tile = Tile(owner, card.copy(refresh_at_ms = emptyList(), from_ms = 0), sizes, pictures)
+        if (tiles[slot] == tile) return
+        draw()
+        tiles[slot] = tile
+    }
+
+    fun forget(slot: Int) {
+        tiles.remove(slot)
+    }
+
+    fun forget() = tiles.clear()
+}
+
 internal object MemberWidgets {
     private val lock = Mutex()
+    private val drawn = Drawn()
+    private const val DUE = "org.centraid.WIDGET_DUE"
     private const val OPEN = "org.centraid.WIDGET_OPEN"
     internal const val OWNER = "widget.owner"
     internal const val RECIPE = "widget.recipe"
@@ -105,6 +130,14 @@ internal object MemberWidgets {
     /** Text size, light or dark, language and direction, and the colors of the wallpaper: a widget's words are in its picture. */
     const val LOOKS = ActivityInfo.CONFIG_FONT_SCALE or ActivityInfo.CONFIG_UI_MODE or ActivityInfo.CONFIG_LOCALE or
         ActivityInfo.CONFIG_LAYOUT_DIRECTION or ActivityInfo.CONFIG_DENSITY or Int.MIN_VALUE
+
+    /** The system asks for the places it names, or for all of them. Our own alarm asks only for what is new by now. */
+    fun asked(intent: Intent) {
+        if (intent.action == DUE) return
+        val slots = intent.getIntArrayExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS)
+            ?: intent.getIntExtra(SLOT, 0).takeIf { it > 0 }?.let { intArrayOf(it) }
+        if (slots == null) drawn.forget() else slots.forEach(drawn::forget)
+    }
 
     fun redraw(context: Context) {
         if (placed(context).isNotEmpty()) context.sendBroadcast(Intent(context, SmallWidget::class.java))
@@ -172,7 +205,7 @@ internal object MemberWidgets {
     fun front(context: Context, owner: String, slots: Set<Int> = placed(context)): Slots {
         val saved = Slots.read(file(context))
         val next = saved.retained(owner, slots)
-        if (saved.owner != owner) clear(context, slots)
+        if (saved.owner != owner) clear(context, slots, if (owner.isEmpty()) KitWords.WIDGET_OPEN else KitWords.WIDGET_CHOOSE)
         if (owner.isEmpty()) file(context).delete() else if (saved != next) next.write(file(context))
         return next
     }
@@ -188,7 +221,7 @@ internal object MemberWidgets {
                 if (owner.isEmpty() || none) return@withLock
                 val result = session.core.widgetRequest(MemberWidgetRequest(owner_vault_id = owner, replace = next.placements()))
                 if (session.activeVaultOwnerId != owner) return@withLock
-                if (result?.snapshot == null) clear(context, slots, KitWords.WIDGET_REFRESH)
+                if (result?.snapshot == null) clear(context, slots)
                 else publish(context, session, slots, next, result.snapshot!!)
             }
         }
@@ -253,11 +286,12 @@ internal object MemberWidgets {
         for (slot in slots.intersect(placed(context))) {
             val id = saved.ids[slot]
             val card = cards[id]
-            val views = MemberViews.draw(
-                context, card ?: MemberViews.blank(sizeOf(context, slot), if (id == null) KitWords.WIDGET_CHOOSE else KitWords.WIDGET_CHOOSE_ANOTHER), images, saved.owner, slot,
-                sizes(manager.getAppWidgetOptions(slot)), if (card == null) chooser(context, slot) else null,
-            )
-            manager.updateAppWidget(slot, views)
+            val shown = card ?: MemberViews.blank(sizeOf(context, slot), if (id == null) KitWords.WIDGET_CHOOSE else KitWords.WIDGET_CHOOSE_ANOTHER)
+            val sizes = sizes(manager.getAppWidgetOptions(slot))
+            drawn.changed(slot, saved.owner, shown, sizes, images.keys.toSet()) {
+                val tap = if (card == null) chooser(context, slot) else null
+                manager.updateAppWidget(slot, MemberViews.draw(context, shown, images, saved.owner, slot, sizes, tap))
+            }
         }
         schedule(context, cards.values.flatMap { it.refresh_at_ms }.filter { it > System.currentTimeMillis() }.minOrNull())
     }
@@ -294,13 +328,14 @@ internal object MemberWidgets {
 
     /** The vault did not open: no card stays on the Home Screen as if it were current. */
     fun unopened(context: Context) {
-        if (unlocked(context)) clear(context, placed(context), KitWords.WIDGET_REFRESH)
+        if (unlocked(context)) clear(context, placed(context))
     }
 
-    private fun clear(context: Context, slots: Set<Int>, ask: String = KitWords.WIDGET_CHOOSE) {
+    private fun clear(context: Context, slots: Set<Int>, ask: String = KitWords.WIDGET_OPEN) {
         val manager = AppWidgetManager.getInstance(context)
         val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         for (slot in slots) {
+            drawn.forget(slot)
             val blank = MemberViews.blank(sizeOf(context, slot), ask)
             manager.updateAppWidget(slot, MemberViews.draw(context, blank, emptyMap(), "", slot, sizes(manager.getAppWidgetOptions(slot)), open))
         }
@@ -309,7 +344,7 @@ internal object MemberWidgets {
 
     private fun schedule(context: Context, next: Long?) {
         val manager = context.getSystemService(AlarmManager::class.java) ?: return
-        val intent = Intent(context, MediumWidget::class.java)
+        val intent = Intent(context, MediumWidget::class.java).setAction(DUE)
         val alarm = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
         if (next == null) manager.cancel(alarm) else manager.set(AlarmManager.RTC, next, alarm)
     }

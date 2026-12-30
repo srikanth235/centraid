@@ -112,6 +112,10 @@ internal class ShellEffects(
         Unavailable("vault.unavailable"),
         PartialDamage("vault.partial-damage"),
         PartialUnavailable("vault.partial-unavailable"),
+        ;
+
+        /** Another vault is open beside the one that is not. */
+        val partial get() = this == PartialDamage || this == PartialUnavailable
     }
 
     data class VaultPrompt(val issue: VaultIssue, val proceed: () -> Unit, val restoreCopy: (() -> Unit)? = null)
@@ -789,6 +793,7 @@ internal class ShellEffects(
                     },
                 )
                 pendingVault.value = prompt
+                if (!issue.partial) withContext(Dispatchers.IO) { AppSession.vaultUnread(context) }
                 null
             }
             effect.select_tab != null -> done

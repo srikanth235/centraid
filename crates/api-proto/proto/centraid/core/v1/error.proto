@@ -104,6 +104,10 @@ enum ErrorCode {
   // NO GATEWAY ANSWERED TO THIS PAIRING CODE over Pkarr or the local network.
   ERROR_CODE_PAIRING_CODE_NOT_FOUND = 30;
 
+  // A VAULT IS ON THIS PHONE BUT NOT OPEN: the app is still starting, or its key, its storage or
+  // the file itself cannot be read. Nothing that belongs to the vault may be thrown away for it.
+  ERROR_CODE_VAULT_NOT_OPEN = 31;
+
   // --- intents and commands ---
   // 40, 43, 44, 45, 46 were retired with the seat/intent/consent planes.
   reserved 40, 43, 44, 45, 46;

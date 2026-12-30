@@ -268,7 +268,14 @@ impl HandleState {
         }
         Ok(wire::NotifyResponse {
             results,
-            schedule: self.notify_set(service, whole)?,
+            schedule: self
+                .notify_set(service, whole)
+                .map_err(|error| match error {
+                    crate::error::CoreError::Unpaired if self.vault_unopened() => {
+                        crate::error::CoreError::VaultNotOpen
+                    }
+                    error => error,
+                })?,
         })
     }
 

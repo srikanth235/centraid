@@ -146,6 +146,8 @@ struct RestoredFile {
 struct Inner {
     loaded: bool,
     holdings: Vec<Holding>,
+    /// The member removed the last vault that was open.
+    emptied: bool,
     foreground: Option<String>,
     /// The highest index this process handed to a found or saw in a marker,
     /// possibly not yet in the secret store's cache. A found never takes an
@@ -792,6 +794,7 @@ impl Shelf {
             self.push_follow_boundary_effects(core.suspend_follow());
         }
         let going = inner.holdings.remove(at);
+        inner.emptied = inner.holdings.is_empty();
         if let Some(core) = &going.core {
             shut(core);
         }
@@ -1472,6 +1475,18 @@ impl Vaults for Shelf {
     }
     fn foreground_id(&self) -> Option<String> {
         self.lock().foreground.clone()
+    }
+
+    fn unopened(&self) -> bool {
+        let inner = self.lock();
+        if inner.emptied || !inner.holdings.is_empty() {
+            return false;
+        }
+        drop(inner);
+        let dirs = [self.dir().map(Path::to_path_buf), self.recovery_dir()];
+        dirs.iter()
+            .flatten()
+            .any(|dir| !files::vault_files(dir).is_empty())
     }
 
     fn foreground_core(&self) -> Option<Handle> {

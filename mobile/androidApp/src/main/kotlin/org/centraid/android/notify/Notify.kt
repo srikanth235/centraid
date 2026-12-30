@@ -19,6 +19,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import centraid.core.v1.DeliveredNotification
 import centraid.core.v1.Envelope
+import centraid.core.v1.ErrorCode
 import centraid.core.v1.NotificationAction
 import centraid.core.v1.NotificationAnswered
 import centraid.core.v1.NotificationCategory
@@ -36,6 +37,7 @@ import centraid.core.v1.ScheduleNotifications
 import org.centraid.android.MainActivity
 import org.centraid.android.session.AppSession
 import org.centraid.core.CentraidCore
+import org.centraid.core.CoreFailure
 import org.centraid.core.CoreOutcome
 import java.util.Locale
 import java.util.TimeZone
@@ -316,6 +318,7 @@ internal object Notify {
         return true
     }
 
+    /** The owner of the vault in front, "" when there is no vault, null when the core did not say. */
     suspend fun launched(context: Context, core: CentraidCore, ask: suspend () -> Boolean?): String? {
         val outcome = core.call(
             Envelope(
@@ -333,6 +336,11 @@ internal object Notify {
                 ),
             ),
         )
+        val failure = (outcome as? CoreOutcome.Failed)?.failure
+        if ((failure as? CoreFailure.Refused)?.code == ErrorCode.ERROR_CODE_NO_VAULT.value) {
+            switchActiveOwner(context.applicationContext, "")
+            return ""
+        }
         val schedule = (outcome as? CoreOutcome.Answered)?.value?.response?.notify?.schedule ?: return null
         if (!switchActiveOwner(context.applicationContext, schedule.owner_vault_id)) return null
         applyAndReport(context, core, schedule, ask)

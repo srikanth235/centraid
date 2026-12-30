@@ -410,9 +410,10 @@ private class MemberTile(
     /** Words that end in the time left to a moment, which the phone counts down by itself. */
     private fun counting(
         text: String, until: Long, x: Float, y: Float, room: Float, size: Float, color: Ink = Ink.Text, strong: Boolean = true,
+        lines: Int = 1,
     ): Float {
         val left = until - System.currentTimeMillis()
-        if (until <= 0 || left <= 0) return words(text, x, y, room, size, color, strong)
+        if (until <= 0 || left <= 0) return words(text, x, y, room, size, color, strong, lines)
         val fit = fit(text + "00:00", room, size, strong, face = if (strong) clock else Typeface.DEFAULT)
         tile.addView(R.id.member_over, RemoteViews(context.packageName, if (strong) R.layout.member_clock_big else R.layout.member_clock).apply {
             at(x, y, room)
@@ -424,17 +425,16 @@ private class MemberTile(
         return y + fit.high
     }
 
-    private fun label(x: Float = 16f, y: Float = 16f, room: Float = w - 32) =
-        if (card.label_tail.isEmpty()) counting(card.label, card.label_until_ms, x, y, room, 15f, Ink.Soft, strong = false)
+    private fun label(x: Float = 16f, y: Float = 16f, room: Float = w - 32, lines: Int = 1) =
+        if (card.label_tail.isEmpty()) counting(card.label, card.label_until_ms, x, y, room, 15f, Ink.Soft, strong = false, lines)
         else put(named(room, 15f, strong = false), x, y, Ink.Soft)
 
     /** The label and the words after it on one line: only the name is ever cut. */
     private fun named(room: Float, size: Float, strong: Boolean): Fit {
-        val whole = fit(card.label + card.label_tail, room, size, strong, least = 0.87f)
+        val whole = fit(card.label + card.label_tail, room, size, strong, least = 0.8f)
+        if (card.label_tail.isEmpty() || whole.lines.getEllipsisCount(0) == 0) return whole
         val brush = whole.lines.paint
-        val space = room * u - 2
-        if (card.label_tail.isEmpty() || brush.measureText(card.label + card.label_tail) <= space) return whole
-        val name = TextUtils.ellipsize(card.label, brush, space - brush.measureText(card.label_tail), TextUtils.TruncateAt.END)
+        val name = TextUtils.ellipsize(card.label, brush, room * u - 2 - brush.measureText(card.label_tail), TextUtils.TruncateAt.END)
         return fit("$name${card.label_tail}", room, whole.size / grown, strong, least = 1f)
     }
 
@@ -494,8 +494,8 @@ private class MemberTile(
     /** What stays: the label, the answer and the one button. */
     private fun largest() {
         val room = w - 28
-        var y = 13f
-        if (card.drawing != MemberWidgetDrawing.MEMBER_WIDGET_DRAWING_PAPER) y = label(14f, y, room)
+        if (card.drawing == MemberWidgetDrawing.MEMBER_WIDGET_DRAWING_PAPER) return written(14f, 13f, room, h - 26, 21f, 18f, 16f)
+        var y = label(14f, 13f, room, lines = 2)
         val figure = card.answer.substringBefore(' ')
         if (figure != card.answer && figure.all(Char::isDigit)) {
             y = words(figure, 14f, y, room, if (small) 47f else 44f)
@@ -753,19 +753,21 @@ private class MemberTile(
             drawPath(under, fill(look.bar))
             drawPath(fold, fill(look.panel))
         }
-        val space = h - 16 - (if (small) 40 else 16)
-        val wide = w - (if (small) 32 else 56)
-        val fit = listOf(20f, 18f, 16f, 14f).firstNotNullOfOrNull { size ->
-            fit(card.answer, wide, size, lines = Int.MAX_VALUE).takeIf { it.high <= space }
-        }
+        written(16f, 16f, w - (if (small) 32 else 56), h - 16 - (if (small) 40 else 16), 20f, 18f, 16f, 14f)
+    }
+
+    /** The whole note in the largest of the [sizes] that fits. One that is too long fades out at the end. */
+    private fun written(x: Float, y: Float, wide: Float, space: Float, vararg sizes: Float) {
+        val fit = sizes.asSequence().map { fit(card.answer, wide, it, lines = Int.MAX_VALUE) }.firstOrNull { it.high <= space }
         if (fit != null) {
-            put(fit, 16f, 16f)
+            put(fit, x, y)
             return
         }
-        val long = fit(card.answer, wide, 14f, lines = Int.MAX_VALUE).lines
+        val size = sizes.last()
+        val long = fit(card.answer, wide, size, lines = Int.MAX_VALUE).lines
         val shown = (0 until long.lineCount).count { long.getLineBottom(it) / u <= space }.coerceAtLeast(1)
-        put(fit(card.answer.take(long.getLineEnd(shown - 1)).trimEnd(), wide, 14f, lines = shown), 16f, 16f)
-        fade(14f, 16 + long.getLineTop(shown - 1) / u, wide + 4, 16 + long.getLineBottom(shown - 1) / u)
+        put(fit(card.answer.take(long.getLineEnd(shown - 1)).trimEnd(), wide, size, lines = shown), x, y)
+        fade(x - 2, y + long.getLineTop(shown - 1) / u, wide + 4, y + long.getLineBottom(shown - 1) / u)
     }
 
     /** Lets the last line of a note that goes on run out into the paper. */

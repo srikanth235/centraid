@@ -36,7 +36,7 @@ struct MemberProvider: AppIntentTimelineProvider {
             return [MemberEntry(date: now, action: KitWords.WIDGET_CHOOSE)]
         }
         guard let book = WidgetBook.read() else {
-            return [MemberEntry(date: now, action: KitWords.WIDGET_REFRESH, load: key)]
+            return [MemberEntry(date: now, action: KitWords.WIDGET_OPEN)]
         }
         guard book.choices.contains(where: { $0.id == key }) else {
             return [MemberEntry(date: now, action: KitWords.WIDGET_CHOOSE_ANOTHER)]

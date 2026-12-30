@@ -65,6 +65,11 @@ internal class NotifyOwner(private val launched: suspend () -> String?) {
     private val owner = MutableStateFlow("")
     val current: String get() = owner.value
 
+    /** The core said there is no vault, which is not the same as no answer. */
+    @Volatile
+    var none = false
+        private set
+
     suspend fun refresh(): String = refreshLock.withLock { read() }
 
     suspend fun awaitOwner(): String {
@@ -72,7 +77,11 @@ internal class NotifyOwner(private val launched: suspend () -> String?) {
         return ready.ifEmpty { owner.first { it.isNotEmpty() } }
     }
 
-    private suspend fun read(): String = launched().orEmpty().also { owner.value = it }
+    private suspend fun read(): String {
+        val found = launched()
+        none = found?.isEmpty() == true
+        return found.orEmpty().also { owner.value = it }
+    }
 }
 
 internal object NotifyTaps {

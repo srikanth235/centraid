@@ -151,14 +151,14 @@ internal object AppSession {
 
         private val widgetLock = Mutex()
 
-        suspend fun refreshWidgets(refreshNotifications: Boolean, vaultChanged: Boolean = false) = widgetLock.withLock {
+        suspend fun refreshWidgets(refreshNotifications: Boolean) = widgetLock.withLock {
             val owner = if (refreshNotifications) notificationOwner.refresh() else activeVaultOwnerId
             val validOwner = owner.takeIf(String::isNotEmpty)
             GlanceSnapshot.store(context, currentDeviceValue(GlanceSnapshot.KEY, validOwner))
             HealthSnapshot.store(context, currentDeviceValue(HealthSnapshot.KEY, validOwner))
             GlanceWidgets.reload(context)
             HealthWidget.reload(context)
-            if (owner.isNotEmpty() || vaultChanged) MemberWidgets.update(context, this, owner)
+            if (owner.isNotEmpty() || notificationOwner.none) MemberWidgets.update(context, this, owner)
         }
 
         private suspend fun currentDeviceValue(key: String, owner: String?): String? {
@@ -419,6 +419,15 @@ internal object AppSession {
         scope.coroutineContext[Job]?.invokeOnCompletion { resolver.unregisterContentObserver(observer) }
     }
 
+    /** The vault did not open: nothing saved from it stays on the Home Screen as if it were current. */
+    fun vaultUnread(context: Context) {
+        GlanceSnapshot.store(context, null)
+        HealthSnapshot.store(context, null)
+        GlanceWidgets.reload(context)
+        HealthWidget.reload(context)
+        MemberWidgets.unopened(context)
+    }
+
     private suspend fun open(context: Context): Open? {
         val restoring = restoreDamagedNext
         restoreDamagedNext = false
@@ -441,11 +450,7 @@ internal object AppSession {
                 Log.w("Centraid", "the core did not open: ${opened.failure}")
                 damagedFlag.value = opened.failure is CoreFailure.VaultDamaged
                 unopenedFlag.value = opened.failure !is CoreFailure.VaultDamaged
-                GlanceSnapshot.store(context, null)
-                HealthSnapshot.store(context, null)
-                GlanceWidgets.reload(context)
-                HealthWidget.reload(context)
-                MemberWidgets.unopened(context)
+                vaultUnread(context)
                 return null
             }
         }
@@ -502,7 +507,7 @@ internal object AppSession {
                     "widget.snapshots" -> open.refreshWidgets(refreshNotifications = false)
                     "vault", "shelf" -> {
                         effects.resetThumbnails()
-                        open.refreshWidgets(refreshNotifications = true, vaultChanged = true)
+                        open.refreshWidgets(refreshNotifications = true)
                     }
                 }
             }

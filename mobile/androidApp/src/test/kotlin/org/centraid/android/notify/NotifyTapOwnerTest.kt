@@ -54,6 +54,14 @@ class NotifyTapOwnerTest {
         assertTrue(NotifyTaps.mayOpen(tap, "vault-a"))
     }
 
+    @Test
+    fun noVaultIsNotTheSameAsNoAnswer() = runTest {
+        val answers = ArrayDeque(listOf(null, "vault-a", "", null))
+        val owner = NotifyOwner { answers.removeFirst() }
+        val seen = List(4) { owner.refresh() to owner.none }
+        assertEquals(listOf("" to false, "vault-a" to false, "" to true, "" to false), seen)
+    }
+
     private fun note(kind: String, owner: String): String {
         val url = "centraid://open/$kind/item-1?owner_vault_id=$owner"
         val intent = Notify.contentIntentFor(

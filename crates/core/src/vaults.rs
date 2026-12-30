@@ -50,6 +50,12 @@ pub trait Vaults: Send + Sync {
     /// The id of the vault in front, if the phone holds any.
     fn foreground_id(&self) -> Option<String>;
 
+    /// Whether a vault on this phone has not opened: the app is starting, or it cannot be read.
+    /// Not so when the member has just removed the last one that was open.
+    fn unopened(&self) -> bool {
+        false
+    }
+
     /// The core of the vault in front. A resting foreground is woken (the
     /// foreground rests only by being switched away from).
     fn foreground_core(&self) -> Option<Handle>;

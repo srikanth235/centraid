@@ -37,6 +37,7 @@ private fun BroadcastReceiver.useWidget(
 
 public abstract class YourWidget : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
+        MemberWidgets.asked(intent)
         useWidget(context) { session ->
             MemberWidgets.update(context, session, session.notificationOwner.awaitOwner())
             true

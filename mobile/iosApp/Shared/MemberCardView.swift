@@ -203,8 +203,8 @@ private struct MemberTile: View {
         }
         return ViewThatFits(in: .horizontal) {
             line(size)
-            line(size * 0.93)
-            line(size * 0.87)
+            line(size * 0.9)
+            line(size * 0.8)
         }
         .environment(\.layoutDirection, .leftToRight)
         .accessibilityHidden(true)
@@ -354,8 +354,19 @@ private struct MemberTile: View {
         let parts = card.answer.split(separator: " ", maxSplits: 1).map(String.init)
         let figure = parts.count == 2 && parts[0].allSatisfy(\.isNumber)
         return padded(13, 14, 13) {
-            if card.drawing != .paper { label }
-            if figure {
+            if card.drawing != .paper, card.labelTail.isEmpty, card.labelUntil == nil {
+                words(card.label, 15, soft: true, strong: false, lines: 2)
+            } else if card.drawing != .paper {
+                label
+            }
+            if card.drawing == .paper {
+                ViewThatFits(in: .vertical) {
+                    written(21)
+                    written(18)
+                    written(16)
+                    fading(16)
+                }
+            } else if figure {
                 words(parts[0], small ? 47 : 44, tight: -1.5)
                 words(parts[1], 17)
             } else if card.answerUntil != nil {
@@ -674,18 +685,22 @@ private struct MemberTile: View {
                     written(18)
                     written(16)
                     written(14)
-                    Color.clear.overlay(alignment: .topLeading) { written(14) }.clipped()
-                        .mask(LinearGradient(
-                            stops: [.init(color: .black, location: 0.78), .init(color: .clear, location: 1)],
-                            startPoint: .top, endPoint: .bottom
-                        ))
+                    fading(14)
                 }
                 .padding(.trailing, small ? 0 : 24 * k)
             }
         }
     }
 
-    /// The whole note. One that is too long fades out at the end of the paper.
+    /// The start of a note that is too long: it fades out at the end of the paper.
+    private func fading(_ size: CGFloat) -> some View {
+        Color.clear.overlay(alignment: .topLeading) { written(size) }.clipped()
+            .mask(LinearGradient(
+                stops: [.init(color: .black, location: 0.78), .init(color: .clear, location: 1)],
+                startPoint: .top, endPoint: .bottom
+            ))
+    }
+
     private func written(_ size: CGFloat) -> some View {
         Text(card.answer).font(font(size)).tracking(-0.2 * k)
             .fixedSize(horizontal: false, vertical: true)

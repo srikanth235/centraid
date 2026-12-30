@@ -69,6 +69,9 @@ final class ScreenStore: ObservableObject {
         case unavailable = "vault.unavailable"
         case partialDamage = "vault.partial-damage"
         case partialUnavailable = "vault.partial-unavailable"
+
+        /// Another vault is open beside the one that is not.
+        var partial: Bool { self == .partialDamage || self == .partialUnavailable }
     }
 
     @Published private(set) var vaultIssue: VaultIssue?
@@ -633,6 +636,9 @@ final class ScreenStore: ObservableObject {
             if let issue = VaultIssue(rawValue: note.topic) {
                 pendingVault = request
                 vaultIssue = issue
+                #if os(iOS)
+                if !issue.partial { WidgetSession.unopened() }
+                #endif
             } else {
                 answer(request, done)
             }

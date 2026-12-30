@@ -108,6 +108,7 @@ public object KitWords {
     public const val WIDGET_MEDIUM: String = "Medium"
     public const val WIDGET_LARGE: String = "Large"
     public const val WIDGET_CHOOSE_ANOTHER: String = "Deleted. Choose another"
+    public const val WIDGET_OPEN: String = "Open Centraid"
     public const val WIDGET_EMPTY: String = "Make a widget in Settings first."
     public const val WIDGET_TODAY: String = "Today"
     public const val WIDGET_UP_NEXT_DESCRIPTION: String = "Today’s events and reminders."

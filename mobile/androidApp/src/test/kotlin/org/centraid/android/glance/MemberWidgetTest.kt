@@ -2,6 +2,8 @@ package org.centraid.android.glance
 
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
+import android.content.ComponentName
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -92,24 +94,46 @@ class MemberWidgetTest {
     fun openingAnotherVaultOrNoneLeavesNothingOfTheFirst() {
         val manager = AppWidgetManager.getInstance(context)
         val file = MemberWidgets.file(context)
-        for (owner in listOf("a", "b", "")) {
-            val slot = shadowOf(manager).createWidget(SmallWidget::class.java, R.layout.member_frame)
+        val place = AppWidgetProviderInfo().apply { provider = ComponentName(context, SmallWidget::class.java) }
+        for ((index, owner) in listOf("a", "b", "", null).withIndex()) {
+            val slot = index + 1
+            shadowOf(manager).addBoundWidget(slot, place)
             val first = Slots("a", mapOf(slot to "x"))
             first.write(file)
             val shown = card.copy(size = MemberWidgetSize.MEMBER_WIDGET_SIZE_SMALL)
             manager.updateAppWidget(slot, MemberViews.draw(context, shown, emptyMap(), "a", slot))
             fun spoken() = all(shadowOf(manager).getViewFor(slot)).mapNotNull { it.contentDescription?.toString() }
             assertTrue(spoken().containsAll(listOf(card.spoken, card.rows[0].button!!.spoken)))
-            MemberWidgets.front(context, owner)
-            if (owner == "a") {
-                assertEquals(first, Slots.read(file))
-                assertTrue(card.spoken in spoken())
-            } else {
-                assertEquals(Slots(owner, emptyMap()), Slots.read(file))
-                assertEquals(owner.isNotEmpty(), file.baseFile.exists())
-                assertEquals(listOf("${KitWords.WIDGET_MEMBER}. ${KitWords.WIDGET_CHOOSE}"), spoken())
-            }
+            if (owner == null) MemberWidgets.unopened(context) else MemberWidgets.front(context, owner)
+            val ask = if (owner == "b") KitWords.WIDGET_CHOOSE else KitWords.WIDGET_OPEN
+            if (owner == "a") assertTrue(card.spoken in spoken())
+            else assertEquals(listOf("${KitWords.WIDGET_MEMBER}. $ask"), spoken())
+            val kept = if (owner == "a" || owner == null) first else Slots(owner, emptyMap())
+            assertEquals(kept, Slots.read(file))
+            assertEquals(owner != "", file.baseFile.exists())
         }
+    }
+
+    @Test
+    fun aRefreshDrawsOnlyThePlacesThatChanged() {
+        val drawn = Drawn()
+        val sizes = listOf(SizeF(158f, 158f))
+        val done = mutableListOf<Int>()
+        fun refresh(first: MemberWidgetCard, second: MemberWidgetCard = card, at: List<SizeF> = sizes): List<Int> {
+            done.clear()
+            for ((slot, shown) in listOf(1 to first, 2 to second)) {
+                drawn.changed(slot, "a", shown, at, emptySet()) { done += slot }
+            }
+            return done.toList()
+        }
+        assertEquals(listOf(1, 2), refresh(card))
+        assertEquals(emptyList<Int>(), refresh(card.copy(from_ms = 5, refresh_at_ms = listOf(9))))
+        assertEquals(listOf(1), refresh(card.copy(answer = "1")))
+        assertEquals(listOf(1, 2), refresh(card.copy(answer = "1"), at = listOf(SizeF(338f, 158f))))
+        drawn.forget(2)
+        assertEquals(listOf(1, 2), refresh(card, at = listOf(SizeF(338f, 158f))))
+        drawn.forget()
+        assertEquals(listOf(1, 2), refresh(card, at = listOf(SizeF(338f, 158f))))
     }
 
     @Test
