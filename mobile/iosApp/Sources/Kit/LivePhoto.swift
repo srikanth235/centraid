@@ -11,7 +11,7 @@ final class LivePhotoPlayback: ObservableObject {
     @Published private(set) var ready = false
     let player = AVPlayer()
 
-    private var file: LivePhotoClip?
+    private var clip: LivePhotoClip?
     private var played: UInt32 = 0
     private var held = false
     private var asked = false
@@ -21,8 +21,8 @@ final class LivePhotoPlayback: ObservableObject {
     func load(_ clip: LivePhotoClip?) {
         close()
         guard let clip else { return }
-        file = clip
-        let item = AVPlayerItem(asset: MediaPlayback.localAsset(clip.url, mediaType: "video/quicktime"))
+        self.clip = clip
+        let item = AVPlayerItem(asset: clip.asset)
         NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime, object: item)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.reachedEnd() }
@@ -62,7 +62,7 @@ final class LivePhotoPlayback: ObservableObject {
         ready = false
         held = false
         played = 0
-        file = nil
+        clip = nil
     }
 
     private func came(_ status: AVPlayerItem.Status) {
@@ -100,18 +100,40 @@ final class LivePhotoPlayback: ObservableObject {
     }
 }
 
-/// The clip as a file; one read out of the phone's own library is a copy that goes with it.
-final class LivePhotoClip: Sendable {
-    let url: URL
-    private let copied: Bool
+/// The clip: a file of the vault's, or bytes read out of the phone's own library.
+final class LivePhotoClip: NSObject, AVAssetResourceLoaderDelegate, Sendable {
+    let asset: AVURLAsset
+    private let bytes: Data
+    private static let queue = DispatchQueue(label: "org.centraid.live-photo", qos: .userInitiated)
 
-    init(url: URL, copied: Bool) {
-        self.url = url
-        self.copied = copied
+    init(file: URL) {
+        asset = MediaPlayback.localAsset(file, mediaType: "video/quicktime")
+        bytes = Data()
     }
 
-    deinit {
-        if copied { try? FileManager.default.removeItem(at: url) }
+    init(bytes: Data) {
+        asset = AVURLAsset(url: URL(string: "centraid-live:clip")!)
+        self.bytes = bytes
+        super.init()
+        asset.resourceLoader.setDelegate(self, queue: Self.queue)
+    }
+
+    func resourceLoader(
+        _ loader: AVAssetResourceLoader,
+        shouldWaitForLoadingOfRequestedResource request: AVAssetResourceLoadingRequest
+    ) -> Bool {
+        if let about = request.contentInformationRequest {
+            about.contentType = AVFileType.mov.rawValue
+            about.contentLength = Int64(bytes.count)
+            about.isByteRangeAccessSupported = true
+        }
+        if let wanted = request.dataRequest {
+            let start = min(Int(wanted.requestedOffset), bytes.count)
+            let end = wanted.requestsAllDataToEndOfResource ? bytes.count : min(start + wanted.requestedLength, bytes.count)
+            wanted.respond(with: bytes.subdata(in: start..<end))
+        }
+        request.finishLoading()
+        return true
     }
 }
 

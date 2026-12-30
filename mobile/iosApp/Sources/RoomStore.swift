@@ -948,9 +948,9 @@ final class RoomStore: ObservableObject {
         else { return nil }
         switch place.source {
         case .store where FileManager.default.fileExists(atPath: place.path):
-            return LivePhotoClip(url: URL(fileURLWithPath: place.path), copied: false)
+            return LivePhotoClip(file: URL(fileURLWithPath: place.path))
         case .osLibrary where !place.osRef.isEmpty:
-            return await PhoneLibrary.exportOriginal(ref: place.osRef).map { LivePhotoClip(url: $0, copied: true) }
+            return await PhoneLibrary.clip(ref: place.osRef).map(LivePhotoClip.init(bytes:))
         default:
             return nil
         }

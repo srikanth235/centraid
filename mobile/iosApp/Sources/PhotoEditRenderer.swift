@@ -74,9 +74,9 @@ enum PhotoEditRenderer {
     }
 
     private static func photo(_ edit: Centraid_Core_V1_ShellRenderEdit, to target: URL) async throws {
-        let copy = edit.osRef.isEmpty ? nil : try await libraryCopy(edit.osRef)
-        defer { if let copy { try? FileManager.default.removeItem(at: copy) } }
-        let original = copy ?? URL(fileURLWithPath: edit.path)
+        let held = edit.osRef.isEmpty ? nil : try await libraryOriginal(edit.osRef)
+        defer { withExtendedLifetime(held) {} }
+        let original = held?.fullSizeImageURL ?? URL(fileURLWithPath: edit.path)
         guard let source = CGImageSourceCreateWithURL(original as CFURL, nil) else {
             throw Failure.because(EffectReason.unreadable)
         }
@@ -121,16 +121,23 @@ enum PhotoEditRenderer {
         return asset
     }
 
-    private static func libraryCopy(_ ref: String) async throws -> URL {
-        guard asset(ref) != nil, let copy = await PhoneLibrary.exportOriginal(ref: ref) else {
-            try Task.checkCancellation()
+    /// The library's own file, readable for as long as the returned input is held.
+    private static func libraryOriginal(_ ref: String) async throws -> PHContentEditingInput {
+        guard let asset = asset(ref) else { throw Failure.because(EffectReason.unreadable) }
+        let options = PHContentEditingInputRequestOptions()
+        options.isNetworkAccessAllowed = false
+        options.canHandleAdjustmentData = { _ in LibraryRefs.isCamera(ref) }
+        let input: PHContentEditingInput? = await withCheckedContinuation { continuation in
+            asset.requestContentEditingInput(with: options) { input, _ in
+                nonisolated(unsafe) let input = input
+                continuation.resume(returning: input)
+            }
+        }
+        try Task.checkCancellation()
+        guard let input, input.fullSizeImageURL != nil, self.asset(ref) != nil else {
             throw Failure.because(EffectReason.unreadable)
         }
-        guard asset(ref) != nil else {
-            try? FileManager.default.removeItem(at: copy)
-            throw Failure.because(EffectReason.unreadable)
-        }
-        return copy
+        return input
     }
 }
 
