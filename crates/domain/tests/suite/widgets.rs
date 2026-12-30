@@ -1,102 +1,179 @@
 use super::common::World;
-use centraid_domain::apps::widgets::{self, Clock, Saved, Target};
+use centraid_domain::apps::widgets::{self, Clock, DoseState, Drawing, Saved, Target, Tone, Widget};
 use centraid_domain::read::Args;
-use centraid_vault::commands::widget::{Layout, MORNING, Order, Part, Recipe, Size, Source};
+use centraid_vault::commands::widget::{
+    Countdown, Layout, Look, Order, Part, Recipe, Size, Source,
+};
 use centraid_vault::time::{FireZone, recurrence::parse_instant_ms};
 use serde_json::json;
 
-fn clock(zone: &FireZone) -> Clock<'_> {
+fn at(zone: &FireZone, now: &str) -> Clock<'static> {
+    let zone = Box::leak(Box::new(FireZone::named(zone.name()).unwrap()));
     Clock {
-        now: parse_instant_ms("2026-06-15T10:00:00Z").unwrap(),
+        now: parse_instant_ms(now).unwrap(),
         zone,
         twelve: false,
         hidden: &[],
     }
 }
-fn single(source: Source, id: String) -> Saved {
-    Saved::preview(
-        "Mine".into(),
-        Recipe {
-            size: Size::Small,
-            layout: Layout::Single,
-            parts: vec![Part::new(source, Some(id))],
-            show_amounts: false,
-        },
+
+fn utc(time: &str) -> Clock<'static> {
+    at(
+        &FireZone::named("UTC").unwrap(),
+        &format!("2026-06-15T{time}:00Z"),
     )
 }
 
+fn one(source: Source, id: Option<&str>) -> Saved {
+    Saved::preview(
+        "Mine".into(),
+        Recipe::single(Part::new(source, id.map(str::to_owned))),
+    )
+}
+
+fn sized(source: Source, id: Option<&str>, size: Size) -> Saved {
+    let mut saved = one(source, id);
+    saved.recipe.size = size;
+    saved
+}
+
+fn drawn(w: &World, clock: &Clock<'_>, saved: &Saved) -> Widget {
+    widgets::render(&w.reader(), clock, std::slice::from_ref(saved))
+        .unwrap()
+        .remove(0)
+}
+
+fn words(view: &Widget) -> String {
+    let rows = view
+        .rows
+        .iter()
+        .flat_map(|row| [row.text.as_str(), &row.detail, &row.spoken]);
+    [
+        view.label.as_str(),
+        &view.answer,
+        &view.note,
+        &view.more,
+        &view.spoken,
+    ]
+    .into_iter()
+    .chain(rows)
+    .collect::<Vec<_>>()
+    .join("|")
+}
+
+fn new_id(w: &World) -> String {
+    w.vault.ids().next()
+}
+
 #[test]
-fn one_read_for_every_morning_size_order_amounts_and_empty_parts() {
-    let w = World::new("morning");
-    let zone = FireZone::named("UTC").unwrap();
-    let clock = clock(&zone);
-    let reader = w.reader();
-    let mut saved = Saved::preview(
-        "Morning".into(),
-        Recipe {
-            size: Size::Large,
-            layout: Layout::Morning,
-            parts: MORNING.map(|s| Part::new(s, None)).to_vec(),
-            show_amounts: false,
-        },
-    );
-    let empty = widgets::render(&reader, &clock, &saved).unwrap();
-    assert_eq!(empty.lines.len(), 1);
-    assert_eq!(empty.lines[0].source, Source::Water);
-    w.ok("event.propose",json!({"title":"Lunch","timing":"floating","starts":"2026-06-08T10:30","ends":"2026-06-08T11:00","rule":"FREQ=WEEKLY"}));
-    w.ok("medicine.add",json!({"id":w.vault.ids().next(),"name":"Daily","plan":{"starts_on":"2026-01-01","dose":"one","times":["08:00","14:00"],"rule":"FREQ=DAILY"}}));
-    let person = w.made("person.add", json!({"title":"Ana"}));
-    w.ok(
-        "person.add_date",
-        json!({"id":person,"kind":"birthday","date":"1992-06-15"}),
-    );
+fn my_day_changes_with_the_day_and_never_shows_a_figure_that_is_off() {
+    let w = World::new("my-day");
+    w.ok("event.propose", json!({"title":"Lunch with Ana","timing":"floating","starts":"2026-06-15T11:15","ends":"2026-06-15T12:30","location":"Café Mondegar","travel_min":20}));
+    w.ok("event.propose", json!({"title":"Standup","timing":"floating","starts":"2026-06-16T09:30","ends":"2026-06-16T10:00"}));
+    w.ok("medicine.add", json!({"id":new_id(&w),"name":"Vitamin D","plan":{"starts_on":"2026-01-01","dose":"one","times":["08:00","21:00"],"rule":"FREQ=DAILY"}}));
     let account = w.made(
         "account.add",
         json!({"title":"Savings","type":"checking","currency":"USD"}),
     );
-    w.ok("txn.add_repeat",json!({"id":w.vault.ids().next(),"account_id":account,"term":{"mode":"ask","starts_on":"2026-06-16","rrule":"FREQ=MONTHLY","payment":{"title":"Rent","amount_minor":-314159}}}));
-    w.ok(
+    w.ok("txn.add_repeat", json!({"id":new_id(&w),"account_id":account,"term":{"mode":"ask","starts_on":"2026-06-15","rrule":"FREQ=MONTHLY","payment":{"title":"Rent","amount_minor":-314_159}}}));
+    let bill = w.made(
         "task.add",
-        json!({"title":"Electricity","due":"2026-06-15"}),
+        json!({"title":"Pay the electricity bill","due":"2026-06-15"}),
     );
-    saved.recipe.parts[5].off = true;
-    let before = reader.answered();
-    let result = widgets::render(&reader, &clock, &saved).unwrap();
-    assert_eq!(reader.answered() - before, 1);
-    assert_eq!(
-        result.lines.iter().map(|l| l.source).collect::<Vec<_>>(),
-        &MORNING[..5],
-        "{result:?}"
-    );
-    assert!(result.spoken.contains("Lunch"));
-    assert!(result.spoken.contains("Ana turns 34"));
-    assert!(!result.spoken.contains("141"));
-    assert!(result.lines[3].detail.is_empty());
+    w.ok("task.add", json!({"title":"Old one","due":"2026-06-10"}));
+    let mut saved = Saved::preview("My day".into(), widgets::my_day());
+
+    let morning = drawn(&w, &utc("08:10"), &saved);
+    assert_eq!(morning.ground, "morning");
+    assert_eq!(morning.answer, "Monday 15");
+    assert_eq!(morning.note, "Lunch with Ana at 11:15");
+    assert_eq!(morning.rows.len(), 3, "{morning:?}");
+    assert!(morning.rows[0].main);
+    assert_eq!(morning.rows[0].text, "Vitamin D");
+    assert_eq!(morning.rows[0].detail, "Due at 08:00");
     assert!(matches!(
-        result.lines[1].button.as_ref().unwrap().target,
+        morning.rows[0].button.as_ref().unwrap().target,
         Target::Taken(..)
     ));
-    assert!(result.refresh.windows(2).all(|w| w[0] < w[1]));
-    assert!(result.refresh.len() >= 4);
-    saved.recipe.size = Size::Medium;
-    let middle = widgets::render(&reader, &clock, &saved).unwrap();
-    assert_eq!(middle.more, "2 more");
-    saved.recipe.size = Size::Small;
-    saved.recipe.parts.reverse();
+    assert_eq!(morning.rows[2].text, "Old one");
+    assert_eq!(morning.rows[2].detail, "First of 2 reminders");
+    assert!(!words(&morning).contains("141"), "{}", words(&morning));
+    assert!(morning.refresh.windows(2).all(|w| w[0] < w[1]));
+
+    let next = drawn(&w, &utc("10:40"), &saved);
+    assert_eq!(next.ground, "blue");
+    assert_eq!(next.answer, "In ");
+    assert_eq!(
+        next.answer_until,
+        parse_instant_ms("2026-06-15T11:15:00Z").unwrap()
+    );
+    assert_eq!(next.note, "Leave by 10:55");
+    assert_eq!(next.rows[0].text, "Lunch with Ana");
+    assert_eq!(next.rows[0].detail, "Café Mondegar, 11:15");
+    assert!(next.ribbon.as_ref().unwrap().now.is_some());
+
+    let evening = drawn(&w, &utc("20:40"), &saved);
+    assert_eq!(evening.ground, "night");
+    assert_eq!(evening.answer, "5 left today");
+    assert_eq!(evening.note, "0 of 2 reminders ticked");
+    assert_eq!(evening.rows[0].text, "Tomorrow starts at 09:30");
+    w.ok("task.complete", json!({"id":bill}));
+    let ticked = drawn(&w, &utc("20:40"), &saved);
+    assert!(ticked.answer.starts_with("4 left"), "{ticked:?}");
+
     saved.recipe.show_amounts = true;
-    let small = widgets::render(&reader, &clock, &saved).unwrap();
-    assert_eq!(small.lines[0].source, Source::Reminders);
-    assert_eq!(small.lines.len(), 2);
-    assert!(small.spoken.contains("Rent"));
-    assert!(small.spoken.contains("141"));
-    assert_eq!(small.more, "3 more");
+    saved.recipe.parts.retain(|p| p.source == Source::Payments);
+    saved.recipe.layout = Layout::Mix;
+    assert!(words(&drawn(&w, &utc("08:10"), &saved)).contains("3,141.59"));
+    saved.recipe.look = Look::Purple;
+    assert_eq!(drawn(&w, &utc("08:10"), &saved).ground, "purple");
 }
 
 #[test]
-fn list_and_filter_use_saved_order_live_sources_and_do_not_leak_deleted_items() {
-    let w = World::new("widget-list");
-    let zone = FireZone::named("UTC").unwrap();
+fn one_read_draws_many_widgets_and_the_near_facts_need_one_more() {
+    let w = World::new("widget-batch");
+    let list = w.made(
+        "container.create",
+        json!({"kind":"task_list","title":"Errands","color":"raspberry"}),
+    );
+    w.ok("task.add", json!({"title":"Bananas","parent_id":list}));
+    let other = w.made(
+        "container.create",
+        json!({"kind":"task_list","title":"Garden"}),
+    );
+    let note = w.made("note.create", json!({"title":"","body":"Taxi at 05:30"}));
     let reader = w.reader();
+    let clock = utc("10:00");
+    let mut all = vec![
+        one(Source::List, Some(&list)),
+        one(Source::Water, None),
+        one(Source::Note, Some(&note)),
+        one(Source::Reminders, None),
+        one(Source::Spending, None),
+        Saved::preview("My day".into(), widgets::my_day()),
+    ];
+    let before = reader.answered();
+    let views = widgets::render(&reader, &clock, &all).unwrap();
+    assert_eq!(reader.answered() - before, 1);
+    assert_eq!(views.len(), 6);
+    assert_eq!(views[0].ground, "rose");
+    assert_eq!(views[0].rows[0].text, "Bananas");
+    assert_eq!(views[2].answer, "Taxi at 05:30");
+    all.push(one(Source::List, Some(&other)));
+    all.push(one(Source::Events, None));
+    w.ok("event.propose", json!({"title":"Dentist","timing":"floating","starts":"2026-06-15T15:00"}));
+    let before = reader.answered();
+    let views = widgets::render(&reader, &clock, &all).unwrap();
+    assert_eq!(reader.answered() - before, 4);
+    assert_eq!(views[6].answer, "All done");
+    assert_eq!(views[7].answer, "15:00");
+    assert_eq!(views[7].note, "Dentist");
+}
+
+#[test]
+fn list_and_filter_keep_their_order_and_do_not_leak_deleted_items() {
+    let w = World::new("widget-list");
+    let clock = utc("10:00");
     let list = w.made(
         "container.create",
         json!({"kind":"task_list","title":"Errands"}),
@@ -112,96 +189,381 @@ fn list_and_filter_use_saved_order_live_sources_and_do_not_leak_deleted_items() 
         "task_filter.create",
         json!({"title":"Due","lists":[list],"due":"today","sort":"name"}),
     );
-    let mut draft = single(Source::List, list.clone());
+    let mut draft = sized(Source::List, Some(&list), Size::Medium);
     draft.recipe.parts[0].order = Some(Order::Name);
     let id = w.made(
         "vault.add_item",
         json!({"title":"Errands","recipe":draft.recipe}),
     );
+    let reader = w.reader();
     let placed = reader
         .run(&widgets::PLACED, &Args::new().ids("ids", &[id]))
         .unwrap()
         .rows;
     let saved = &placed[0];
     assert_eq!(reader.all(&widgets::SAVED, &Args::new()).unwrap().len(), 1);
-    let a = widgets::render(&reader, &clock(&zone), saved).unwrap();
-    assert_eq!(a.lines[0].text, "Bear");
-    assert_eq!(a.more, "2 more");
+    let a = drawn(&w, &clock, saved);
+    assert_eq!(a.answer, "4");
+    assert_eq!(a.rows.len(), 3);
+    assert_eq!(a.rows[0].text, "Bear");
+    assert_eq!(a.rows[0].detail, "Today");
+    assert_eq!(a.more, "1 more");
     assert_eq!(a.button.unwrap().target, Target::Add(Some(list.clone())));
-    let b = widgets::render(&reader, &clock(&zone), &single(Source::Filter, filter)).unwrap();
-    assert_eq!(b.lines[0].text, "Bear");
-    assert_eq!(b.subtitle, "4 to do");
+    let small = drawn(&w, &clock, &one(Source::List, Some(&list)));
+    assert!(small.button.is_none());
+    let b = drawn(&w, &clock, &one(Source::Filter, Some(&filter)));
+    assert_eq!(b.rows[0].text, "Bear");
+    assert_eq!(b.answer, "4");
     w.ok("entity.trash", json!({"id":list}));
-    let dead = widgets::render(&reader, &clock(&zone), saved).unwrap();
+    let dead = drawn(&w, &clock, saved);
     assert_eq!(dead.open, Target::Choose);
-    assert!(!dead.spoken.contains("Bear"));
-    assert!(!dead.spoken.contains("Errands"));
+    assert_eq!(dead.answer, "Deleted. Choose another");
+    assert!(!words(&dead).contains("Bear"));
+    assert!(!words(&dead).contains("Errands"));
 }
 
 #[test]
-fn goal_amounts_off_strips_the_progress_value_and_the_spoken_amount() {
+fn list_counts_and_all_orders_match_the_top_level_reminders_on_the_page() {
+    let w = World::new("widget-list-children");
+    let list = w.made(
+        "container.create",
+        json!({"kind":"task_list","title":"Move"}),
+    );
+    let parent = w.made("task.add", json!({"parent_id":list,"title":"Pack"}));
+    w.ok("task.add", json!({"parent_id":parent,"title":"Books"}));
+    let mut card = one(Source::List, Some(&list));
+    for order in [
+        None,
+        Some(Order::Name),
+        Some(Order::Priority),
+        Some(Order::Date),
+    ] {
+        card.recipe.parts[0].order = order;
+        let view = drawn(&w, &utc("10:00"), &card);
+        assert_eq!(view.rows.len(), 1);
+        assert_eq!(view.rows[0].text, "Pack");
+        assert_eq!(view.answer, "1");
+        assert!(view.more.is_empty());
+    }
+}
+
+#[test]
+fn a_goal_shows_its_share_and_money_only_when_amounts_are_on() {
     let w = World::new("widget-goal");
-    let zone = FireZone::named("UTC").unwrap();
     let account = w.made(
         "account.add",
         json!({"title":"Savings","type":"checking","currency":"USD"}),
     );
-    let goal=w.made("goal.add",json!({"id":w.vault.ids().next(),"account_id":account,"title":"Trip","target_minor":8000000,"currency":"USD","starting_minor":4200000}));
-    let mut saved = single(Source::Goal, goal);
-    let a = widgets::render(&w.reader(), &clock(&zone), &saved).unwrap();
-    assert!(a.lines[0].percent.is_none());
-    assert!(!a.lines[0].text.chars().any(char::is_numeric));
-    assert!(!a.lines[0].detail.chars().any(char::is_numeric));
-    assert!(!a.spoken.chars().any(char::is_numeric));
+    let goal = w.made("goal.add", json!({"id":new_id(&w),"account_id":account,"title":"Trip 2027","target_minor":8_000_000,"currency":"USD","starting_minor":4_200_000,"by_day":"2026-07-03"}));
+    let mut saved = one(Source::Goal, Some(&goal));
+    let a = drawn(&w, &utc("10:00"), &saved);
+    assert_eq!(a.drawing, Drawing::Ring);
+    assert_eq!((a.percent, a.answer.as_str()), (52, "52%"));
+    assert_eq!(a.label, "Savings goal");
+    assert!(a.note.is_empty());
+    assert!(!words(&a).contains("42,000"));
     saved.recipe.show_amounts = true;
-    let b = widgets::render(&w.reader(), &clock(&zone), &saved).unwrap();
-    assert_eq!(b.lines[0].percent, Some(52));
-    assert!(b.lines[0].text.contains("42,000"));
-    assert!(b.lines[0].detail.contains("80,000"));
-    assert!(b.spoken.contains("52 percent saved"));
+    let b = drawn(&w, &utc("10:00"), &saved);
+    assert_eq!(b.label, "Trip 2027");
+    assert!(b.note.contains("42,000"));
+    saved.recipe.parts[0].countdown = Some(Countdown::default());
+    let c = drawn(&w, &utc("10:00"), &saved);
+    assert_eq!(c.answer, "18 days");
+    assert_eq!(c.dots, Some((18, 36)));
 }
 
 #[test]
-fn named_parts_are_read_together_and_album_uses_only_a_live_photo() {
-    let w = World::new("widget-note-photo");
+fn a_countdown_runs_to_an_event_and_ticks_the_list_the_member_picked() {
+    let w = World::new("widget-countdown");
+    let event = w.made(
+        "event.propose",
+        json!({"title":"Goa","timing":"all-day","starts":"2026-07-03","ends":"2026-07-06"}),
+    );
+    let list = w.made(
+        "container.create",
+        json!({"kind":"task_list","title":"Packing"}),
+    );
+    for title in ["Taxi", "Sun cream", "Passports", "Charger"] {
+        w.ok("task.add", json!({"title":title,"parent_id":list}));
+    }
+    let mut saved = sized(Source::Event, Some(&event), Size::Medium);
+    saved.recipe.parts[0].countdown.as_mut().unwrap().list_id = Some(list.clone());
+    assert!(saved.recipe.valid());
+    let view = drawn(&w, &utc("10:00"), &saved);
+    assert_eq!(view.ground, "terracotta");
+    assert_eq!(view.label, "Goa in");
+    assert_eq!(view.answer, "18 days");
+    assert_eq!(view.note, "Fri 3 Jul");
+    assert_eq!(view.heading.as_deref(), Some("4 left to do"));
+    assert_eq!(view.rows.len(), 3);
+    assert!(matches!(
+        view.rows[0].button.as_ref().unwrap().target,
+        Target::Tick(..)
+    ));
     let zone = FireZone::named("UTC").unwrap();
-    let c = clock(&zone);
+    let day = |now: &str| drawn(&w, &at(&zone, now), &saved);
+    let before = day("2026-07-02T09:00:00Z");
+    assert_eq!((before.label.as_str(), &*before.answer), ("Goa", "Tomorrow"));
+    assert_eq!(day("2026-07-03T09:00:00Z").answer, "Today");
+    assert_eq!(day("2026-07-04T09:00:00Z").answer, "Now");
+    assert_eq!(day("2026-07-08T09:00:00Z").answer, "3 days ago");
+    assert_eq!(day("2026-01-01T09:00:00Z").dots, Some((36, 36)));
+    w.ok("entity.trash", json!({"id":list}));
+    assert!(day("2026-06-15T09:00:00Z").heading.is_none());
+    w.ok("entity.trash", json!({"id":event}));
+    assert_eq!(day("2026-06-15T09:00:00Z").tone, Tone::Quiet);
+}
+
+#[test]
+fn a_repeating_event_counts_to_its_next_date_and_follows_a_moved_one() {
+    let w = World::new("widget-repeat");
+    let event = w.made("event.propose", json!({"title":"Rent day","timing":"all-day","starts":"2025-07-01","rule":"FREQ=MONTHLY"}));
+    let saved = one(Source::Event, Some(&event));
+    assert_eq!(drawn(&w, &utc("10:00"), &saved).answer, "16 days");
+    w.ok("event.edit_occurrence", json!({"id":event,"action":"override","original_start":"2026-07-01","starts":"2026-07-05","title":"Rent late"}));
+    let moved = drawn(&w, &utc("10:00"), &saved);
+    assert_eq!(moved.answer, "20 days");
+    assert_eq!(moved.label, "Rent late in");
+}
+
+#[test]
+fn next_up_names_only_what_the_event_is_linked_to() {
+    let w = World::new("widget-next");
+    let ana = w.made("person.add", json!({"title":"Ana Rao"}));
+    w.ok(
+        "person.add_date",
+        json!({"id":ana,"kind":"birthday","date":"1992-06-15"}),
+    );
+    let event = w.made("event.propose", json!({"title":"Lunch with Ana","timing":"floating","starts":"2026-06-15T11:15","ends":"2026-06-15T12:30","location":"Café Mondegar"}));
+    w.ok("event.add_guest", json!({"id":event,"person_id":ana}));
+    let task = w.made("task.add", json!({"title":"Print the lease"}));
+    w.ok("edge.add", json!({"from":task,"rel":"about","to":event}));
+    let saved = sized(Source::Events, None, Size::Medium);
+    let view = drawn(&w, &utc("10:40"), &saved);
+    assert_eq!(view.answer, "Lunch with Ana");
+    assert_eq!(view.label, "In ");
+    assert!(view.label_until > 0);
+    let rows = view.rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>();
+    assert_eq!(
+        rows,
+        ["Ana Rao turns 34 today", "Print the lease", "Café Mondegar, 11:15"]
+    );
+    assert_eq!(
+        view.button.unwrap().target,
+        Target::Directions(event.clone(), "Café Mondegar".into())
+    );
+    assert_eq!(view.picture.unwrap().initials, "AR");
+    let small = one(Source::Events, None);
+    let early = drawn(&w, &utc("08:00"), &small);
+    assert_eq!((early.label.as_str(), &*early.answer), ("Next", "11:15"));
+    let live = drawn(&w, &utc("10:40"), &small);
+    assert_eq!((live.label.as_str(), &*live.answer), ("11:15", ""));
+    assert!(live.answer_until > 0);
+    let during = drawn(&w, &utc("11:30"), &small);
+    assert_eq!(during.answer, "12:30");
+    assert_eq!(drawn(&w, &utc("13:00"), &small).answer, "Nothing else today");
+}
+
+#[test]
+fn medicines_show_each_dose_and_offer_taken_only_when_one_is_due() {
+    let w = World::new("widget-doses");
+    let id = new_id(&w);
+    w.ok("medicine.add", json!({"id":id,"name":"Vitamin D","plan":{"starts_on":"2026-01-01","dose":"one","times":["08:00","14:00","21:00"],"rule":"FREQ=DAILY"}}));
+    let saved = one(Source::Medicines, None);
+    let rev = || {
+        w.vault
+            .read(|c| {
+                Ok(c.query_row(
+                    "SELECT edit_version FROM entity WHERE kind='medicine'",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )?)
+            })
+            .unwrap()
+    };
+    let record = |slot: &str, status: &str| {
+        w.ok("medicine.record", json!({"id":id,"expected_rev":rev(),"dose":{"day":"2026-06-15","slot":slot,"status":status,"at":"2026-06-15T08:05:00.000Z"}}));
+    };
+    record("08:00", "taken");
+    let due = drawn(&w, &utc("14:10"), &saved);
+    assert_eq!((due.label.as_str(), &*due.answer), ("Due at 14:00", "Vitamin D"));
+    assert!(due.button.is_some());
+    assert_eq!(
+        due.doses.iter().map(|d| d.state).collect::<Vec<_>>(),
+        [DoseState::Taken, DoseState::Now, DoseState::Later]
+    );
+    assert_eq!(due.doses[0].label, "08");
+    let waiting = drawn(&w, &utc("13:00"), &saved);
+    assert_eq!(waiting.label, "Next at 14:00");
+    assert!(waiting.button.is_none());
+    record("14:00", "skipped");
+    record("21:00", "taken");
+    let done = drawn(&w, &utc("21:10"), &saved);
+    assert_eq!(done.answer, "None left");
+    assert_eq!(done.doses[1].state, DoseState::Skipped);
+}
+
+#[test]
+fn water_rises_with_what_was_drunk_and_stops_below_the_top() {
+    let w = World::new("widget-water");
+    let saved = one(Source::Water, None);
+    let empty = drawn(&w, &utc("10:00"), &saved);
+    assert_eq!((empty.answer.as_str(), empty.percent), ("0 L", 0));
+    assert!(empty.empty);
+    for n in 0..5 {
+        w.ok("reading.log", json!({"id":new_id(&w),"at":format!("2026-06-15T09:0{n}:00.000Z"),"offset_min":0,"size":"glass"}));
+    }
+    let half = drawn(&w, &utc("10:00"), &saved);
+    assert_eq!((half.answer.as_str(), half.percent), ("1.25 L", 45));
+    for n in 0..9 {
+        w.ok("reading.log", json!({"id":new_id(&w),"at":format!("2026-06-15T09:1{n}:00.000Z"),"offset_min":0,"size":"glass"}));
+    }
+    let full = drawn(&w, &utc("10:00"), &saved);
+    assert_eq!((full.answer.as_str(), full.percent), ("3.5 L", 90));
+    assert!(!words(&full).contains('%'));
+}
+
+#[test]
+fn birthdays_photos_and_documents_draw_from_live_items_only() {
+    let w = World::new("widget-pictures");
+    let ravi = w.made("person.add", json!({"title":"Ravi Kumar"}));
+    w.ok(
+        "person.add_date",
+        json!({"id":ravi,"kind":"birthday","date":"1985-06-23"}),
+    );
+    let view = drawn(&w, &utc("10:00"), &one(Source::Person, Some(&ravi)));
+    assert_eq!((view.label.as_str(), &*view.answer), ("Ravi Kumar turns 41", "8 days"));
+    assert_eq!(view.picture.as_ref().unwrap().initials, "RK");
+    let next = drawn(&w, &utc("10:00"), &one(Source::Birthdays, None));
+    assert_eq!(next.label, view.label);
+    let after = at(&FireZone::named("UTC").unwrap(), "2026-06-24T10:00:00Z");
+    assert_eq!(drawn(&w, &after, &one(Source::Birthdays, None)).answer, "364 days");
+
+    let album = w.made("container.create", json!({"kind":"album","title":"Goa"}));
+    let photo = w.made("photo.add", json!({"title":"Shore","blob":"a".repeat(64),"size":5,"media_type":"image/jpeg","form":"photo","taken_at":"2023-06-15T18:00:00.000Z"}));
+    w.ok(
+        "edge.add",
+        json!({"from":album,"rel":"contains","to":photo}),
+    );
+    let shown = drawn(&w, &utc("10:00"), &one(Source::Album, Some(&album)));
+    assert_eq!(shown.label, "Goa, 3 years ago");
+    assert_eq!(shown.picture.unwrap().photo, photo);
+    let memory = drawn(&w, &utc("10:00"), &one(Source::Memories, None));
+    assert_eq!(memory.label, "3 years ago");
+    assert_eq!(
+        memory.open,
+        Target::Open(Source::Memories, "2023-06-15".into())
+    );
+    w.ok("entity.trash", json!({"id":photo}));
+    let bare = drawn(&w, &utc("10:00"), &one(Source::Album, Some(&album)));
+    assert_eq!(bare.answer, "No photos yet");
+    assert!(drawn(&w, &utc("10:00"), &one(Source::Memories, None)).empty);
+
+    let lease = w.made("document.add", json!({"title":"Flat lease.pdf","blob":"b".repeat(64),"size":9,"media_type":"application/pdf"}));
+    let page = drawn(&w, &utc("10:00"), &one(Source::Document, Some(&lease)));
+    assert_eq!(page.label, "Flat lease");
+    assert_eq!(page.picture.unwrap().hash, "b".repeat(64));
+}
+
+#[test]
+fn spending_says_no_figure_until_amounts_are_on() {
+    let w = World::new("widget-spending");
+    let currency = w
+        .vault
+        .read(|c| Ok(c.query_row("SELECT currency FROM vault", [], |r| r.get::<_, String>(0))?))
+        .unwrap();
+    let account = w.made(
+        "account.add",
+        json!({"title":"Everyday","type":"checking","currency":currency}),
+    );
+    let mut saved = one(Source::Spending, None);
+    assert_eq!(drawn(&w, &utc("10:00"), &saved).answer, "Nothing spent yet");
+    for (day, minor) in [
+        ("2026-06-15", -40_000),
+        ("2026-06-10", -100_000),
+        ("2026-06-04", -230_000),
+        ("2026-06-11", 990_000),
+    ] {
+        w.ok("txn.add", json!({"account_id":account,"posted_on":day,"amount_minor":minor,"title":"Shop"}));
+    }
+    let view = drawn(&w, &utc("10:00"), &saved);
+    assert_eq!(view.note, "Less than the week before");
+    assert!(view.answer.is_empty());
+    assert!(!words(&view).contains("400") && !words(&view).contains("1,400"));
+    assert_eq!(
+        view.bars.iter().map(|b| b.value).collect::<Vec<_>>(),
+        [0, 100, 0, 0, 0, 0, 40]
+    );
+    assert_eq!(view.bars.iter().map(|b| &*b.label).collect::<String>(), "TWTFSSM");
+    assert!(view.bars[6].now);
+    saved.recipe.show_amounts = true;
+    let open = drawn(&w, &utc("10:00"), &saved);
+    assert!(open.answer.contains("1,400"));
+    assert!(open.note.contains("900") && open.note.ends_with("less than the week before"));
+}
+
+#[test]
+fn stay_in_touch_names_the_person_furthest_past_their_gap() {
+    let w = World::new("widget-touch");
+    let person = |name: &str, cadence: i64, spoken: &str| {
+        let id = w.made("person.add", json!({"title":name}));
+        w.ok(
+            "person.save_contact_point",
+            json!({"id":id,"kind":"phone","value":"+91 98200 00000"}),
+        );
+        w.ok("person.edit", json!({"id":id,"cadence_days":cadence}));
+        w.ok(
+            "touch.log",
+            json!({"people":[id],"starts":spoken,"kind":"Call"}),
+        );
+        id
+    };
+    person("Ana", 30, "2026-06-01T10:00:00.000Z");
+    let amma = person("Amma", 14, "2026-05-24T10:00:00.000Z");
+    let view = drawn(&w, &utc("10:00"), &one(Source::Touch, None));
+    assert_eq!(view.label, "Amma", "{view:?}");
+    assert_eq!(view.note, "3 weeks since you last spoke");
+    assert_eq!(
+        view.button.unwrap().target,
+        Target::Call(amma, "+919820000000".into())
+    );
+}
+
+#[test]
+fn a_mix_puts_every_part_on_one_row_and_keeps_one_button() {
+    let w = World::new("widget-mix");
     let person = w.made("person.add", json!({"title":"Ravi"}));
     w.ok(
         "person.add_date",
         json!({"id":person,"kind":"birthday","date":"--06-23"}),
     );
-    let note = w.made(
-        "note.create",
-        json!({"title":"Packing","body":"Get tickets\nSunglasses"}),
-    );
-    let album = w.made("container.create", json!({"kind":"album","title":"Goa"}));
-    let photo=w.made("photo.add",json!({"title":"Shore","blob":"a".repeat(64),"size":5,"media_type":"image/jpeg","form":"photo"}));
-    w.ok(
-        "edge.add",
-        json!({"from":album,"rel":"contains","to":photo}),
-    );
+    let note = w.made("note.create", json!({"title":"Packing","body":"Tickets"}));
     let recipe = Recipe {
         layout: Layout::Mix,
-        size: Size::Medium,
-        show_amounts: false,
+        size: Size::Large,
         parts: vec![
-            Part::new(Source::Note, Some(note)),
+            Part::new(Source::Note, Some(note.clone())),
             Part::new(Source::Person, Some(person)),
-            Part::new(Source::Album, Some(album)),
+            Part::new(Source::Water, None),
+            Part::new(Source::Reminders, None),
         ],
+        ..Recipe::single(Part::new(Source::Water, None))
     };
-    let preview = Saved::preview("Trip".into(), recipe);
-    let r = w.reader();
-    let first = widgets::render(&r, &c, &preview).unwrap();
-    assert_eq!(r.answered(), 1);
-    assert!(first.spoken.contains("Get tickets"));
-    assert!(first.spoken.contains("8 days"));
-    assert!(first.spoken.contains("Tue 23 Jun"));
-    assert_eq!(first.lines[2].photo.as_ref(), Some(&photo));
-    w.ok("entity.trash", json!({"id":photo}));
-    let second = widgets::render(&r, &c, &preview).unwrap();
-    assert!(second.lines[2].photo.is_none());
+    let saved = Saved::preview("Trip".into(), recipe);
+    let view = drawn(&w, &utc("10:00"), &saved);
+    assert_eq!((view.drawing, view.ground), (Drawing::Rows, "teal"));
+    let rows = view
+        .rows
+        .iter()
+        .map(|r| (r.detail.as_str(), r.text.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rows,
+        [("Note", "Packing"), ("8 days", "Ravi’s birthday"), ("Water", "0 L")]
+    );
+    assert!(matches!(view.button.unwrap().target, Target::Glass(..)));
+    w.ok("entity.trash", json!({"id":note}));
+    assert_eq!(drawn(&w, &utc("10:00"), &saved).rows[0].text, "Choose another");
 }
 
 #[test]
@@ -212,9 +574,11 @@ fn week_hides_unselected_calendars_and_skips_past_events() {
         "container.create",
         json!({"kind":"calendar","title":"Work"}),
     );
-    let mut c = clock(&zone);
     let calendars = [hidden.clone()];
-    c.hidden = &calendars;
+    let clock = Clock {
+        hidden: &calendars,
+        ..at(&zone, "2026-06-15T10:00:00Z")
+    };
     for (title, day) in [
         ("Done", "2026-06-14"),
         ("Tomorrow", "2026-06-16"),
@@ -225,110 +589,103 @@ fn week_hides_unselected_calendars_and_skips_past_events() {
             json!({"title":title,"timing":"all-day","starts":day}),
         );
     }
-    w.ok("event.propose",json!({"title":"Hidden","timing":"floating","starts":"2026-06-15T13:30","calendar_id":hidden}));
-    let preview = Saved::preview(
-        "This week".into(),
-        Recipe {
-            layout: Layout::Week,
-            size: Size::Medium,
-            show_amounts: false,
-            parts: vec![
-                Part::new(Source::Events, None),
-                Part::new(Source::Birthdays, None),
-            ],
-        },
+    w.ok("event.propose", json!({"title":"Hidden","timing":"floating","starts":"2026-06-15T13:30","calendar_id":hidden}));
+    let result = drawn(
+        &w,
+        &clock,
+        &Saved::preview("This week".into(), widgets::week()),
     );
-    let result = widgets::render(&w.reader(), &c, &preview).unwrap();
-    assert_eq!(result.lines.len(), 1, "{result:?}");
-    assert_eq!(result.lines[0].text, "Tomorrow");
+    assert_eq!(result.rows.len(), 1, "{result:?}");
+    assert_eq!(result.rows[0].text, "Tomorrow");
+    assert_eq!(result.rows[0].detail, "Tomorrow");
 }
 
 #[test]
 fn renamed_moved_and_skipped_occurrences_use_the_same_calendar_day() {
     let w = World::new("widget-occurrences");
-    let zone = FireZone::named("UTC").unwrap();
-    let series = w.made("event.propose",json!({"title":"Daily","timing":"floating","starts":"2026-06-12T11:00","ends":"2026-06-12T12:00","rule":"FREQ=DAILY"}));
-    let saved = Saved::preview(
-        "Agenda".into(),
-        Recipe {
-            size: Size::Large,
-            layout: Layout::Single,
-            parts: vec![Part::new(Source::Events, None)],
-            show_amounts: false,
-        },
-    );
-    let display = || widgets::render(&w.reader(), &clock(&zone), &saved).unwrap();
-    w.ok("event.edit_occurrence",json!({"id":series,"action":"override","original_start":"2026-06-15T11:00","title":"Coffee"}));
-    let renamed = display();
-    assert_eq!(renamed.lines.len(), 1);
-    assert_eq!(renamed.lines[0].text, "Coffee");
+    let series = w.made("event.propose", json!({"title":"Daily","timing":"floating","starts":"2026-06-12T11:00","ends":"2026-06-12T12:00","rule":"FREQ=DAILY;COUNT=5"}));
+    let saved = one(Source::Events, None);
+    let display = || drawn(&w, &utc("10:00"), &saved);
+    w.ok("event.edit_occurrence", json!({"id":series,"action":"override","original_start":"2026-06-15T11:00","title":"Coffee"}));
+    assert_eq!(display().note, "Coffee");
     w.ok(
         "event.edit_occurrence",
         json!({"id":series,"action":"skip","original_start":"2026-06-15T11:00"}),
     );
-    assert!(display().lines.is_empty());
-    w.ok("event.edit_occurrence",json!({"id":series,"action":"override","original_start":"2026-06-16T11:00","starts":"2026-06-15T13:00","title":"Early"}));
+    assert_eq!(display().label, "Tomorrow");
+    w.ok("event.edit_occurrence", json!({"id":series,"action":"override","original_start":"2026-06-16T11:00","starts":"2026-06-15T13:00","title":"Early"}));
     let moved = display();
-    assert_eq!(moved.lines.len(), 1);
-    assert_eq!(moved.lines[0].text, "Early");
+    assert_eq!((moved.note.as_str(), &*moved.answer), ("Early", "13:00"));
 }
 
 #[test]
-fn a_morning_recipe_on_a_later_page_still_hides_the_starter_until_trashed() {
-    let w = World::new("second-page");
-    let has = || {
-        w.reader()
-            .run(&widgets::HAS_MORNING, &Args::new())
-            .unwrap()
-            .rows[0]
-    };
-    let first =
-        json!({"layout":"single","size":"small","parts":[{"source":"water","style":"number"}]});
-    for n in 0..50 {
-        w.ok(
-            "vault.add_item",
-            json!({"title":format!("Glass {n}"),"recipe":first}),
-        );
-    }
-    assert!(!has());
-    let recipe = Recipe {
-        layout: Layout::Morning,
-        size: Size::Large,
-        parts: MORNING.map(|s| Part::new(s, None)).to_vec(),
-        show_amounts: false,
-    };
-    let id = w.made("vault.add_item", json!({"title":"Dawn","recipe":recipe}));
-    let page = w.reader().run(&widgets::SAVED, &Args::new()).unwrap();
-    assert!(page.next.is_some());
-    assert!(page.rows.iter().all(|r| r.id != id));
-    assert!(has());
-    w.ok("entity.trash", json!({"id":id}));
-    assert!(!has());
-}
-
-#[test]
-fn list_counts_and_all_orders_match_the_top_level_reminders_on_the_page() {
-    let w = World::new("widget-list-children");
-    let zone = FireZone::named("UTC").unwrap();
-    let list = w.made(
-        "container.create",
-        json!({"kind":"task_list","title":"Move"}),
+fn cards_made_ahead_cover_today_and_tomorrow_without_repeating_one() {
+    let w = World::new("widget-ahead");
+    w.ok("event.propose", json!({"title":"Dentist","timing":"floating","starts":"2026-06-15T15:00","ends":"2026-06-15T15:30"}));
+    let id = w.made(
+        "vault.add_item",
+        json!({"title":"Next","recipe":one(Source::Events, None).recipe}),
     );
-    let parent = w.made("task.add", json!({"parent_id":list,"title":"Pack"}));
-    w.ok("task.add", json!({"parent_id":parent,"title":"Books"}));
-    let mut card = single(Source::List, list);
-    let r = w.reader();
-    for order in [
-        None,
-        Some(Order::Name),
-        Some(Order::Priority),
-        Some(Order::Date),
-    ] {
-        card.recipe.parts[0].order = order;
-        let view = widgets::render(&r, &clock(&zone), &card).unwrap();
-        assert_eq!(view.lines.len(), 1);
-        assert_eq!(view.lines[0].text, "Pack");
-        assert_eq!(view.subtitle, "1 to do");
-        assert!(view.more.is_empty());
+    let clock = utc("10:00");
+    let cards = w
+        .vault
+        .read(|c| {
+            let saved = centraid_domain::read::door::run_on(
+                c,
+                &widgets::PLACED,
+                &Args::new().ids("ids", &[id]),
+            )
+            .unwrap()
+            .rows;
+            Ok(widgets::render_on(c, &clock, &saved, true).unwrap())
+        })
+        .unwrap()
+        .remove(0);
+    let seen = cards
+        .iter()
+        .map(|(from, view)| ((from - clock.now) / 60_000, view.answer.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        seen,
+        [
+            (0, "15:00"),
+            (240, ""),
+            (300, "15:30"),
+            (330, "Nothing else today")
+        ]
+    );
+}
+
+#[test]
+fn ready_widgets_come_from_the_vault_in_a_fixed_number_of_reads() {
+    let w = World::new("widget-ready");
+    let reader = w.reader();
+    let clock = utc("10:00");
+    let sources = |found: &[(Recipe, Widget)]| {
+        found
+            .iter()
+            .filter(|(recipe, _)| recipe.layout == Layout::Single)
+            .map(|(recipe, _)| recipe.parts[0].source)
+            .collect::<Vec<_>>()
+    };
+    assert!(sources(&widgets::ready(&reader, &clock).unwrap()).is_empty());
+    let note = w.made("note.create", json!({"title":"","body":"Passports"}));
+    for n in 0..40 {
+        w.ok("event.propose", json!({"title":format!("Trip {n}"),"timing":"all-day","starts":"2026-08-01"}));
     }
+    let before = reader.answered();
+    let found = widgets::ready(&reader, &clock).unwrap();
+    assert!(reader.answered() - before <= 3);
+    assert_eq!(sources(&found), [Source::Event, Source::Note]);
+    assert_eq!(
+        found
+            .iter()
+            .find(|(r, _)| r.parts[0].source == Source::Note)
+            .unwrap()
+            .0
+            .parts[0]
+            .item_id
+            .as_deref(),
+        Some(note.as_str())
+    );
 }

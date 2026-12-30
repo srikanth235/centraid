@@ -1,142 +1,27 @@
 use super::{
-    Clock, Fact, Saved,
-    schedule::{self, Times},
+    LAST_HOUR, Saved,
+    card::{
+        Action, Bar, Dose, DoseState, Drawing, Picture, Row, Target, Tone, Widget, clipped, face,
+        number, sentence,
+    },
+    facts::{Contact, Fact, Item, Look as Seen, Place},
+    schedule::{self, Appointment, Birthday, Times, short_date, weekday},
 };
 use crate::{
+    civil::shift_day,
     glance::instant_ms,
+    handoff,
     money::{Amount, format},
 };
-use centraid_vault::{
-    commands::{
-        money_repeat::payment_days,
-        widget::{Button, Layout, Part, Size, Source, Style},
-    },
-    time::zone::{parse_wall_iso, wall_weekday},
-};
+use centraid_vault::commands::widget::{Countdown, Layout, Look, Part, Recipe, Size, Source};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Target {
-    Open(Source, String),
-    Choose,
-    Add(Option<String>),
-    Tick(String, i64),
-    Taken(String, i64, String, String),
-    Glass(String, i64),
-}
+/// How far ahead the dots reach.
+const DOTS: u32 = 36;
+/// The drawn glass: 2.5 litres stands at nine tenths of the tile.
+const FULL_ML: f64 = 2500.0;
+const FULL_PERCENT: f64 = 90.0;
 
-#[derive(Debug, Clone)]
-pub struct Action {
-    pub text: String,
-    pub spoken: String,
-    pub target: Target,
-}
-
-impl Action {
-    fn new(text: &str, spoken: impl Into<String>, target: Target) -> Self {
-        Self {
-            text: text.to_owned(),
-            spoken: spoken.into(),
-            target,
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct Line {
-    pub source: Source,
-    pub style: Style,
-    pub text: String,
-    pub detail: String,
-    pub unit: String,
-    pub spoken: String,
-    pub percent: Option<u32>,
-    pub photo: Option<String>,
-    pub open: Target,
-    pub button: Option<Action>,
-}
-
-fn clipped(s: &str, max: usize) -> String {
-    let mut text = s.chars().take(max).collect::<String>();
-    if text.len() < s.len() {
-        text.pop();
-        text.push('…');
-    }
-    text
-}
-
-impl Line {
-    fn new(part: &Part, id: &str, text: &str, detail: &str) -> Self {
-        let text = clipped(text, if part.style == Style::Text { 220 } else { 80 });
-        let detail = clipped(detail, 96);
-        let spoken = if detail.is_empty() {
-            text.clone()
-        } else {
-            format!("{text}. {detail}")
-        };
-        Self {
-            source: part.source,
-            style: part.style,
-            text,
-            detail,
-            spoken,
-            unit: String::new(),
-            percent: None,
-            photo: None,
-            open: Target::Open(part.source, id.to_owned()),
-            button: None,
-        }
-    }
-    fn missing(part: &Part) -> Self {
-        let mut line = Self::new(part, "", "This item was deleted.", "Choose another");
-        line.style = Style::Row;
-        line.open = Target::Choose;
-        line
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct Widget {
-    pub title: String,
-    pub subtitle: String,
-    pub size: Size,
-    pub lines: Vec<Line>,
-    pub button: Option<Action>,
-    pub open: Target,
-    pub more: String,
-    pub spoken: String,
-    pub refresh: Vec<i64>,
-    pub version: i64,
-}
-
-impl Widget {
-    pub(super) fn missing(saved: &Saved) -> Self {
-        Self {
-            title: "This widget was deleted.".into(),
-            subtitle: "Choose another".into(),
-            size: saved.recipe.size,
-            lines: Vec::new(),
-            button: None,
-            open: Target::Choose,
-            more: String::new(),
-            spoken: "This widget was deleted. Choose another.".into(),
-            refresh: Vec::new(),
-            version: 0,
-        }
-    }
-}
-
-fn short_date(day: &str) -> Option<String> {
-    let wall = parse_wall_iso(day)?;
-    let weekday = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-        .get(usize::try_from(wall_weekday(wall)).ok()?)?;
-    let month = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ]
-    .get(usize::try_from(wall.month - 1).ok()?)?;
-    Some(format!("{weekday} {} {month}", wall.day))
-}
-
-fn money(minor: i64, currency: &str) -> String {
+pub(super) fn money(minor: i64, currency: &str) -> String {
     format(
         &Amount::new(
             minor,
@@ -147,15 +32,7 @@ fn money(minor: i64, currency: &str) -> String {
     )
 }
 
-fn number(count: i64, noun: &str) -> String {
-    if count == 1 {
-        format!("1 {noun}")
-    } else {
-        format!("{count} {noun}s")
-    }
-}
-
-fn safe_name(name: &str, fallback: &str, visible: bool) -> String {
+pub(super) fn safe_name(name: &str, fallback: &str, visible: bool) -> String {
     if !visible && name.chars().any(char::is_numeric) {
         fallback.to_owned()
     } else {
@@ -163,552 +40,1159 @@ fn safe_name(name: &str, fallback: &str, visible: bool) -> String {
     }
 }
 
-#[must_use]
-pub fn display_title(saved: &Saved) -> String {
-    safe_name(
-        &saved.title,
-        "Widget",
-        saved.recipe.show_amounts
-            || !saved
-                .recipe
-                .parts
-                .iter()
-                .any(|p| matches!(p.source, Source::Goal | Source::Payments)),
+/// The member's name for a file, without its ending.
+fn document_name(title: &str) -> &str {
+    match title.rsplit_once('.') {
+        Some((name, ending))
+            if !name.trim().is_empty()
+                && (1..=5).contains(&ending.len())
+                && ending.chars().all(|c| c.is_ascii_alphanumeric())
+                && ending.chars().any(|c| c.is_ascii_alphabetic()) =>
+        {
+            name
+        }
+        _ => title,
+    }
+}
+
+fn sleep(minutes: f64) -> String {
+    #[allow(clippy::cast_possible_truncation)]
+    let total = minutes.round().max(0.0) as i64;
+    match (total / 60, total % 60) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m}"),
+    }
+}
+
+fn percent(part: f64, whole: f64) -> u32 {
+    if whole <= 0.0 {
+        return 0;
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let value = (part * 100.0 / whole).round().clamp(0.0, 100.0) as u32;
+    value
+}
+
+pub(super) struct Since {
+    pub days: i64,
+    pub spoke: Option<bool>,
+}
+
+fn since(times: &Times<'_>, contact: &Contact) -> Option<Since> {
+    let zone = times.clock.zone;
+    let text = |at: &Option<String>| at.as_deref().and_then(|at| instant_ms(at, zone).ok());
+    let last = [
+        contact.touched.map(|at| (at, true)),
+        contact.photo.map(|at| (at, false)),
+        contact.note.map(|at| (at, false)),
+        text(&contact.event).map(|at| (at, false)),
+        text(&contact.zoned_event).map(|at| (at, false)),
+        text(&contact.payment).map(|at| (at, false)),
+    ]
+    .into_iter()
+    .flatten()
+    .max();
+    let at = last.map_or(contact.created, |(at, _)| at);
+    Some(Since {
+        days: -times.days_to(&times.day_of(at))?,
+        spoke: last.map(|(_, spoke)| spoke),
+    })
+}
+
+/// Whose turn it is: the person furthest past the gap the member chose.
+pub(super) fn overdue<'f>(
+    times: &Times<'_>,
+    facts: &'f [Fact],
+) -> Option<(&'f Contact, Since)> {
+    facts
+        .iter()
+        .filter_map(|fact| match fact {
+            Fact::Contact(contact) => Some((contact, since(times, contact)?)),
+            _ => None,
+        })
+        .filter(|(contact, since)| since.days > contact.cadence)
+        .max_by(|(a, x), (b, y)| {
+            (x.days - a.cadence)
+                .cmp(&(y.days - b.cadence))
+                .then(b.id.cmp(&a.id))
+        })
+}
+
+fn since_words(since: &Since) -> String {
+    let gap = match since.days {
+        days if days < 14 => number(days, "day"),
+        days if days < 60 => number(days / 7, "week"),
+        days if days < 730 => number(days / 30, "month"),
+        days => number(days / 365, "year"),
+    };
+    match since.spoke {
+        Some(true) => format!("{gap} since you last spoke"),
+        Some(false) => format!("{gap} since you were last in touch"),
+        None => "No contact yet".into(),
+    }
+}
+
+pub(super) fn turns(name: &str, birthday: &Birthday) -> String {
+    birthday.turns.map_or_else(
+        || format!("{name}’s birthday"),
+        |age| format!("{name} turns {age}"),
     )
 }
 
-fn capacity(saved: &Saved) -> usize {
-    match saved.recipe.size {
-        Size::Small => 2,
-        Size::Medium => 3,
-        Size::Large if saved.recipe.layout == Layout::Single => 6,
-        Size::Large => 5,
-    }
+pub(super) struct DoseAt<'f> {
+    pub ms: i64,
+    pub id: &'f str,
+    pub name: &'f str,
+    pub slot: &'f str,
+    pub rev: i64,
+    pub status: Option<&'f str>,
 }
 
-struct Drawing<'a> {
-    facts: &'a [Fact],
-    times: Times<'a>,
-    saved: &'a Saved,
-    view: Widget,
-    rows: Vec<Line>,
-    extra: usize,
+pub(super) struct Tasks<'f> {
+    pub rows: Vec<(&'f str, &'f str, i64, Option<&'f str>)>,
+    pub total: i64,
 }
 
-impl Drawing<'_> {
-    fn reminders(&mut self, part: &Part, name: &str) {
-        let mut tasks = self
-            .facts
-            .iter()
-            .filter_map(|f| match f {
-                Fact::Task(source, id, title, rev, due) if *source == part.source => {
-                    Some((id, title, *rev, due))
-                }
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        let total = self
-            .facts
-            .iter()
-            .find_map(|f| match f {
-                Fact::Total(source, count) if *source == part.source => Some(*count),
-                _ => None,
-            })
-            .unwrap_or_default();
-        let list = part.item_id.as_deref().unwrap_or_default();
-        let add = (part.button == Some(Button::Add)).then(|| {
-            Action::new(
-                "Add",
-                if list.is_empty() {
-                    "Add a reminder".into()
-                } else {
-                    format!("Add to {}", clipped(name, 80))
-                },
-                Target::Add(part.item_id.clone()),
-            )
-        });
-        if self.saved.recipe.layout == Layout::Single {
-            self.view.button = add.clone();
-            self.view.subtitle = format!("{total} to do");
-        }
-        if part.style == Style::Number {
-            let mut line = Line::new(part, list, &total.to_string(), "To do");
-            if self.saved.recipe.layout != Layout::Single {
-                line.button = add;
-            }
-            self.rows.push(line);
-            return;
-        }
-        if part.style == Style::Row {
-            if let Some((id, title, rev, _)) = tasks.first() {
-                let label = if part.source == Source::Reminders {
-                    format!("{} today", number(total, "reminder"))
-                } else {
-                    format!("{name} · {total} to do")
-                };
-                let mut line = Line::new(part, list, &label, &format!("First, {title}"));
-                if part.button == Some(Button::Tick) {
-                    line.button = Some(Action::new(
-                        "Done",
-                        format!("Complete {}", clipped(title, 80)),
-                        Target::Tick((*id).clone(), *rev),
-                    ));
-                } else if self.saved.recipe.layout != Layout::Single {
-                    line.button = add;
-                }
-                self.rows.push(line);
-            } else if self.saved.recipe.layout != Layout::Single
-                && let Some(button) = add
-            {
-                let mut line = Line::new(part, list, name, "No reminders");
-                line.button = Some(button);
-                self.rows.push(line);
-            }
-            return;
-        }
-        if self.saved.recipe.layout != Layout::Single
-            && !tasks.is_empty()
-            && self.rows.len() < capacity(self.saved)
-            && self.view.button.is_none()
-        {
-            self.view.button = add;
-        }
-        self.extra += usize::try_from(total)
-            .unwrap_or_default()
-            .saturating_sub(tasks.len());
-        for (id, title, rev, due) in tasks.drain(..) {
-            let detail = due
-                .as_deref()
-                .and_then(|d| self.times.due(d))
-                .unwrap_or_default();
-            let mut line = Line::new(part, list, title, &detail);
-            line.open = Target::Open(Source::Reminders, id.clone());
-            line.button = Some(Action::new(
-                "Done",
-                format!("Complete {}", clipped(title, 80)),
-                Target::Tick(id.clone(), rev),
-            ));
-            self.rows.push(line);
-        }
+/// What an event is near: its people, reminders, papers and place.
+#[derive(Default)]
+pub(super) struct Near<'f> {
+    pub guest: Option<(&'f str, &'f str, Option<&'f String>)>,
+    pub birthday: Option<(String, &'f str)>,
+    pub task: Option<(&'f str, &'f str, i64)>,
+    pub paper: Option<(&'f str, &'f str)>,
+    pub place: Place,
+    pub travel: Option<i64>,
+}
+
+pub(super) struct Pen<'f, 'c> {
+    pub facts: &'f [Fact],
+    pub times: Times<'c>,
+    pub saved: &'f Saved,
+    pub recipe: &'f Recipe,
+    pub view: Widget,
+}
+
+impl<'f> Pen<'f, '_> {
+    pub fn paint(&mut self, own: &'static str) {
+        let named = match self.recipe.look {
+            Look::Terracotta => "terracotta",
+            Look::Blue => "blue",
+            Look::Green => "green",
+            Look::Purple => "purple",
+            Look::Yellow => "yellow",
+            Look::Own | Look::Quiet | Look::Photo | Look::Phone => own,
+        };
+        self.view.ground = named;
+        self.view.tone = match self.recipe.look {
+            Look::Quiet => Tone::Quiet,
+            Look::Phone => Tone::Phone,
+            _ => Tone::Color,
+        };
     }
 
-    fn named(&mut self, part: &Part, id: &str) {
-        let Some(Fact::Item {
-            title,
-            heading,
-            text,
-            birthday,
-            currency,
-            target,
-            saved,
-            photo,
-            ..
-        }) = self.facts.iter().find(|f| {
-            matches!(
-                f,
-                Fact::Item { id: item, kind, .. }
-                    if item == id && part.source.kind().is_some_and(|k| k.as_str() == kind)
-            )
+    pub fn say(&mut self, label: &str, words: &str) {
+        self.view.drawing = Drawing::Say;
+        self.view.label = clipped(label, 60);
+        words.clone_into(&mut self.view.answer);
+        self.view.spoken = sentence([label, words]);
+        self.view.empty = true;
+    }
+
+    fn opens(&mut self, source: Source, id: &str) {
+        self.view.open = Target::Open(source, id.to_owned());
+    }
+
+    pub fn item(&self, source: Source, id: &str) -> Option<&'f Item> {
+        let kind = source.kind()?;
+        self.facts.iter().find_map(|fact| match fact {
+            Fact::Item(item) if item.id == id && item.kind == kind.as_str() => Some(item),
+            _ => None,
         })
-        else {
-            self.rows.push(Line::missing(part));
-            return;
-        };
-        let line = match part.source {
-            Source::List | Source::Filter => {
-                self.reminders(part, title);
-                return;
-            }
-            Source::Note => {
-                let lines = centraid_vault::rich_text::parse(text.as_deref().unwrap_or_default());
-                let limit = match self.saved.recipe.size {
-                    Size::Small => 4,
-                    Size::Medium => 5,
-                    Size::Large => 8,
-                };
-                let body = lines
-                    .iter()
-                    .take(limit)
-                    .map(centraid_vault::rich_text::Line::words)
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                let label = if title.is_empty() {
-                    heading.as_deref().unwrap_or("Note")
-                } else {
-                    title
-                };
-                Line::new(part, id, &body, label)
-            }
-            Source::Person => {
-                if let Some((days, day, age)) =
-                    birthday.as_deref().and_then(|d| self.times.birthday(d))
-                {
-                    let label = if days < 2 {
-                        self.times.when(&day)
-                    } else {
-                        number(days, "day")
-                    };
-                    let day = short_date(&day).unwrap_or(day);
-                    let detail = age.map_or_else(
-                        || format!("Birthday · {day}"),
-                        |years| format!("Turns {years} on {day}"),
-                    );
-                    let mut line = Line::new(part, id, &format!("{title} · {label}"), &detail);
-                    if self.saved.recipe.layout == Layout::Single {
-                        if days < 2 {
-                            line.text = label;
-                        } else {
-                            line.text = days.to_string();
-                            line.unit = "days".into();
-                        }
-                    }
-                    line
-                } else {
-                    Line::new(part, id, title, "Add a birthday")
-                }
-            }
-            Source::Album => {
-                let mut line = Line::new(
-                    part,
-                    id,
-                    title,
-                    if photo.is_some() { "" } else { "No photos yet" },
-                );
-                line.photo = photo.clone();
-                line
-            }
-            Source::Goal => {
-                let shown = self.saved.recipe.show_amounts;
-                let name = safe_name(title, "Savings goal", shown);
-                if let (true, Some(currency), Some(saved), Some(target)) =
-                    (shown, currency, saved, target)
-                    && *target > 0
-                {
-                    let pct = u32::try_from(
-                        (i128::from(*saved) * 100 / i128::from(*target)).clamp(0, 100),
-                    )
-                    .unwrap_or_default();
-                    let detail = format!(
-                        "{} of {}",
-                        money(*saved, currency),
-                        money(*target, currency)
-                    );
-                    let mut line = Line::new(part, id, &name, &detail);
-                    if self.saved.recipe.layout == Layout::Single {
-                        line.text = money(*saved, currency);
-                        line.detail = format!("of {}", money(*target, currency));
-                    }
-                    line.percent = Some(pct);
-                    line.spoken = format!("{}. {pct} percent saved.", line.spoken);
-                    line
-                } else {
-                    Line::new(part, id, &name, "Amounts hidden")
-                }
-            }
-            _ => return,
-        };
-        self.rows.push(line);
     }
 
-    fn events(&mut self, part: &Part) {
-        let layout = self.saved.recipe.layout;
-        let mut entries = schedule::events(&mut self.times, self.facts, layout).unwrap_or_default();
-        if layout == Layout::Evening {
-            let mut kept = false;
-            entries.retain(|e| {
-                let take = !e.tomorrow || !kept;
-                kept |= e.tomorrow;
-                take
-            });
-        }
-        if matches!(layout, Layout::Morning | Layout::Mix) {
-            self.extra += entries.len().saturating_sub(2);
-            if let Some(first) = entries.first() {
-                let mut detail = first.when.clone();
-                if let Some(second) = entries.get(1) {
-                    detail.push_str(&format!(", then {} at {}", second.title, second.when));
+    fn seen(&self, id: &str) -> Option<&'f Seen> {
+        self.facts.iter().find_map(|fact| match fact {
+            Fact::Look(look) if look.id == id => Some(look),
+            _ => None,
+        })
+    }
+
+    pub fn tasks(&self, source: Source) -> Tasks<'f> {
+        let mut found = Tasks {
+            rows: Vec::new(),
+            total: 0,
+        };
+        for fact in self.facts {
+            match fact {
+                Fact::Task(from, id, title, rev, due) if *from == source => {
+                    found.rows.push((id, title, *rev, due.as_deref()));
                 }
-                self.rows
-                    .push(Line::new(part, &first.id, &first.title, &detail));
+                Fact::Total(from, count) if *from == source => found.total = *count,
+                _ => {}
             }
+        }
+        found
+    }
+
+    /// When a reminder is due, as its row says it.
+    pub fn due(&self, due: Option<&str>) -> String {
+        let Some(at) = due else {
+            return String::new();
+        };
+        let Ok(ms) = instant_ms(at, self.times.clock.zone) else {
+            return String::new();
+        };
+        let day = self.times.day_of(ms);
+        if day < self.times.day {
+            "Overdue".into()
+        } else if day == self.times.day && at.len() > 10 {
+            self.times.time(ms)
         } else {
-            for entry in entries {
-                self.rows
-                    .push(Line::new(part, &entry.id, &entry.title, &entry.when));
-            }
+            self.times.when(&day)
+        }
+    }
+
+    pub fn tick(id: &str, title: &str, rev: i64, detail: &str) -> Row {
+        let mut row = Row::new(title, detail, "").open(Source::Reminders, id);
+        row.button = Some(Action {
+            text: "Done",
+            icon: "Check",
+            spoken: format!("Complete {}", clipped(title, 80)),
+            target: Target::Tick(id.to_owned(), rev),
+        });
+        row
+    }
+
+    fn list(&mut self, part: &Part, name: &str, own: &'static str) {
+        self.paint(own);
+        self.opens(part.source, part.item_id.as_deref().unwrap_or_default());
+        let tasks = self.tasks(part.source);
+        let medium = self.recipe.size == Size::Medium;
+        let add = (part.button && medium).then(|| Action {
+            text: "Add",
+            icon: "Plus",
+            spoken: if part.item_id.is_some() {
+                format!("Add to {}", clipped(name, 80))
+            } else {
+                "Add a reminder".into()
+            },
+            target: Target::Add(part.item_id.clone()),
+        });
+        let nothing = if part.source == Source::Reminders {
+            "Nothing due"
+        } else {
+            "All done"
+        };
+        if tasks.total == 0 && add.is_none() {
+            self.say(name, nothing);
+            return;
+        }
+        for (id, title, rev, due) in tasks.rows.iter().take(3) {
+            let detail = if medium { self.due(*due) } else { String::new() };
+            self.view.rows.push(Self::tick(id, title, *rev, &detail));
+        }
+        self.view.drawing = Drawing::List;
+        self.view.label = clipped(name, 60);
+        self.view.button = add;
+        if tasks.total == 0 {
+            self.view.note = nothing.into();
+            self.view.spoken = sentence([name, nothing]);
+            self.view.empty = true;
+            return;
+        }
+        self.view.answer = tasks.total.to_string();
+        let more = tasks.total - i64::try_from(self.view.rows.len()).unwrap_or(3);
+        if more > 0 {
+            self.view.more = format!("{more} more");
+        }
+        self.view.spoken = sentence([
+            name,
+            &format!("{} to do", tasks.total),
+            &tasks
+                .rows
+                .iter()
+                .take(3)
+                .map(|(_, title, ..)| *title)
+                .collect::<Vec<_>>()
+                .join(", "),
+        ]);
+    }
+
+    fn note(&mut self, id: &str, item: &Item) {
+        self.paint("yellow");
+        self.opens(Source::Note, id);
+        let words = centraid_vault::rich_text::parse(item.text.as_deref().unwrap_or_default())
+            .iter()
+            .map(centraid_vault::rich_text::Line::words)
+            .filter(|line| !line.trim().is_empty())
+            .take(8)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let title = if item.title.is_empty() {
+            item.heading.as_deref().unwrap_or("Note")
+        } else {
+            &item.title
+        };
+        let words = if words.is_empty() { title } else { &words };
+        self.view.drawing = Drawing::Paper;
+        self.view.answer = clipped(words, 220);
+        self.view.spoken = sentence([title, &self.view.answer]);
+    }
+
+    fn picture(&self, id: &str, name: &str) -> Picture {
+        let hash = self.seen(id).and_then(|look| look.hash.as_ref());
+        face(name, hash)
+    }
+
+    fn birthday(&mut self, id: &str, name: &str, born: Option<&str>, picture: Picture) {
+        self.paint("purple");
+        self.opens(Source::Person, id);
+        let Some(next) = born.and_then(|date| self.times.birthday(date)) else {
+            self.say(name, "Add a birthday");
+            return;
+        };
+        let what = turns(name, &next);
+        let when = self.days(next.days);
+        self.view.spoken = match next.days {
+            0 | 1 => format!("{what} {}", when.to_lowercase()),
+            _ => format!("{what} in {when}"),
+        };
+        let filled = self.recipe.look == Look::Photo && !picture.hash.is_empty();
+        self.view.picture = Some(picture);
+        if filled {
+            self.view.drawing = Drawing::Photo;
+            self.view.label = format!("{}, {}", clipped(&what, 28), when.to_lowercase());
+        } else {
+            self.view.drawing = Drawing::Face;
+            self.view.label = clipped(&what, 60);
+            self.view.answer = when;
+        }
+    }
+
+    fn days(&self, days: i64) -> String {
+        match days {
+            0 => "Today".into(),
+            1 => "Tomorrow".into(),
+            n if n > 1 => number(n, "day"),
+            n => format!("{} ago", number(-n, "day")),
+        }
+    }
+
+    /// `name` is what the days run to: “Goa”, “Ravi turns 41”.
+    fn count(
+        &mut self,
+        own: &'static str,
+        name: &str,
+        days: i64,
+        day: &str,
+        ongoing: bool,
+        shown: &Countdown,
+    ) {
+        self.paint(own);
+        let medium = self.recipe.size == Size::Medium;
+        self.view.drawing = Drawing::Count;
+        self.view.label = if days > 1 {
+            format!("{} in", clipped(name, 28))
+        } else {
+            clipped(name, 32)
+        };
+        self.view.answer = if ongoing {
+            "Now".into()
+        } else {
+            self.days(days)
+        };
+        let date = short_date(day).unwrap_or_default();
+        let when = if days > 1 {
+            format!("{name} in {}", self.view.answer)
+        } else {
+            format!("{name}, {}", self.view.answer.to_lowercase())
+        };
+        self.view.spoken = sentence([when.as_str(), &date]);
+        if shown.date && (medium || !shown.dots) {
+            self.view.note = date;
+        }
+        if shown.dots {
+            let left = u32::try_from(days.max(0)).unwrap_or(DOTS).min(DOTS);
+            self.view.dots = Some((left, DOTS));
+        }
+        if let Some(list) = shown.list_id.as_deref().filter(|_| medium)
+            && self.item(Source::List, list).is_some()
+        {
+            let tasks = self.tasks(Source::List);
+            let heading = if tasks.total == 0 {
+                "All done".to_owned()
+            } else {
+                format!("{} left to do", tasks.total)
+            };
+            self.view.spoken = sentence([self.view.spoken.as_str(), &heading]);
+            self.view.heading = Some(heading);
+            self.view.rows = tasks
+                .rows
+                .iter()
+                .take(3)
+                .map(|(id, title, rev, _)| Self::tick(id, title, *rev, ""))
+                .collect();
+        }
+    }
+
+    fn event(&mut self, id: &str, shown: &Countdown) {
+        let cancelled = self.facts.iter().find_map(|fact| match fact {
+            Fact::Dated(event, off) if event.id == id => Some((event.title.as_str(), *off)),
+            _ => None,
+        });
+        let Some((title, cancelled)) = cancelled else {
+            self.view.gone();
+            return;
+        };
+        self.opens(Source::Event, id);
+        if cancelled {
+            self.paint("terracotta");
+            self.say(title, "Canceled");
+            return;
+        }
+        let Some(next) = schedule::dated(&self.times, self.facts, id) else {
+            self.paint("terracotta");
+            self.say(title, "No more dates");
+            return;
+        };
+        self.times.change(next.start);
+        self.times.change(next.end);
+        let ongoing = next.start <= self.times.clock.now
+            && self.times.clock.now < next.end
+            && next.day < self.times.day;
+        let last = if next.end <= self.times.clock.now {
+            self.times.day_of(next.end.max(next.start + 1) - 1)
+        } else {
+            next.day.clone()
+        };
+        let days = self.times.days_to(&last).unwrap_or_default();
+        self.count("terracotta", &next.title, days, &next.day, ongoing, shown);
+    }
+
+    fn goal(&mut self, part: &Part, item: &Item) {
+        let shown = self.recipe.show_amounts;
+        let name = safe_name(&item.title, "Savings goal", shown);
+        self.opens(Source::Goal, &item.id);
+        if let Some(countdown) = &part.countdown {
+            let Some(day) = item.date.as_deref() else {
+                self.paint("navy");
+                self.say(&name, "Add a date to this goal");
+                return;
+            };
+            let days = self.times.days_to(day).unwrap_or_default();
+            self.count("navy", &name, days, day, false, countdown);
+            return;
+        }
+        self.paint("navy");
+        let saved = u32::try_from(item.percent.unwrap_or_default().clamp(0, 100)).unwrap_or(0);
+        self.view.drawing = Drawing::Ring;
+        self.view.percent = saved;
+        self.view.answer = format!("{saved}%");
+        self.view.label = clipped(&name, 40);
+        if let (true, Some(currency), Some(minor)) = (shown, &item.currency, item.saved) {
+            self.view.note = money(minor, currency);
+        }
+        self.view.spoken = sentence([
+            name.as_str(),
+            &format!("{saved} percent saved"),
+            &self.view.note,
+        ]);
+    }
+
+    fn photo(&mut self, id: &str, caption: &str) {
+        self.view.drawing = Drawing::Photo;
+        self.view.label = clipped(caption, 60);
+        self.view.picture = Some(Picture {
+            photo: id.to_owned(),
+            ..Picture::default()
+        });
+        self.view.spoken = format!("A photo. {caption}");
+    }
+
+    fn taken(&self, look: &Seen) -> Option<String> {
+        let at = look.taken?;
+        Some(match look.offset_min {
+            Some(offset) => centraid_vault::clock::format_iso_ms(at + offset * 60_000)
+                .get(..10)?
+                .to_owned(),
+            None => self.times.day_of(at),
+        })
+    }
+
+    fn picture_of(&mut self, source: Source, item: &Item) {
+        self.paint("teal");
+        self.opens(source, &item.id);
+        let Some((look, photo)) = self
+            .seen(&item.id)
+            .and_then(|look| Some((look, look.photo.as_deref()?)))
+        else {
+            self.say(&item.title, "No photos yet");
+            return;
+        };
+        let day = self.taken(look);
+        let year = |day: &str| day.get(..4)?.parse::<i64>().ok();
+        let years = day
+            .as_deref()
+            .and_then(year)
+            .zip(year(&self.times.day))
+            .map_or(0, |(then, now)| now - then);
+        let place = look.place.as_deref().unwrap_or_default();
+        let caption = match (source, place) {
+            (Source::Photo, "") if years < 1 => day
+                .as_deref()
+                .and_then(short_date)
+                .unwrap_or_else(|| "A photo".into()),
+            (Source::Photo, place) => years_ago(place, years),
+            _ => years_ago(&item.title, years),
+        };
+        self.photo(photo, &caption);
+    }
+
+    fn memories(&mut self) {
+        self.paint("teal");
+        let day = self.times.day.clone();
+        let found = self.facts.iter().find_map(|fact| match fact {
+            Fact::Memory(id, place, years) => Some((id, place, *years)),
+            _ => None,
+        });
+        let Some((id, place, years)) = found else {
+            self.opens(Source::Album, "");
+            self.say("On this day", "No photos from this day");
+            return;
+        };
+        let year = day
+            .get(..4)
+            .and_then(|year| year.parse::<i64>().ok())
+            .unwrap_or_default()
+            - years;
+        self.opens(
+            Source::Memories,
+            &format!("{year:04}{}", day.get(4..).unwrap_or_default()),
+        );
+        self.photo(id, &years_ago(place.as_deref().unwrap_or_default(), years));
+    }
+
+    fn document(&mut self, item: &Item) {
+        self.paint("teal");
+        self.opens(Source::Document, &item.id);
+        let name = document_name(&item.title);
+        let name = if name.trim().is_empty() {
+            "Document"
+        } else {
+            name
+        };
+        let look = self.seen(&item.id);
+        self.view.drawing = Drawing::Page;
+        self.view.label = clipped(name, 60);
+        self.view.picture = Some(Picture {
+            hash: look.and_then(|l| l.hash.clone()).unwrap_or_default(),
+            media_type: look.and_then(|l| l.media_type.clone()).unwrap_or_default(),
+            ..Picture::default()
+        });
+        self.view.spoken = format!("Open {name}");
+    }
+
+    pub fn litres(&self) -> Option<(f64, i64)> {
+        self.facts.iter().find_map(|fact| match fact {
+            Fact::Water(ml, count) => Some((*ml, *count)),
+            _ => None,
+        })
+    }
+
+    pub fn glass(&self, count: i64) -> Action {
+        Action {
+            text: "Glass",
+            icon: "Plus",
+            spoken: "Add a glass of water".into(),
+            target: Target::Glass(self.times.day.clone(), count),
         }
     }
 
     fn water(&mut self, part: &Part) {
-        for f in self.facts {
-            if let Fact::Water(ml, count) = f {
-                let litres = ml / 1000.0;
-                let unit = if (*ml - 1000.0).abs() < f64::EPSILON {
-                    "litre"
-                } else {
-                    "litres"
-                };
-                let mut row = Line::new(part, "", &format!("{litres} {unit}"), "Water today");
-                if part.style == Style::Number && self.saved.recipe.layout == Layout::Single {
-                    row.text = litres.to_string();
-                    row.unit = unit.into();
-                    row.detail.clear();
-                }
-                if part.button == Some(Button::Glass) {
-                    row.button = Some(Action::new(
-                        "Glass",
-                        "Add a glass of water",
-                        Target::Glass(self.times.day.clone(), *count),
-                    ));
-                }
-                self.rows.push(row);
+        self.paint("water");
+        self.opens(Source::Water, "");
+        let (ml, count) = self.litres().unwrap_or_default();
+        self.view.drawing = Drawing::Level;
+        self.view.label = "Water".into();
+        self.view.answer = format!("{} L", ml / 1000.0);
+        self.view.percent = percent(ml.min(FULL_ML) * FULL_PERCENT / 100.0, FULL_ML);
+        self.view.button = part.button.then(|| self.glass(count));
+        self.view.spoken = format!("Water today, {} litres", ml / 1000.0);
+        self.view.empty = count == 0;
+    }
+
+    pub fn doses(&mut self) -> Vec<DoseAt<'f>> {
+        let mut doses = Vec::new();
+        for fact in self.facts {
+            let Fact::Medicine(medicine) = fact else {
+                continue;
+            };
+            if !medicine.plan.on(&self.times.day) {
+                continue;
             }
+            for slot in &medicine.plan.times {
+                let at = format!("{}T{slot}", self.times.day);
+                let Ok(ms) = instant_ms(&at, self.times.clock.zone) else {
+                    continue;
+                };
+                let status = medicine
+                    .recorded
+                    .split(',')
+                    .filter_map(|value| value.split_once(' '))
+                    .find(|(at, _)| at == slot)
+                    .map(|(_, status)| status);
+                if status.is_none() {
+                    self.times.change(ms);
+                }
+                doses.push(DoseAt {
+                    ms,
+                    id: &medicine.id,
+                    name: &medicine.name,
+                    slot,
+                    rev: medicine.rev,
+                    status,
+                });
+            }
+        }
+        doses.sort_by(|a, b| (a.ms, a.name, a.id).cmp(&(b.ms, b.name, b.id)));
+        doses
+    }
+
+    pub fn take(&self, dose: &DoseAt<'_>) -> Action {
+        Action {
+            text: "Taken",
+            icon: "Check",
+            spoken: format!(
+                "Mark {} at {} taken",
+                clipped(dose.name, 80),
+                self.times.time(dose.ms)
+            ),
+            target: Target::Taken(
+                dose.id.to_owned(),
+                dose.rev,
+                self.times.day.clone(),
+                dose.slot.to_owned(),
+            ),
         }
     }
 
     fn medicines(&mut self, part: &Part) {
-        let mut open = Vec::new();
-        for fact in self.facts {
-            let Fact::Medicine(id, name, rev, plan, recorded) = fact else {
-                continue;
-            };
-            if !plan.on(&self.times.day) {
-                continue;
-            }
-            for slot in &plan.times {
-                if recorded.split(',').any(|value| value == slot) {
-                    continue;
-                }
-                let at = format!("{}T{slot}", self.times.day);
-                if let Ok(ms) = instant_ms(&at, self.times.clock.zone) {
-                    self.times.change(ms);
-                    open.push((ms, name, id, slot, *rev));
-                }
-            }
+        self.paint("rose");
+        self.opens(Source::Medicines, "");
+        let doses = self.doses();
+        if doses.is_empty() {
+            self.say("Medicines", "None today");
+            return;
         }
-        open.sort_unstable();
-        if let Some((ms, name, id, slot, rev)) = open.first().copied() {
-            let when = self.times.time(ms);
-            let label = if ms <= self.times.clock.now {
-                "Due"
-            } else {
-                "At"
-            };
-            let due = open
-                .iter()
-                .take_while(|next| next.0 <= self.times.clock.now)
-                .count();
-            let detail = if due > 1 {
-                format!("{label} {when} · {} more due", due - 1)
-            } else {
-                format!("{label} {when}")
-            };
-            let mut line = Line::new(part, id, name, &detail);
-            if part.button == Some(Button::Taken) && ms <= self.times.clock.now {
-                line.button = Some(Action::new(
-                    "Taken",
-                    format!("Mark {} at {when} taken", clipped(name, 80)),
-                    Target::Taken(id.clone(), rev, self.times.day.clone(), slot.clone()),
-                ));
-            }
-            self.rows.push(line);
+        let now = self.times.clock.now;
+        let next = doses.iter().position(|dose| dose.status.is_none());
+        self.view.drawing = Drawing::Doses;
+        if let Some(dose) = next.map(|at| &doses[at]) {
+            let due = dose.ms <= now;
+            let at = self.times.time(dose.ms);
+            self.view.label = format!("{} at {at}", if due { "Due" } else { "Next" });
+            self.view.answer = clipped(dose.name, 60);
+            self.view.button = (due && part.button).then(|| self.take(dose));
+            self.view.spoken = format!(
+                "{}, {} at {at}",
+                dose.name,
+                if due { "due" } else { "next" }
+            );
+        } else {
+            self.view.label = "Today".into();
+            self.view.answer = "None left".into();
+            self.view.spoken = "Medicines today, none left".into();
         }
+        let from = next
+            .unwrap_or(doses.len())
+            .saturating_sub(1)
+            .min(doses.len().saturating_sub(4));
+        self.view.doses = doses
+            .iter()
+            .skip(from)
+            .take(4)
+            .map(|dose| Dose {
+                label: self.times.hour(dose.slot),
+                state: match dose.status {
+                    Some("taken") => DoseState::Taken,
+                    Some(_) => DoseState::Skipped,
+                    None if dose.ms <= now => DoseState::Now,
+                    None => DoseState::Later,
+                },
+            })
+            .collect();
     }
 
-    fn birthdays(&mut self, part: &Part) {
-        let days = if self.saved.recipe.layout == Layout::Week {
-            7
-        } else {
-            2
+    pub fn near(&self, event: &Appointment) -> Near<'f> {
+        let mut near = Near {
+            place: event.place.clone(),
+            ..Near::default()
         };
-        let mut people = self
+        for fact in self.facts {
+            match fact {
+                Fact::Place(id, place, travel) if *id == event.id => {
+                    if near.place.name.is_none() && near.place.at.is_none() {
+                        near.place = place.clone();
+                    }
+                    near.travel = travel.filter(|minutes| *minutes > 0);
+                }
+                Fact::Guest {
+                    event: at,
+                    name,
+                    id,
+                    avatar,
+                    birthday,
+                } if *at == event.id => {
+                    if near
+                        .guest
+                        .is_none_or(|(_, _, held)| held.is_none() && avatar.is_some())
+                    {
+                        near.guest = Some((id, name, avatar.as_ref()));
+                    }
+                    if near.birthday.is_none()
+                        && let Some(next) = birthday.as_deref().and_then(|d| self.times.birthday(d))
+                        && next.day == event.day
+                    {
+                        near.birthday = Some((turns(name, &next), id));
+                    }
+                }
+                Fact::About(at, title, id, rev) if *at == event.id && near.task.is_none() => {
+                    near.task = Some((id, title, *rev));
+                }
+                Fact::Paper(at, title, id) if *at == event.id && near.paper.is_none() => {
+                    near.paper = Some((id, document_name(title)));
+                }
+                _ => {}
+            }
+        }
+        near
+    }
+
+    pub fn directions(event: &Appointment, near: &Near<'_>) -> Option<Action> {
+        let to = handoff::destination(near.place.name.as_deref(), near.place.at)?;
+        Some(Action {
+            text: "Directions",
+            icon: "MapPin",
+            spoken: format!("Directions to {}", clipped(&event.title, 80)),
+            target: Target::Directions(event.id.clone(), to),
+        })
+    }
+
+    /// The next thing with a time, then one running now, then one that lasts the day.
+    pub fn upcoming(&self, events: &[Appointment]) -> Option<Appointment> {
+        let now = self.times.clock.now;
+        let today = &self.times.day;
+        let timed = |event: &&Appointment| !event.all_day;
+        let first = events
+            .iter()
+            .filter(timed)
+            .find(|e| e.start > now && e.day == *today)
+            .or_else(|| events.iter().filter(timed).find(|e| e.end > now))
+            .or_else(|| events.iter().find(|e| e.end > now))?;
+        Some(first.clone())
+    }
+
+    fn next(&mut self, part: &Part) {
+        self.paint("blue");
+        self.opens(Source::Events, "");
+        let events = schedule::events(&mut self.times, self.facts, 2).unwrap_or_default();
+        let Some(event) = self.upcoming(&events) else {
+            self.say("Next up", "Nothing else today");
+            return;
+        };
+        let now = self.times.clock.now;
+        let near = self.near(&event);
+        let medium = self.recipe.size == Size::Medium;
+        let today = event.day <= self.times.day;
+        let day = self.times.when(&event.day);
+        let start = self.times.time(event.start);
+        let last_hour = event.start > now && event.start - now <= LAST_HOUR;
+        self.opens(Source::Event, &event.id);
+        self.view.drawing = Drawing::Next;
+        self.view.picture = near.guest.map(|(_, name, hash)| face(name, hash));
+        let title = clipped(&event.title, 60);
+        let (label, answer) = if event.all_day {
+            (if today { "Today".into() } else { day.clone() }, "All day".into())
+        } else if event.start <= now {
+            ("Now, until".into(), self.times.time(event.end))
+        } else if last_hour {
+            (start.clone(), String::new())
+        } else {
+            (if today { "Next".into() } else { day.clone() }, start.clone())
+        };
+        self.view.spoken = if event.all_day {
+            format!("{title}, {} all day", day.to_lowercase())
+        } else if event.start <= now {
+            format!("{title}, until {}", self.times.time(event.end))
+        } else if today {
+            format!("{title} at {start}")
+        } else {
+            format!("{title}, {} at {start}", day.to_lowercase())
+        };
+        if !medium {
+            self.view.label = label;
+            self.view.answer = answer;
+            self.view.note = title;
+            if last_hour {
+                self.view.answer_until = event.start;
+            }
+            return;
+        }
+        self.view.answer = title;
+        self.view.label = if event.all_day {
+            format!("{day}, all day")
+        } else if event.start <= now {
+            format!("Until {}", self.times.time(event.end))
+        } else if last_hour {
+            self.view.label_until = event.start;
+            "In ".into()
+        } else if today {
+            format!("At {start}")
+        } else {
+            format!("{day}, {start}")
+        };
+        self.view.button = part
+            .button
+            .then(|| Self::directions(&event, &near))
+            .flatten();
+        self.view.rows = self.near_rows(&event, &near);
+        let place = self.place_row(&event, &near);
+        self.view.rows.truncate(2);
+        self.view.rows.extend(place);
+    }
+
+    /// A birthday, an open reminder and a paper that belong to this event.
+    pub fn near_rows(&self, event: &Appointment, near: &Near<'_>) -> Vec<Row> {
+        let mut rows = Vec::new();
+        if let Some((words, id)) = &near.birthday {
+            let day = self.times.when(&event.day).to_lowercase();
+            rows.push(Row::new(&format!("{words} {day}"), "", "Gift").open(Source::Person, id));
+        }
+        if let Some((id, title, _)) = near.task {
+            rows.push(Row::new(title, "", "Circle").open(Source::Reminders, id));
+        }
+        if let Some((id, title)) = near.paper {
+            rows.push(Row::new(title, "", "FileText").open(Source::Document, id));
+        }
+        rows
+    }
+
+    fn place_row(&self, event: &Appointment, near: &Near<'_>) -> Option<Row> {
+        let place = near
+            .place
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty() && !name.contains("://"));
+        let time = self.times.time(event.start);
+        let row = match (place, event.all_day) {
+            (Some(place), true) => Row::new(place, "", "MapPin"),
+            (Some(place), false) => Row::new(&format!("{}, {time}", clipped(place, 60)), "", "MapPin"),
+            (None, true) => return None,
+            (None, false) if event.end > event.start => {
+                Row::new(&format!("{time} to {}", self.times.time(event.end)), "", "Clock")
+            }
+            (None, false) => Row::new(&time, "", "Clock"),
+        };
+        Some(row.open(Source::Event, &event.id))
+    }
+
+    fn next_birthday(&mut self) {
+        self.paint("purple");
+        self.opens(Source::Birthdays, "");
+        let first = self
             .facts
             .iter()
-            .filter_map(|f| {
-                let Fact::Birthday(id, title, date) = f else {
-                    return None;
-                };
-                let (n, day, age) = self.times.birthday(date)?;
-                (n < days).then_some((day, title, id, age))
+            .filter_map(|fact| match fact {
+                Fact::Birthday(id, name, date, hash) => {
+                    Some((self.times.birthday(date)?.days, id, name, date, hash))
+                }
+                _ => None,
             })
-            .collect::<Vec<_>>();
-        people.sort_unstable();
-        if self.saved.recipe.layout == Layout::Morning {
-            self.extra += people.len().saturating_sub(1);
-        }
-        for (day, title, id, age) in people {
-            let text = age.map_or_else(
-                || format!("{title}’s birthday"),
-                |n| format!("{title} turns {n}"),
-            );
-            self.rows
-                .push(Line::new(part, id, &text, &self.times.when(&day)));
-            if self.saved.recipe.layout == Layout::Morning {
-                break;
+            .min_by_key(|(days, id, ..)| (*days, *id));
+        match first {
+            Some((_, id, name, date, hash)) => {
+                self.birthday(id, name, Some(date), face(name, hash.as_ref()));
             }
+            None => self.say("Birthdays", "No birthdays yet"),
         }
     }
 
-    fn payments(&mut self, part: &Part) {
-        let mut bills = Vec::new();
+    pub fn spent(&self) -> Option<(i64, i64, &'f str, [i64; 7])> {
+        let mut days = [0; 7];
+        let mut before = 0;
+        let mut currency = None;
         for fact in self.facts {
-            let Fact::Payment {
-                id,
-                title,
-                start,
-                rule,
-                effective,
-                amount,
-                currency,
-                decided,
-                stopped,
-                next,
-            } = fact
-            else {
+            let Fact::Spent(code, day, minor) = fact else {
                 continue;
             };
-            for day in payment_days(
-                rule,
-                start,
-                effective.max(&self.times.day),
-                &self.times.tomorrow,
-                2,
-            ) {
-                if stopped.as_ref().is_some_and(|end| end <= &day)
-                    || next.as_ref().is_some_and(|end| end <= &day)
-                    || decided.split(',').any(|d| d == day)
-                {
-                    continue;
+            currency = Some(code.as_str());
+            match self.times.days_to(day) {
+                Some(back @ -6..=0) => {
+                    days[usize::try_from(back + 6).unwrap_or_default()] = *minor;
                 }
-                let detail = amount
-                    .zip(currency.as_ref())
-                    .map_or_else(String::new, |(v, c)| money(v.saturating_abs(), c));
-                let title = safe_name(
-                    title.as_deref().unwrap_or("Payment"),
-                    "Payment",
-                    self.saved.recipe.show_amounts,
-                );
-                bills.push((day, title, id, detail));
+                Some(_) => before += minor,
+                None => {}
             }
         }
-        bills.sort_unstable();
-        if self.saved.recipe.layout == Layout::Morning {
-            self.extra += bills.len().saturating_sub(1);
+        Some((days.iter().sum(), before, currency?, days))
+    }
+
+    pub fn spending_words(&self, week: i64, before: i64, currency: &str) -> String {
+        let gap = week - before;
+        let than = match gap.signum() {
+            -1 => "less than the week before",
+            0 => "the same as the week before",
+            _ => "more than the week before",
+        };
+        if gap != 0 && self.recipe.show_amounts {
+            return format!("{} {than}", money(gap.abs(), currency));
         }
-        for (day, title, id, detail) in bills {
-            let text = format!("{title} due {}", self.times.when(&day).to_lowercase());
-            self.rows.push(Line::new(part, id, &text, &detail));
-            if self.saved.recipe.layout == Layout::Morning {
-                break;
+        let mut words = than.to_owned();
+        words[..1].make_ascii_uppercase();
+        words
+    }
+
+    fn week_bars(&self, values: &[f64; 7]) -> Vec<Bar> {
+        let most = values.iter().copied().fold(0.0, f64::max);
+        (0..7)
+            .zip(values)
+            .map(|(index, value)| Bar {
+                value: percent(*value, most),
+                label: shift_day(&self.times.day, index - 6)
+                    .and_then(|day| weekday(&day)?.get(..1).map(str::to_owned))
+                    .unwrap_or_default(),
+                now: index == 6,
+            })
+            .collect()
+    }
+
+    fn spending(&mut self) {
+        self.paint("navy");
+        self.opens(Source::Spending, "");
+        let Some((week, before, currency, days)) = self.spent() else {
+            self.say("Last 7 days", "Nothing spent yet");
+            return;
+        };
+        self.view.drawing = Drawing::Bars;
+        self.view.label = "Last 7 days".into();
+        self.view.note = self.spending_words(week, before, currency);
+        if self.recipe.show_amounts {
+            self.view.answer = money(week, currency);
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let values = days.map(|minor| minor as f64);
+        self.view.bars = self.week_bars(&values);
+        self.view.spoken = sentence([
+            "Spending in the last 7 days",
+            &self.view.answer,
+            &self.view.note,
+        ]);
+    }
+
+    pub fn slept(&self) -> Option<(&'f str, f64, [f64; 7])> {
+        let mut nights = [0.0; 7];
+        let mut last = None;
+        for fact in self.facts {
+            let Fact::Slept(day, minutes) = fact else {
+                continue;
+            };
+            if let Some(back @ -6..=0) = self.times.days_to(day) {
+                nights[usize::try_from(back + 6).unwrap_or_default()] = *minutes;
+                last = Some((day.as_str(), *minutes));
             }
+        }
+        last.map(|(day, minutes)| (day, minutes, nights))
+    }
+
+    pub fn slept_label(&self, day: &str) -> String {
+        if day == self.times.day {
+            "Slept".into()
+        } else {
+            format!("Slept, {}", weekday(day).unwrap_or(day))
         }
     }
 
-    fn part(&mut self, part: &Part) {
+    fn sleep(&mut self) {
+        self.paint("night");
+        self.opens(Source::Sleep, "");
+        let Some((day, minutes, nights)) = self.slept() else {
+            self.say("Sleep", "No nights yet");
+            return;
+        };
+        self.view.drawing = Drawing::Bars;
+        self.view.sky = super::card::Sky::Moon;
+        self.view.label = self.slept_label(day);
+        self.view.answer = sleep(minutes);
+        self.view.bars = self.week_bars(&nights);
+        let latest = self.times.days_to(day).unwrap_or_default() + 6;
+        for (index, bar) in (0..).zip(&mut self.view.bars) {
+            bar.now = index == latest;
+        }
+        self.view.spoken = format!("{} {}", self.view.label, self.view.answer);
+    }
+
+    pub fn sleep_words(minutes: f64) -> String {
+        sleep(minutes)
+    }
+
+    pub fn turn(&self) -> Option<(&'f Contact, String)> {
+        overdue(&self.times, self.facts).map(|(contact, since)| (contact, since_words(&since)))
+    }
+
+    fn touch(&mut self, part: &Part) {
+        self.paint("purple");
+        self.opens(Source::Touch, "");
+        let Some((contact, words)) = self.turn() else {
+            self.say("Stay in touch", "Nobody is overdue");
+            return;
+        };
+        let reach = self.facts.iter().find_map(|fact| match fact {
+            Fact::Reach(id, phone, avatar) if *id == contact.id => {
+                Some((phone.as_deref(), avatar.as_ref()))
+            }
+            _ => None,
+        });
+        self.opens(Source::Person, &contact.id);
+        self.view.drawing = Drawing::Touch;
+        self.view.label = clipped(&contact.name, 40);
+        self.view.picture = Some(face(&contact.name, reach.and_then(|(_, avatar)| avatar)));
+        self.view.spoken = sentence([contact.name.as_str(), &words]);
+        self.view.note = words;
+        self.view.button = reach
+            .and_then(|(phone, _)| handoff::dialled(phone?))
+            .filter(|_| part.button)
+            .map(|phone| Action {
+                text: "Call",
+                icon: "Phone",
+                spoken: format!("Call {}", clipped(&contact.name, 80)),
+                target: Target::Call(contact.id.clone(), phone),
+            });
+    }
+
+    fn single(&mut self, part: &Part) {
+        if let (Source::Event, Some(id), Some(shown)) =
+            (part.source, &part.item_id, &part.countdown)
+        {
+            self.event(id, shown);
+            return;
+        }
         if let Some(id) = part.item_id.as_deref() {
-            self.named(part, id);
+            let Some(item) = self.item(part.source, id) else {
+                self.view.gone();
+                return;
+            };
+            match part.source {
+                Source::List => {
+                    let color = self.seen(id).and_then(|look| look.color.as_deref());
+                    self.list(part, &item.title, list_ground(color));
+                }
+                Source::Filter => self.list(part, &item.title, "green"),
+                Source::Note => self.note(id, item),
+                Source::Person => {
+                    if let Some(shown) = &part.countdown
+                        && let Some(next) =
+                            item.date.as_deref().and_then(|d| self.times.birthday(d))
+                    {
+                        self.opens(Source::Person, id);
+                        let name = turns(&item.title, &next);
+                        self.count("purple", &name, next.days, &next.day, false, shown);
+                    } else {
+                        let picture = self.picture(id, &item.title);
+                        self.birthday(id, &item.title, item.date.as_deref(), picture);
+                    }
+                }
+                Source::Album | Source::Photo => self.picture_of(part.source, item),
+                Source::Goal => self.goal(part, item),
+                Source::Document => self.document(item),
+                _ => {}
+            }
             return;
         }
         match part.source {
             Source::Water => self.water(part),
             Source::Medicines => self.medicines(part),
-            Source::Events => self.events(part),
-            Source::Birthdays => self.birthdays(part),
-            Source::Payments => self.payments(part),
-            Source::Reminders => self.reminders(part, "Reminders"),
+            Source::Events => self.next(part),
+            Source::Birthdays => self.next_birthday(),
+            Source::Reminders => self.list(part, "Today", "green"),
+            Source::Spending => self.spending(),
+            Source::Sleep => self.sleep(),
+            Source::Touch => self.touch(part),
+            Source::Memories => self.memories(),
             _ => {}
         }
     }
 }
 
-pub(super) fn draw(facts: &[Fact], clock: &Clock<'_>, saved: &Saved) -> Widget {
-    let Some(Fact::State(id, rev, writes, recipe)) = facts.first() else {
-        return Widget::missing(saved);
+fn years_ago(what: &str, years: i64) -> String {
+    let gap = match years {
+        n if n < 1 => String::new(),
+        1 => "a year ago".into(),
+        n => format!("{n} years ago"),
     };
-    if !saved.id.is_empty()
-        && (id.as_ref() != Some(&saved.id)
-            || *rev != saved.rev
-            || recipe.as_ref() != Some(&saved.recipe))
-    {
-        return Widget::missing(saved);
+    match (what.trim(), gap.as_str()) {
+        ("", "") => "A photo".into(),
+        ("", "a year ago") => "A year ago".into(),
+        ("", gap) => gap.into(),
+        (what, "") => clipped(what, 40),
+        (what, gap) => format!("{}, {gap}", clipped(what, 28)),
     }
+}
+
+fn list_ground(color: Option<&str>) -> &'static str {
+    match color {
+        Some("blue" | "slate") => "blue",
+        Some("mustard" | "amber" | "ochre") => "yellow",
+        Some("violet" | "orchid") => "purple",
+        Some("petrol" | "teal") => "teal",
+        Some("indigo") => "navy",
+        Some("graphite") => "night",
+        Some("raspberry" | "rose") => "rose",
+        _ => "green",
+    }
+}
+
+pub(super) fn draw(facts: &[Fact], clock: &super::Clock<'_>, saved: &Saved) -> Widget {
     let Some(times) = Times::new(clock) else {
         return Widget::missing(saved);
     };
-    let mut view = Widget::missing(saved);
     let recipe = &saved.recipe;
-    view.title = display_title(saved);
-    view.subtitle = String::new();
-    view.version = *writes;
-    view.open = if recipe.layout == Layout::Single {
-        let p = &recipe.parts[0];
-        Target::Open(p.source, p.item_id.clone().unwrap_or_default())
-    } else {
-        Target::Choose
-    };
-    if recipe.layout == Layout::Morning {
-        let wall = clock.zone.zoned_parts(clock.now);
-        let index = usize::try_from(wall_weekday(wall)).unwrap_or_default();
-        let weekday = [
-            "Sunday",
-            "Monday",
-            "Tuesday",
-            "Wednesday",
-            "Thursday",
-            "Friday",
-            "Saturday",
-        ][index];
-        view.subtitle = std::mem::replace(&mut view.title, format!("{weekday} {}", wall.day));
-    }
-    let mut drawing = Drawing {
+    let mut view = Widget::blank(recipe.size);
+    view.version = facts
+        .iter()
+        .find_map(|fact| match fact {
+            Fact::Writes(writes) => Some(*writes),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let mut pen = Pen {
         facts,
         times,
         saved,
+        recipe,
         view,
-        rows: Vec::new(),
-        extra: 0,
     };
-    for part in recipe.parts.iter().filter(|p| !p.off) {
-        drawing.part(part);
+    match recipe.layout {
+        Layout::Single => {
+            for part in &recipe.parts {
+                pen.view = Widget {
+                    version: pen.view.version,
+                    ..Widget::blank(recipe.size)
+                };
+                pen.single(part);
+                if !pen.view.empty {
+                    break;
+                }
+            }
+        }
+        Layout::MyDay => pen.my_day(),
+        Layout::Week => pen.week(),
+        Layout::Mix => pen.mix(),
     }
-    let Drawing {
-        times,
-        mut view,
-        mut rows,
-        extra,
-        ..
-    } = drawing;
-    if recipe.layout == Layout::Single && rows.first().is_some_and(|r| r.open == Target::Choose) {
-        view.title = "Item unavailable".into();
-        view.open = Target::Choose;
-    }
-    if recipe.layout != Layout::Single {
-        view.open = rows
-            .first()
-            .map_or(Target::Choose, |line| line.open.clone());
-    } else if matches!(recipe.parts[0].source, Source::Payments | Source::Birthdays)
-        && let Some(first) = rows.first()
-    {
-        view.open = first.open.clone();
-    }
-    let capacity = capacity(saved);
-    let remaining = extra + rows.len().saturating_sub(capacity);
-    if remaining > 0 {
-        view.more = format!("{remaining} more");
-    }
-    rows.truncate(capacity);
-    if rows.is_empty() && view.subtitle.is_empty() {
-        view.subtitle = "Nothing due".to_owned();
-    }
-    view.lines = rows;
+    let Pen {
+        times, mut view, ..
+    } = pen;
     view.refresh = times.changes.into_iter().collect();
-    view.spoken = [&view.title, &view.subtitle]
-        .into_iter()
-        .chain(view.lines.iter().map(|l| &l.spoken))
-        .chain([&view.more])
-        .filter(|s| !s.is_empty())
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join(". ");
     view
 }

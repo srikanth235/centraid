@@ -46,6 +46,7 @@ pub mod civil;
 pub mod denial;
 pub mod error;
 pub mod glance;
+pub mod handoff;
 pub mod kind;
 pub mod manifest;
 pub mod money;

@@ -2310,7 +2310,7 @@ fn doc_menu<'a>(
             item_menu::download(id),
         );
     }
-    menu.history(&format!("docs/doc/{id}"))
+    menu.widget().history(&format!("docs/doc/{id}"))
 }
 
 impl RoomScreen for DocDetail {

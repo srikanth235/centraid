@@ -684,7 +684,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     for n in 0..51 {
         let id = world.made(
             "vault.add_item",
-            json!({"title":format!("Glass {n}"),"recipe":{"size":"small","layout":"single","parts":[{"source":"water","style":"number"}]}}),
+            json!({"title":format!("Glass {n}"),"recipe":{"size":"small","layout":"single","look":"own","parts":[{"source":"water"}]}}),
         );
         if n == 0 {
             world.ok("entity.trash", json!({"id":id}));

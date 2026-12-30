@@ -52,6 +52,7 @@ pub struct RoomRuntime {
     first_weekday: AtomicU32,
     currency: Mutex<String>,
     can_pin_widget: AtomicBool,
+    wallpaper_colors: AtomicBool,
     photo_delete_supported: AtomicBool,
     time_zone: Mutex<Option<String>>,
     facts: Mutex<Option<wire::RoomDeviceFacts>>,
@@ -89,6 +90,7 @@ impl RoomRuntime {
             first_weekday: AtomicU32::new(1),
             currency: Mutex::new(String::new()),
             can_pin_widget: AtomicBool::new(false),
+            wallpaper_colors: AtomicBool::new(false),
             photo_delete_supported: AtomicBool::new(false),
             time_zone: Mutex::new(None),
             facts: Mutex::new(None),
@@ -506,6 +508,10 @@ impl Door for CtxDoor<'_> {
 
     fn undo_generation(&self) -> u64 {
         self.runtime.undo_generation.load(Ordering::Acquire)
+    }
+
+    fn wallpaper_colors(&self) -> bool {
+        self.runtime.wallpaper_colors.load(Ordering::Acquire)
     }
 
     fn can_pin_widget(&self) -> bool {
@@ -1541,6 +1547,8 @@ impl RoomHost for RoomRuntime {
                     open.platform.clone_into(
                         &mut self.platform.lock().unwrap_or_else(PoisonError::into_inner),
                     );
+                    self.wallpaper_colors
+                        .store(open.wallpaper_colors, Ordering::Release);
                     self.can_pin_widget.store(
                         open.platform == "android" && open.can_pin_widget,
                         Ordering::Release,

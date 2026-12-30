@@ -652,10 +652,10 @@ fn a_restored_widget_keeps_its_recipe_and_reference_to_the_original_note() {
     let rig = Rig::new("restored-widget");
     let note = common::insert_note(rig.vault(), "Packing list").expect("note");
     let recipe = json!({
-        "layout":"mix", "size":"large",
+        "layout":"mix", "size":"large", "look":"own",
         "parts":[
-            {"source":"note","style":"text","item_id":note},
-            {"source":"water","style":"number","button":"glass"}
+            {"source":"note","item_id":note},
+            {"source":"water","button":true}
         ]
     });
     let result = rig

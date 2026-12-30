@@ -100,7 +100,7 @@ public class WidgetGround(
                 panel = 0xFF841F3C.toInt(),
                 text = 0xFFFFFFFF.toInt(),
                 soft = 0xFFFFDCE4.toInt(),
-                accent = 0xFFFFC9D6.toInt(),
+                accent = 0xFFFFD98A.toInt(),
                 dim = 0xFFC2607C.toInt(),
                 bar = 0xFFE8A3B6.toInt(),
                 quiet = 0xFFA92F52.toInt(),

@@ -2117,6 +2117,9 @@ impl RoomScreen for PhotoViewer {
                 Handler::Open(format!("{page}/edited-copy")),
             );
         }
+        if photo.form != "video" {
+            menu = menu.widget();
+        }
         let (archive_label, archive_tag) = if photo.archived {
             (words::verb_unarchive(EN), "unarchive")
         } else {

@@ -56,7 +56,7 @@ fn make(world: &World, kind: &str) -> Option<String> {
             }),
         ),
         "folder" | "album" | "notebook" | "list" | "task_list" | "calendar" => container(world, kind),
-        "widget" => world.made("vault.add_item",json!({"title":"My glass","recipe":{"size":"small","layout":"single","parts":[{"source":"water","style":"number"}]}})),
+        "widget" => world.made("vault.add_item",json!({"title":"My glass","recipe":{"size":"small","layout":"single","look":"own","parts":[{"source":"water"}]}})),
         "task_filter" => world.made("task_filter.create", json!({ "title": "Charter filter" })),
         "photo" => world.made(
             "photo.add",

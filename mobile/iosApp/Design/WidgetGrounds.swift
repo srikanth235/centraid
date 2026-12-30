@@ -97,7 +97,7 @@ public struct WidgetGround: Sendable {
             panel: 0x841F3C,
             text: 0xFFFFFF,
             soft: 0xFFDCE4,
-            accent: 0xFFC9D6,
+            accent: 0xFFD98A,
             dim: 0xC2607C,
             bar: 0xE8A3B6,
             quiet: 0xA92F52,

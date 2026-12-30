@@ -13,13 +13,14 @@ macro_rules! choices {
 }
 
 choices!(Size, Small, Medium, Large);
-choices!(Layout, Single, Morning, Week, Evening, Mix);
+choices!(Layout, Single, MyDay, Week, Mix);
 choices!(
-    Source, List, Filter, Note, Person, Goal, Album, Water, Medicines, Events, Birthdays, Payments,
-    Reminders
+    Source, List, Filter, Note, Person, Goal, Album, Photo, Event, Document, Water, Medicines, Events,
+    Birthdays, Payments, Reminders, Spending, Sleep, Touch, Memories
 );
-choices!(Style, List, Number, Progress, Countdown, Text, Photo, Row);
-choices!(Button, Add, Glass, Taken, Tick);
+choices!(
+    Look, Own, Terracotta, Blue, Green, Purple, Yellow, Quiet, Photo, Phone
+);
 choices!(Order, Date, Priority, Name);
 
 impl Source {
@@ -32,25 +33,41 @@ impl Source {
             Self::Person => Some(Kind::Person),
             Self::Goal => Some(Kind::Goal),
             Self::Album => Some(Kind::Album),
+            Self::Photo => Some(Kind::Photo),
+            Self::Event => Some(Kind::Event),
+            Self::Document => Some(Kind::Document),
             _ => None,
         }
     }
 
     #[must_use]
-    pub const fn style(self) -> Style {
-        match self {
-            Self::List | Self::Filter => Style::List,
-            Self::Note => Style::Text,
-            Self::Person => Style::Countdown,
-            Self::Goal => Style::Progress,
-            Self::Album => Style::Photo,
-            Self::Water => Style::Number,
-            _ => Style::Row,
-        }
+    pub const fn has_button(self) -> bool {
+        matches!(
+            self,
+            Self::List
+                | Self::Reminders
+                | Self::Water
+                | Self::Medicines
+                | Self::Events
+                | Self::Touch
+        )
+    }
+
+    #[must_use]
+    pub const fn has_tasks(self) -> bool {
+        matches!(self, Self::List | Self::Filter | Self::Reminders)
+    }
+
+    #[must_use]
+    pub const fn mixes(self) -> bool {
+        !matches!(
+            self,
+            Self::Album | Self::Photo | Self::Document | Self::Memories
+        )
     }
 }
 
-pub const MORNING: [Source; 6] = [
+pub const MY_DAY: [Source; 6] = [
     Source::Events,
     Source::Medicines,
     Source::Birthdays,
@@ -61,12 +78,35 @@ pub const MORNING: [Source; 6] = [
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct Countdown {
+    pub dots: bool,
+    pub date: bool,
+    #[serde(default)]
+    pub list_id: Option<String>,
+}
+
+impl Default for Countdown {
+    fn default() -> Self {
+        Self {
+            dots: true,
+            date: true,
+            list_id: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Part {
     pub source: Source,
-    pub style: Style,
+    #[serde(default)]
     pub item_id: Option<String>,
-    pub button: Option<Button>,
+    #[serde(default)]
+    pub button: bool,
+    #[serde(default)]
     pub order: Option<Order>,
+    #[serde(default)]
+    pub countdown: Option<Countdown>,
     #[serde(default)]
     pub off: bool,
 }
@@ -74,50 +114,33 @@ pub struct Part {
 impl Part {
     #[must_use]
     pub fn new(source: Source, item_id: Option<String>) -> Self {
-        let button = match source {
-            Source::List => Some(Button::Add),
-            Source::Medicines => Some(Button::Taken),
-            Source::Water => Some(Button::Glass),
-            _ => None,
-        };
         Self {
             source,
-            style: source.style(),
             item_id,
-            button,
+            button: source.has_button(),
             order: None,
+            countdown: (source == Source::Event).then(Countdown::default),
             off: false,
         }
     }
 
     fn valid(&self) -> bool {
-        use Source::{Filter, List, Medicines, Reminders, Water};
-        let style = self.style == self.source.style()
-            || matches!(
-                (self.source, self.style),
-                (
-                    List | Filter | Reminders,
-                    Style::Number | Style::Row | Style::List
-                ) | (Water, Style::Row)
-            );
-        let button = match self.button {
-            None => true,
-            Some(Button::Add) => matches!(self.source, List | Reminders),
-            Some(Button::Taken) => self.source == Medicines,
-            Some(Button::Glass) => self.source == Water,
-            Some(Button::Tick) => {
-                matches!(self.source, List | Filter | Reminders) && self.style != Style::Number
-            }
-        };
+        let id = |id: &String| id::try_parse_id_bytes(id).is_some();
         let item = match (&self.item_id, self.source.kind()) {
-            (Some(id), Some(_)) => id::try_parse_id_bytes(id).is_some(),
+            (Some(item), Some(_)) => id(item),
             (None, None) => true,
             _ => false,
         };
-        style
-            && button
-            && item
-            && (self.order.is_none() || matches!(self.source, List | Filter | Reminders))
+        let countdown = match (&self.countdown, self.source) {
+            (Some(shown), Source::Event | Source::Person | Source::Goal) => {
+                shown.list_id.as_ref().is_none_or(id)
+            }
+            (None, source) => source != Source::Event,
+            _ => false,
+        };
+        item && countdown
+            && (!self.button || self.source.has_button())
+            && (self.order.is_none() || self.source.has_tasks())
     }
 }
 
@@ -126,6 +149,7 @@ impl Part {
 pub struct Recipe {
     pub size: Size,
     pub layout: Layout,
+    pub look: Look,
     pub parts: Vec<Part>,
     #[serde(default)]
     pub show_amounts: bool,
@@ -133,11 +157,61 @@ pub struct Recipe {
 
 impl Recipe {
     #[must_use]
+    pub fn single(part: Part) -> Self {
+        let mut recipe = Self {
+            size: Size::Small,
+            layout: Layout::Single,
+            look: Look::Own,
+            parts: vec![part],
+            show_amounts: false,
+        };
+        recipe.size = recipe.sizes()[0];
+        recipe
+    }
+
+    #[must_use]
+    pub fn sizes(&self) -> &'static [Size] {
+        use Size::{Large, Medium, Small};
+        match self.layout {
+            Layout::MyDay => &[Large],
+            Layout::Week | Layout::Mix => &[Medium, Large],
+            Layout::Single => {
+                let Some(part) = self.parts.first() else {
+                    return &[Small];
+                };
+                match part.source {
+                    Source::Spending => &[Medium],
+                    Source::Album | Source::Photo | Source::Memories => &[Small, Medium, Large],
+                    Source::Note | Source::Events => &[Small, Medium],
+                    source if source.has_tasks() || part.countdown.is_some() => &[Small, Medium],
+                    _ => &[Small],
+                }
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn takes(&self, look: Look) -> bool {
+        let single = (self.layout == Layout::Single)
+            .then(|| self.parts.first())
+            .flatten();
+        match single.map(|part| part.source) {
+            Some(Source::Album | Source::Photo | Source::Memories) => look == Look::Own,
+            Some(Source::Person) if look == Look::Photo => {
+                single.is_some_and(|part| part.countdown.is_none())
+            }
+            _ => look != Look::Photo,
+        }
+    }
+
+    #[must_use]
     pub fn valid(&self) -> bool {
         let len = self.parts.len();
         let has = |source| self.parts.iter().any(|p| p.source == source);
         if !(1..=6).contains(&len)
             || self.parts.iter().all(|p| p.off)
+            || !self.sizes().contains(&self.size)
+            || !self.takes(self.look)
             || self.parts.iter().enumerate().any(|(i, p)| {
                 !p.valid()
                     || self.parts[..i].iter().any(|q| {
@@ -150,11 +224,10 @@ impl Recipe {
             return false;
         }
         match self.layout {
-            Layout::Single => len == 1,
-            Layout::Morning => len == 6 && MORNING.into_iter().all(has),
+            Layout::Single => len == 1 && self.parts[0].source != Source::Payments,
+            Layout::MyDay => len == 6 && MY_DAY.into_iter().all(has),
             Layout::Week => len == 2 && has(Source::Events) && has(Source::Birthdays),
-            Layout::Evening => len == 2 && has(Source::Events) && has(Source::Reminders),
-            Layout::Mix => true,
+            Layout::Mix => self.parts.iter().all(|p| p.source.mixes()),
         }
     }
 }
@@ -185,10 +258,16 @@ fn validate(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         return Ok(Some("Choose a widget you still have.".into()));
     }
     for part in recipe.parts {
-        if let (Some(item), Some(kind)) = (part.item_id, part.source.kind())
-            && !live(ctx, &item, kind)?
-        {
-            return Ok(Some("This item is unavailable. Choose another.".into()));
+        let list = part.countdown.and_then(|shown| shown.list_id);
+        for (item, kind) in [
+            (part.item_id, part.source.kind()),
+            (list, Some(Kind::TaskList)),
+        ] {
+            if let (Some(item), Some(kind)) = (item, kind)
+                && !live(ctx, &item, kind)?
+            {
+                return Ok(Some("This item is unavailable. Choose another.".into()));
+            }
         }
     }
     Ok(None)
@@ -245,7 +324,7 @@ pub(super) fn export(db: &rusqlite::Connection) -> Result<Option<Vec<u8>>> {
 macro_rules! input {
     ($required:literal,$guard:literal) => {
         concat!(r#"{"type":"object","additionalProperties":false,"required":["title","recipe""#,$required,
-        r#"],"properties":{"id":{"type":"string","minLength":1},"title":{"type":"string","minLength":1,"maxLength":64},"recipe":{"type":"object","maxProperties":4}"#,$guard,"}}")
+        r#"],"properties":{"id":{"type":"string","minLength":1},"title":{"type":"string","minLength":1,"maxLength":64},"recipe":{"type":"object","maxProperties":5}"#,$guard,"}}")
     }
 }
 

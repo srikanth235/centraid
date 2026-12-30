@@ -108,6 +108,10 @@ pub trait Door {
         false
     }
 
+    fn wallpaper_colors(&self) -> bool {
+        false
+    }
+
     fn can_pin_widget(&self) -> bool {
         false
     }

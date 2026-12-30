@@ -3,7 +3,10 @@ use std::collections::BTreeMap;
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::device::{CalendarVisibility, HIDDEN_CALENDARS_KEY};
 use centraid_domain::apps::{calendar as reads, entity as entity_reads, reminders as task_reads};
-use centraid_domain::read::{Args, Read};
+use centraid_domain::{
+    handoff,
+    read::{Args, Read},
+};
 use centraid_search::page::{PageCursor, PageRequest};
 use centraid_search::{Answer as SearchAnswer, SearchRequest};
 use serde_json::{Map, Value, json};
@@ -1275,6 +1278,9 @@ fn event_menu<'a>(
                 |day| format!("{page}/occurrence/{day}/duplicate"),
             )),
         );
+    if !canceled {
+        menu = menu.widget();
+    }
     if !canceled && alerting {
         menu = menu.own(
             "snooze",
@@ -7069,7 +7075,7 @@ fn mailto(address: &str, title: &str) -> Option<String> {
     {
         return None;
     }
-    let subject = percent_encode(title);
+    let subject = handoff::percent_encode(title);
     Some(if subject.is_empty() {
         format!("mailto:{address}")
     } else {
@@ -7096,20 +7102,7 @@ pub(super) fn directions_url(
     location: Option<&str>,
     coordinates: Option<(f64, f64)>,
 ) -> Option<String> {
-    let destination = match location.map(str::trim) {
-        Some(text) if text.is_empty() || text.contains("://") => return None,
-        Some(text) => text.to_owned(),
-        None => {
-            let (lat, lon) = coordinates?;
-            (lat.abs() <= 90.0 && lon.abs() <= 180.0).then(|| format!("{lat},{lon}"))?
-        }
-    };
-    let base = match platform {
-        "ios" => "https://maps.apple.com/?daddr=",
-        "android" => "https://www.google.com/maps/dir/?api=1&destination=",
-        _ => return None,
-    };
-    Some(format!("{base}{}", percent_encode(&destination)))
+    handoff::directions_url(platform, &handoff::destination(location, coordinates)?)
 }
 
 /// Where the phone's own Calendar opens an event the phone stated. iOS cannot open one event, so
@@ -7132,24 +7125,12 @@ fn phone_calendar_url(platform: &str, external_id: &str, start_ms: i64) -> Optio
                     .filter(|uid| !uid.is_empty())?;
                 Some(format!(
                     "content://com.android.calendar/events?uid={}",
-                    percent_encode(uid)
+                    handoff::percent_encode(uid)
                 ))
             }
         }
         _ => None,
     }
-}
-
-fn percent_encode(text: &str) -> String {
-    let mut out = String::new();
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
-            out.push(char::from(byte));
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
 }
 
 #[cfg(test)]

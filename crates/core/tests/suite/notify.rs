@@ -2666,9 +2666,10 @@ fn refreshing_a_new_owner_discards_the_old_placed_widget_snapshot() {
     let previous = wire::MemberWidgetSnapshot {
         owner_vault_id: "other".into(),
         cards: vec![wire::MemberWidgetCard {
-            title: "Private".into(),
+            label: "Private".into(),
             ..Default::default()
         }],
+        ahead: false,
     };
     let encoded = base64::engine::general_purpose::STANDARD.encode(previous.encode_to_vec());
     let old = serde_json::json!({"v":1,"owner_vault_id":"other","snapshot":encoded});

@@ -70,10 +70,7 @@ fn ways(door: &dyn Door, point: &reads::ContactPoint) -> Vec<Way> {
         Some(label) => place_word(label).map_or_else(|| label.to_owned(), |place| lowered(&place)),
     };
     let spoken = |template: String| fill(&template, &[("place", &at)]);
-    let dialled: String = value
-        .chars()
-        .filter(|c| c.is_ascii_digit() || *c == '+')
-        .collect();
+    let dialled = centraid_domain::handoff::dialled(value).unwrap_or_default();
     match point.kind.as_str() {
         "phone" if !dialled.is_empty() => [
             Way {

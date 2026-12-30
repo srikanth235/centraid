@@ -1,4 +1,4 @@
-use super::promise_support::{call, command, phone};
+use super::promise_support::{call, command, phone, stage_bytes};
 use centraid_api_proto::core_v1::{self as wire, member_widget_request::Operation};
 use centraid_core::Handle;
 use serde_json::{Value, json};
@@ -9,6 +9,7 @@ fn request(h: &Handle, op: Operation) -> wire::MemberWidgetResult {
         wire::room_request::Kind::MemberWidgets(wire::MemberWidgetRequest {
             owner_vault_id: h.device_vault_id(),
             time_zone: "UTC".into(),
+            platform: "ios".into(),
             operation: Some(op),
         }),
     )
@@ -21,6 +22,7 @@ fn place(h: &Handle, ids: &[&str]) -> Vec<wire::MemberWidgetCard> {
         h,
         Operation::Replace(wire::MemberWidgetPlacements {
             ids: ids.iter().copied().map(String::from).collect(),
+            ahead: false,
         }),
     )
     .snapshot
@@ -42,7 +44,7 @@ fn create(h: &Handle, title: &str, part: Value) -> String {
     command(
         h,
         "vault.add_item",
-        json!({"title":title,"recipe":{"layout":"single","size":"small","parts":[part]}}),
+        json!({"title":title,"recipe":{"layout":"single","size":"small","look":"own","parts":[part]}}),
         title,
     )["id"]
         .as_str()
@@ -61,14 +63,14 @@ fn glass_is_once_even_when_delivered_again_after_restart() {
     let h = phone(dir.path(), "widget-glass");
     let id = create(
         &h,
-        "Water",
-        json!({"source":"water","style":"number","button":"glass"}),
+        "Water", json!({"source":"water","button":true}),
     );
-    let _other = create(&h, "Never placed", json!({"source":"events","style":"row"}));
+    let _other = create(&h, "Never placed", json!({"source":"events"}));
     let cards = place(&h, &[&id, &id]);
     assert_eq!(cards.len(), 1);
-    assert_eq!(cards[0].lines[0].unit, "litres");
-    let button = cards[0].lines[0].button.as_ref().unwrap();
+    assert_eq!(cards[0].answer, "0 L");
+    assert_eq!(cards[0].drawing(), wire::MemberWidgetDrawing::Level);
+    let button = cards[0].button.as_ref().unwrap();
     let result = tap(&h, &id, &button.token);
     assert!(result.committed, "{result:?}");
     assert!(result.snapshot.unwrap().cards[0].spoken.contains("0.25"));
@@ -105,12 +107,20 @@ fn tick_replaces_the_row_and_quick_add_opens_the_right_list() {
     for text in ["Buy apples", "Get tea", "Pick up bread"] {
         command(&h, "task.add", json!({"title":text,"parent_id":list}), text);
     }
-    let id = create(
+    let part = json!({"source":"list","item_id":list,"button":true,"order":"name"});
+    let small = create(&h, "Small", part.clone());
+    assert!(place(&h, &[&small])[0].button.is_none());
+    let id = command(
         &h,
-        "Errands",
-        json!({"source":"list","item_id":list,"style":"list","button":"add","order":"name"}),
-    );
+        "vault.add_item",
+        json!({"title":"Errands","recipe":{"layout":"single","size":"medium","look":"blue","parts":[part]}}),
+        "medium",
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let cards = place(&h, &[&id]);
+    assert_eq!(cards[0].ground, "blue");
     command(
         &h,
         "note.create",
@@ -118,11 +128,11 @@ fn tick_replaces_the_row_and_quick_add_opens_the_right_list() {
         "note",
     );
     assert!(cards[0].button.as_ref().unwrap().opens_app);
-    assert!(!cards[0].lines[0].button.as_ref().unwrap().opens_app);
+    assert!(!cards[0].rows[0].button.as_ref().unwrap().opens_app);
     let quick = tap(&h, &id, &cards[0].button.as_ref().unwrap().token);
     assert_eq!(quick.open_room, format!("reminders/list/{list}/new"));
     assert!(!quick.committed);
-    let button = &cards[0].lines[0].button.as_ref().unwrap().token;
+    let button = &cards[0].rows[0].button.as_ref().unwrap().token;
     let result = tap(&h, &id, button);
     assert!(result.committed, "{result:?}");
     let snapshot = result.snapshot.unwrap();
@@ -134,7 +144,7 @@ fn tick_replaces_the_row_and_quick_add_opens_the_right_list() {
     let gone = request(&h, Operation::Refresh(true)).snapshot.unwrap();
     assert!(!gone.cards[0].spoken.contains("Get tea"));
     assert_eq!(
-        tap(&h, &id, &gone.cards[0].lines[0].open_token).open_room,
+        tap(&h, &id, &gone.cards[0].open_token).open_room,
         format!("settings/widgets/edit/{id}")
     );
     command(&h, "entity.trash", json!({"id":id}), "gone");
@@ -163,10 +173,10 @@ fn taken_marks_one_named_dose_and_a_forged_or_stale_token_cannot_act() {
     let id = create(
         &h,
         "Medicines",
-        json!({"source":"medicines","style":"row","button":"taken"}),
+        json!({"source":"medicines","button":true}),
     );
     let cards = place(&h, &[&id]);
-    let token = &cards[0].lines[0].button.as_ref().unwrap().token;
+    let token = &cards[0].button.as_ref().unwrap().token;
     let stale = tap(&h, &id, "anything");
     assert!(!stale.committed);
     assert!(stale.snapshot.unwrap().cards[0].spoken.contains("First"));
@@ -183,8 +193,7 @@ fn failed_write_returns_the_original_row_and_the_button_can_retry() {
     let h = phone(dir.path(), "widget-refused");
     let id = create(
         &h,
-        "Water",
-        json!({"source":"water","style":"number","button":"glass"}),
+        "Water", json!({"source":"water","button":true}),
     );
     let fail = |block| {
         h.with_vault(|v| Ok(centraid_vault::testdoor::interrupt_water_log(v, block)?))
@@ -192,7 +201,7 @@ fn failed_write_returns_the_original_row_and_the_button_can_retry() {
     };
     fail(true);
     let cards = place(&h, &[&id]);
-    let token = &cards[0].lines[0].button.as_ref().unwrap().token;
+    let token = &cards[0].button.as_ref().unwrap().token;
     let answer = tap(&h, &id, token);
     assert!(!answer.committed);
     assert!(!answer.message.is_empty());
@@ -200,7 +209,7 @@ fn failed_write_returns_the_original_row_and_the_button_can_retry() {
     assert_eq!(totals(&h).water_entries, 0);
     fail(false);
     let fresh = place(&h, &[&id]);
-    assert!(tap(&h, &id, &fresh[0].lines[0].button.as_ref().unwrap().token).committed);
+    assert!(tap(&h, &id, &fresh[0].button.as_ref().unwrap().token).committed);
 }
 
 #[test]
@@ -218,7 +227,7 @@ fn trash_refreshes_the_device_copy_and_wrong_vault_cannot_request_it() {
     let id = create(
         &h,
         "Sensitive",
-        json!({"source":"note","style":"text","item_id":note["id"]}),
+        json!({"source":"note","item_id":note["id"]}),
     );
     let cards = place(&h, &[&id]);
     assert!(cards[0].spoken.contains("Offline payload"));
@@ -228,6 +237,7 @@ fn trash_refreshes_the_device_copy_and_wrong_vault_cannot_request_it() {
                 wire::MemberWidgetRequest {
                     owner_vault_id: "someone else".into(),
                     time_zone: "UTC".into(),
+                    platform: "ios".into(),
                     operation: Some(Operation::Refresh(true)),
                 },
             )),
@@ -242,7 +252,7 @@ fn trash_refreshes_the_device_copy_and_wrong_vault_cannot_request_it() {
         .decode(payload["snapshot"].as_str().unwrap())
         .unwrap();
     let snapshot = wire::MemberWidgetSnapshot::decode(data.as_slice()).unwrap();
-    assert_eq!(snapshot.cards[0].lines[0].text, "This item was deleted.");
+    assert_eq!(snapshot.cards[0].answer, "Deleted. Choose another");
     assert!(!snapshot.cards[0].spoken.contains("Sensitive"));
 }
 
@@ -277,61 +287,85 @@ fn select_platform(h: &Handle, platform: &str, pin: bool) -> wire::RoomShown {
             tab: "home".into(),
             platform: platform.into(),
             can_pin_widget: pin,
+            wallpaper_colors: pin,
             time_zone: "UTC".into(),
             ..Default::default()
         }),
     ))
 }
 
+fn cards(shown: &wire::RoomShown) -> Vec<(String, wire::MemberWidgetCard)> {
+    fn walk(blocks: &[wire::RoomBlock], out: &mut Vec<(String, wire::MemberWidgetCard)>) {
+        use wire::room_block::Kind;
+        for block in blocks {
+            match &block.kind {
+                Some(Kind::WidgetPreview(card)) => out.push((String::new(), card.clone())),
+                Some(Kind::WidgetGallery(gallery)) => out.extend(gallery.tiles.iter().map(|tile| {
+                    (tile.selector_id.clone(), tile.card.clone().expect("a card"))
+                })),
+                Some(Kind::Section(section)) => walk(&section.blocks, out),
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(wire::room::State::Ready(body)) = &shown.room.as_ref().unwrap().state {
+        walk(&body.blocks, &mut out);
+    }
+    out
+}
+
+fn flag(id: &str, on: bool) -> wire::room_event::Kind {
+    wire::room_event::Kind::Change(wire::RoomChange {
+        selector_id: id.to_string(),
+        seq: 1,
+        value: Some(wire::room_change::Value::Flag(on)),
+    })
+}
+
 #[test]
-fn morning_editor_reorders_resizes_and_every_change_has_one_undo() {
-    use centraid_vault::commands::widget::{Size, Source};
+fn my_day_reorders_and_turns_parts_off_and_every_change_has_one_undo() {
+    use centraid_vault::commands::widget::{Layout, Source};
     let dir = tempfile::tempdir().unwrap();
     let h = phone(dir.path(), "widget-settings");
     let settings = select_platform(&h, "ios", true);
     let page = last(send(&h, &settings, press("row/widgets")));
-    assert!(
-        rendered(&page).contains("start/morning"),
-        "{}",
-        rendered(&page)
-    );
-    let draft = last(send(&h, &page, press("start/morning")));
-    let resized = last(send(&h, &draft, option("field/size/choice", "medium")));
-    let toggled = last(send(&h, &resized, press("part/5")));
+    assert!(cards(&page).is_empty(), "{}", rendered(&page));
+    let make = last(send(&h, &page, press("make")));
+    let draft = last(send(&h, &make, press("several/my_day")));
+    assert_eq!(cards(&draft).len(), 1);
+    let toggled = last(send(&h, &draft, press("part/5")));
     assert!(
         rendered(&toggled).contains("Water today"),
         "{}",
         rendered(&toggled)
     );
     let reordered = last(send(&h, &toggled, press("up/5")));
-    let placement = last(send(&h, &reordered, press("form/save")));
+    let placement = last(send(&h, &reordered, press("save")));
     let view = rendered(&placement);
-    assert!(
-        view.contains("Tap Edit, then Add Widget") && !view.contains("place/pin"),
-        "{view}"
-    );
+    assert!(view.contains("Tap Edit, then Add Widget"), "{view}");
     let saved = active(&h);
     assert_eq!(saved.len(), 1);
-    assert_eq!(saved[0].recipe.size, Size::Medium);
+    assert_eq!(saved[0].recipe.layout, Layout::MyDay);
     assert_eq!(saved[0].recipe.parts[4].source, Source::Water);
     let id = &saved[0].id;
-    let yours = last(send(&h, &placement, press("header/verb")));
-    assert!(!rendered(&yours).contains("start/morning"));
+    let yours = open(&h, "settings/widgets");
+    let shown = cards(&yours);
+    assert_eq!(shown[0].0, format!("widget/{id}"));
+    assert!(!shown.iter().any(|(id, _)| id == "ready/start/my_day"));
     let editor = last(send(&h, &yours, press(&format!("widget/{id}"))));
     let typed = last(send(&h, &editor, text_change("field/title", 1, "At dawn")));
-    let changed = last(send(&h, &typed, press("form/save")));
+    let changed = last(send(&h, &typed, press("save")));
     assert_eq!(active(&h)[0].title, "At dawn");
     let restored = last(send(&h, &changed, press("status/undo")));
-    assert_eq!(active(&h)[0].title, "Morning", "{}", rendered(&restored));
-    let removed = last(send(
-        &h,
-        &restored,
-        press(&format!("widget/{id}/menu/trash")),
-    ));
+    assert_eq!(active(&h)[0].title, "My day", "{}", rendered(&restored));
+    let editor = last(send(&h, &restored, press(&format!("widget/{id}"))));
+    let removed = last(send(&h, &editor, press("widget/menu/trash")));
     assert!(active(&h).is_empty(), "{}", rendered(&removed));
     let back = last(send(&h, &removed, press("status/undo")));
-    assert_eq!(active(&h).len(), 1);
-    let trash = last(send(&h, &back, press(&format!("widget/{id}/menu/trash"))));
+    assert_eq!(active(&h).len(), 1, "{}", rendered(&back));
+    command(&h, "entity.trash", json!({"id":id}), "again");
+    let trash = open(&h, "settings/widgets");
     let recovered = last(send(&h, &trash, press(&format!("restore/{id}"))));
     assert_eq!(active(&h).len(), 1);
     send(&h, &recovered, press("status/undo"));
@@ -339,24 +373,30 @@ fn morning_editor_reorders_resizes_and_every_change_has_one_undo() {
 }
 
 #[test]
-fn android_placement_is_opt_in_and_create_can_be_undone_from_placement() {
+fn saving_on_android_asks_the_launcher_and_shows_the_steps_where_it_cannot() {
     let dir = tempfile::tempdir().unwrap();
     let h = phone(dir.path(), "widget-pin");
-    let settings = select_platform(&h, "android", true);
-    let page = last(send(&h, &settings, press("row/widgets")));
-    let new = last(send(&h, &page, press("start/week")));
-    let placement = last(send(&h, &new, press("form/save")));
-    let response = send(&h, &placement, press("place/pin"));
+    select_platform(&h, "android", true);
+    let new = push(&h, "settings/widgets/start/week");
+    let response = send(&h, &new, press("save"));
     let id = active(&h)[0].id.clone();
-    assert!(response.effects.iter().any(|e|matches!(&e.kind,Some(wire::shell_effect::Kind::PinWidget(p)) if p.id==id && p.owner_vault_id==h.device_vault_id())));
+    assert!(response.effects.iter().any(|e| matches!(
+        &e.kind,
+        Some(wire::shell_effect::Kind::PinWidget(p))
+            if p.id == id && p.owner_vault_id == h.device_vault_id()
+    )));
+    send(&h, &last(response), press("status/undo"));
+    assert!(active(&h).is_empty());
     select_platform(&h, "android", false);
-    let manual = push(&h, &format!("settings/widgets/place/{id}"));
-    assert!(!rendered(&manual).contains("place/pin"));
-    let page = open(&h, "settings/widgets");
-    let draft = last(send(&h, &page, press("start/evening")));
-    let placement = last(send(&h, &draft, press("form/save")));
+    let draft = push(&h, "settings/widgets/start/water");
+    let placement = last(send(&h, &draft, press("save")));
+    assert!(
+        rendered(&placement).contains("Tap Widgets"),
+        "{}",
+        rendered(&placement)
+    );
     send(&h, &placement, press("status/undo"));
-    assert_eq!(active(&h).len(), 1);
+    assert!(active(&h).is_empty());
 }
 
 #[test]
@@ -376,30 +416,100 @@ fn custom_starts_empty_picks_a_list_and_saves_a_live_recipe() {
         json!({"title":"Oat milk","parent_id":id}),
         "task",
     );
-    let list_page = open(&h, &format!("reminders/list/{id}"));
-    assert!(
-        rendered(&list_page).contains("Add as widget"),
-        "{}",
-        rendered(&list_page)
-    );
-    let page = open(&h, "settings/widgets");
-    let new = last(send(&h, &page, press("start/mix")));
+    let new = open(&h, "settings/widgets/start/mix");
     assert!(rendered(&new).contains("Choose at least one part"));
     let picker = last(send(&h, &new, press("part/add")));
-    let lists = last(send(&h, &picker, press("part/6")));
+    let lists = last(send(&h, &picker, press("part/list")));
     let chosen = last(send(&h, &lists, press(&format!("choose/{id}"))));
-    assert!(
-        rendered(&chosen).contains("Oat milk"),
-        "{}",
-        rendered(&chosen)
-    );
+    let card = &cards(&chosen)[0].1;
+    assert_eq!(card.rows[0].text, "Errands", "{}", rendered(&chosen));
+    assert_eq!(card.rows[0].detail, "1 to do");
     let named = last(send(
         &h,
         &chosen,
         text_change("field/title", 1, "Groceries"),
     ));
-    send(&h, &named, press("form/save"));
+    send(&h, &named, press("save"));
     assert_eq!(active(&h)[0].recipe.parts[0].item_id.as_deref(), Some(id));
+}
+
+#[test]
+fn a_countdown_offers_only_its_own_choices_and_ticks_the_list_that_is_picked() {
+    use centraid_vault::commands::widget::Look;
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path(), "widget-countdown");
+    let event = command(
+        &h,
+        "event.propose",
+        json!({"title":"Goa","timing":"all-day","starts":"2099-07-03"}),
+        "event",
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let list = command(
+        &h,
+        "container.create",
+        json!({"kind":"task_list","title":"Packing"}),
+        "list",
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    command(
+        &h,
+        "task.add",
+        json!({"title":"Passports","parent_id":list}),
+        "task",
+    );
+    let make = open(&h, "settings/widgets/make");
+    let events = last(send(&h, &make, press("one/event")));
+    let draft = last(send(&h, &events, press(&format!("choose/{event}"))));
+    let view = rendered(&draft);
+    for word in ["A dot for each day", "The date", "What is left to do"] {
+        assert!(view.contains(word), "{view}");
+    }
+    assert!(!view.contains("Show amounts") && !view.contains("Large"), "{view}");
+    let card = &cards(&draft)[0].1;
+    assert_eq!((card.ground.as_str(), card.dots.unwrap().lit), ("terracotta", 36));
+    let purple = last(send(&h, &draft, option("look", "purple")));
+    assert_eq!(cards(&purple)[0].1.ground, "purple");
+    let bare = last(send(&h, &purple, flag("field/dots", false)));
+    assert!(cards(&bare)[0].1.dots.is_none());
+    let picker = last(send(&h, &bare, flag("field/todo", true)));
+    let picked = last(send(&h, &picker, press(&format!("choose/{list}"))));
+    let card = &cards(&picked)[0].1;
+    assert_eq!(card.heading, "1 left to do");
+    assert_eq!(card.rows[0].text, "Passports");
+    let small = last(send(&h, &picked, option("size", "small")));
+    assert!(!rendered(&small).contains("What is left to do"));
+    send(&h, &small, press("save"));
+    let saved = &active(&h)[0];
+    assert_eq!(saved.title, "Goa");
+    assert_eq!(saved.recipe.look, Look::Purple);
+}
+
+#[test]
+fn the_page_shows_what_the_vault_can_fill_and_leaves_out_the_rest() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path(), "widget-ready");
+    command(
+        &h,
+        "note.create",
+        json!({"title":"","body":"Taxi at 05:30"}),
+        "note",
+    );
+    let page = open(&h, "settings/widgets");
+    let ready = cards(&page);
+    assert_eq!(ready.len(), 1, "{}", rendered(&page));
+    assert_eq!(ready[0].1.answer, "Taxi at 05:30");
+    let draft = last(send(&h, &page, press(&ready[0].0)));
+    let foot = draft.room.as_ref().unwrap().foot.as_ref().unwrap();
+    assert_eq!(foot.label, "Save and place");
+    send(&h, &draft, press("save"));
+    let again = cards(&open(&h, "settings/widgets"));
+    assert_eq!(again.len(), 1);
+    assert!(again[0].0.starts_with("widget/"));
 }
 
 #[test]
@@ -408,11 +518,10 @@ fn an_unmounted_ui_can_deliver_a_button_and_removal_retires_it() {
     let h = phone(dir.path(), "closed-widget");
     let id = create(
         &h,
-        "Water",
-        json!({"source":"water","style":"number","button":"glass"}),
+        "Water", json!({"source":"water","button":true}),
     );
     let cards = place(&h, &[&id]);
-    let token = &cards[0].lines[0].button.as_ref().unwrap().token;
+    let token = &cards[0].button.as_ref().unwrap().token;
     drop(h);
     let h = super::promise_support::bare_phone(dir.path(), "cold-widget");
     let first = tap(&h, &id, token);
@@ -420,7 +529,7 @@ fn an_unmounted_ui_can_deliver_a_button_and_removal_retires_it() {
     let new = first.snapshot.unwrap().cards.remove(0);
     assert!(place(&h, &[]).is_empty());
     assert!(h.device().unwrap().get("widget.member").unwrap().is_none());
-    assert!(!tap(&h, &id, &new.lines[0].button.as_ref().unwrap().token).committed);
+    assert!(!tap(&h, &id, &new.button.as_ref().unwrap().token).committed);
     assert_eq!(totals(&h).water_entries, 1);
 }
 
@@ -430,10 +539,9 @@ fn system_picker_lists_only_live_recipe_names_without_installing_or_rendering_an
     let h = phone(dir.path(), "configuration");
     let water = create(
         &h,
-        "My glass",
-        json!({"source":"water","style":"number","button":"glass"}),
+        "My glass", json!({"source":"water","button":true}),
     );
-    let gone = create(&h, "Removed", json!({"source":"events","style":"row"}));
+    let gone = create(&h, "Removed", json!({"source":"events"}));
     command(&h, "entity.trash", json!({"id":gone}), "trash");
     let page = request(&h, Operation::ChoicesAfter(String::new()));
     assert!(page.snapshot.is_none());
@@ -454,7 +562,7 @@ fn system_picker_lists_only_live_recipe_names_without_installing_or_rendering_an
 }
 
 #[test]
-fn all_six_item_menus_open_an_inert_preview_and_save_the_right_source() {
+fn every_item_menu_opens_an_inert_preview_and_save_the_right_source() {
     let dir = tempfile::tempdir().unwrap();
     let h = phone(dir.path(), "widget-menus");
     let make = |name: &str, input: Value, key: &str| {
@@ -494,7 +602,27 @@ fn all_six_item_menus_open_an_inert_preview_and_save_the_right_source() {
         json!({"kind":"album","title":"Trip"}),
         "album",
     );
+    let event = make(
+        "event.propose",
+        json!({"title":"Goa","timing":"all-day","starts":"2099-07-03"}),
+        "event",
+    );
+    let file = stage_bytes(&h, "application/pdf", b"%PDF-1.4\n");
+    let document = make(
+        "document.add",
+        json!({"title":"Lease.pdf","blob":file.content_hash,"size":file.byte_size,"media_type":"application/pdf"}),
+        "document",
+    );
+    let picture = stage_bytes(&h, "image/jpeg", b"a shore");
+    let photo = make(
+        "photo.add",
+        json!({"title":"Shore","blob":picture.content_hash,"size":picture.byte_size,"media_type":"image/jpeg","form":"photo"}),
+        "photo",
+    );
     for (prefix, id) in [
+        ("calendar/event", event),
+        ("docs/doc", document),
+        ("photos/photo", photo),
         ("reminders/list", list),
         ("reminders/filter", filter),
         ("notes/note", note),
@@ -518,26 +646,16 @@ fn all_six_item_menus_open_an_inert_preview_and_save_the_right_source() {
             .find(|i| i.label == "Add as widget")
             .unwrap_or_else(|| panic!("{prefix} missing action: {}", rendered(&page)));
         let draft = last(send(&h, &page, press(&button.selector_id)));
-        let Some(wire::room::State::Ready(body)) = &draft.room.as_ref().unwrap().state else {
-            panic!("{prefix}: {}", rendered(&draft))
-        };
-        let card = body
-            .blocks
-            .iter()
-            .find_map(|b| match &b.kind {
-                Some(wire::room_block::Kind::WidgetPreview(card)) => Some(card),
-                _ => None,
-            })
-            .expect("preview");
+        let card = &cards(&draft)[0].1;
         assert!(
-            card.open_token.is_empty() && card.lines.iter().all(|line| line.open_token.is_empty())
+            card.open_token.is_empty() && card.rows.iter().all(|row| row.open_token.is_empty())
         );
         assert!(
             card.button
                 .as_ref()
                 .is_none_or(|button| button.token.is_empty())
         );
-        let page = last(send(&h, &draft, press("form/save")));
+        let page = last(send(&h, &draft, press("save")));
         assert!(
             active(&h)
                 .iter()
@@ -546,7 +664,7 @@ fn all_six_item_menus_open_an_inert_preview_and_save_the_right_source() {
             rendered(&page)
         );
     }
-    assert_eq!(active(&h).len(), 6);
+    assert_eq!(active(&h).len(), 9);
     assert!(h.device().unwrap().get("widget.member").unwrap().is_none());
 }
 
@@ -556,11 +674,10 @@ fn two_simultaneous_deliveries_of_a_glass_commit_once() {
     let h = phone(dir.path(), "same-glass");
     let id = create(
         &h,
-        "Water",
-        json!({"source":"water","style":"number","button":"glass"}),
+        "Water", json!({"source":"water","button":true}),
     );
     let cards = place(&h, &[&id]);
-    let token = &cards[0].lines[0].button.as_ref().unwrap().token;
+    let token = &cards[0].button.as_ref().unwrap().token;
     let start = std::sync::Barrier::new(2);
     let send = || {
         start.wait();

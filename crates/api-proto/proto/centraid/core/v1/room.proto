@@ -279,7 +279,9 @@ message RoomBlock {
   reserved "glance", "linked", "mentioned_in", "steps";
   oneof kind {
     RoomHero hero = 1;
+    // One widget on a wallpaper, as it will stand on the Home Screen.
     MemberWidgetCard widget_preview = 110;
+    RoomWidgetGallery widget_gallery = 111;
     RoomSection section = 2;
     RoomRow row = 3;
     RoomFacts facts = 4;
@@ -1585,6 +1587,9 @@ enum RoomChoiceStyle {
   ROOM_CHOICE_STYLE_DAYS = 64;
   // A row that scrolls sideways: the choice's `mark` small, in each option's `colours`, over its label.
   ROOM_CHOICE_STYLE_LOOKS = 65;
+  // Each option's id is a widget's ground in the design tokens, or "day" (it changes with the
+  // day), "quiet", "photo" or "phone": a row of color dots.
+  ROOM_CHOICE_STYLE_GROUNDS = 66;
 }
 
 message RoomChoice {
@@ -3229,6 +3234,8 @@ message RoomOpen {
   // stay open offers one.
   bool pickers_leave = 15;
   bool can_pin_widget = 110;
+  // The phone makes colors from its wallpaper that a widget can wear.
+  bool wallpaper_colors = 111;
 }
 
 message RoomSend {
@@ -3867,52 +3874,155 @@ enum MemberWidgetSize {
   MEMBER_WIDGET_SIZE_LARGE = 3;
 }
 
-enum MemberWidgetStyle {
-  MEMBER_WIDGET_STYLE_UNSPECIFIED = 0;
-  MEMBER_WIDGET_STYLE_LIST = 1;
-  MEMBER_WIDGET_STYLE_NUMBER = 2;
-  MEMBER_WIDGET_STYLE_PROGRESS = 3;
-  MEMBER_WIDGET_STYLE_COUNTDOWN = 4;
-  MEMBER_WIDGET_STYLE_TEXT = 5;
-  MEMBER_WIDGET_STYLE_PHOTO = 6;
-  MEMBER_WIDGET_STYLE_ROW = 7;
+// What the picture on a widget is. The phone draws it and decides nothing.
+enum MemberWidgetDrawing {
+  MEMBER_WIDGET_DRAWING_UNSPECIFIED = 0;
+  // A name and one line of words.
+  MEMBER_WIDGET_DRAWING_SAY = 1;
+  MEMBER_WIDGET_DRAWING_NEXT = 2;
+  MEMBER_WIDGET_DRAWING_COUNT = 3;
+  MEMBER_WIDGET_DRAWING_FACE = 4;
+  MEMBER_WIDGET_DRAWING_LIST = 5;
+  MEMBER_WIDGET_DRAWING_LEVEL = 6;
+  MEMBER_WIDGET_DRAWING_DOSES = 7;
+  MEMBER_WIDGET_DRAWING_RING = 8;
+  MEMBER_WIDGET_DRAWING_BARS = 9;
+  MEMBER_WIDGET_DRAWING_TOUCH = 10;
+  MEMBER_WIDGET_DRAWING_PHOTO = 11;
+  MEMBER_WIDGET_DRAWING_PAPER = 12;
+  MEMBER_WIDGET_DRAWING_PAGE = 13;
+  MEMBER_WIDGET_DRAWING_DAY = 14;
+  MEMBER_WIDGET_DRAWING_ROWS = 15;
+}
+
+enum MemberWidgetTone {
+  MEMBER_WIDGET_TONE_UNSPECIFIED = 0;
+  MEMBER_WIDGET_TONE_COLOR = 1;
+  // White, or dark with the phone.
+  MEMBER_WIDGET_TONE_QUIET = 2;
+  // The phone's own wallpaper colors, where it has them.
+  MEMBER_WIDGET_TONE_PHONE = 3;
+}
+
+enum MemberWidgetSky {
+  MEMBER_WIDGET_SKY_NONE = 0;
+  MEMBER_WIDGET_SKY_SUN = 1;
+  MEMBER_WIDGET_SKY_MOON = 2;
+}
+
+enum MemberWidgetDoseState {
+  MEMBER_WIDGET_DOSE_STATE_UNSPECIFIED = 0;
+  MEMBER_WIDGET_DOSE_STATE_TAKEN = 1;
+  MEMBER_WIDGET_DOSE_STATE_NOW = 2;
+  MEMBER_WIDGET_DOSE_STATE_LATER = 3;
+  MEMBER_WIDGET_DOSE_STATE_SKIPPED = 4;
 }
 
 message MemberWidgetButton {
   string text = 1;
-  string spoken = 2;
-  string token = 3;
-  bool opens_app = 110;
+  string icon = 2;
+  string spoken = 3;
+  string token = 4;
+  bool opens_app = 5;
 }
 
-message MemberWidgetLine {
-  MemberWidgetStyle style = 1;
-  string icon = 2;
-  string text = 3;
-  string detail = 4;
-  string spoken = 5;
-  optional uint32 percent = 6;
-  string photo_id = 7;
-  string open_token = 8;
-  MemberWidgetButton button = 9;
-  string unit = 110;
+// One of: a photo's id, a file's hash, or the initials to draw while there is no picture.
+message MemberWidgetPicture {
+  string photo_id = 1;
+  string hash = 2;
+  string media_type = 3;
+  string initials = 4;
+}
+
+message MemberWidgetRow {
+  string text = 1;
+  string detail = 2;
+  string icon = 3;
+  MemberWidgetPicture picture = 4;
+  // The darker panel: what there is to do now.
+  bool main = 5;
+  string spoken = 6;
+  string open_token = 7;
+  MemberWidgetButton button = 8;
+}
+
+message MemberWidgetDots {
+  uint32 lit = 1;
+  uint32 total = 2;
+}
+
+message MemberWidgetBar {
+  // Percent of the tallest.
+  uint32 value = 1;
+  string label = 2;
+  bool now = 3;
+}
+
+message MemberWidgetDose {
+  string label = 1;
+  MemberWidgetDoseState state = 2;
+}
+
+message MemberWidgetSpan {
+  uint32 start = 1;
+  uint32 end = 2;
+}
+
+// The day from 06:00 to 22:00, in thousandths.
+message MemberWidgetRibbon {
+  repeated MemberWidgetSpan events = 1;
+  optional uint32 now = 2;
+  repeated string hours = 3;
 }
 
 message MemberWidgetCard {
   string id = 1;
   MemberWidgetSize size = 2;
-  string title = 3;
-  string subtitle = 4;
-  repeated MemberWidgetLine lines = 5;
-  string more = 6;
-  string spoken = 7;
-  string open_token = 8;
-  MemberWidgetButton button = 9;
-  repeated int64 refresh_at_ms = 10;
+  MemberWidgetDrawing drawing = 3;
+  // A name in the design tokens, never a color.
+  string ground = 4;
+  MemberWidgetTone tone = 5;
+  MemberWidgetSky sky = 6;
+  string label = 7;
+  string answer = 8;
+  string note = 9;
+  // When set, the phone writes the time left to this instant after the label or the answer.
+  int64 label_until_ms = 10;
+  int64 answer_until_ms = 11;
+  string heading = 12;
+  MemberWidgetPicture picture = 13;
+  uint32 percent = 14;
+  MemberWidgetDots dots = 15;
+  repeated MemberWidgetBar bars = 16;
+  repeated MemberWidgetDose doses = 17;
+  MemberWidgetRibbon ribbon = 18;
+  repeated MemberWidgetRow rows = 19;
+  string more = 20;
+  // One sentence for a screen reader.
+  string spoken = 21;
+  string open_token = 22;
+  MemberWidgetButton button = 23;
+  // The moments it may stop being true. The last of several cards has none when no day changes it.
+  repeated int64 refresh_at_ms = 24;
+  // The moment this card starts to be true. A phone that draws ahead gets several per id.
+  int64 from_ms = 25;
+}
+
+// Widgets to choose from, drawn as they are: two small ones share a row.
+message RoomWidgetGallery {
+  repeated RoomWidgetTile tiles = 1;
+}
+
+message RoomWidgetTile {
+  string selector_id = 1;
+  MemberWidgetCard card = 2;
 }
 
 message MemberWidgetPlacements {
+  // Saved widgets, and the ones every phone offers: "today/small", "reminders/medium".
   repeated string ids = 1;
+  // Also send the cards from now to the end of tomorrow.
+  bool ahead = 2;
 }
 
 message MemberWidgetTap {
@@ -3923,6 +4033,8 @@ message MemberWidgetTap {
 message MemberWidgetRequest {
   string owner_vault_id = 1;
   string time_zone = 2;
+  // "ios" or "android": which map a Directions button opens.
+  string platform = 7;
   oneof operation {
     MemberWidgetPlacements replace = 3;
     MemberWidgetTap tap = 4;
@@ -3945,6 +4057,7 @@ message MemberWidgetChoices {
 message MemberWidgetSnapshot {
   string owner_vault_id = 1;
   repeated MemberWidgetCard cards = 2;
+  bool ahead = 3;
 }
 
 message MemberWidgetResult {
@@ -3953,6 +4066,8 @@ message MemberWidgetResult {
   string message = 3;
   bool committed = 4;
   MemberWidgetChoices choices = 5;
+  // A map or a call for the phone to hand over to.
+  string open_url = 6;
 }
 
 message PinMemberWidget {

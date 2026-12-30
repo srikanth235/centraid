@@ -1,11 +1,15 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::{
-    apps::widgets::{self, Action, Clock, Target, Widget},
+    apps::widgets::{
+        self, Action, Clock, Dose, DoseState, Drawing, Picture, Ribbon, Row, Sky, Target, Tone,
+        Widget,
+    },
+    handoff,
     read::{Args, door::run_on},
 };
 use centraid_vault::{
-    commands::widget::{Size, Source, Style},
+    commands::widget::{Size, Source},
     id,
     rusqlite::Connection,
     time::FireZone,
@@ -33,30 +37,59 @@ pub fn size(value: Size) -> wire::MemberWidgetSize {
     }
 }
 
-fn style(value: Style) -> wire::MemberWidgetStyle {
-    use wire::MemberWidgetStyle as S;
+fn drawing(value: Drawing) -> wire::MemberWidgetDrawing {
+    use wire::MemberWidgetDrawing as D;
     match value {
-        Style::List => S::List,
-        Style::Number => S::Number,
-        Style::Progress => S::Progress,
-        Style::Countdown => S::Countdown,
-        Style::Text => S::Text,
-        Style::Photo => S::Photo,
-        Style::Row => S::Row,
+        Drawing::Say => D::Say,
+        Drawing::Next => D::Next,
+        Drawing::Count => D::Count,
+        Drawing::Face => D::Face,
+        Drawing::List => D::List,
+        Drawing::Level => D::Level,
+        Drawing::Doses => D::Doses,
+        Drawing::Ring => D::Ring,
+        Drawing::Bars => D::Bars,
+        Drawing::Touch => D::Touch,
+        Drawing::Photo => D::Photo,
+        Drawing::Paper => D::Paper,
+        Drawing::Page => D::Page,
+        Drawing::Day => D::Day,
+        Drawing::Rows => D::Rows,
     }
 }
 
-fn icon(value: Source) -> &'static str {
-    match value {
-        Source::List | Source::Filter | Source::Reminders => "ListChecks",
-        Source::Events => "Calendar",
-        Source::Note => "FileText",
-        Source::Person | Source::Birthdays => "Gift",
-        Source::Album => "Image",
-        Source::Goal => "Flag",
-        Source::Payments => "Coin",
-        Source::Water => "Glass",
-        Source::Medicines => "Pill",
+fn picture(value: &Picture) -> wire::MemberWidgetPicture {
+    wire::MemberWidgetPicture {
+        photo_id: value.photo.clone(),
+        hash: value.hash.clone(),
+        media_type: value.media_type.clone(),
+        initials: value.initials.clone(),
+    }
+}
+
+fn ribbon(value: &Ribbon) -> wire::MemberWidgetRibbon {
+    wire::MemberWidgetRibbon {
+        events: value
+            .events
+            .iter()
+            .map(|&(start, end)| wire::MemberWidgetSpan { start, end })
+            .collect(),
+        now: value.now,
+        hours: value.hours.clone(),
+    }
+}
+
+fn dose(value: &Dose) -> wire::MemberWidgetDose {
+    use wire::MemberWidgetDoseState as D;
+    wire::MemberWidgetDose {
+        label: value.label.clone(),
+        state: match value.state {
+            DoseState::Taken => D::Taken,
+            DoseState::Now => D::Now,
+            DoseState::Later => D::Later,
+            DoseState::Skipped => D::Skipped,
+        }
+        .into(),
     }
 }
 
@@ -96,39 +129,83 @@ impl Targets {
         action: &Action,
     ) -> wire::MemberWidgetButton {
         wire::MemberWidgetButton {
-            opens_app: matches!(action.target, Target::Add(_)),
-            text: action.text.clone(),
+            opens_app: matches!(
+                action.target,
+                Target::Add(_) | Target::Directions(..) | Target::Call(..)
+            ),
+            text: action.text.to_owned(),
+            icon: action.icon.to_owned(),
             spoken: action.spoken.clone(),
             token: self.token(id, rev, version, &action.target),
         }
     }
-    fn card(&mut self, id: &str, rev: i64, view: &Widget) -> wire::MemberWidgetCard {
+
+    fn row(&mut self, id: &str, rev: i64, version: i64, row: &Row) -> wire::MemberWidgetRow {
+        wire::MemberWidgetRow {
+            text: row.text.clone(),
+            detail: row.detail.clone(),
+            icon: row.icon.to_owned(),
+            picture: row.picture.as_ref().map(picture),
+            main: row.main,
+            spoken: row.spoken.clone(),
+            open_token: row
+                .open
+                .as_ref()
+                .map(|open| self.token(id, rev, version, open))
+                .unwrap_or_default(),
+            button: row
+                .button
+                .as_ref()
+                .map(|a| self.button(id, rev, version, a)),
+        }
+    }
+
+    fn card(&mut self, id: &str, rev: i64, from: i64, view: &Widget) -> wire::MemberWidgetCard {
         let version = view.version;
-        let lines = view
-            .lines
-            .iter()
-            .map(|line| wire::MemberWidgetLine {
-                style: style(line.style).into(),
-                icon: icon(line.source).to_owned(),
-                text: line.text.clone(),
-                detail: line.detail.clone(),
-                unit: line.unit.clone(),
-                spoken: line.spoken.clone(),
-                percent: line.percent,
-                photo_id: line.photo.clone().unwrap_or_default(),
-                open_token: self.token(id, rev, version, &line.open),
-                button: line
-                    .button
-                    .as_ref()
-                    .map(|a| self.button(id, rev, version, a)),
-            })
-            .collect();
         wire::MemberWidgetCard {
             id: id.to_owned(),
             size: size(view.size).into(),
-            title: view.title.clone(),
-            subtitle: view.subtitle.clone(),
-            lines,
+            drawing: drawing(view.drawing).into(),
+            ground: view.ground.to_owned(),
+            tone: match view.tone {
+                Tone::Color => wire::MemberWidgetTone::Color,
+                Tone::Quiet => wire::MemberWidgetTone::Quiet,
+                Tone::Phone => wire::MemberWidgetTone::Phone,
+            }
+            .into(),
+            sky: match view.sky {
+                Sky::None => wire::MemberWidgetSky::None,
+                Sky::Sun => wire::MemberWidgetSky::Sun,
+                Sky::Moon => wire::MemberWidgetSky::Moon,
+            }
+            .into(),
+            label: view.label.clone(),
+            answer: view.answer.clone(),
+            note: view.note.clone(),
+            label_until_ms: view.label_until,
+            answer_until_ms: view.answer_until,
+            heading: view.heading.clone().unwrap_or_default(),
+            picture: view.picture.as_ref().map(picture),
+            percent: view.percent,
+            dots: view
+                .dots
+                .map(|(lit, total)| wire::MemberWidgetDots { lit, total }),
+            bars: view
+                .bars
+                .iter()
+                .map(|bar| wire::MemberWidgetBar {
+                    value: bar.value,
+                    label: bar.label.clone(),
+                    now: bar.now,
+                })
+                .collect(),
+            doses: view.doses.iter().map(dose).collect(),
+            ribbon: view.ribbon.as_ref().map(ribbon),
+            rows: view
+                .rows
+                .iter()
+                .map(|row| self.row(id, rev, version, row))
+                .collect(),
             more: view.more.clone(),
             spoken: view.spoken.clone(),
             open_token: self.token(id, rev, version, &view.open),
@@ -137,13 +214,14 @@ impl Targets {
                 .as_ref()
                 .map(|a| self.button(id, rev, version, a)),
             refresh_at_ms: view.refresh.clone(),
+            from_ms: from,
         }
     }
 }
 
 #[must_use]
 pub fn preview(view: &Widget) -> wire::MemberWidgetCard {
-    Targets::default().card("", 0, view)
+    Targets::default().card("", 0, 0, view)
 }
 
 fn invalid(detail: &str) -> CoreError {
@@ -188,33 +266,58 @@ struct Batch {
     targets: Targets,
 }
 
-fn build(db: &Connection, owner: &str, clock: &Clock<'_>, ids: &[String]) -> Result<Batch> {
-    let mut snapshot = Snapshot {
-        owner_vault_id: owner.to_owned(),
-        cards: Vec::new(),
-    };
+fn build(
+    db: &Connection,
+    owner: &str,
+    clock: &Clock<'_>,
+    ids: &[String],
+    ahead: bool,
+) -> Result<Batch> {
+    let error = |_: centraid_domain::read::ReadError| invalid("Couldn’t refresh widgets.");
     let mut targets = Targets {
         owner: owner.to_owned(),
         ..Targets::default()
     };
-    if !ids.is_empty() {
-        let error = |_: centraid_domain::read::ReadError| invalid("Couldn’t refresh widgets.");
-        let recipes = run_on(db, &widgets::PLACED, &Args::new().ids("ids", ids)).map_err(error)?;
-        for saved in recipes.rows {
-            if !ids.contains(&saved.id) {
-                continue;
-            }
-            let view = widgets::render_on(db, clock, &saved).map_err(error)?;
-            snapshot
-                .cards
-                .push(targets.card(&saved.id, saved.rev, &view));
-        }
+    let mut placed = ids
+        .iter()
+        .filter_map(|id| widgets::shipped(id))
+        .collect::<Vec<_>>();
+    let saved = ids
+        .iter()
+        .filter(|id| widgets::shipped(id).is_none())
+        .cloned()
+        .collect::<Vec<_>>();
+    if !saved.is_empty() {
+        let rows = run_on(db, &widgets::PLACED, &Args::new().ids("ids", &saved))
+            .map_err(error)?
+            .rows;
+        placed.extend(rows.into_iter().filter(|row| saved.contains(&row.id)));
     }
-    Ok(Batch { snapshot, targets })
+    let drawn = widgets::render_on(db, clock, &placed, ahead).map_err(error)?;
+    let cards = placed
+        .iter()
+        .zip(&drawn)
+        .flat_map(|(saved, cards)| cards.iter().map(move |(from, view)| (saved, from, view)))
+        .map(|(saved, from, view)| targets.card(&saved.id, saved.rev, *from, view))
+        .collect();
+    Ok(Batch {
+        snapshot: Snapshot {
+            owner_vault_id: owner.to_owned(),
+            cards,
+            ahead,
+        },
+        targets,
+    })
 }
 
 fn kept(snapshot: &Snapshot) -> Vec<String> {
-    snapshot.cards.iter().map(|c| c.id.clone()).collect()
+    snapshot
+        .cards
+        .iter()
+        .map(|card| card.id.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 pub(super) fn refresh(
@@ -248,6 +351,7 @@ pub(super) fn refresh(
                 hidden: &hidden,
             },
             &kept(&old),
+            old.ahead,
         )?;
         replace(store, &next.snapshot)
     })();
@@ -266,14 +370,20 @@ fn open(source: Source, id: &str) -> String {
         Source::Water => "health/water".into(),
         Source::Medicines => "health/medicines".into(),
         Source::Events if id.is_empty() => "calendar".into(),
-        Source::Events => format!("calendar/event/{id}"),
-        Source::Birthdays if id.is_empty() => "people".into(),
-        Source::Person | Source::Birthdays => format!("person/{id}"),
+        Source::Events | Source::Event => format!("calendar/event/{id}"),
+        Source::Birthdays | Source::Touch if id.is_empty() => "people".into(),
+        Source::Person | Source::Birthdays | Source::Touch => format!("person/{id}"),
         Source::Payments if id.is_empty() => "money".into(),
         Source::Payments => format!("money/repeat/{id}"),
+        Source::Spending => "money".into(),
         Source::Goal => format!("money/goal/{id}"),
         Source::Note => format!("notes/note/{id}"),
+        Source::Album if id.is_empty() => "photos".into(),
         Source::Album => format!("photos/album/{id}"),
+        Source::Photo => format!("photos/photo/{id}"),
+        Source::Memories => format!("photos/on-this-day/{id}"),
+        Source::Document => format!("docs/doc/{id}"),
+        Source::Sleep => "health/metric/sleep_min".into(),
     }
 }
 
@@ -352,22 +462,24 @@ impl HandleState {
                 }
                 vault.read(|db| {
                     let result = (|| {
-                        let ids = if let Some(places) = placements {
+                        let (ids, ahead) = if let Some(places) = placements {
                             let ids = places.ids.iter().collect::<BTreeSet<_>>();
                             if ids.len() > 32
-                                || ids.iter().any(|id| id::try_parse_id_bytes(id).is_none())
+                                || ids.iter().any(|id| {
+                                    id::try_parse_id_bytes(id).is_none()
+                                        && widgets::shipped(id).is_none()
+                                })
                             {
                                 return Err(invalid("Choose up to 32 saved widgets."));
                             }
-                            ids.into_iter().cloned().collect()
+                            (ids.into_iter().cloned().collect(), places.ahead)
                         } else {
                             load(&store)?
                                 .filter(|old| old.owner_vault_id == owner)
-                                .as_ref()
-                                .map(kept)
+                                .map(|old| (kept(&old), old.ahead))
                                 .unwrap_or_default()
                         };
-                        let batch = build(db, &owner, &clock, &ids)?;
+                        let batch = build(db, &owner, &clock, &ids, ahead)?;
                         if replace(&store, &batch.snapshot)? {
                             self.events().invalidate("widget.snapshots");
                         }
@@ -426,8 +538,19 @@ impl HandleState {
                 .map(|(_, target)| target);
             match target {
                 Some(Target::Choose) => {
-                    answer.open_room = format!("settings/widgets/edit/{}", tap.id)
+                    answer.open_room = if widgets::shipped(&tap.id).is_some() {
+                        "settings/widgets".into()
+                    } else {
+                        format!("settings/widgets/edit/{}", tap.id)
+                    }
                 }
+                Some(Target::Directions(event, to)) => {
+                    match handoff::directions_url(&request.platform, to) {
+                        Some(url) => answer.open_url = url,
+                        None => answer.open_room = open(Source::Event, event),
+                    }
+                }
+                Some(Target::Call(_, phone)) => answer.open_url = format!("tel:{phone}"),
                 Some(Target::Open(source, id)) => answer.open_room = open(*source, id),
                 Some(Target::Add(list)) => {
                     answer.open_room = list.as_ref().map_or_else(

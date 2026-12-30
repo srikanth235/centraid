@@ -734,21 +734,41 @@ fn row_of(out: &mut Out, depth: usize, row: &wire::RoomRow, head: &str) {
     }
 }
 
+fn widget_of(
+    out: &mut Out,
+    depth: usize,
+    kind: &str,
+    card: &wire::MemberWidgetCard,
+    selector: String,
+) {
+    let button = card.button.as_ref().map(|button| q(&button.text));
+    out.line(
+        depth,
+        kind,
+        &[
+            ("", q(&card.spoken)),
+            ("ground", q(&card.ground)),
+            ("button", button.unwrap_or_default()),
+            ("", selector),
+        ],
+    );
+}
+
 fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
     let Some(kind) = &block.kind else {
         out.line(depth, "empty block", &[]);
         return;
     };
     match kind {
-        B::WidgetPreview(card) => out.line(
-            depth,
-            "widget",
-            &[
-                ("", q(&card.title)),
-                ("spoken", q(&card.spoken)),
-                ("more", q(&card.more)),
-            ],
-        ),
+        B::WidgetPreview(card) => widget_of(out, depth, "widget", card, String::new()),
+        B::WidgetGallery(gallery) => {
+            out.line(depth, "widgets", &[]);
+            for tile in &gallery.tiles {
+                if let Some(card) = &tile.card {
+                    widget_of(out, depth + 1, "widget", card, sel(&tile.selector_id));
+                }
+            }
+        }
         B::Setup(setup) => {
             out.line(
                 depth,

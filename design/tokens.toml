@@ -258,7 +258,7 @@ ground = "#A92F52"
 panel = "#841F3C"
 text = "#FFFFFF"
 soft = "#FFDCE4"
-accent = "#FFC9D6"
+accent = "#FFD98A"
 dim = "#C2607C"
 bar = "#E8A3B6"
 quiet = { light = "#A92F52", dark = "#F76E8E" }
