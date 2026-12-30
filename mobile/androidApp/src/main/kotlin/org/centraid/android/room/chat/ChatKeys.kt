@@ -75,7 +75,6 @@ internal fun ChatGlyphKey(
     }
 }
 
-/** Read in the direction of its own words, at the side the layout starts from: "7 h 12" is never "h 12 7". */
 @Composable
 internal fun TextStyle.asWritten(): TextStyle = copy(
     textDirection = TextDirection.ContentOrLtr,
@@ -87,7 +86,6 @@ internal fun ChatText(text: String, rung: KitType, color: Color, modifier: Modif
     Text(text, style = kitTextStyle(rung).asWritten(), color = color, modifier = modifier)
 }
 
-/** Stands [height] tall among its neighbours and still takes a touch 48 dp tall. */
 internal fun Modifier.slimTarget(height: Dp): Modifier = layout { measurable, constraints ->
     val spare = (CHAT_TARGET - height).roundToPx()
     val placeable = measurable.measure(constraints.copy(minHeight = CHAT_TARGET.roundToPx(), maxHeight = Constraints.Infinity))
