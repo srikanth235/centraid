@@ -55,6 +55,7 @@ mod linked_rows;
 mod locale_tags;
 mod locker_files;
 mod locker_fill;
+mod locker_fill_extension;
 mod locker_form;
 mod locker_import;
 mod locker_item_page;

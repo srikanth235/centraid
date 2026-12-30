@@ -34,6 +34,14 @@ enum VaultFileProtection {
         }
     }
 
+    /// The sealed copy the fill extension reads, in the folder both share.
+    static func secure(fill folder: URL) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        exclude(folder)
+        let items = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        items?.forEach(exclude)
+    }
+
     private static func secureVaultDirectory(_ vaultRoot: URL, fileManager fm: FileManager) {
         if let children = try? fm.contentsOfDirectory(
             at: vaultRoot,

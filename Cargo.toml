@@ -35,7 +35,8 @@ image = { version = "0.25.10", default-features = false, features = [
 blake3 = "1.8"
 argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
 unicode-normalization = "0.1"
-jsonschema = "0.30"
+# Without the default features, which fetch a `$ref` over the network or from a file. Every `$ref` of ours is in its own schema.
+jsonschema = { version = "0.30", default-features = false }
 proptest = "1"
 # `bundled-sqlcipher` gives a known SQLCipher amalgamation compiled with FTS5,
 # `SQLITE_ENABLE_DBPAGE_VTAB` (which `pagesource::walk` reads pages through),

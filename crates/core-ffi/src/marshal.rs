@@ -2,7 +2,7 @@
 //! `tests/suite/marshal_miri.rs` without requiring SQLite.
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_core::config::StorageKey;
+use centraid_core::locker_fill::keeper::Keeper;
 use centraid_core::{CoreConfig, CoreError, Handle, Seed};
 use prost::Message as _;
 
@@ -121,6 +121,7 @@ pub fn config_from_json(bytes: &[u8]) -> Result<CoreConfig, CoreError> {
             .get("restoreDamaged")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false);
+        config.filling = fill_folder(&parsed)?;
         return Ok(config);
     }
     let path = parsed
@@ -188,7 +189,7 @@ pub fn config_from_json(bytes: &[u8]) -> Result<CoreConfig, CoreError> {
             .unwrap_or(false),
         pkarr_relays: None,
         fast_test: false,
-        fill_only: fill_only(&parsed)?,
+        filling: fill_folder(&parsed)?,
     };
     // DEFAULTS TO CREATING, because a shell that named a path and said nothing
     // else is founding a vault there — which is what the phone does now
@@ -202,26 +203,18 @@ pub fn config_from_json(bytes: &[u8]) -> Result<CoreConfig, CoreError> {
     Ok(config)
 }
 
-fn fill_only(parsed: &serde_json::Value) -> Result<Option<StorageKey>, CoreError> {
-    let refuse = |detail: &str| CoreError::InvalidRequest {
-        detail: detail.to_owned(),
+/// The folder of the iPhone's fill copy (#1301, `CONTRACT.md` §4a). A phone that names none keeps none.
+fn fill_folder(parsed: &serde_json::Value) -> Result<Keeper, CoreError> {
+    let Some(folder) = parsed.get("fillFolder") else {
+        return Ok(Keeper::default());
     };
-    let only = match parsed.get("fillOnly") {
-        None => false,
-        Some(value) => value
-            .as_bool()
-            .ok_or_else(|| refuse("`fillOnly` is not true or false"))?,
-    };
-    let Some(key) = parsed.get("storageKey") else {
-        return Ok(only.then(StorageKey::default));
-    };
-    if !only {
-        return Err(refuse("`storageKey` belongs to a `fillOnly` open"));
-    }
-    key.as_str()
-        .and_then(StorageKey::from_hex)
-        .map(Some)
-        .ok_or_else(|| refuse("`storageKey` is not 64 hex characters"))
+    folder
+        .as_str()
+        .filter(|folder| std::path::Path::new(folder).is_absolute())
+        .map(|folder| Keeper::at(folder, centraid_screens::backup::line::holds))
+        .ok_or_else(|| CoreError::InvalidRequest {
+            detail: "`fillFolder` is not an absolute path".to_owned(),
+        })
 }
 
 /// `{"vault": {"seed": "<128 lowercase hex>", "index": 0}}`.
@@ -258,32 +251,7 @@ fn vault_seed(parsed: &serde_json::Value) -> Result<Option<(Seed, u32)>, CoreErr
 
 // --------------------------------------------------------------- unsafe -----
 
-/// Borrow `len` bytes at `data`.
-///
-/// `None` for a null pointer with a non-zero length. A null pointer with length
-/// **zero** is the empty slice, because that is what a shell passing "no
-/// configuration" naturally produces and refusing it would be a boundary
-/// nobody tested.
-///
-/// # Safety
-///
-/// When `len > 0`, `data` must point to `len` initialised bytes that stay valid
-/// and unmutated for the returned slice's lifetime. The slice is **borrowed**:
-/// this library keeps nothing past the call that made it.
-// SAFETY: `unsafe` because the caller must uphold the `# Safety` contract
-// above; the one unsafe operation in the body carries its own note.
-#[must_use]
-pub unsafe fn slice_of<'bytes>(data: *const u8, len: usize) -> Option<&'bytes [u8]> {
-    if len == 0 {
-        return Some(&[]);
-    }
-    if data.is_null() || len > isize::MAX as usize {
-        return None;
-    }
-    // SAFETY: `0 < len <= isize::MAX` and `data` is non-null, and the caller's
-    // contract promises `len` initialised bytes valid for the borrow.
-    Some(unsafe { std::slice::from_raw_parts(data, len) })
-}
+pub use centraid_ffi_buffer::{hand_over, reclaim, slice_of};
 
 /// Take a shared owner before waiting on the core or running callbacks.
 ///
@@ -296,56 +264,6 @@ pub unsafe fn clone_handle(handle: *mut Handle) -> Option<Handle> {
     // SAFETY: the caller keeps any non-null box live and shared for this
     // borrow only. The returned handle owns its own reference to the state.
     unsafe { handle.as_ref() }.cloned()
-}
-
-/// Hand a buffer to the caller, transferring ownership.
-///
-/// Uses `Box<[u8]>` (or a 1-byte `Box<u8>` sentinel for `len == 0`) so the
-/// allocation layout is exact regardless of allocator over-allocation.
-///
-/// # Safety
-///
-/// `out_buf` and `out_len` must point to separate, aligned, writable slots for a
-/// pointer and a `usize`. The caller owns the buffer afterwards and must release
-/// it with `centraid_free`, and with nothing else.
-// SAFETY: `unsafe` because the caller must uphold the `# Safety` contract
-// above; the one unsafe operation in the body carries its own note.
-pub unsafe fn hand_over(bytes: Vec<u8>, out_buf: *mut *mut u8, out_len: *mut usize) {
-    let len = bytes.len();
-    let pointer = if len == 0 {
-        Box::into_raw(Box::new(0_u8))
-    } else {
-        let boxed: Box<[u8]> = bytes.into_boxed_slice();
-        Box::into_raw(boxed).cast::<u8>()
-    };
-    // SAFETY: both pointers are the caller's promise above, checked non-null by
-    // every entry point before it reaches here.
-    unsafe {
-        out_buf.write(pointer);
-        out_len.write(len);
-    }
-}
-
-/// Reclaim a buffer `hand_over` gave out.
-///
-/// The inverse of [`hand_over`], and the thing `centraid_free` is.
-///
-/// # Safety
-///
-/// `buf` must be non-null and a pointer [`hand_over`] produced, with the exact
-/// `len` it reported, not yet reclaimed.
-// SAFETY: `unsafe` because the caller must uphold the `# Safety` contract
-// above; the one unsafe operation in the body carries its own note.
-pub unsafe fn reclaim(buf: *mut u8, len: usize) {
-    // SAFETY: `hand_over` produced either `Box::into_raw(Box::new(0_u8))` for
-    // `len == 0` or `Box::into_raw(Box<[u8]>)` of exact length `len`.
-    unsafe {
-        if len == 0 {
-            drop(Box::from_raw(buf));
-        } else {
-            drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(buf, len)));
-        }
-    }
 }
 
 #[cfg(test)]
@@ -385,35 +303,22 @@ mod tests {
     }
 
     #[test]
-    fn a_fill_only_open_takes_the_storage_key_and_quotes_none_it_cannot_read() {
-        let key = "5a".repeat(32);
-        let plain = config_from_json(br#"{"path":"/data/vault.db"}"#).expect("parses");
-        assert!(plain.fill_only.is_none());
-        let bare = config_from_json(br#"{"path":"/data/vault.db","fillOnly":true}"#)
-            .expect("parses")
-            .fill_only
-            .expect("fills only");
-        assert!(bare.0.is_none());
-        let sealed = config_from_json(
-            format!(r#"{{"path":"/data/vault.db","fillOnly":true,"storageKey":"{key}"}}"#)
-                .as_bytes(),
-        )
-        .expect("parses")
-        .fill_only
-        .expect("fills only");
-        assert_eq!(**sealed.0.as_ref().expect("a key"), [0x5a; 32]);
-        for wrong in [
-            format!(r#"{{"path":"/v.db","storageKey":"{key}"}}"#),
-            format!(r#"{{"path":"/v.db","fillOnly":false,"storageKey":"{key}"}}"#),
-            format!(r#"{{"path":"/v.db","fillOnly":"yes","storageKey":"{key}"}}"#),
-            format!(r#"{{"path":"/v.db","fillOnly":true,"storageKey":"{key}5a"}}"#),
-            r#"{"path":"/v.db","fillOnly":true,"storageKey":7}"#.to_owned(),
+    fn the_folder_of_the_fill_copy_is_a_whole_path_or_refused() {
+        for (config, taken) in [
+            (r#"{"path":"/v.db"}"#, true),
+            (
+                r#"{"path":"/v.db","fillFolder":"/group/locker-fill"}"#,
+                true,
+            ),
+            (r#"{"path":"/v.db","fillFolder":"locker-fill"}"#, false),
+            (r#"{"path":"/v.db","fillFolder":7}"#, false),
+            (r#"{"shelf":"/vaults","fillFolder":"locker-fill"}"#, false),
         ] {
-            let error = config_from_json(wrong.as_bytes())
-                .err()
-                .expect("refused")
-                .to_string();
-            assert!(!error.contains("5a5a"), "{error}");
+            assert_eq!(
+                config_from_json(config.as_bytes()).is_ok(),
+                taken,
+                "{config}"
+            );
         }
     }
 

@@ -62,7 +62,6 @@ public object KitWords {
     public const val NOTE_EDITOR_BODY: String = "Note"
     public const val NOTE_EDITOR_BODY_HINT: String = "Start writing"
     public const val OPEN: String = "Open"
-    public const val OPEN_CENTRAID: String = "Open Centraid"
     public const val OPEN_DAY_PROMPT: String = "Open Centraid to see your day."
     public const val OPENING: String = "Opening"
     public const val PAUSE: String = "Pause"

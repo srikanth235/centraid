@@ -666,7 +666,11 @@ fn a_page_left_alone_closes_when_an_open_locker_would() {
     assert!(!page.says().contains("Ferry Club"));
 }
 
-fn turned_on(phone: &Phone, response: &wire::RoomResponse, grant: wire::FollowGrant) -> String {
+pub(super) fn turned_on(
+    handle: &Handle,
+    response: &wire::RoomResponse,
+    grant: wire::FollowGrant,
+) -> String {
     let asked = response
         .effects
         .iter()
@@ -678,7 +682,7 @@ fn turned_on(phone: &Phone, response: &wire::RoomResponse, grant: wire::FollowGr
         })
         .expect("the phone is asked whether it fills from here");
     let answered = effect_answer(
-        &phone.handle,
+        handle,
         response.shown[0].instance,
         asked.effect_id,
         wire::shell_effect_result::Outcome::Grant(wire::ShellGrant {
@@ -705,14 +709,14 @@ fn the_page_that_turns_filling_on_says_how_and_when_it_is_and_keeps_its_switches
         )
     };
     let iphone = opened("ios");
-    let page = turned_on(&phone, &iphone, G::Refused);
+    let page = turned_on(&phone.handle, &iphone, G::Refused);
     for words in [
         "Fill in other apps",
+        "General, then AutoFill & Passwords",
         "2. Turn on Centraid",
         "Under “AutoFill from”",
         "This page says when it is on",
         "Usernames and passwords",
-        "One-time codes",
         "Passkeys",
     ] {
         assert!(page.contains(words), "{words} in {page}");
@@ -725,18 +729,18 @@ fn the_page_that_turns_filling_on_says_how_and_when_it_is_and_keeps_its_switches
         )));
     }
     let back = foreground(&phone.handle);
-    let page = turned_on(&phone, &back, G::Granted);
+    let page = turned_on(&phone.handle, &back, G::Granted);
     assert!(page.contains("Fill from Locker") && !page.contains("Come back here"));
     assert!(!page.contains("Chrome"));
     assert!(page.contains("Passkeys"));
 
     let android = opened("android");
-    let page = turned_on(&phone, &android, G::Refused);
+    let page = turned_on(&phone.handle, &android, G::Refused);
     assert!(page.contains("2. Choose Centraid") && !page.contains("AutoFill"));
     assert!(page.contains("Chrome has a switch of its own"));
-    let page = turned_on(&phone, &foreground(&phone.handle), G::Limited);
+    let page = turned_on(&phone.handle, &foreground(&phone.handle), G::Limited);
     assert!(page.contains("One-time codes") && !page.contains("Passkeys"));
-    let page = turned_on(&phone, &foreground(&phone.handle), G::Unavailable);
+    let page = turned_on(&phone.handle, &foreground(&phone.handle), G::Unavailable);
     assert!(page.contains("This phone can’t fill from Locker."));
     assert!(!page.contains("One-time codes"));
 
@@ -753,11 +757,14 @@ fn the_page_that_turns_filling_on_says_how_and_when_it_is_and_keeps_its_switches
 }
 
 #[test]
-fn settings_leads_to_filling() {
+fn settings_leads_to_filling_and_hears_the_answer_the_phone_gives_for_settings() {
     let phone = Phone::new();
     let settings = open(&phone.handle, "settings", true);
-    let page = first(tap(&phone.handle, settings.instance, "row/locker-fill"));
-    assert_eq!(key_of(&page), "settings/locker-fill");
+    let mut tapped = tap(&phone.handle, settings.instance, "row/locker-fill");
+    assert_eq!(key_of(&tapped.shown[0]), "settings/locker-fill");
+    tapped.shown[0].instance = settings.instance;
+    let page = turned_on(&phone.handle, &tapped, wire::FollowGrant::Granted);
+    assert!(page.contains("Fill from Locker"), "{page}");
 }
 
 #[test]

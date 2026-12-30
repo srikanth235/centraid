@@ -323,7 +323,15 @@ fn a_backed_up_vault_is_replaced_after_one_question_and_comes_back_with_its_own_
     let (mine_id, core) = front(&phone);
     let mine_home = home_of(&core);
     let mine_identity = core.vault_hex().expect("keyed");
+    keep_login(&core, "Login of mine");
     drop(core);
+    assert_eq!(phone.say_fill_key([1; 32]), wire::LockerFillCopied::Kept);
+    assert!(
+        phone
+            .fill_copy([1; 32])
+            .is_some_and(|copy| copy.contains("Login of mine"))
+    );
+    back_up(&mut phone);
 
     let (at, asked) = restore_typed(&mut phone, &words_b(), &gateway.payload());
     let asked = asked.expect("a different vault is asked about");
@@ -355,6 +363,17 @@ fn a_backed_up_vault_is_replaced_after_one_question_and_comes_back_with_its_own_
         "one vault is here"
     );
     assert!(!mine_home.exists());
+    assert!(
+        phone.fill_copy([1; 32]).is_none(),
+        "nothing of the one that left is filled"
+    );
+    assert_eq!(phone.say_fill_key([1; 32]), wire::LockerFillCopied::NewKey);
+    assert_eq!(phone.say_fill_key([2; 32]), wire::LockerFillCopied::Kept);
+    assert!(
+        phone
+            .fill_copy([2; 32])
+            .is_some_and(|copy| !copy.contains("Login of mine"))
+    );
 
     settle(&mut phone);
     assert_eq!(tokens_of(&phone, &mine_identity), 0);

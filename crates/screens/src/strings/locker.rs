@@ -35,7 +35,7 @@ catalog! {
     plain export_warning = ("This file is not encrypted. Anything that opens it can read it.", "This file is not encrypted. Anything that opens it can read it.");
     plain export_leaves = ("What leaves", "What leaves");
     counted export_items = ("1 item", "{n} items");
-    plain export_what_note = ("Includes your passwords and other secrets. Passkey keys stay out.", "Includes your passwords and other secrets. Passkey keys stay out.");
+    plain export_what_note = ("Includes your passwords and other secrets. Passkey keys and the files you added stay out.", "Includes your passwords and other secrets. Passkey keys and the files you added stay out.");
     plain export_format = ("Format", "Format");
     plain export_format_json = ("JSON", "JSON");
     plain export_where_label = ("Where", "Where");
@@ -231,7 +231,8 @@ catalog! {
     plain fill_not_now = ("Not now", "Not now");
     plain fill_back = ("Choose another", "Choose another");
     plain fill_closed = ("This page has closed. Start again in the other app.", "This page has closed. Start again in the other app.");
-    plain fill_never_opened = ("Open Locker in Centraid once, then try again.", "Open Locker in Centraid once, then try again.");
+    plain fill_not_ready = ("Locker isn’t ready to fill. Open Centraid, check that filling is on, then try again.", "Locker isn’t ready to fill. Open Centraid, check that filling is on, then try again.");
+    plain fill_off = ("Locker doesn’t fill this. You can turn it on in Centraid’s settings.", "Locker doesn’t fill this. You can turn it on in Centraid’s settings.");
     plain fill_gone = ("That login is no longer in Locker.", "That login is no longer in Locker.");
     plain fill_damaged = ("Couldn’t open that login. Nothing was filled.", "Couldn’t open that login. Nothing was filled.");
     plain fill_nothing = ("That login has nothing for this page.", "That login has nothing for this page.");
@@ -240,7 +241,7 @@ catalog! {
     plain fill_on_title = ("Fill in other apps", "Fill in other apps");
     plain fill_on_what = ("Tap a login box in any app or website, and Locker puts the name and password in.", "Tap a login box in any app or website, and Locker puts the name and password in.");
     plain fill_on_open = ("1. Open Settings", "1. Open Settings");
-    plain fill_on_open_ios = ("Passwords, then AutoFill", "Passwords, then AutoFill");
+    plain fill_on_open_ios = ("General, then AutoFill & Passwords", "General, then AutoFill & Passwords");
     plain fill_on_open_android = ("Passwords, passkeys and accounts", "Passwords, passkeys and accounts");
     plain fill_on_turn_ios = ("2. Turn on Centraid", "2. Turn on Centraid");
     plain fill_on_under_ios = ("Under “AutoFill from”", "Under “AutoFill from”");
@@ -254,9 +255,11 @@ catalog! {
     plain fill_on_may = ("Locker may fill", "Locker may fill");
     plain fill_on_logins = ("Usernames and passwords", "Usernames and passwords");
     plain fill_on_codes = ("One-time codes", "One-time codes");
+    plain fill_on_no_codes = ("Locker can’t fill one-time codes on this phone. Open the login in Locker and copy its code.", "Locker can’t fill one-time codes on this phone. Open the login in Locker and copy its code.");
     plain fill_on_passkeys = ("Passkeys", "Passkeys");
     plain fill_on_note = ("The phone asks for your face, finger or passcode each time. A login for another address asks before it is filled.", "The phone asks for your face, finger or passcode each time. A login for another address asks before it is filled.");
     plain fill_on_chrome = ("Chrome has a switch of its own: in Chrome’s Settings, open Autofill services and choose “Autofill using another service”.", "Chrome has a switch of its own: in Chrome’s Settings, open Autofill services and choose “Autofill using another service”.");
+    plain fill_on_more_ios = ("For a passkey, choose “More from Centraid” when your iPhone says that nothing is saved.", "For a passkey, choose “More from Centraid” when your iPhone says that nothing is saved.");
     plain fill_on_refused = ("Couldn’t save that. Try again.", "Couldn’t save that. Try again.");
 
     plain scan_key = ("Scan a QR code", "Scan a QR code");
@@ -317,6 +320,9 @@ catalog! {
     plain passkey_create = ("Create passkey", "Create passkey");
     plain passkey_kept_backup = ("Kept in Locker and in your backup.", "Kept in Locker and in your backup.");
     plain passkey_kept = ("Kept in Locker.", "Kept in Locker.");
+    plain passkey_backup_off = ("Turn on backup first", "Turn on backup first");
+    plain passkey_backup_stopped = ("Backup needs a look first", "Backup needs a look first");
+    plain passkey_backup_why = ("Without it, losing this phone would lose this passkey. Open Centraid, then Backup.", "Without it, losing this phone would lose this passkey. Open Centraid, then Backup.");
     plain passkey_new_failed = ("Couldn’t create the passkey. Try again.", "Couldn’t create the passkey. Try again.");
     plain passkey_use_title = ("Sign in to {site}?", "Sign in to {site}?");
     plain passkey_use_reason = ("Confirm it’s you to sign in with a passkey.", "Confirm it’s you to sign in with a passkey.");

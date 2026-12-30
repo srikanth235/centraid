@@ -749,6 +749,7 @@ dependencies = [
  "centraid-assist",
  "centraid-assist-llama",
  "centraid-core",
+ "centraid-ffi-buffer",
  "centraid-identity",
  "centraid-ontology",
  "centraid-screens",
@@ -757,6 +758,7 @@ dependencies = [
  "libloading",
  "prost",
  "serde_json",
+ "tempfile",
  "tracing",
  "tracing-subscriber",
 ]
@@ -823,6 +825,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "centraid-ffi-buffer"
+version = "1.0.0-alpha.0"
+
+[[package]]
+name = "centraid-fill-ffi"
+version = "1.0.0-alpha.0"
+dependencies = [
+ "cbindgen",
+ "centraid-api-proto",
+ "centraid-ffi-buffer",
+ "centraid-screens",
+ "prost",
+ "tempfile",
+]
+
+[[package]]
 name = "centraid-gateway"
 version = "1.0.0-alpha.0"
 dependencies = [
@@ -849,7 +867,7 @@ dependencies = [
  "pkarr",
  "qrcode",
  "rand 0.9.5",
- "reqwest 0.13.5",
+ "reqwest",
  "rusqlite",
  "rustls",
  "serde",
@@ -2496,7 +2514,7 @@ dependencies = [
  "portable-atomic",
  "portmapper",
  "rand 0.10.4",
- "reqwest 0.13.5",
+ "reqwest",
  "rustc-hash",
  "rustls",
  "rustls-pki-types",
@@ -2568,7 +2586,7 @@ dependencies = [
  "itoa",
  "n0-error",
  "portable-atomic",
- "reqwest 0.13.5",
+ "reqwest",
  "rustls",
  "rustls-platform-verifier",
  "ryu",
@@ -2623,7 +2641,7 @@ dependencies = [
  "rand 0.10.4",
  "rcgen",
  "reloadable-state",
- "reqwest 0.13.5",
+ "reqwest",
  "rustls",
  "rustls-cert-file-reader",
  "rustls-cert-reloadable-resolver",
@@ -2838,7 +2856,6 @@ dependencies = [
  "referencing",
  "regex",
  "regex-syntax",
- "reqwest 0.12.28",
  "serde",
  "serde_json",
  "uuid-simd",
@@ -3243,7 +3260,7 @@ dependencies = [
  "n0-future",
  "ndk-context",
  "rand 0.10.4",
- "reqwest 0.13.5",
+ "reqwest",
  "rustc-hash",
  "rustls",
  "simple-dns 0.13.1",
@@ -3885,7 +3902,7 @@ dependencies = [
  "log",
  "lru 0.19.2",
  "mainline",
- "reqwest 0.13.5",
+ "reqwest",
  "self_cell",
  "serde",
  "sha1_smol",
@@ -4471,40 +4488,6 @@ dependencies = [
  "arc-swap",
  "reloadable-core",
  "tokio",
-]
-
-[[package]]
-name = "reqwest"
-version = "0.12.28"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eddd3ca559203180a307f12d114c268abf583f59b03cb906fd0b3ff8646c1147"
-dependencies = [
- "base64 0.22.1",
- "bytes",
- "futures-channel",
- "futures-core",
- "futures-util",
- "http",
- "http-body",
- "http-body-util",
- "hyper",
- "hyper-util",
- "js-sys",
- "log",
- "percent-encoding",
- "pin-project-lite",
- "serde",
- "serde_json",
- "serde_urlencoded",
- "sync_wrapper",
- "tokio",
- "tower",
- "tower-http",
- "tower-service",
- "url",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
 ]
 
 [[package]]
@@ -5430,7 +5413,7 @@ dependencies = [
  "pem",
  "proc-macro2",
  "rcgen",
- "reqwest 0.13.5",
+ "reqwest",
  "ring",
  "rustls",
  "serde",

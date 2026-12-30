@@ -2125,22 +2125,29 @@ platforms = ["ios", "android"]
 reach = "launch"
 
 [LockerFill]
-reach = "manual: not built yet (target)"
+reach = "manual: the phone's own keyboard, over another app"
 
 [LockerFillPick]
-reach = "manual: not built yet (target)"
+reach = "manual: over another app, after the owner check"
 
 [LockerFillSave]
-reach = "manual: not built yet (target)"
+reach = "manual: over another app that offers a new login"
 
 [LockerFillOn]
-reach = "manual: not built yet (target)"
+room = "settings/locker-fill"
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [LockerPasskeyNew]
-reach = "manual: not built yet (target)"
+reach = "manual: over a website that offers a passkey"
+
+[LockerPasskeyBackup]
+platforms = ["ios"]
+reach = "manual: over a website that offers a passkey, with no gateway paired"
 
 [LockerPasskeyUse]
-reach = "manual: not built yet (target)"
+reach = "manual: over a website, after the owner check"
 
 [LockerScanCode]
 reach = "manual: secure room: the owner check runs first"

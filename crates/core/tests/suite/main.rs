@@ -24,6 +24,7 @@ mod drafts;
 mod follow;
 mod library_assets;
 mod locker_fill;
+mod locker_fill_copy;
 mod locker_history_reveal;
 mod locker_import;
 mod locker_session;

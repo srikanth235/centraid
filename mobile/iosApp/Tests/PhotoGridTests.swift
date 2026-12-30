@@ -328,11 +328,11 @@ final class PhotoGridTests: XCTestCase {
         XCTAssertEqual(cachedImage.cgImage?.width, 1)
         XCTAssertEqual(cachedImage.cgImage?.height, 1)
 
-        XCTAssertTrue(RoomStore.isOpaquePhotoReference("photo:seeded-front"))
-        XCTAssertTrue(RoomStore.isOpaquePhotoReference(String(repeating: "a", count: 64)))
-        XCTAssertFalse(RoomStore.isOpaquePhotoReference("file://\(image.path)"))
-        XCTAssertFalse(RoomStore.isOpaquePhotoReference("https://example.test/image.jpg"))
-        XCTAssertFalse(RoomStore.isOpaquePhotoReference(""))
+        XCTAssertTrue(PhotoContentLocation.isOpaque("photo:seeded-front"))
+        XCTAssertTrue(PhotoContentLocation.isOpaque(String(repeating: "a", count: 64)))
+        XCTAssertFalse(PhotoContentLocation.isOpaque("file://\(image.path)"))
+        XCTAssertFalse(PhotoContentLocation.isOpaque("https://example.test/image.jpg"))
+        XCTAssertFalse(PhotoContentLocation.isOpaque(""))
 
         let core = PhotoContentPathTestCore(path: image.path)
         let store = RoomStore(core: core)

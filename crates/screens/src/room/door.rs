@@ -31,7 +31,7 @@ impl Refused {
         Self(error.sentence())
     }
 
-    fn no_locker() -> Self {
+    pub(super) fn no_locker() -> Self {
         Self(crate::strings::locker::open_failed(
             crate::strings::Locale::En,
         ))

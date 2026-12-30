@@ -93,6 +93,14 @@ impl Keyring {
         }
     }
 
+    pub(crate) fn fill_watch(
+        &self,
+        keeper: &crate::locker_fill::keeper::Keeper,
+    ) -> Option<crate::locker_fill::keeper::Watch> {
+        let seed = self.locker_seed.as_ref()?.clone();
+        Some(keeper.watch(self.vault_hex(), seed, self.vault.index))
+    }
+
     /// The vault's id: its identity public key.
     #[must_use]
     pub fn vault_id(&self) -> VaultId {

@@ -235,13 +235,14 @@
           ]
         },
         {
-          "title": "Locker, filling in other apps (target)",
+          "title": "Locker, filling in other apps",
           "boards": [
             {"name": "LockerFill", "title": "6 · Fill a password in another app"},
             {"name": "LockerFillPick", "title": "6 · Choose the login, after the owner check"},
-            {"name": "LockerFillSave", "title": "6 · Save a new login, offered by Android"},
+            {"name": "LockerFillSave", "title": "6 · Save a new login, offered by the phone"},
             {"name": "LockerFillOn", "title": "6 · Turn on filling in other apps"},
             {"name": "LockerPasskeyNew", "title": "7 · Create a passkey"},
+            {"name": "LockerPasskeyBackup", "title": "7 · Create a passkey, backup first (iPhone)"},
             {"name": "LockerPasskeyUse", "title": "7 · Sign in with a passkey"}
           ]
         },

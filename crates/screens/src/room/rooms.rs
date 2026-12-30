@@ -755,12 +755,7 @@ impl Rooms {
             self.stacks
                 .values()
                 .filter_map(|stack| stack.last())
-                .find(|entry| {
-                    entry
-                        .pending
-                        .get(&result.effect_id)
-                        .is_some_and(|tag| tag.starts_with(super::location::CHECK))
-                })
+                .find(|entry| entry.pending.contains_key(&result.effect_id))
                 .map_or(instance, |entry| entry.id)
         } else {
             instance

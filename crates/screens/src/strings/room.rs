@@ -66,7 +66,6 @@ catalog! {
     plain widget_choose_another = ("Choose another", "Choose another");
     plain widget_empty = ("Make a widget in Settings first.", "Make a widget in Settings first.");
     plain widget_today = ("Today", "Today");
-    plain widget_open_centraid = ("Open Centraid", "Open Centraid");
     plain open_day_prompt = ("Open Centraid to see your day.", "Open Centraid to see your day.");
     plain whats_next_intent_title = ("What’s next", "What’s next");
     plain widget_up_next_description = ("Today’s events and reminders.", "Today’s events and reminders.");

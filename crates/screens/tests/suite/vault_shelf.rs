@@ -1003,6 +1003,52 @@ fn freezing_a_vault_this_phone_does_not_hold_is_not_an_error_and_a_freeze_is_kep
     assert!(phone.held(&a).frozen.is_none());
 }
 
+// ---- what the iPhone fills in other apps ----------------------------------------
+
+#[test]
+fn only_the_vault_in_front_is_copied_for_filling_and_an_erased_one_takes_its_key() {
+    use wire::LockerFillCopied as Said;
+    let dir = scratch();
+    let a = lay_down(&dir, "a", "A");
+    let b = lay_down(&dir, "b", "B");
+    let mut phone = Phone::on(&dir, None);
+    phone.keep_seed();
+    phone.record_index(&a, 0);
+    phone.record_index(&b, 1);
+    phone.launch();
+    for (id, title) in [(&a, "Login of A"), (&b, "Login of B")] {
+        keep_login(&phone.shelf.core_of(id).expect("it is open"), title);
+    }
+    let has = |phone: &Phone, key, title: &str| {
+        phone
+            .fill_copy(key)
+            .is_some_and(|copy| copy.contains(title))
+    };
+
+    assert_eq!(phone.say_fill_key([1; 32]), Said::Kept);
+    assert!(has(&phone, [1; 32], "Login of A") && !has(&phone, [1; 32], "Login of B"));
+    assert!(phone.shelf.bring_to_front(&b));
+    assert!(has(&phone, [1; 32], "Login of B") && !has(&phone, [1; 32], "Login of A"));
+
+    phone.shelf.forget(&b);
+    assert!(phone.fill_copy([1; 32]).is_none());
+    assert_eq!(
+        phone.say_fill_key([1; 32]),
+        Said::NewKey,
+        "never used again"
+    );
+    assert_eq!(phone.say_fill_key([2; 32]), Said::Kept);
+    assert!(has(&phone, [2; 32], "Login of A") && !has(&phone, [2; 32], "Login of B"));
+
+    phone.shelf.forget(&a);
+    assert!(phone.fill_copy([2; 32]).is_none());
+    assert_eq!(
+        phone.say_fill_key([2; 32]),
+        Said::Off,
+        "the last vault is gone"
+    );
+}
+
 // ---- forget --------------------------------------------------------------------
 
 #[test]

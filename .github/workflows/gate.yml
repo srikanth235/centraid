@@ -58,14 +58,14 @@ jobs:
           ios=false
           while IFS= read -r -d '' path; do
             case "$path" in
-              crates/core/*|crates/core-ffi/*|crates/screens/*|crates/api-proto/*|contracts/*|design/*|.github/workflows/gate.yml|.github/actions/*)
+              crates/core/*|crates/core-ffi/*|crates/ffi-buffer/*|crates/screens/*|crates/api-proto/*|contracts/*|design/*|.github/workflows/gate.yml|.github/actions/*)
                 android=true
                 ios=true
                 ;;
               mobile/androidApp/*|mobile/core/*|mobile/gradle/*|mobile/gradlew*|mobile/*.gradle.kts|mobile/gradle.properties|mobile/settings-gradle.lockfile|mobile/scripts/android*)
                 android=true
                 ;;
-              mobile/iosApp/*|mobile/ios-deployment-target|mobile/scripts/*ios*|mobile/scripts/*swift*|mobile/scripts/select-xcode.sh)
+              crates/fill-ffi/*|mobile/iosApp/*|mobile/ios-deployment-target|mobile/scripts/*ios*|mobile/scripts/*swift*|mobile/scripts/select-xcode.sh)
                 ios=true
                 ;;
             esac

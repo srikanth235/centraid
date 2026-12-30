@@ -173,7 +173,7 @@ private struct PdfPageTile: View {
             guard file.mediaType == "application/pdf" else { return await ImageCache.shared.image(at: path) }
             return await files.image(path: path, page: Int(tile.page), longest: Self.picture * displayScale)
         }
-        guard RoomStore.isOpaquePhotoReference(file.ref), let resolve = callbacks.photoPaths,
+        guard PhotoContentLocation.isOpaque(file.ref), let resolve = callbacks.photoPaths,
               let found = await resolve([file.ref])[file.ref], !Task.isCancelled else { return nil }
         if let asset = found.assetIdentifier, !asset.isEmpty,
            let image = await ImageCache.shared.image(forAsset: asset, targetEdge: Self.picture * displayScale) {

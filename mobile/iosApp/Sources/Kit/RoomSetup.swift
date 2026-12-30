@@ -66,7 +66,7 @@ struct CourtyardLanding: ViewModifier {
             .task(id: selector) {
                 guard !selector.isEmpty else { return }
                 filled = true
-                ScreenStore.play(.success)
+                Haptic.play(.success)
                 if !reduceMotion { try? await Task.sleep(for: .seconds(CourtyardTiming.fill)) }
                 guard !Task.isCancelled else { return }
                 onTap(selector)

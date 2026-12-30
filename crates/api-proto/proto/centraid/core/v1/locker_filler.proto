@@ -1,0 +1,27 @@
+syntax = "proto3";
+
+package centraid.core.v1;
+
+import "centraid/core/v1/locker_fill.proto";
+import "centraid/core/v1/room.proto";
+
+// What the iPhone's fill extension says to the small core it holds (`centraid_fill_call`), and all it can say.
+message LockerFillCall {
+  oneof kind {
+    LockerFillRequest fill = 1;
+    RoomRequest room = 2;
+  }
+  // The phone shows a 12-hour clock.
+  bool hour_12 = 3;
+}
+
+message LockerFillAnswered {
+  oneof kind {
+    LockerFillResponse fill = 1;
+    RoomResponse room = 2;
+    // The call was refused. Nothing of what it carried is repeated.
+    LockerFillNotDone not_done = 3;
+  }
+}
+
+message LockerFillNotDone {}

@@ -390,7 +390,7 @@ private struct RoomWidgetMosaic: View {
     @State private var paths: [String: PhotoContentLocation] = [:]
 
     private var refs: [String] {
-        mosaic.thumbs.map(\.ref).filter(RoomStore.isOpaquePhotoReference)
+        mosaic.thumbs.map(\.ref).filter(PhotoContentLocation.isOpaque)
     }
 
     private var resolveKey: String {

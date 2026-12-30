@@ -551,6 +551,22 @@ pub fn count_failed_unlock(vault_path: &std::path::Path, at: &str) -> crate::err
     Ok(failed)
 }
 
+/// Add the refused unlocks counted at `from` to those counted at `to`, and count anew at `from`.
+///
+/// # Errors
+/// A failed read or write of either file.
+pub fn move_failed_unlocks(
+    from: &std::path::Path,
+    to: &std::path::Path,
+    at: Option<&str>,
+) -> crate::error::Result<()> {
+    let failed = read_failed_unlocks(from)?
+        .0
+        .saturating_add(read_failed_unlocks(to)?.0);
+    write_failed_unlocks(to, failed, at)?;
+    write_failed_unlocks(from, 0, None)
+}
+
 pub(crate) fn write_failed_unlocks(
     vault_path: &std::path::Path,
     failed_unlocks: u32,

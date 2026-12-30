@@ -93,6 +93,26 @@ message LockerFillOffered {
 // Which browsers are taken at their word for the page that is open.
 message LockerFillBrowsers {}
 
+// THE IPHONE'S COPY OF WHAT CAN BE FILLED, in the folder `fillFolder` names (`CONTRACT.md` §4a). The app says
+// this at launch, when it comes forward and when `locker.fill` or `shelf` changes; the fill extension says it
+// once the phone knew its owner.
+message LockerFillCopy {
+  // The copy's own 32-byte key, from this phone's keychain. Empty when there is none.
+  bytes key = 1;
+  // The phone does not let Centraid fill: the copy goes.
+  bool off = 2;
+}
+
+enum LockerFillCopied {
+  LOCKER_FILL_COPIED_UNSPECIFIED = 0;
+  // The copy is there and sealed under this key.
+  LOCKER_FILL_COPIED_KEPT = 1;
+  // There is nothing to fill or nothing may be: delete the key.
+  LOCKER_FILL_COPIED_OFF = 2;
+  // Make a key that was never used, in place of any there is, and say it.
+  LOCKER_FILL_COPIED_NEW_KEY = 3;
+}
+
 message LockerFillRequest {
   oneof kind {
     LockerFillAsk fill = 1;
@@ -102,6 +122,7 @@ message LockerFillRequest {
     LockerFillEnd end = 5;
     LockerFillOffered offered = 6;
     LockerFillBrowsers browsers = 7;
+    LockerFillCopy copy = 8;
   }
 }
 
@@ -121,6 +142,8 @@ message LockerFillResponse {
   LockerFillSuggestion suggestion = 2;
   // Set for `browsers`: the JSON Android takes as a list of privileged apps.
   string browsers = 3;
+  // Set for `copy`.
+  LockerFillCopied copied = 4;
 }
 
 // THE END OF A FILL ROOM, once per room. The phone passes the answer to the system and closes the page; it

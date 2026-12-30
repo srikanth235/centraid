@@ -181,6 +181,7 @@ pub struct Shelf {
     inner: Mutex<Inner>,
     restoring: OnceLock<bool>,
     pkarr_relays: OnceLock<Option<Vec<String>>>,
+    filling: OnceLock<centraid_core::locker_fill::keeper::Keeper>,
 }
 
 impl Front {
@@ -245,6 +246,7 @@ impl Shelf {
             inner: Mutex::new(Inner::default()),
             restoring: OnceLock::new(),
             pkarr_relays: OnceLock::new(),
+            filling: OnceLock::new(),
         })
     }
 
@@ -265,6 +267,7 @@ impl Shelf {
         if bound {
             let _ = self.restoring.set(config.restoring);
             let _ = self.pkarr_relays.set(config.pkarr_relays.clone());
+            let _ = self.filling.set(handle.filling());
             handle.attach_vaults(Arc::clone(self) as Arc<dyn Vaults>);
         }
         bound
@@ -293,6 +296,11 @@ impl Shelf {
     #[must_use]
     pub fn secrets(&self) -> VaultSecrets {
         self.secrets.clone()
+    }
+
+    /// The one copy the phone's fill extension reads, of the vault in front.
+    fn filling(&self) -> centraid_core::locker_fill::keeper::Keeper {
+        self.filling.get().cloned().unwrap_or_default()
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -788,6 +796,8 @@ impl Shelf {
             shut(core);
         }
         files::delete_vault(front.dir(), &going.path);
+        self.filling()
+            .erased(self.secrets.identity_of(vault_id).as_deref());
         let mut writes = vec![VaultSecrets::forget_vault_index(vault_id)];
         writes.extend(self.secrets.forget_own_vault(vault_id));
         // THE TOKENS ARE KEYED BY THE VAULT'S IDENTITY, not by the shelf's id for it (E12).
@@ -1217,6 +1227,8 @@ impl Shelf {
         if let Some(target) = &target {
             let _ = target.locker_lock();
         }
+        self.filling()
+            .bring_forward(target.as_ref().and_then(|core| core.vault_hex()).as_deref());
         if let Some(front) = self.front.get() {
             files::write_foreground(front.dir(), vault_id.as_deref());
         }
@@ -1308,6 +1320,7 @@ impl Shelf {
             config = config.opening_existing();
         }
         config.pkarr_relays = self.pkarr_relays.get().cloned().flatten();
+        config.filling = self.filling();
         let keyed = seed.is_some();
         if let Some((seed, index)) = seed {
             config = config.with_seed(seed, index);
@@ -1391,6 +1404,10 @@ impl Shelf {
         let Some(front) = self.front.get() else {
             return;
         };
+        if let Some(core) = self.foreground_core() {
+            self.filling().bring_forward(core.vault_hex().as_deref());
+            core.settle_filling();
+        }
         front.events.shelf_changed();
     }
 }

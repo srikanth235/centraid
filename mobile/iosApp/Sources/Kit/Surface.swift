@@ -547,3 +547,15 @@ extension Font {
         return Font(UIFontMetrics(forTextStyle: style).scaledFont(for: .centraid(size, weight: weight), compatibleWith: traits))
     }
 }
+
+extension Color {
+    /// 0xRRGGBB on white paper, which a dark phone does not turn.
+    init(paper rgb: UInt32) {
+        self.init(
+            .sRGB,
+            red: Double((rgb >> 16) & 0xFF) / 255,
+            green: Double((rgb >> 8) & 0xFF) / 255,
+            blue: Double(rgb & 0xFF) / 255
+        )
+    }
+}

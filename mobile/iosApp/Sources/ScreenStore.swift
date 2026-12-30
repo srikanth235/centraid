@@ -1,3 +1,4 @@
+import AuthenticationServices
 import Combine
 import Foundation
 import Security
@@ -541,7 +542,7 @@ final class ScreenStore: ObservableObject {
             LockerClipboardLeaseStore.clearOwnedClipboard(vaultID: clear.vaultID)
             answer(request, done)
         case .haptic(let haptic)?:
-            Self.play(haptic.kind)
+            Haptic.play(haptic.kind)
             answer(request, done)
         case .share(let share)?:
             Self.present(share)
@@ -678,6 +679,9 @@ final class ScreenStore: ObservableObject {
            await open(url) {
             return true
         }
+        if system == "autofill" {
+            return (try? await ASSettingsHelper.openCredentialProviderAppSettings()) != nil
+        }
         guard let url = URL(string: UIApplication.openSettingsURLString) else { return false }
         return await open(url)
     }
@@ -781,15 +785,6 @@ final class ScreenStore: ObservableObject {
     }
 
     #if os(iOS)
-    static func play(_ kind: Centraid_Core_V1_HapticKind) {
-        switch kind {
-        case .success: UINotificationFeedbackGenerator().notificationOccurred(.success)
-        case .warning: UINotificationFeedbackGenerator().notificationOccurred(.warning)
-        case .error: UINotificationFeedbackGenerator().notificationOccurred(.error)
-        default: UISelectionFeedbackGenerator().selectionChanged()
-        }
-    }
-
     /// The OS share sheet over the frontmost screen: the text, then the link.
     private static func present(_ share: Centraid_Core_V1_Share) {
         var items: [Any] = []

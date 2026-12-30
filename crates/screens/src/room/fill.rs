@@ -3,6 +3,7 @@
 //! (`centraid_core::locker_fill`) holds the ask, the key and the password; a page holds none of them.
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_core::locker_fill::backup::Backup;
 use centraid_core::locker_fill::{
     ALLOWED_KEY, About, Allowed, Boxes, Desk, Filled, Keep, Kept, Login, Made, Place, ROOM,
     Refusal, View,
@@ -23,6 +24,10 @@ use crate::strings::{Locale, fill, home as home_words, locker as words, shared};
 
 const EN: Locale = Locale::En;
 pub(super) const UNLOCK: &str = "fill:unlock";
+/// Pages of the iPhone's extension with no ask behind them: the app has to write its copy, or the member
+/// turned this kind of filling off.
+pub(super) const NOT_READY: &str = "not-ready";
+pub(super) const OFF: &str = "off";
 const SCREEN_LOCK: &str = "fill:screen-lock";
 /// More would be a list nobody reads: past it the search finds the rest.
 const MOST_ROWS: usize = 100;
@@ -133,10 +138,12 @@ impl RoomScreen for TurnOn {
         } else {
             content.extend(Self::steps(b));
         }
-        let allowed = b
+        let (allowed, codes) = b
             .door
             .locker_fill()
-            .map_or_else(Allowed::default, |desk| desk.allowed());
+            .map_or((Allowed::default(), true), |desk| {
+                (desk.allowed(), desk.fills_codes())
+            });
         let mut switches = vec![
             form::toggle(
                 &mut b.sel,
@@ -145,14 +152,18 @@ impl RoomScreen for TurnOn {
                 allowed.logins,
             )
             .build(),
-            form::toggle(
-                &mut b.sel,
-                "codes",
-                &words::fill_on_codes(EN),
-                allowed.codes,
-            )
-            .build(),
         ];
+        if codes {
+            switches.push(
+                form::toggle(
+                    &mut b.sel,
+                    "codes",
+                    &words::fill_on_codes(EN),
+                    allowed.codes,
+                )
+                .build(),
+            );
+        }
         if self.grant != FollowGrant::Limited {
             switches.push(
                 form::toggle(
@@ -175,8 +186,14 @@ impl RoomScreen for TurnOn {
                 .into_block(),
             blocks::footnote(&words::fill_on_note(EN)),
         ]);
+        if !codes {
+            content.push(blocks::footnote(&words::fill_on_no_codes(EN)));
+        }
         if b.door.platform() == "android" {
             content.push(blocks::footnote(&words::fill_on_chrome(EN)));
+        }
+        if b.door.platform() == "ios" && allowed.passkeys {
+            content.push(blocks::footnote(&words::fill_on_more_ios(EN)));
         }
         page.ready(content).build()
     }
@@ -545,7 +562,28 @@ impl FillRoom {
         place: &Place,
         site_name: &str,
         user_name: &str,
+        backup: Option<Backup>,
     ) -> wire::Room {
+        let first = match backup {
+            Some(Backup::Off) => Some(words::passkey_backup_off(EN)),
+            Some(Backup::Stopped) => Some(words::passkey_backup_stopped(EN)),
+            _ => None,
+        };
+        if let Some(first) = first {
+            let not_now = quiet(b, "passkey/not-now", &words::fill_not_now(EN), "fill:close");
+            return self
+                .sheet(b, &words::passkey_new_title(EN))
+                .ready(vec![
+                    blocks::explained(
+                        blocks::glyph("Backup", "app.locker"),
+                        &first,
+                        &words::passkey_backup_why(EN),
+                        None,
+                    ),
+                    blocks::action_stack(vec![not_now]),
+                ])
+                .build();
+        }
         let site = place.shown();
         let named = if site_name.is_empty() {
             &site
@@ -571,7 +609,7 @@ impl FillRoom {
             "passkey:create",
         );
         let not_now = quiet(b, "passkey/not-now", &words::fill_not_now(EN), "fill:close");
-        let kept = if backs_up(b.door) {
+        let kept = if backup.is_some() || backs_up(b.door) {
             words::passkey_kept_backup(EN)
         } else {
             words::passkey_kept(EN)
@@ -730,6 +768,7 @@ impl FillRoom {
                 Ok(Made::Already) => {
                     self.done(Fill::Ended(wire::ShellFillEnded { already_here: true }))
                 }
+                Ok(Made::BackUpFirst(_)) => Outcome::default(),
                 Err(refusal) => refuse(&refusal, &words::passkey_new_failed(EN)),
             },
             About::PasskeyUse { .. } => Outcome::default(),
@@ -808,7 +847,12 @@ impl RoomScreen for FillRoom {
             },
         )) = held
         else {
-            return self.said(b, &words::fill_closed(EN));
+            let sentence = match self.id.as_str() {
+                NOT_READY => words::fill_not_ready(EN),
+                OFF => words::fill_off(EN),
+                _ => words::fill_closed(EN),
+            };
+            return self.said(b, &sentence);
         };
         match (&self.stage, &about) {
             (Stage::Choose(logins), About::Save { .. }) => self.choose(b, logins),
@@ -818,9 +862,10 @@ impl RoomScreen for FillRoom {
                 About::PasskeyNew {
                     site_name,
                     user_name,
+                    backup,
                     ..
                 },
-            ) => self.passkey_new(b, &place, site_name, user_name),
+            ) => self.passkey_new(b, &place, site_name, user_name, *backup),
             (_, About::Fill { .. } | About::PasskeyUse { .. }) if !opened => {
                 self.wall(b, &desk, &place.shown())
             }
@@ -947,7 +992,7 @@ fn backs_up(door: &dyn Door) -> bool {
 fn sentence(refusal: &Refusal, otherwise: &str) -> String {
     match refusal {
         Refusal::Ended | Refusal::Closed => words::fill_closed(EN),
-        Refusal::NeverOpened => words::fill_never_opened(EN),
+        Refusal::NotReady => words::fill_not_ready(EN),
         Refusal::Gone => words::fill_gone(EN),
         Refusal::Damaged => words::fill_damaged(EN),
         Refusal::Nothing => words::fill_nothing(EN),

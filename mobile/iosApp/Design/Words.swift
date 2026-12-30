@@ -62,7 +62,6 @@ public enum KitWords {
     public static let NOTE_EDITOR_BODY = "Note"
     public static let NOTE_EDITOR_BODY_HINT = "Start writing"
     public static let OPEN = "Open"
-    public static let OPEN_CENTRAID = "Open Centraid"
     public static let OPEN_DAY_PROMPT = "Open Centraid to see your day."
     public static let OPENING = "Opening"
     public static let PAUSE = "Pause"

@@ -287,7 +287,7 @@ enum PhotoGridMath {
     static func unresolvedPhotoReferences(_ references: [String], resolved: Set<String>) -> [String] {
         var seen = Set<String>()
         return references.filter { ref in
-            !resolved.contains(ref) && seen.insert(ref).inserted && RoomStore.isOpaquePhotoReference(ref)
+            !resolved.contains(ref) && seen.insert(ref).inserted && PhotoContentLocation.isOpaque(ref)
         }
     }
 }
@@ -336,7 +336,7 @@ struct PhotoGridReferences: Equatable {
         resolve: @MainActor ([String]) async -> [String: PhotoContentLocation],
         publish: ([String: PhotoContentLocation]) -> Void
     ) async {
-        let size = RoomStore.photoBatchSize
+        let size = PhotoContentLocation.batchSize
         let start = max(0, min(index, ids.count - size))
         let ordered = start == 0 ? ids : Array(ids[start...] + ids[..<start])
         let missing = PhotoGridMath.unresolvedPhotoReferences(ordered, resolved: resolved)

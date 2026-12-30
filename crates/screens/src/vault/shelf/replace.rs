@@ -568,6 +568,8 @@ impl Shelf {
         inner.room = None;
         inner.holdings.remove(at);
         files::delete_vault(front.dir(), &path);
+        self.filling()
+            .erased(self.secrets.identity_of(&aside.vault_id).as_deref());
         self.secrets.forget_identity(&aside.vault_id);
         Ok(self.set_foreground(inner, Some(incoming.to_owned())))
     }

@@ -113,7 +113,7 @@ final class ShellModel: ObservableObject {
     func reopenForRestore() {
         rooms?.clearWidgetSnapshots()
         let directory = Self.vaultDirectory
-        var configuration = Core.Configuration(shelf: directory, devSeed: Self.devSeedHex)
+        var configuration = Self.configuration(directory)
         configuration.restoreDamaged = true
         Task.detached(priority: .userInitiated) {
             do {
@@ -131,9 +131,23 @@ final class ShellModel: ObservableObject {
         }
     }
 
+    private static func configuration(_ directory: String) -> Core.Configuration {
+        let folder = fillFolder
+        if let folder { VaultFileProtection.secure(fill: folder) }
+        return Core.Configuration(shelf: directory, devSeed: devSeedHex, fillFolder: folder?.path)
+    }
+
+    /// A UI test's copy of the vaults never becomes what this phone fills.
+    private static var fillFolder: URL? {
+        #if DEBUG
+        if uiTestRoster != nil { return nil }
+        #endif
+        return LockerFillStore.folder
+    }
+
     func openCore() {
         let directory = Self.vaultDirectory
-        let configuration = Core.Configuration(shelf: directory, devSeed: Self.devSeedHex)
+        let configuration = Self.configuration(directory)
         vaultUnopened = false
         Task.detached(priority: .userInitiated) {
             do {
@@ -297,7 +311,8 @@ final class ShellModel: ObservableObject {
     private func attach(_ core: Core) {
         NotificationStartupTrace.mark(.coreAttachStarted)
         let store = ScreenStore(core: core)
-        let roomStore = RoomStore(core: core)
+        let lockerFill = Self.fillFolder.map { LockerFill(core: core, folder: $0) }
+        let roomStore = RoomStore(core: core, lockerFill: lockerFill)
         store.onOpenRoute = { [weak self] route in self?.open(route) }
         store.onHomeAppeared = { [weak self] in
             if self?.restoreAsked == true {
@@ -336,6 +351,7 @@ final class ShellModel: ObservableObject {
             }
             NotificationStartupTrace.mark(.storePublished)
             storeStarted = true
+            lockerFill?.say()
             let queued = queuedFacts
             queuedFacts = []
             for fact in queued { store.report(fact) }

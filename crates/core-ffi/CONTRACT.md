@@ -84,21 +84,13 @@ In single-vault mode `path` is the only required key. `create` defaults to `true
 
 Test: `a_configuration_defaults_to_founding_and_an_explicit_choice_wins` (`src/marshal.rs`)
 
-**A process that only fills in other apps** (the iPhone's fill extension, #1301) opens one vault with `fillOnly`:
+**The folder of what can be filled in other apps** (the iPhone, #1301) is `fillFolder`, an absolute path, in either form. The core keeps one sealed copy there of the logins and passkeys the vault in front may fill, with how that vault’s backup stands, and writes what the fill extension leaves beside it. The copy is written again when a request moves the backup’s record. Without the key nothing is copied, which is what Android sends: its fill pages run in the app's own process.
 
-```json
-{
-  "path": "/…/vault.db",
-  "create": false,
-  "fillOnly": true,
-  "storageKey": "<64 hex characters>",
-  "vault": { "seed": "<128 lowercase hex characters>", "index": 0 }
-}
-```
+The copy's key never crosses `centraid_open`. The app says it with `LockerFillCopy` over `centraid_call`, and does what `LockerFillCopied` answers: keep the key, delete it, or make a new one and say that. No answer leaves the key as it is. The [Locker ruling](../../.agents/skills/product/rulings/locker.md) says what the copy may hold and when it goes.
 
-It opens no writer, founds nothing and changes no file of the vault's. Its handle answers `locker_fill` (59), the rooms that opens and their lifecycle, and refuses every other request with `ERROR_CODE_PEER_UNREACHABLE`. `storageKey` is the secret the phone keeps its storage under, needed when the vault's file is sealed; it is a second secret of this configuration, and it is refused without `fillOnly`. What the member keeps from there (a login, a changed password, a passkey) is left sealed under that secret in `<path>.handoff/`, and the app's own core writes it through the ordinary commands when it opens, returns to the front or starts a fill, then deletes it. Only one process of the two may hold a writer, which is why the extension never does.
+**The fill extension links none of this library's five symbols.** It links [`centraid-fill-ffi`](../fill-ffi/src/lib.rs), four functions over that folder under the same buffer and panic rules (clauses 1, 2 and 9), which both take from [`centraid-ffi-buffer`](../ffi-buffer/src/lib.rs). None of them can open a vault, and a request for anything but the pages that fill is answered `not_done`.
 
-Tests: `a_fill_only_open_takes_the_storage_key_and_quotes_none_it_cannot_read` (`src/marshal.rs`); `a_process_that_only_fills_writes_nothing_to_the_vault_and_the_app_keeps_what_it_left`, `a_process_that_only_fills_answers_nothing_else` and `what_is_left_beside_a_sealed_vault_is_sealed_too` (`crates/core/tests/suite/locker_fill.rs`)
+Tests: `the_folder_of_the_fill_copy_is_a_whole_path_or_refused` (`src/marshal.rs`); `a_shelf_keeps_the_fill_copy_in_the_folder_it_is_opened_with` (`tests/suite/shelf_door.rs`); `crates/core/tests/suite/locker_fill_copy.rs`; `crates/fill-ffi/tests/door.rs`
 
 ## 4b. The vault's seed crosses the ABI, and this library writes no key down
 

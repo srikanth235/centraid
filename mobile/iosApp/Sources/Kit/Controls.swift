@@ -751,7 +751,7 @@ struct KitKeyboardToolbar<Item, Key: View>: View {
 
     private var hide: some View {
         KitKeyboardKey(iconKey: "KeyboardHide", tint: Surface.ink, label: KitWords.NOTE_HIDE_KEYBOARD, identifier: hideIdentifier) {
-            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            AppWindow.hideKeyboard()
         }
     }
 

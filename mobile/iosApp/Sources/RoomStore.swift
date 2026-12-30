@@ -172,6 +172,7 @@ final class RoomStore: ObservableObject {
     @Published private(set) var photoContentScope = UUID()
     private let shellEffectPerformer: ShellEffectPerformer?
     private let nativeFollowReader: NativeFollowReader?
+    private let lockerFill: LockerFill?
     private var claimedEffectIDs: Set<UInt64> = []
     private var answeredEffectIDs: Set<UInt64> = []
     private var pumpTask: Task<Void, Never>?
@@ -229,8 +230,12 @@ final class RoomStore: ObservableObject {
     private var shareInboxReady = false
     private var pendingShareInbox: URL?
 
-    init(core: any ScreenCore, shellEffectPerformer: ShellEffectPerformer? = nil, nativeFollowReader: NativeFollowReader? = nil) {
+    init(
+        core: any ScreenCore, shellEffectPerformer: ShellEffectPerformer? = nil,
+        nativeFollowReader: NativeFollowReader? = nil, lockerFill: LockerFill? = nil
+    ) {
         self.core = core
+        self.lockerFill = lockerFill
         self.shellEffectPerformer = shellEffectPerformer
         self.nativeFollowReader = nativeFollowReader
     }
@@ -278,6 +283,7 @@ final class RoomStore: ObservableObject {
                     self?.resetPhotoContent()
                 }
                 if change.table == "appearance" || change.table == "shelf" { await self?.refreshAppearance() }
+                if change.table == "shelf" || change.table == LockerFill.change { self?.lockerFill?.say() }
                 if change.table == "shelf" || change.table == "vault" {
                     await self?.observeStoreAccess()
                 }
@@ -409,7 +415,7 @@ final class RoomStore: ObservableObject {
         open.platform = "ios"
         open.timeZone = TimeZone.current.identifier
         open.photoDeleteSupported = Self.photoDeleteSupported
-        open.biometry = Self.biometry
+        open.biometry = OwnerCheckOutcome.biometry
         open.firstWeekday = Self.firstWeekday
         open.currency = Locale.current.currency?.identifier ?? ""
         open.noCamera = !VNDocumentCameraViewController.isSupported
@@ -430,7 +436,7 @@ final class RoomStore: ObservableObject {
         open.platform = "ios"
         open.timeZone = TimeZone.current.identifier
         open.photoDeleteSupported = Self.photoDeleteSupported
-        open.biometry = Self.biometry
+        open.biometry = OwnerCheckOutcome.biometry
         open.firstWeekday = Self.firstWeekday
         open.currency = Locale.current.currency?.identifier ?? ""
         open.noCamera = !VNDocumentCameraViewController.isSupported
@@ -442,20 +448,6 @@ final class RoomStore: ObservableObject {
 
     private static var firstWeekday: UInt32 {
         UInt32((Calendar.current.firstWeekday + 5) % 7 + 1)
-    }
-
-    private static var biometry: String {
-        let context = LAContext()
-        var error: NSError?
-        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
-            return "passcode"
-        }
-        switch context.biometryType {
-        case .faceID: return "face"
-        case .touchID: return "fingerprint"
-        case .opticID: return "optic"
-        default: return "passcode"
-        }
     }
 
     private lazy var cannotOpen = Self.closedSchemes()
@@ -503,7 +495,10 @@ final class RoomStore: ObservableObject {
         } else {
             backgrounded = false
             cannotOpen = Self.closedSchemes()
-            if started { documentText.refresh(core: core) }
+            if started {
+                lockerFill?.say()
+                documentText.refresh(core: core)
+            }
         }
         let roomReq = Self.lifecycleRequest(foreground ? .foreground : .background)
         Task { [weak self] in
@@ -890,8 +885,6 @@ final class RoomStore: ObservableObject {
         photoContentScope = UUID()
     }
 
-    nonisolated static let photoBatchSize = 100
-
     func photoContentPaths(
         _ references: [String],
         instance: UInt64,
@@ -917,12 +910,12 @@ final class RoomStore: ObservableObject {
         active: () -> Bool
     ) async -> [String: PhotoContentLocation] {
         guard active() else { return [:] }
-        let refs = Set(references.filter(Self.isOpaquePhotoReference)).sorted()
+        let refs = Set(references.filter(PhotoContentLocation.isOpaque)).sorted()
 
         var locations: [String: PhotoContentLocation] = [:]
-        for start in stride(from: 0, to: refs.count, by: Self.photoBatchSize) {
+        for start in stride(from: 0, to: refs.count, by: PhotoContentLocation.batchSize) {
             guard active() else { return [:] }
-            let slice = refs[start..<min(start + Self.photoBatchSize, refs.count)]
+            let slice = refs[start..<min(start + PhotoContentLocation.batchSize, refs.count)]
             var request = Centraid_Core_V1_Request()
             request.contentUrls = .with {
                 $0.refs = slice.map { id in
@@ -1014,17 +1007,6 @@ final class RoomStore: ObservableObject {
 
     nonisolated static func drawsWhole(_ mediaType: String) -> Bool {
         mediaType.hasPrefix("image/") || mediaType.hasPrefix("application/pdf") || mediaType.hasPrefix("video/")
-    }
-
-    nonisolated static func isOpaquePhotoReference(_ value: String) -> Bool {
-        guard !value.isEmpty, !value.hasPrefix("/") else { return false }
-        if UUID(uuidString: value) != nil { return true }
-        if value.contains(":") {
-            let lower = value.lowercased()
-            if value.contains("://") || ["file:", "http:", "https:", "content:", "ph:", "assets-library:"]
-                .contains(where: lower.hasPrefix) { return false }
-        }
-        return !FileManager.default.fileExists(atPath: value)
     }
 
     @discardableResult
@@ -3320,7 +3302,7 @@ final class RoomStore: ObservableObject {
             }
             if DevOwner.present {
                 activeOwnerCheck = nil
-                answer(effect, instance: instance, outcome: Self.ownerCheckOutcome(
+                answer(effect, instance: instance, outcome: OwnerCheckOutcome.of(
                     available: true, errorCode: nil, passed: true
                 ))
                 return
@@ -3333,7 +3315,7 @@ final class RoomStore: ObservableObject {
                 ownerContext = nil
                 guard ownerTicket == ownerCheckGeneration else { return }
                 activeOwnerCheck = nil
-                answer(effect, instance: instance, outcome: Self.ownerCheckOutcome(
+                answer(effect, instance: instance, outcome: OwnerCheckOutcome.of(
                     available: false, errorCode: policyError?.code, passed: false
                 ))
                 return
@@ -3349,7 +3331,7 @@ final class RoomStore: ObservableObject {
                     else { return }
                     self.ownerContext = nil
                     self.activeOwnerCheck = nil
-                    self.answer(effect, instance: instance, outcome: Self.ownerCheckOutcome(
+                    self.answer(effect, instance: instance, outcome: OwnerCheckOutcome.of(
                         available: true, errorCode: (error as? LAError)?.code.rawValue, passed: passed
                     ))
                 }
@@ -3378,6 +3360,8 @@ final class RoomStore: ObservableObject {
             case "notifications":
                 let settings = await UNUserNotificationCenter.current().notificationSettings()
                 grant.grant = Self.followGrant(settings.authorizationStatus)
+            case "autofill":
+                grant.grant = await LockerFill.phoneFills() ? .granted : .refused
             default:
                 answer(effect, instance: instance, failed: EffectReason.unavailable)
                 return
@@ -4185,39 +4169,6 @@ final class RoomStore: ObservableObject {
         case .notDetermined: return .unspecified
         @unknown default: return .unspecified
         }
-    }
-
-    static func ownerCheckOutcome(available: Bool, errorCode: Int?, passed: Bool) -> Centraid_Core_V1_ShellEffectResult.OneOf_Outcome {
-        var owner = Centraid_Core_V1_ShellOwner()
-        if !available {
-            if errorCode == LAError.passcodeNotSet.rawValue {
-                owner.noPasscode = true
-                return .owner(owner)
-            }
-            var failed = Centraid_Core_V1_ShellFailed()
-            failed.grant = .unavailable
-            failed.reason = EffectReason.unavailable
-            return .failed(failed)
-        }
-        if passed {
-            owner.passed = true
-            return .owner(owner)
-        }
-        if let errorCode, [LAError.userCancel.rawValue, LAError.systemCancel.rawValue, LAError.appCancel.rawValue].contains(errorCode) {
-            owner.cancelled = true
-            return .owner(owner)
-        }
-        if errorCode == LAError.passcodeNotSet.rawValue {
-            owner.noPasscode = true
-            return .owner(owner)
-        }
-        if errorCode == LAError.authenticationFailed.rawValue {
-            return .owner(owner) // The OS denied the owner's check.
-        }
-        var failed = Centraid_Core_V1_ShellFailed()
-        failed.grant = .unavailable
-        failed.reason = EffectReason.unavailable
-        return .failed(failed)
     }
 
     private static func followGrant(_ status: AVAuthorizationStatus) -> Centraid_Core_V1_FollowGrant {
