@@ -117,9 +117,9 @@ internal object MemberWidgets {
         val base = if (nav) navigation(context) else Intent(context, WidgetButton::class.java)
         val intent = base.putExtra(SLOT, slot).putExtra(OWNER, owner).putExtra(RECIPE, id)
             .putExtra(TOKEN, token).putExtra(ITEM, item)
-        val code = (slot.toString() + owner + id + token).hashCode()
-        return if (nav) PendingIntent.getActivity(context, code, intent, PendingIntent.FLAG_IMMUTABLE)
-        else PendingIntent.getBroadcast(context, code, intent, PendingIntent.FLAG_IMMUTABLE)
+        intent.addCategory(UUID.nameUUIDFromBytes("$owner/$id/$token".toByteArray()).toString())
+        return if (nav) PendingIntent.getActivity(context, slot, intent, PendingIntent.FLAG_IMMUTABLE)
+        else PendingIntent.getBroadcast(context, slot, intent, PendingIntent.FLAG_IMMUTABLE)
     }
 
     private fun navigation(context: Context) = Intent(context, MainActivity::class.java)

@@ -3,9 +3,12 @@ package org.centraid.android.glance
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.drawable.Icon
+import android.os.Build
 import android.util.TypedValue
 import android.widget.FrameLayout
 import android.widget.RemoteViews
@@ -89,7 +92,10 @@ internal object MemberViews {
     fun empty(context: Context, slot: Int, missing: Boolean): RemoteViews =
         RemoteViews(context.packageName, R.layout.member_placeholder).apply {
             if (slot > 0) {
-                val choose = Intent(context, ChooseWidgetActivity::class.java).putExtra(MemberWidgets.SLOT, slot)
+                val choose = Intent(context, ChooseWidgetActivity::class.java)
+                    .setAction(android.appwidget.AppWidgetManager.ACTION_APPWIDGET_CONFIGURE)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .putExtra(MemberWidgets.SLOT, slot)
                 setTextViewText(R.id.member_placeholder, if (missing) KitWords.WIDGET_CHOOSE_ANOTHER else KitWords.WIDGET_CHOOSE)
                 setOnClickPendingIntent(
                     R.id.member_placeholder, PendingIntent.getActivity(context, slot, choose, PendingIntent.FLAG_IMMUTABLE),
@@ -107,7 +113,7 @@ internal object MemberViews {
         fun RemoteViews.link(view: Int, token: String, item: String = token, navigation: Boolean = true) {
             MemberWidgets.link(context, slot, owner, card.id, token, item, navigation)?.let { setOnClickPendingIntent(view, it) }
         }
-        return RemoteViews(context.packageName, R.layout.member_widget).apply {
+        val body = RemoteViews(context.packageName, R.layout.member_widget).apply {
             link(R.id.member_base, card.open_token)
             show(R.id.member_card, photo == null)
             show(R.id.member_image, photo != null)
@@ -125,8 +131,10 @@ internal object MemberViews {
                 setTextViewTextSize(R.id.member_title, TypedValue.COMPLEX_UNIT_SP, 14f)
                 if (single != null) {
                     show(R.id.member_glyph, true)
-                    setImageViewBitmap(R.id.member_glyph, icon(context, single.icon, false))
-                    setTextColor(R.id.member_title, context.getColor(colors(single.icon).first))
+                    glyph(context, R.id.member_glyph, single.icon, false)
+                    val ink = colors(single.icon).first
+                    if (Build.VERSION.SDK_INT >= 31) setColor(R.id.member_title, "setTextColor", ink)
+                    else setTextColor(R.id.member_title, context.getColor(ink))
                 }
             }
             show(R.id.member_add, card.button != null)
@@ -143,8 +151,8 @@ internal object MemberViews {
                 val button = line.button
                 if (button != null) {
                     val id = when {
-                        line.style.value == 1 -> R.id.member_mark
-                        single != null && line.style.value == 2 -> R.id.member_below
+                        line.style == MemberWidgetStyle.MEMBER_WIDGET_STYLE_LIST -> R.id.member_mark
+                        single != null && line.style == MemberWidgetStyle.MEMBER_WIDGET_STYLE_NUMBER -> R.id.member_below
                         else -> R.id.member_button
                     }
                     row.show(id, true)
@@ -156,22 +164,30 @@ internal object MemberViews {
                 addView(R.id.member_rows, row)
             }
         }
+        return RemoteViews(context.packageName, R.layout.member_frame).apply {
+            removeAllViews(R.id.member_frame)
+            addView(R.id.member_frame, body)
+        }
     }
 
     private fun line(context: Context, card: MemberWidgetCard, line: MemberWidgetLine, images: Map<String, Bitmap>): RemoteViews =
         RemoteViews(context.packageName, R.layout.member_line).apply {
             val single = card.lines.size == 1
-            val type = line.style.value
+            val type = line.style
             val compact = card.size.value == 1
-            val metric = single && (type == 2 || type == 4 || line.percent != null)
-            val icon = when {
-                type == 6 -> images[line.photo_id]
-                type == 7 && !compact -> icon(context, line.icon)
-                else -> null
-            }
-            if (icon != null) {
+            val metric = single && (
+                type == MemberWidgetStyle.MEMBER_WIDGET_STYLE_NUMBER ||
+                    type == MemberWidgetStyle.MEMBER_WIDGET_STYLE_COUNTDOWN || line.percent != null
+                )
+            if (type == MemberWidgetStyle.MEMBER_WIDGET_STYLE_ROW && !compact) {
                 show(R.id.member_mark, true)
-                setImageViewBitmap(R.id.member_mark, icon)
+                glyph(context, R.id.member_mark, line.icon, true)
+            }
+            if (type == MemberWidgetStyle.MEMBER_WIDGET_STYLE_PHOTO) {
+                images[line.photo_id]?.let {
+                    show(R.id.member_mark, true)
+                    setImageViewBitmap(R.id.member_mark, it)
+                }
             }
             describe(R.id.member_row, line.spoken)
             show(R.id.member_text, !single || line.text != card.title || (line.detail.isEmpty() && line.percent == null))
@@ -179,17 +195,19 @@ internal object MemberViews {
             if (line.unit.isNotEmpty()) {
                 value.append(" ").append(line.unit, android.text.style.RelativeSizeSpan(0.62f), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
-            if (type == 1 || type == 5) {
-                value.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.NORMAL), 0, value.length, 0)
+            if (type != MemberWidgetStyle.MEMBER_WIDGET_STYLE_LIST &&
+                type != MemberWidgetStyle.MEMBER_WIDGET_STYLE_TEXT && value.isNotEmpty()
+            ) {
+                value.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0, value.length, 0)
             }
             setTextViewText(R.id.member_text, value)
             if (metric) setTextViewTextSize(R.id.member_text, TypedValue.COMPLEX_UNIT_SP, 24f)
             setInt(R.id.member_text, "setMaxLines", when {
-                type == 5 && single -> if (compact) 5 else 8
+                type == MemberWidgetStyle.MEMBER_WIDGET_STYLE_TEXT && single -> if (compact) 5 else 8
                 metric -> 2
                 else -> 1
             })
-            val due = type == 1 && !compact && line.detail.isNotEmpty()
+            val due = type == MemberWidgetStyle.MEMBER_WIDGET_STYLE_LIST && !compact && line.detail.isNotEmpty()
             if (due) {
                 show(R.id.member_due, true)
                 setTextViewText(R.id.member_due, line.detail)
@@ -212,7 +230,20 @@ internal object MemberViews {
             "Pill", "Glass" -> R.color.centraid_app_health_text to R.color.centraid_app_health_tint
             else -> R.color.centraid_app_reminders_text to R.color.centraid_app_reminders_tint
         }
-    private fun icon(context: Context, key: String, tile: Boolean = true): Bitmap {
+
+    private fun RemoteViews.glyph(context: Context, view: Int, key: String, tile: Boolean) {
+        if (Build.VERSION.SDK_INT < 31) {
+            setImageViewBitmap(view, icon(context, key, tile))
+            return
+        }
+        fun themed(night: Int): Icon {
+            val style = context.createConfigurationContext(Configuration().apply { uiMode = night })
+            return Icon.createWithBitmap(icon(style, key, tile))
+        }
+        setIcon(view, "setImageIcon", themed(Configuration.UI_MODE_NIGHT_NO), themed(Configuration.UI_MODE_NIGHT_YES))
+    }
+
+    private fun icon(context: Context, key: String, tile: Boolean): Bitmap {
         val (ink, fill) = colors(key)
         val density = context.resources.displayMetrics.density
         val edge = ((if (tile) 32 else 18) * density).roundToInt()

@@ -2,7 +2,10 @@ package org.centraid.android.glance
 
 import android.app.PendingIntent
 import android.content.Context
+import android.graphics.Bitmap
 import android.util.AtomicFile
+import android.view.View
+import android.widget.ImageView
 import android.widget.FrameLayout
 import android.widget.TextView
 import centraid.core.v1.MemberWidgetButton
@@ -84,6 +87,7 @@ class MemberWidgetTest {
         val first = button("first")
         val next = button("next")
         assertTrue(first.isImmutable)
+        assertFalse(button("FB") == button("Ea"))
         assertTrue(first.isBroadcast)
         assertEquals("first", shadowOf(first).savedIntent.getStringExtra(MemberWidgets.TOKEN))
         assertEquals("next", shadowOf(next).savedIntent.getStringExtra(MemberWidgets.TOKEN))
@@ -100,6 +104,46 @@ class MemberWidgetTest {
             assertEquals("Complete reminder", mark.contentDescription)
             assertEquals(slot > 0, mark.isClickable)
             assertEquals("Reminder due today", view.findViewById<android.view.View>(R.id.member_row).contentDescription)
+        }
+    }
+
+    @Test
+    fun changingTheContentsOfAReusedSlotRemovesThePhotoAndTheOldControls() {
+        val album = card.copy(
+            title = "Album",
+            button = null,
+            lines = listOf(MemberWidgetLine(style = MemberWidgetStyle.MEMBER_WIDGET_STYLE_PHOTO, photo_id = "p")),
+        )
+        val bitmap = Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888)
+        val picture = MemberViews.draw(context, album, mapOf("p" to bitmap), "owner", 3)
+        val reminders = MemberViews.draw(context, card, emptyMap(), "owner", 3)
+        val view = picture.apply(context, FrameLayout(context))
+        assertEquals("Album", view.findViewById<TextView>(R.id.member_caption).text)
+        reminders.reapply(context, view)
+        assertNull(view.findViewById<ImageView>(R.id.member_image).drawable)
+        assertTrue(view.findViewById<TextView>(R.id.member_caption).text.isEmpty())
+        assertTrue(view.findViewById<View>(R.id.member_add).isClickable)
+        picture.reapply(context, view)
+        assertFalse(view.findViewById<View>(R.id.member_add).isClickable)
+        assertNull(view.findViewById<View>(R.id.member_mark))
+    }
+
+    @Test
+    fun rightToLeftKeepsTheTickAtTheStartAndTheDueDateAtTheEnd() {
+        for (direction in listOf(View.LAYOUT_DIRECTION_LTR, View.LAYOUT_DIRECTION_RTL)) {
+            val view = MemberViews.draw(context, card, emptyMap(), "owner", 3).apply(context, FrameLayout(context))
+            view.layoutDirection = direction
+            view.measure(
+                View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
+            )
+            view.layout(0, 0, 900, 400)
+            val tick = view.findViewById<View>(R.id.member_mark)
+            val due = view.findViewById<View>(R.id.member_due)
+            assertEquals(View.TEXT_ALIGNMENT_VIEW_START, view.findViewById<View>(R.id.member_text).textAlignment)
+            assertEquals(View.TEXT_ALIGNMENT_VIEW_END, due.textAlignment)
+            assertTrue(tick.width > 0 && due.width > 0)
+            assertEquals(direction == View.LAYOUT_DIRECTION_RTL, tick.left > due.left)
         }
     }
 

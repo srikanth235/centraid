@@ -247,6 +247,7 @@
 
         <activity
             android:name=".glance.ChooseWidgetActivity"
+            android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:excludeFromRecents="true"
             android:exported="true">
