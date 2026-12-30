@@ -102,10 +102,7 @@ fn since(times: &Times<'_>, contact: &Contact) -> Option<Since> {
 }
 
 /// Whose turn it is: the person furthest past the gap the member chose.
-pub(super) fn overdue<'f>(
-    times: &Times<'_>,
-    facts: &'f [Fact],
-) -> Option<(&'f Contact, Since)> {
+pub(super) fn overdue<'f>(times: &Times<'_>, facts: &'f [Fact]) -> Option<(&'f Contact, Since)> {
     facts
         .iter()
         .filter_map(|fact| match fact {
@@ -290,7 +287,11 @@ impl<'f> Pen<'f, '_> {
             return;
         }
         for (id, title, rev, due) in tasks.rows.iter().take(3) {
-            let detail = if medium { self.due(*due) } else { String::new() };
+            let detail = if medium {
+                self.due(*due)
+            } else {
+                String::new()
+            };
             self.view.rows.push(Self::tick(id, title, *rev, &detail));
         }
         self.view.drawing = Drawing::List;
@@ -814,13 +815,19 @@ impl<'f> Pen<'f, '_> {
         self.view.picture = near.guest.map(|(_, name, hash)| face(name, hash));
         let title = clipped(&event.title, 60);
         let (label, answer) = if event.all_day {
-            (if today { "Today".into() } else { day.clone() }, "All day".into())
+            (
+                if today { "Today".into() } else { day.clone() },
+                "All day".into(),
+            )
         } else if event.start <= now {
             ("Now, until".into(), self.times.time(event.end))
         } else if last_hour {
             (start.clone(), String::new())
         } else {
-            (if today { "Next".into() } else { day.clone() }, start.clone())
+            (
+                if today { "Next".into() } else { day.clone() },
+                start.clone(),
+            )
         };
         self.view.spoken = if event.all_day {
             format!("{title}, {} all day", day.to_lowercase())
@@ -889,11 +896,15 @@ impl<'f> Pen<'f, '_> {
         let time = self.times.time(event.start);
         let row = match (place, event.all_day) {
             (Some(place), true) => Row::new(place, "", "MapPin"),
-            (Some(place), false) => Row::new(&format!("{}, {time}", clipped(place, 60)), "", "MapPin"),
-            (None, true) => return None,
-            (None, false) if event.end > event.start => {
-                Row::new(&format!("{time} to {}", self.times.time(event.end)), "", "Clock")
+            (Some(place), false) => {
+                Row::new(&format!("{}, {time}", clipped(place, 60)), "", "MapPin")
             }
+            (None, true) => return None,
+            (None, false) if event.end > event.start => Row::new(
+                &format!("{time} to {}", self.times.time(event.end)),
+                "",
+                "Clock",
+            ),
             (None, false) => Row::new(&time, "", "Clock"),
         };
         Some(row.open(Source::Event, &event.id))

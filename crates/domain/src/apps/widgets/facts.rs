@@ -131,10 +131,7 @@ pub(super) enum Fact {
     Reach(String, Option<String>, Option<String>),
 }
 
-fn json<T: serde::de::DeserializeOwned>(
-    r: &rusqlite::Row<'_>,
-    pos: usize,
-) -> rusqlite::Result<T> {
+fn json<T: serde::de::DeserializeOwned>(r: &rusqlite::Row<'_>, pos: usize) -> rusqlite::Result<T> {
     serde_json::from_str(&r.get::<_, String>(pos)?).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(pos, rusqlite::types::Type::Text, Box::new(e))
     })
@@ -255,9 +252,7 @@ fn fact(r: &rusqlite::Row<'_>) -> rusqlite::Result<Fact> {
             id()?,
             Place {
                 name: r.get(2)?,
-                at: r
-                    .get::<_, Option<f64>>(3)?
-                    .zip(r.get::<_, Option<f64>>(4)?),
+                at: r.get::<_, Option<f64>>(3)?.zip(r.get::<_, Option<f64>>(4)?),
             },
             r.get(5)?,
         ),
@@ -430,14 +425,7 @@ pub(super) const NEAR: Read<Fact> = read(
             param("person", ParamTy::OptId),
         ],
         reads: &["event", "event_guest", "person", "contact_point"],
-        across: &[
-            "entity",
-            "vault",
-            "person_date",
-            "edge",
-            "task",
-            "document",
-        ],
+        across: &["entity", "vault", "person_date", "edge", "task", "document"],
         bound: 160,
         cursor: &[],
     },

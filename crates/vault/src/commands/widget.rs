@@ -15,8 +15,8 @@ macro_rules! choices {
 choices!(Size, Small, Medium, Large);
 choices!(Layout, Single, MyDay, Week, Mix);
 choices!(
-    Source, List, Filter, Note, Person, Goal, Album, Photo, Event, Document, Water, Medicines, Events,
-    Birthdays, Payments, Reminders, Spending, Sleep, Touch, Memories
+    Source, List, Filter, Note, Person, Goal, Album, Photo, Event, Document, Water, Medicines,
+    Events, Birthdays, Payments, Reminders, Spending, Sleep, Touch, Memories
 );
 choices!(
     Look, Own, Terracotta, Blue, Green, Purple, Yellow, Quiet, Photo, Phone

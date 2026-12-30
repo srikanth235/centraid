@@ -197,7 +197,12 @@ impl Yours {
                 .zip(&cards)
                 .map(|(saved, card)| {
                     let id = &saved.id;
-                    tile(b, &format!("widget/{id}"), format!("{ROOT}/edit/{id}"), card)
+                    tile(
+                        b,
+                        &format!("widget/{id}"),
+                        format!("{ROOT}/edit/{id}"),
+                        card,
+                    )
                 })
                 .collect();
             let mut section = blocks::section(&mut b.sel, "yours", &words::yours(EN));

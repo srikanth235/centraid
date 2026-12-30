@@ -59,7 +59,9 @@ impl Pen<'_, '_> {
                 .map(|e| (place(e.start), place(e.end)))
                 .filter(|(from, to)| *from < 1000 && *to > 0)
                 .collect(),
-            now: (0..=1000).contains(&now).then(|| place(self.times.clock.now)),
+            now: (0..=1000)
+                .contains(&now)
+                .then(|| place(self.times.clock.now)),
             hours: ["08:00", "12:00", "16:00", "20:00"]
                 .iter()
                 .map(|hour| self.times.hour(hour))
@@ -112,8 +114,9 @@ impl Pen<'_, '_> {
                 };
                 let next = self.times.birthday(date)?;
                 (next.days < days).then(|| {
-                    let mut row = Row::new(&turns(name, &next), &self.times.when(&next.day), "Gift")
-                        .open(Source::Person, id);
+                    let mut row =
+                        Row::new(&turns(name, &next), &self.times.when(&next.day), "Gift")
+                            .open(Source::Person, id);
                     row.picture = Some(face(name, hash.as_ref()));
                     (next.day, row)
                 })
@@ -365,10 +368,9 @@ impl Pen<'_, '_> {
             .iter()
             .filter_map(|row| row.open.clone())
             .collect::<Vec<_>>();
-        let more = self
-            .waiting()
-            .into_iter()
-            .filter(|row| row.icon != "Pill" && row.open.as_ref().is_none_or(|o| !held.contains(o)));
+        let more = self.waiting().into_iter().filter(|row| {
+            row.icon != "Pill" && row.open.as_ref().is_none_or(|o| !held.contains(o))
+        });
         rows.extend(more);
         self.settle(rows);
     }
@@ -385,8 +387,12 @@ impl Pen<'_, '_> {
             .iter()
             .find(|e| !e.all_day && e.day == self.times.day && e.start > now)
             .map(|e| {
-                Row::new(&e.title, &format!("At {}", self.times.time(e.start)), "Calendar")
-                    .open(Source::Event, &e.id)
+                Row::new(
+                    &e.title,
+                    &format!("At {}", self.times.time(e.start)),
+                    "Calendar",
+                )
+                .open(Source::Event, &e.id)
             });
         rows.extend(tonight);
         let due = self.dose_due();
@@ -603,9 +609,16 @@ impl Pen<'_, '_> {
                 let now = self.times.clock.now;
                 let doses = self.doses();
                 let next = doses.iter().find(|dose| dose.status.is_none());
-                action = next.filter(|dose| dose.ms <= now).map(|dose| self.take(dose));
+                action = next
+                    .filter(|dose| dose.ms <= now)
+                    .map(|dose| self.take(dose));
                 next.and_then(|dose| {
-                    row(&self.times.time(dose.ms), dose.name, Source::Medicines, dose.id)
+                    row(
+                        &self.times.time(dose.ms),
+                        dose.name,
+                        Source::Medicines,
+                        dose.id,
+                    )
                 })
                 .into_iter()
                 .collect()
@@ -696,9 +709,10 @@ impl Pen<'_, '_> {
     }
 
     fn mixed_item(&mut self, part: &Part, kind: &str, id: &str) -> (Vec<Row>, Option<Action>) {
-        let live = self.facts.iter().any(
-            |fact| matches!(fact, Fact::Item(item) if item.id == id && item.kind == kind),
-        );
+        let live = self
+            .facts
+            .iter()
+            .any(|fact| matches!(fact, Fact::Item(item) if item.id == id && item.kind == kind));
         if !live {
             let mut row = Row::new("Choose another", "Deleted", "");
             row.open = Some(Target::Choose);
@@ -735,7 +749,10 @@ impl Pen<'_, '_> {
             }
             Source::Goal => {
                 let name = safe_name(&item.title, "Savings goal", self.recipe.show_amounts);
-                (format!("{}%", item.percent.unwrap_or_default().clamp(0, 100)), name)
+                (
+                    format!("{}%", item.percent.unwrap_or_default().clamp(0, 100)),
+                    name,
+                )
             }
             Source::Person => match item.date.as_deref().and_then(|d| self.times.birthday(d)) {
                 Some(next) => (self.gap(next.days), turns(&item.title, &next)),

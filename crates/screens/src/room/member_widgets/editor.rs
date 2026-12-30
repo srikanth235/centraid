@@ -35,9 +35,7 @@ fn starter(code: &str) -> Option<Saved> {
     let word = json!(code);
     if let Ok(source) = serde_json::from_value::<Source>(word.clone()) {
         let recipe = Recipe::single(Part::new(source, None));
-        return recipe
-            .valid()
-            .then(|| Saved::preview(name(source), recipe));
+        return recipe.valid().then(|| Saved::preview(name(source), recipe));
     }
     let (title, recipe) = match serde_json::from_value(word).ok()? {
         Layout::MyDay => (words::my_day(EN), widgets::my_day()),
@@ -219,12 +217,20 @@ fn one_thing(b: &mut Build<'_>, recipe: &Recipe, names: &[Choice]) -> Vec<wire::
     if part.source.has_tasks() {
         fields.push(order(b, part));
     }
-    let shows = !matches!(part.source, Source::List | Source::Reminders | Source::Events) || medium;
+    let shows = !matches!(
+        part.source,
+        Source::List | Source::Reminders | Source::Events
+    ) || medium;
     if let Some(prompt) = button(part.source).filter(|_| shows) {
         fields.push(toggle(b, "button/0", &prompt, part.button));
     }
     if matches!(part.source, Source::Goal | Source::Spending) && part.countdown.is_none() {
-        fields.push(toggle(b, "amounts", &words::amounts(EN), recipe.show_amounts));
+        fields.push(toggle(
+            b,
+            "amounts",
+            &words::amounts(EN),
+            recipe.show_amounts,
+        ));
         body.push(blocks::footnote(&words::hide(EN)));
     }
     if !fields.is_empty() {
@@ -263,11 +269,7 @@ fn parts(b: &mut Build<'_>, recipe: &Recipe, names: &[Choice]) -> Vec<wire::Room
         let mut items = Vec::new();
         for (command, text, enabled) in [
             ("up", words::move_up(EN), index > 0),
-            (
-                "down",
-                words::move_down(EN),
-                index + 1 < recipe.parts.len(),
-            ),
+            ("down", words::move_down(EN), index + 1 < recipe.parts.len()),
             ("remove", words::remove(EN), mix),
         ] {
             if enabled {
@@ -308,8 +310,8 @@ fn parts(b: &mut Build<'_>, recipe: &Recipe, names: &[Choice]) -> Vec<wire::Room
             let id = format!("choose/{index}");
             body.push(item_row(b, &id, &label(part.source), &value));
         }
-        let prompt = button(part.source)
-            .filter(|_| !matches!(part.source, Source::Events | Source::Touch));
+        let prompt =
+            button(part.source).filter(|_| !matches!(part.source, Source::Events | Source::Touch));
         if let Some(prompt) = prompt {
             let field = toggle(b, &format!("button/{index}"), &prompt, part.button);
             body.push(form::form(vec![field], Vec::new(), Save::None));
@@ -608,7 +610,10 @@ impl RoomScreen for Editor {
         }
         let title = self.title(b.ui);
         let body = self.body(b, &title);
-        let new = self.original.as_ref().is_some_and(|held| held.id.is_empty());
+        let new = self
+            .original
+            .as_ref()
+            .is_some_and(|held| held.id.is_empty());
         let valid = self.draft.as_ref().is_some_and(Recipe::valid) && !title.is_empty();
         let mut save = blocks::action(
             &mut b.sel,

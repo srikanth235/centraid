@@ -69,7 +69,10 @@ impl<'a> Times<'a> {
             Some(hour) if self.clock.twelve => twelve_hour(hhmm, "AM", "PM")
                 .map_or_else(|| hour.to_owned(), |text| text.replace(":00", "")),
             Some(hour) => hour.to_owned(),
-            None => self.wall(hhmm).trim_end_matches([' ', 'A', 'P', 'M']).to_owned(),
+            None => self
+                .wall(hhmm)
+                .trim_end_matches([' ', 'A', 'P', 'M'])
+                .to_owned(),
         }
     }
 
@@ -185,7 +188,14 @@ struct Expansion<'f> {
 }
 
 impl Expansion<'_> {
-    fn made(&self, id: &str, title: &str, at: &str, end: &str, place: Place) -> Option<Appointment> {
+    fn made(
+        &self,
+        id: &str,
+        title: &str,
+        at: &str,
+        end: &str,
+        place: Place,
+    ) -> Option<Appointment> {
         let start = instant_ms(at, self.zone).ok()?;
         Some(Appointment {
             id: id.to_owned(),
@@ -299,11 +309,7 @@ impl Expansion<'_> {
 }
 
 /// Everything on today and the days after it that is not over before today starts.
-pub(super) fn events(
-    times: &mut Times<'_>,
-    facts: &[Fact],
-    days: i64,
-) -> Option<Vec<Appointment>> {
+pub(super) fn events(times: &mut Times<'_>, facts: &[Fact], days: i64) -> Option<Vec<Appointment>> {
     let zone = times.clock.zone;
     let through = shift_day(&times.day, days)?;
     let since = instant_ms(&times.day, zone).ok()?;

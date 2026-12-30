@@ -61,10 +61,7 @@ fn totals(h: &Handle) -> centraid_vault::testdoor::WidgetTotals {
 fn glass_is_once_even_when_delivered_again_after_restart() {
     let dir = tempfile::tempdir().unwrap();
     let h = phone(dir.path(), "widget-glass");
-    let id = create(
-        &h,
-        "Water", json!({"source":"water","button":true}),
-    );
+    let id = create(&h, "Water", json!({"source":"water","button":true}));
     let _other = create(&h, "Never placed", json!({"source":"events"}));
     let cards = place(&h, &[&id, &id]);
     assert_eq!(cards.len(), 1);
@@ -170,11 +167,7 @@ fn taken_marks_one_named_dose_and_a_forged_or_stale_token_cannot_act() {
             name,
         );
     }
-    let id = create(
-        &h,
-        "Medicines",
-        json!({"source":"medicines","button":true}),
-    );
+    let id = create(&h, "Medicines", json!({"source":"medicines","button":true}));
     let cards = place(&h, &[&id]);
     let token = &cards[0].button.as_ref().unwrap().token;
     let stale = tap(&h, &id, "anything");
@@ -191,10 +184,7 @@ fn taken_marks_one_named_dose_and_a_forged_or_stale_token_cannot_act() {
 fn failed_write_returns_the_original_row_and_the_button_can_retry() {
     let dir = tempfile::tempdir().unwrap();
     let h = phone(dir.path(), "widget-refused");
-    let id = create(
-        &h,
-        "Water", json!({"source":"water","button":true}),
-    );
+    let id = create(&h, "Water", json!({"source":"water","button":true}));
     let fail = |block| {
         h.with_vault(|v| Ok(centraid_vault::testdoor::interrupt_water_log(v, block)?))
             .unwrap()
@@ -300,9 +290,12 @@ fn cards(shown: &wire::RoomShown) -> Vec<(String, wire::MemberWidgetCard)> {
         for block in blocks {
             match &block.kind {
                 Some(Kind::WidgetPreview(card)) => out.push((String::new(), card.clone())),
-                Some(Kind::WidgetGallery(gallery)) => out.extend(gallery.tiles.iter().map(|tile| {
-                    (tile.selector_id.clone(), tile.card.clone().expect("a card"))
-                })),
+                Some(Kind::WidgetGallery(gallery)) => out.extend(
+                    gallery
+                        .tiles
+                        .iter()
+                        .map(|tile| (tile.selector_id.clone(), tile.card.clone().expect("a card"))),
+                ),
                 Some(Kind::Section(section)) => walk(&section.blocks, out),
                 _ => {}
             }
@@ -469,9 +462,15 @@ fn a_countdown_offers_only_its_own_choices_and_ticks_the_list_that_is_picked() {
     for word in ["A dot for each day", "The date", "What is left to do"] {
         assert!(view.contains(word), "{view}");
     }
-    assert!(!view.contains("Show amounts") && !view.contains("Large"), "{view}");
+    assert!(
+        !view.contains("Show amounts") && !view.contains("Large"),
+        "{view}"
+    );
     let card = &cards(&draft)[0].1;
-    assert_eq!((card.ground.as_str(), card.dots.unwrap().lit), ("terracotta", 36));
+    assert_eq!(
+        (card.ground.as_str(), card.dots.unwrap().lit),
+        ("terracotta", 36)
+    );
     let purple = last(send(&h, &draft, option("look", "purple")));
     assert_eq!(cards(&purple)[0].1.ground, "purple");
     let bare = last(send(&h, &purple, flag("field/dots", false)));
@@ -516,10 +515,7 @@ fn the_page_shows_what_the_vault_can_fill_and_leaves_out_the_rest() {
 fn an_unmounted_ui_can_deliver_a_button_and_removal_retires_it() {
     let dir = tempfile::tempdir().unwrap();
     let h = phone(dir.path(), "closed-widget");
-    let id = create(
-        &h,
-        "Water", json!({"source":"water","button":true}),
-    );
+    let id = create(&h, "Water", json!({"source":"water","button":true}));
     let cards = place(&h, &[&id]);
     let token = &cards[0].button.as_ref().unwrap().token;
     drop(h);
@@ -537,10 +533,7 @@ fn an_unmounted_ui_can_deliver_a_button_and_removal_retires_it() {
 fn system_picker_lists_only_live_recipe_names_without_installing_or_rendering_any() {
     let dir = tempfile::tempdir().unwrap();
     let h = phone(dir.path(), "configuration");
-    let water = create(
-        &h,
-        "My glass", json!({"source":"water","button":true}),
-    );
+    let water = create(&h, "My glass", json!({"source":"water","button":true}));
     let gone = create(&h, "Removed", json!({"source":"events"}));
     command(&h, "entity.trash", json!({"id":gone}), "trash");
     let page = request(&h, Operation::ChoicesAfter(String::new()));
@@ -672,10 +665,7 @@ fn every_item_menu_opens_an_inert_preview_and_save_the_right_source() {
 fn two_simultaneous_deliveries_of_a_glass_commit_once() {
     let dir = tempfile::tempdir().unwrap();
     let h = phone(dir.path(), "same-glass");
-    let id = create(
-        &h,
-        "Water", json!({"source":"water","button":true}),
-    );
+    let id = create(&h, "Water", json!({"source":"water","button":true}));
     let cards = place(&h, &[&id]);
     let token = &cards[0].button.as_ref().unwrap().token;
     let start = std::sync::Barrier::new(2);

@@ -243,7 +243,11 @@ pub(super) fn initials(name: &str) -> String {
         .take(2)
         .flat_map(char::to_uppercase)
         .collect::<String>();
-    if letters.is_empty() { "?".into() } else { letters }
+    if letters.is_empty() {
+        "?".into()
+    } else {
+        letters
+    }
 }
 
 pub(super) fn face(name: &str, hash: Option<&String>) -> Picture {

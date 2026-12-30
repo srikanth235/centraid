@@ -139,10 +139,7 @@ impl<'a> Batch<'a> {
             .int("end_ms", instant_ms(&tomorrow, clock.zone).ok()?)
             .int("now", clock.now)
             .text("now_utc", format_iso_ms(clock.now))
-            .text(
-                "now_text",
-                civil_minute(clock.zone.zoned_parts(clock.now)),
-            )
+            .text("now_text", civil_minute(clock.zone.zoned_parts(clock.now)))
             .text("years", years_back(&day)?)
             .int("epoch_day", wall_epoch(parse_wall_iso(&day)?) / DAY_MS)
             .int("offset", i64::from(clock.zone.offset_minutes(clock.now)))

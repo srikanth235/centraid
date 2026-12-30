@@ -1175,10 +1175,26 @@ fn widget_recipes_refuse_fake_sources_code_dead_items_and_undrawable_parts() {
         ("small", "#ff0000", json!({"source":"note","item_id":note})),
         ("small", "own", json!({"source":"goal","item_id":note})),
         ("small", "own", json!({"source":"event","item_id":note})),
-        ("small", "own", json!({"source":"note","item_id":note,"button":true})),
-        ("small", "own", json!({"source":"note","item_id":note,"off":true})),
-        ("small", "own", json!({"source":"note","item_id":note,"script":"anything"})),
-        ("small", "own", json!({"source":"note","item_id":note,"countdown":{"dots":true,"date":true}})),
+        (
+            "small",
+            "own",
+            json!({"source":"note","item_id":note,"button":true}),
+        ),
+        (
+            "small",
+            "own",
+            json!({"source":"note","item_id":note,"off":true}),
+        ),
+        (
+            "small",
+            "own",
+            json!({"source":"note","item_id":note,"script":"anything"}),
+        ),
+        (
+            "small",
+            "own",
+            json!({"source":"note","item_id":note,"countdown":{"dots":true,"date":true}}),
+        ),
     ] {
         w.refused("vault.add_item", attempt(size, look, part));
     }
