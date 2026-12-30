@@ -124,6 +124,7 @@ fn figures(
     loan: &Loan,
     terms: &Terms,
     plan: &Payoff,
+    held: Option<wire::RoomBlock>,
     today: &str,
 ) -> wire::RoomBlock {
     let next = fill(
@@ -161,7 +162,7 @@ fn figures(
             .into_block()
     });
     blocks::section(&mut b.sel, "section/loan/figures", "")
-        .blocks(rows.to_vec())
+        .blocks(rows.into_iter().chain(held))
         .into_block()
 }
 
@@ -203,37 +204,35 @@ pub(super) fn top(
         ..wire::RoomFigure::default()
     };
     let step = |b: &mut Build<'_>, id: &str, title: &str, meta: &str, open: String| {
-        let row = blocks::row(&mut b.sel, id, title, Handler::Open(open))
+        blocks::row(&mut b.sel, id, title, Handler::Open(open))
             .meta(meta)
             .chevron()
-            .into_block();
-        blocks::section(&mut b.sel, &format!("section/{id}"), "")
-            .block(row)
+            .into_block()
+    };
+    let alone = |b: &mut Build<'_>, step: wire::RoomBlock| {
+        blocks::section(&mut b.sel, "section/loan/step", "")
+            .block(step)
             .into_block()
     };
     let Some(owed) = owed else {
-        return Ok(vec![
-            blocks::figure_block(figure),
-            step(
-                b,
-                "loan/owed",
-                &words::loan_add_owed(EN),
-                &words::loan_add_owed_meta(EN),
-                format!("{page}/edit"),
-            ),
-        ]);
+        let step = step(
+            b,
+            "loan/owed",
+            &words::loan_add_owed(EN),
+            &words::loan_add_owed_meta(EN),
+            format!("{page}/edit"),
+        );
+        return Ok(vec![blocks::figure_block(figure), alone(b, step)]);
     };
     let Some(terms) = loan.terms.clone() else {
-        return Ok(vec![
-            blocks::figure_block(figure),
-            step(
-                b,
-                "loan/terms",
-                &words::loan_terms(EN),
-                &words::loan_terms_meta(EN),
-                format!("{page}/loan"),
-            ),
-        ]);
+        let step = step(
+            b,
+            "loan/terms",
+            &words::loan_terms(EN),
+            &words::loan_terms_meta(EN),
+            format!("{page}/loan"),
+        );
+        return Ok(vec![blocks::figure_block(figure), alone(b, step)]);
     };
     figure.plan_bp = Some(along(&terms, owed));
     let extra_minor = extra.minor(&loan.currency).filter(|minor| *minor >= 0);
@@ -244,16 +243,14 @@ pub(super) fn top(
             None => Ok(plan),
         });
     let Ok(Some(plan)) = projected else {
-        return Ok(vec![
-            blocks::figure_block(figure),
-            step(
-                b,
-                "loan/terms",
-                &words::loan_terms(EN),
-                &words::loan_never(EN),
-                format!("{page}/loan"),
-            ),
-        ]);
+        let step = step(
+            b,
+            "loan/terms",
+            &words::loan_terms(EN),
+            &words::loan_never(EN),
+            format!("{page}/loan"),
+        );
+        return Ok(vec![blocks::figure_block(figure), alone(b, step)]);
     };
     figure.caption = paid_words(&loan, &terms, &plan);
     let mut content = vec![blocks::figure_block(figure)];
@@ -281,8 +278,7 @@ pub(super) fn top(
         ));
     }
     content.push(blocks::action_pills(keys));
-    content.push(figures(b, &loan, &terms, scheduled, &today));
-    if let Some(held) = held {
+    let held = held.map(|held| {
         let mode = match held.term.mode {
             Mode::Auto => words::loan_repeat_auto(EN),
             Mode::Ask => words::loan_repeat_ask(EN),
@@ -291,7 +287,7 @@ pub(super) fn top(
             held.term.payment.amount_minor.saturating_abs(),
             &held.currency,
         );
-        content.push(step(
+        step(
             b,
             "loan/repeats",
             &fill(
@@ -300,8 +296,9 @@ pub(super) fn top(
             ),
             &format!("{amount} · {mode}"),
             format!("money/repeat/{}", held.id),
-        ));
-    }
+        )
+    });
+    content.push(figures(b, &loan, &terms, scheduled, held, &today));
     let field = extra
         .field(&mut b.sel, "extra", &words::loan_extra(EN), &loan.currency)
         .build();
