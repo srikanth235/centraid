@@ -2187,7 +2187,6 @@ fn photo_crop_of(out: &mut Out, depth: usize, crop: &wire::RoomPhotoCrop) {
             ("badge", q(&crop.badge)),
             ("histogram_wanted", set(crop.histogram_wanted)),
             ("hint", q(&crop.hint)),
-            ("slider", q(&crop.straighten_label)),
             (
                 "cut",
                 crop.cut

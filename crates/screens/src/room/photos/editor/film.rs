@@ -73,7 +73,6 @@ pub(super) fn blocks(sel: &mut Sel, cut: Cut, original: &Original) -> Vec<wire::
     };
     let strip = blocks::photo_crop(wire::RoomPhotoCrop {
         selector_id: blocks::canvas(sel, "edit/trim", "trim"),
-        slider_only: true,
         trim: Some(wire::RoomVideoTrim {
             length_ms: length,
             start_ms,

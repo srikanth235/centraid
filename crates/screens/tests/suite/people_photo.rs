@@ -44,7 +44,6 @@ fn moved(crop: (u32, u32, u32, u32)) -> wire::room_event::Kind {
                 crop_y_milli: crop.1,
                 crop_w_milli: crop.2,
                 crop_h_milli: crop.3,
-                straighten: 0,
             },
         )),
     })

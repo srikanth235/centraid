@@ -586,9 +586,10 @@ message RoomNotice {
   string body = 6;
 }
 
-// THE PHOTO EDITOR'S CROP (PhotoEditor), the fifth canvas (owner ruling 2026-12-01): the photo turned
-// by `quarters` and flipped, a crop frame the member drags to move and pinches to resize, and a
-// straighten slider. The frame keeps its shape; Rust sends it in thousandths of the turned frame.
+// THE PHOTO EDITOR'S CANVAS (PhotoEditor), the fifth (owner ruling 2026-12-01). With `slider` or `trim`
+// set, only that and `selector_id` are, and the block is that slider or that filmstrip. Otherwise it is
+// the photo, turned by `quarters` and flipped, and on the crop stage a frame the member drags to move
+// and pinches to resize. The frame keeps its shape; Rust sends it in thousandths of the turned frame.
 message RoomPhotoCrop {
   string selector_id = 1;
   RoomThumb photo = 2;
@@ -604,11 +605,8 @@ message RoomPhotoCrop {
   sint32 straighten = 10;
   // "Drag to move the crop, pinch to resize it".
   string hint = 11;
-  // "Straighten +3°".
-  string straighten_label = 12;
-  // This block draws only the straighten slider, no photo (it sits after the ratio and the summary);
-  // the block above it draws the photo without a slider (its `straighten_label` is empty).
-  bool slider_only = 13;
+  reserved 12, 13;
+  reserved "straighten_label", "slider_only";
   RoomPhotoColours colours = 14;
   RoomPhotoDrawing drawing = 15;
   RoomPhotoStage stage = 16;
@@ -623,9 +621,7 @@ message RoomPhotoCrop {
   uint32 finished_aspect_milli = 20;
   // Set on a video: the part that plays and whether it is heard.
   RoomVideoCut cut = 21;
-  // Set alone with `selector_id` and `slider_only`: the block is this slider.
   RoomPhotoSlider slider = 22;
-  // Set alone with `selector_id` and `slider_only`: the block is this filmstrip.
   RoomVideoTrim trim = 23;
   // The play key on a video ("Play the kept part"). The phone plays what `cut` keeps, with `colours`
   // on it, and nothing is sent.
@@ -3135,13 +3131,14 @@ message RoomProseTapped {
   uint32 within = 2;
 }
 
-// The member moved or resized the crop, or moved the straighten slider (sent when the gesture ends).
+// The member moved or resized the crop (sent when the gesture ends).
 message RoomPhotoCropped {
   uint32 crop_x_milli = 1;
   uint32 crop_y_milli = 2;
   uint32 crop_w_milli = 3;
   uint32 crop_h_milli = 4;
-  sint32 straighten = 5;
+  reserved 5;
+  reserved "straighten";
 }
 
 enum RoomTransition {

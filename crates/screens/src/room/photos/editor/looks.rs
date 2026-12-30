@@ -11,7 +11,7 @@ use super::super::edit::Plan;
 use super::super::edit::auto::{self, Fix};
 use super::super::edit::colour::{self, Filter, Slide, Sliders};
 use super::super::edit::{Adjust, Look};
-use super::signed;
+use super::{signed, slider};
 use crate::strings::photo_editor as words;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,15 +64,6 @@ fn filter_name(filter: Filter) -> String {
         Filter::Soft => words::filter_soft(EN),
         Filter::Mono => words::filter_mono(EN),
     }
-}
-
-fn slider(sel: &mut Sel, id: &str, tag: &str, slider: wire::RoomPhotoSlider) -> wire::RoomBlock {
-    blocks::photo_crop(wire::RoomPhotoCrop {
-        selector_id: blocks::canvas(sel, id, tag),
-        slider_only: true,
-        slider: Some(slider),
-        ..Default::default()
-    })
 }
 
 impl Looks {

@@ -128,7 +128,7 @@ impl Editor {
         self.blocks()
             .into_iter()
             .find_map(|block| match block {
-                wire::room_block::Kind::PhotoCrop(crop) if !crop.slider_only => Some(*crop),
+                wire::room_block::Kind::PhotoCrop(crop) if crop.photo.is_some() => Some(*crop),
                 _ => None,
             })
             .expect("a stage")
@@ -648,7 +648,6 @@ mod draw {
                 crop_y_milli: 0,
                 crop_w_milli: 500,
                 crop_h_milli: 500,
-                straighten: 0,
             }),
         );
         let whole = editor.marks();

@@ -9,7 +9,7 @@ use crate::strings::photo_editor as words;
 const MIN_CROP_MILLI: u32 = 50;
 /// The smallest side of a video a phone's encoder takes.
 const MIN_VIDEO_SIDE: u32 = 64;
-const MAX_STRAIGHTEN: i32 = 15;
+pub const MAX_STRAIGHTEN: i32 = 15;
 /// The most pixels of a photo a phone holds at once; a larger one is made smaller first.
 const MAX_PHOTO_PIXELS: u64 = 24_000_000;
 
@@ -112,7 +112,6 @@ impl Crop {
         if kept != self.milli(size) {
             self.frame = Some(kept);
         }
-        self.straighten = crop.straighten.clamp(-MAX_STRAIGHTEN, MAX_STRAIGHTEN);
     }
 
     /// The crop in the turned frame, in thousandths of it: the member's own frame, else the
@@ -257,13 +256,12 @@ impl Placing {
 mod tests {
     use super::*;
 
-    fn cropped(x: u32, y: u32, w: u32, h: u32, straighten: i32) -> wire::RoomPhotoCropped {
+    fn cropped(x: u32, y: u32, w: u32, h: u32) -> wire::RoomPhotoCropped {
         wire::RoomPhotoCropped {
             crop_x_milli: x,
             crop_y_milli: y,
             crop_w_milli: w,
             crop_h_milli: h,
-            straighten,
         }
     }
 
@@ -274,21 +272,20 @@ mod tests {
             ratio: Ratio::Square,
             ..Crop::default()
         };
-        crop.accept(&cropped(900, 0, 400, 10, 40), size, false);
+        crop.accept(&cropped(900, 0, 400, 10), size, false);
         assert_eq!(crop.frame, Some((600, 0, 400, 50)));
-        assert_eq!(crop.straighten, 15);
         assert_eq!(crop.milli(size), (600, 0, 400, 50));
     }
 
     #[test]
-    fn straightening_alone_keeps_the_ratio_the_member_chose() {
+    fn a_crop_sent_as_it_stands_keeps_the_ratio_the_member_chose() {
         let size = Some((4000, 3000));
         let mut crop = Crop {
             ratio: Ratio::Square,
             ..Crop::default()
         };
-        crop.accept(&cropped(125, 0, 750, 1000, 3), size, false);
-        assert_eq!((crop.frame, crop.straighten), (None, 3));
+        crop.accept(&cropped(125, 0, 750, 1000), size, false);
+        assert_eq!(crop.frame, None);
     }
 
     #[test]
@@ -323,7 +320,7 @@ mod tests {
                         quarters,
                         ..Crop::default()
                     };
-                    crop.accept(&cropped(100, 100, w, h, 0), Some(size), true);
+                    crop.accept(&cropped(100, 100, w, h), Some(size), true);
                     let (width, height) = crop.saved(size, true);
                     let whole = crop.turned(size);
                     assert_eq!((width % 2, height % 2), (0, 0), "{size:?} {crop:?}");

@@ -18,12 +18,12 @@ use super::super::frame::room;
 use super::super::mint_uuid_v7;
 use super::super::screen::{Build, Event, Input, Outcome, RoomScreen};
 use super::super::selector::{Handler, Sel};
-use super::edit::frame::{Crop, Placing, Ratio};
+use super::edit::frame::{Crop, MAX_STRAIGHTEN, Placing, Ratio};
 use super::edit::steps::Steps;
 use super::edit::{Original, Plan};
 use super::{EN, draft_key, original_at, send::MAX_BYTES, stored};
 use crate::effect_reason;
-use crate::strings::{fill, photo_editor as words, photos as library, shared};
+use crate::strings::{photo_editor as words, photos as library, shared};
 
 const STAGE: &str = "edit/crop";
 const RENDERED: &str = "rendered:";
@@ -108,6 +108,7 @@ pub(super) struct PhotoEditor {
     /// What the vault and the phone say of the original; `None` before the first drawing.
     original: Option<Original>,
     measured: Option<wire::RoomPhotoMeasured>,
+    read: Option<reads::PhotoDetail>,
     saving: Option<Saving>,
     /// The app was closed while this video was being saved, and its plan was kept.
     interrupted: bool,
@@ -124,6 +125,7 @@ impl PhotoEditor {
             comparing: false,
             original: None,
             measured: None,
+            read: None,
             saving: None,
             interrupted: false,
         }
@@ -447,16 +449,19 @@ impl PhotoEditor {
                 "ratio",
             )
         });
-        let straighten = blocks::photo_crop(wire::RoomPhotoCrop {
-            selector_id: blocks::canvas(&mut b.sel, "edit/straighten", "stage"),
-            straighten: crop.straighten,
-            straighten_label: fill(
-                &words::edit_straighten(EN),
-                &[("degrees", &signed_degrees(i64::from(crop.straighten)))],
-            ),
-            slider_only: true,
-            ..self.crop_now()
-        });
+        let straighten = slider(
+            &mut b.sel,
+            "edit/straighten",
+            "straighten",
+            wire::RoomPhotoSlider {
+                label: words::edit_straighten(EN),
+                value_label: format!("{}°", signed(crop.straighten.into())),
+                value: crop.straighten,
+                least: -MAX_STRAIGHTEN,
+                most: MAX_STRAIGHTEN,
+                neutral: 0,
+            },
+        );
         let keys = blocks::key_row(vec![
             blocks::action(
                 &mut b.sel,
@@ -475,21 +480,6 @@ impl PhotoEditor {
             self.reset(&mut b.sel),
         ]);
         vec![ratio, straighten, keys]
-    }
-
-    fn crop_now(&self) -> wire::RoomPhotoCrop {
-        let crop = self.plan.crop.now();
-        let size = self.now().size;
-        let (crop_x_milli, crop_y_milli, crop_w_milli, crop_h_milli) = crop.milli(size);
-        wire::RoomPhotoCrop {
-            quarters: crop.quarters % 4,
-            flip_horizontal: crop.flip,
-            crop_x_milli,
-            crop_y_milli,
-            crop_w_milli,
-            crop_h_milli,
-            ..Default::default()
-        }
     }
 
     fn reset(&self, sel: &mut Sel) -> wire::RoomAction {
@@ -594,9 +584,20 @@ impl RoomScreen for PhotoEditor {
         format!("photos/photo/{}/edit", self.id)
     }
 
+    fn invalidate_reads(&mut self) {
+        self.read = None;
+    }
+
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let photo = match b.run(&reads::BY_ID, &Args::new().text("id", &self.id)) {
-            Ok(answer) => answer.rows.into_iter().next(),
+        b.read(&reads::BY_ID.decl);
+        let read = match self.read.take() {
+            Some(photo) => Ok(Some(photo)),
+            None => b
+                .run(&reads::BY_ID, &Args::new().text("id", &self.id))
+                .map(|answer| answer.rows.into_iter().next()),
+        };
+        let photo = match read {
+            Ok(photo) => photo,
             Err(refused) => {
                 return room(wire::RoomKind::Editor, &self.key())
                     .title(&words::editor_title(EN))
@@ -634,11 +635,13 @@ impl RoomScreen for PhotoEditor {
         content.push(self.stage(b, &photo, &original));
         if let Some(saving) = self.saving.as_ref().filter(|_| self.video()) {
             content.extend(film::saving(&mut b.sel, saving.permille));
+            self.read = Some(photo);
             return room(wire::RoomKind::Editor, &self.key())
                 .title(&title)
                 .ready(content)
                 .build();
         }
+        content.push(self.history(&mut b.sel));
         content.extend(match self.tool() {
             Tool::Trim => film::blocks(&mut b.sel, *self.plan.cut.now(), &original),
             Tool::Crop => self.crop_blocks(b),
@@ -646,9 +649,9 @@ impl RoomScreen for PhotoEditor {
             Tool::Filters => self.looks.filters(&mut b.sel, &self.plan, &photo),
             Tool::Draw => self.draw.blocks(b, self.plan.drawing.now()),
         });
-        content.push(self.history(&mut b.sel));
         content.push(blocks::footer(&self.promise()));
         content.push(self.tabs(&mut b.sel));
+        self.read = Some(photo);
 
         let mut built = room(wire::RoomKind::Editor, &self.key())
             .title(&title)
@@ -724,6 +727,14 @@ impl RoomScreen for PhotoEditor {
                     .crop
                     .change(|crop| crop.accept(sent, size, original.video.is_some()));
             }
+            ("straighten", Input::Canvas(Canvas::PhotoSlid(slid))) => {
+                self.plan.crop.moving(tag, |crop| {
+                    crop.straighten = slid.value.clamp(-MAX_STRAIGHTEN, MAX_STRAIGHTEN);
+                });
+                if !slid.moving {
+                    self.plan.crop.settle();
+                }
+            }
             ("ratio", Input::Option(id)) => self.plan.crop.change(|crop| {
                 crop.ratio = Ratio::of(id);
                 crop.frame = None;
@@ -772,15 +783,72 @@ fn made_name(photo: &reads::PhotoDetail, copy_frames: bool) -> String {
     format!("{stem}.{end}")
 }
 
-/// "+3°", "−12°", "0°": the sign shown when there is one, a true minus.
-fn signed_degrees(degrees: i64) -> String {
-    format!("{}°", signed(degrees))
+fn slider(sel: &mut Sel, id: &str, tag: &str, slider: wire::RoomPhotoSlider) -> wire::RoomBlock {
+    blocks::photo_crop(wire::RoomPhotoCrop {
+        selector_id: blocks::canvas(sel, id, tag),
+        slider: Some(slider),
+        ..Default::default()
+    })
 }
 
+/// "+3", "−12", "0": the sign shown when there is one, a true minus.
 fn signed(value: i64) -> String {
     match value {
         0 => "0".to_owned(),
         1.. => format!("+{value}"),
         _ => format!("\u{2212}{}", value.unsigned_abs()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::super::super::around::tests::{Reading, made, vault};
+    use super::super::super::ui::Ui;
+    use super::*;
+
+    #[test]
+    fn a_finger_that_moves_reads_nothing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = vault(dir.path(), "edit-reads");
+        let id = made(
+            &handle,
+            "photo.add",
+            json!({ "title": "Lake", "blob": "ab".repeat(32), "size": 9,
+                    "media_type": "image/jpeg", "width": 400, "height": 300 }),
+        );
+        let door = Reading {
+            path: handle
+                .with_vault(|vault| Ok(vault.path().to_owned()))
+                .expect("path"),
+            naming: Vec::new(),
+        };
+        let mut ui = Ui::default();
+        let mut editor = PhotoEditor::new(id);
+        let mut build = Build::new(&mut ui, &door, 1);
+        editor.build(&mut build);
+        assert_eq!(build.reader().expect("reader").answered(), 1);
+        for value in 1..=15 {
+            editor.on(
+                &mut Event {
+                    ui: &mut ui,
+                    door: &door,
+                },
+                "straighten",
+                &Input::Canvas(wire::room_canvas_event::Kind::PhotoSlid(
+                    wire::RoomPhotoSlid {
+                        value,
+                        moving: value < 15,
+                    },
+                )),
+            );
+            let mut build = Build::new(&mut ui, &door, 1);
+            editor.build(&mut build);
+            assert_eq!(build.reader().expect("reader").answered(), 0);
+        }
+        assert_eq!(editor.plan.crop.now().straighten, 15);
+        editor.plan.crop.undo();
+        assert!(!editor.changed(), "the whole drag is one step");
     }
 }

@@ -11,7 +11,7 @@ catalog! {
     plain edit_flip = ("Flip", "Flip");
     plain edit_reset = ("Reset", "Reset");
     plain edit_crop_hint = ("Drag to move the crop, pinch to resize it", "Drag to move the crop, pinch to resize it");
-    plain edit_straighten = ("Straighten {degrees}", "Straighten {degrees}");
+    plain edit_straighten = ("Straighten", "Straighten");
     plain edit_compare_hint = ("Hold the photo to see the original", "Hold the photo to see the original");
     plain edit_compare_show = ("Show the original", "Show the original");
     plain edit_compare_back = ("Show the edit", "Show the edit");
