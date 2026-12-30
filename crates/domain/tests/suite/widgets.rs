@@ -1,5 +1,7 @@
 use super::common::World;
-use centraid_domain::apps::widgets::{self, Clock, DoseState, Drawing, Saved, Target, Tone, Widget};
+use centraid_domain::apps::widgets::{
+    self, Clock, DoseState, Drawing, Saved, Target, Tone, Widget,
+};
 use centraid_domain::read::Args;
 use centraid_vault::commands::widget::{
     Countdown, Layout, Look, Order, Part, Recipe, Size, Source,
@@ -161,7 +163,10 @@ fn one_read_draws_many_widgets_and_the_near_facts_need_one_more() {
     assert_eq!(views[2].answer, "Taxi at 05:30");
     all.push(one(Source::List, Some(&other)));
     all.push(one(Source::Events, None));
-    w.ok("event.propose", json!({"title":"Dentist","timing":"floating","starts":"2026-06-15T15:00"}));
+    w.ok(
+        "event.propose",
+        json!({"title":"Dentist","timing":"floating","starts":"2026-06-15T15:00"}),
+    );
     let before = reader.answered();
     let views = widgets::render(&reader, &clock, &all).unwrap();
     assert_eq!(reader.answered() - before, 4);
@@ -303,7 +308,10 @@ fn a_countdown_runs_to_an_event_and_ticks_the_list_the_member_picked() {
     let zone = FireZone::named("UTC").unwrap();
     let day = |now: &str| drawn(&w, &at(&zone, now), &saved);
     let before = day("2026-07-02T09:00:00Z");
-    assert_eq!((before.label.as_str(), &*before.answer), ("Goa", "Tomorrow"));
+    assert_eq!(
+        (before.label.as_str(), &*before.answer),
+        ("Goa", "Tomorrow")
+    );
     assert_eq!(day("2026-07-03T09:00:00Z").answer, "Today");
     assert_eq!(day("2026-07-04T09:00:00Z").answer, "Now");
     assert_eq!(day("2026-07-08T09:00:00Z").answer, "3 days ago");
@@ -317,7 +325,10 @@ fn a_countdown_runs_to_an_event_and_ticks_the_list_the_member_picked() {
 #[test]
 fn a_repeating_event_counts_to_its_next_date_and_follows_a_moved_one() {
     let w = World::new("widget-repeat");
-    let event = w.made("event.propose", json!({"title":"Rent day","timing":"all-day","starts":"2025-07-01","rule":"FREQ=MONTHLY"}));
+    let event = w.made(
+        "event.propose",
+        json!({"title":"Rent day","timing":"all-day","starts":"2025-07-01","rule":"FREQ=MONTHLY"}),
+    );
     let saved = one(Source::Event, Some(&event));
     assert_eq!(drawn(&w, &utc("10:00"), &saved).answer, "16 days");
     w.ok("event.edit_occurrence", json!({"id":event,"action":"override","original_start":"2026-07-01","starts":"2026-07-05","title":"Rent late"}));
@@ -343,10 +354,18 @@ fn next_up_names_only_what_the_event_is_linked_to() {
     assert_eq!(view.answer, "Lunch with Ana");
     assert_eq!(view.label, "In ");
     assert!(view.label_until > 0);
-    let rows = view.rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>();
+    let rows = view
+        .rows
+        .iter()
+        .map(|r| r.text.as_str())
+        .collect::<Vec<_>>();
     assert_eq!(
         rows,
-        ["Ana Rao turns 34 today", "Print the lease", "Café Mondegar, 11:15"]
+        [
+            "Ana Rao turns 34 today",
+            "Print the lease",
+            "Café Mondegar, 11:15"
+        ]
     );
     assert_eq!(
         view.button.unwrap().target,
@@ -361,7 +380,10 @@ fn next_up_names_only_what_the_event_is_linked_to() {
     assert!(live.answer_until > 0);
     let during = drawn(&w, &utc("11:30"), &small);
     assert_eq!(during.answer, "12:30");
-    assert_eq!(drawn(&w, &utc("13:00"), &small).answer, "Nothing else today");
+    assert_eq!(
+        drawn(&w, &utc("13:00"), &small).answer,
+        "Nothing else today"
+    );
 }
 
 #[test]
@@ -386,7 +408,10 @@ fn medicines_show_each_dose_and_offer_taken_only_when_one_is_due() {
     };
     record("08:00", "taken");
     let due = drawn(&w, &utc("14:10"), &saved);
-    assert_eq!((due.label.as_str(), &*due.answer), ("Due at 14:00", "Vitamin D"));
+    assert_eq!(
+        (due.label.as_str(), &*due.answer),
+        ("Due at 14:00", "Vitamin D")
+    );
     assert!(due.button.is_some());
     assert_eq!(
         due.doses.iter().map(|d| d.state).collect::<Vec<_>>(),
@@ -432,12 +457,18 @@ fn birthdays_photos_and_documents_draw_from_live_items_only() {
         json!({"id":ravi,"kind":"birthday","date":"1985-06-23"}),
     );
     let view = drawn(&w, &utc("10:00"), &one(Source::Person, Some(&ravi)));
-    assert_eq!((view.label.as_str(), &*view.answer), ("Ravi Kumar turns 41", "8 days"));
+    assert_eq!(
+        (view.label.as_str(), &*view.answer),
+        ("Ravi Kumar turns 41", "8 days")
+    );
     assert_eq!(view.picture.as_ref().unwrap().initials, "RK");
     let next = drawn(&w, &utc("10:00"), &one(Source::Birthdays, None));
     assert_eq!(next.label, view.label);
     let after = at(&FireZone::named("UTC").unwrap(), "2026-06-24T10:00:00Z");
-    assert_eq!(drawn(&w, &after, &one(Source::Birthdays, None)).answer, "364 days");
+    assert_eq!(
+        drawn(&w, &after, &one(Source::Birthdays, None)).answer,
+        "364 days"
+    );
 
     let album = w.made("container.create", json!({"kind":"album","title":"Goa"}));
     let photo = w.made("photo.add", json!({"title":"Shore","blob":"a".repeat(64),"size":5,"media_type":"image/jpeg","form":"photo","taken_at":"2023-06-15T18:00:00.000Z"}));
@@ -484,7 +515,10 @@ fn spending_says_no_figure_until_amounts_are_on() {
         ("2026-06-04", -230_000),
         ("2026-06-11", 990_000),
     ] {
-        w.ok("txn.add", json!({"account_id":account,"posted_on":day,"amount_minor":minor,"title":"Shop"}));
+        w.ok(
+            "txn.add",
+            json!({"account_id":account,"posted_on":day,"amount_minor":minor,"title":"Shop"}),
+        );
     }
     let view = drawn(&w, &utc("10:00"), &saved);
     assert_eq!(view.note, "Less than the week before");
@@ -494,7 +528,10 @@ fn spending_says_no_figure_until_amounts_are_on() {
         view.bars.iter().map(|b| b.value).collect::<Vec<_>>(),
         [0, 100, 0, 0, 0, 0, 40]
     );
-    assert_eq!(view.bars.iter().map(|b| &*b.label).collect::<String>(), "TWTFSSM");
+    assert_eq!(
+        view.bars.iter().map(|b| &*b.label).collect::<String>(),
+        "TWTFSSM"
+    );
     assert!(view.bars[6].now);
     saved.recipe.show_amounts = true;
     let open = drawn(&w, &utc("10:00"), &saved);
@@ -559,11 +596,18 @@ fn a_mix_puts_every_part_on_one_row_and_keeps_one_button() {
         .collect::<Vec<_>>();
     assert_eq!(
         rows,
-        [("Note", "Packing"), ("8 days", "Ravi’s birthday"), ("Water", "0 L")]
+        [
+            ("Note", "Packing"),
+            ("8 days", "Ravi’s birthday"),
+            ("Water", "0 L")
+        ]
     );
     assert!(matches!(view.button.unwrap().target, Target::Glass(..)));
     w.ok("entity.trash", json!({"id":note}));
-    assert_eq!(drawn(&w, &utc("10:00"), &saved).rows[0].text, "Choose another");
+    assert_eq!(
+        drawn(&w, &utc("10:00"), &saved).rows[0].text,
+        "Choose another"
+    );
 }
 
 #[test]
@@ -641,9 +685,15 @@ fn cards_made_ahead_cover_today_and_tomorrow_without_repeating_one() {
         })
         .unwrap()
         .remove(0);
+    assert_eq!(cards[0].0, 0, "the card that is true now has no start");
     let seen = cards
         .iter()
-        .map(|(from, view)| ((from - clock.now) / 60_000, view.answer.as_str()))
+        .map(|(from, view)| {
+            (
+                (from.max(&clock.now) - clock.now) / 60_000,
+                view.answer.as_str(),
+            )
+        })
         .collect::<Vec<_>>();
     assert_eq!(
         seen,
@@ -671,7 +721,10 @@ fn ready_widgets_come_from_the_vault_in_a_fixed_number_of_reads() {
     assert!(sources(&widgets::ready(&reader, &clock).unwrap()).is_empty());
     let note = w.made("note.create", json!({"title":"","body":"Passports"}));
     for n in 0..40 {
-        w.ok("event.propose", json!({"title":format!("Trip {n}"),"timing":"all-day","starts":"2026-08-01"}));
+        w.ok(
+            "event.propose",
+            json!({"title":format!("Trip {n}"),"timing":"all-day","starts":"2026-08-01"}),
+        );
     }
     let before = reader.answered();
     let found = widgets::ready(&reader, &clock).unwrap();

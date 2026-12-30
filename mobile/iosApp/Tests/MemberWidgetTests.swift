@@ -63,7 +63,7 @@ final class MemberWidgetTests: XCTestCase {
         XCTAssertTrue(book.ahead("o/b").isEmpty)
     }
 
-    func testReplacementDropsRemovedPhotosAndOtherOwners() throws {
+    func testReplacementDropsRemovedPhotosAndOtherOwnersAndRedrawsOnlyForAChange() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -73,13 +73,19 @@ final class MemberWidgetTests: XCTestCase {
         let card = try XCTUnwrap(MemberCard(source, owner: "one"))
         let photos = ["image": Data([1, 2])]
         let book = WidgetBook(owner: "one", choices: [], cards: [card], pictures: photos)
-        XCTAssertTrue(try WidgetSession.publish(book, in: dir))
+        var redraws = 0
+        func publish(_ book: WidgetBook) throws { try WidgetSession.publish(book, in: dir) { redraws += 1 } }
+        try publish(book)
         let read = try XCTUnwrap(WidgetBook.read(in: dir))
         XCTAssertEqual(read.pictures(of: try XCTUnwrap(read.card("one/a"))), photos)
-        XCTAssertFalse(try WidgetSession.publish(book, in: dir))
-        XCTAssertTrue(try WidgetSession.publish(.init(owner: "one", choices: [], cards: []), in: dir))
+        try publish(book)
+        try publish(book)
+        XCTAssertEqual(redraws, 1, "The same cards ask iOS for no redraw")
+        try publish(.init(owner: "one", choices: [], cards: []))
+        XCTAssertEqual(redraws, 2, "A change asks once")
         XCTAssertNil(WidgetBook.read(in: dir)?.card("one/a"))
-        XCTAssertTrue(try WidgetSession.publish(.init(owner: "two", choices: [], cards: [card]), in: dir))
+        try publish(.init(owner: "two", choices: [], cards: [card]))
+        XCTAssertEqual(redraws, 3)
         XCTAssertNil(WidgetBook.read(in: dir))
     }
 

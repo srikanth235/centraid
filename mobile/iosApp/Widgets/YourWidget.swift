@@ -20,12 +20,13 @@ struct MemberProvider: AppIntentTimelineProvider {
     }
 
     func timeline(for configuration: ChooseMemberWidget, in context: Context) async -> Timeline<MemberEntry> {
-        if !context.isPreview {
+        let made = entries(configuration, context.family)
+        if !context.isPreview, made[0].card == nil {
             CFNotificationCenterPostNotification(
                 CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(WidgetBook.signal as CFString), nil, nil, true
             )
         }
-        return Timeline(entries: entries(configuration, context.family), policy: .never)
+        return Timeline(entries: made, policy: .never)
     }
 
     /// Every card made ahead, then a prompt once the last of them is out of date.

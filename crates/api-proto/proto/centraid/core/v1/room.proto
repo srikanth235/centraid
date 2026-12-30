@@ -4004,7 +4004,7 @@ message MemberWidgetCard {
   MemberWidgetButton button = 23;
   // The moments it may stop being true. The last of several cards has none when no day changes it.
   repeated int64 refresh_at_ms = 24;
-  // The moment this card starts to be true. A phone that draws ahead gets several per id.
+  // The moment this card starts to be true, 0 when it is true now. A phone that draws ahead gets several per id.
   int64 from_ms = 25;
 }
 

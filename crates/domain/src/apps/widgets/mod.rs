@@ -176,8 +176,8 @@ pub fn shipped(key: &str) -> Option<Saved> {
                     Source::Sleep,
                     Source::Water,
                 ]
-                    .map(|source| Part::new(source, None))
-                    .to_vec(),
+                .map(|source| Part::new(source, None))
+                .to_vec(),
             ),
         ),
         _ => return None,
@@ -250,7 +250,7 @@ fn draw_all(run: Run<'_>, clock: &Clock<'_>, saved: &[Saved]) -> Result<Vec<Widg
     })
 }
 
-/// A card and the moment it is drawn from.
+/// A card and the moment it starts to be true: 0 for the one that is true now, so that the same card stays equal.
 pub type Timed = (i64, Widget);
 
 fn cards(facts: &[Fact], clock: &Clock<'_>, saved: &Saved, made: &mut Vec<Timed>, until: i64) {
@@ -259,7 +259,7 @@ fn cards(facts: &[Fact], clock: &Clock<'_>, saved: &Saved, made: &mut Vec<Timed>
         let view = draw::draw(facts, &Clock { now, ..*clock }, saved);
         let next = view.refresh.first().copied().unwrap_or(until);
         if made.last().is_none_or(|(_, held)| !held.same(&view)) {
-            made.push((now, view));
+            made.push((if made.is_empty() { 0 } else { now }, view));
         }
         now = next;
     }
@@ -285,7 +285,7 @@ fn draw_ahead(
     let end = midnight(&later)?;
     each(
         saved,
-        |s| vec![(clock.now, Widget::missing(s))],
+        |s| vec![(0, Widget::missing(s))],
         |batch, live| {
             let mut made = live.iter().map(|_| Vec::new()).collect::<Vec<_>>();
             for (clock, until) in [(clock, tonight), (&later, end)] {
@@ -311,14 +311,15 @@ pub fn render_on(
     saved: &[Saved],
     ahead: bool,
 ) -> Result<Vec<Vec<Timed>>, ReadError> {
-    let run =
-        |read: &Read<Fact>, args: &Args| Ok(crate::read::door::run_on(connection, read, args)?.rows);
+    let run = |read: &Read<Fact>, args: &Args| {
+        Ok(crate::read::door::run_on(connection, read, args)?.rows)
+    };
     if ahead {
         return draw_ahead(&run, clock, saved);
     }
     Ok(draw_all(&run, clock, saved)?
         .into_iter()
-        .map(|view| vec![(clock.now, view)])
+        .map(|view| vec![(0, view)])
         .collect())
 }
 
@@ -340,11 +341,7 @@ pub struct Preview {
     pub names: Vec<Choice>,
 }
 
-pub fn preview(
-    reader: &Reader,
-    clock: &Clock<'_>,
-    saved: &Saved,
-) -> Result<Preview, ReadError> {
+pub fn preview(reader: &Reader, clock: &Clock<'_>, saved: &Saved) -> Result<Preview, ReadError> {
     if !saved.drawable() {
         let card = Widget::missing(saved);
         return Ok(Preview {
@@ -382,10 +379,7 @@ pub fn preview(
 }
 
 /// The widgets the member's own data can fill now, each with its card.
-pub fn ready(
-    reader: &Reader,
-    clock: &Clock<'_>,
-) -> Result<Vec<(Recipe, Widget)>, ReadError> {
+pub fn ready(reader: &Reader, clock: &Clock<'_>) -> Result<Vec<(Recipe, Widget)>, ReadError> {
     let found = reader
         .run(&READY, &Args::new().day("day", clock.day()))?
         .rows;

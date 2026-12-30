@@ -94,21 +94,24 @@ enum WidgetSession {
                 owner: owner, choices: choices, cards: cards.compactMap { MemberCard($0, owner: owner) },
                 pictures: pictures
             )
-            if try publish(book) { WidgetCenter.shared.reloadTimelines(ofKind: WidgetBook.kind) }
+            try publish(book)
         } catch {
             if current(), WidgetBook.read() != nil { clear() }
         }
     }
 
-    static func publish(_ book: WidgetBook, in directory: URL? = TodayGlanceSnapshot.containerURL()) throws -> Bool {
+    static func publish(
+        _ book: WidgetBook, in directory: URL? = TodayGlanceSnapshot.containerURL(),
+        reload: () -> Void = { WidgetCenter.shared.reloadTimelines(ofKind: WidgetBook.kind) }
+    ) throws {
         guard let directory else { throw CocoaError(.fileNoSuchFile) }
-        guard WidgetBook.read(in: directory) != book else { return false }
+        guard WidgetBook.read(in: directory) != book else { return }
         var url = directory.appendingPathComponent(WidgetBook.file)
         try JSONEncoder().encode(book).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try url.setResourceValues(values)
-        return true
+        reload()
     }
 
     private static func ready(_ owner: String) async -> (any ScreenCore)? {

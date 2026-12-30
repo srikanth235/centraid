@@ -2657,6 +2657,72 @@ fn notify_launch_writes_both_widget_snapshots_with_no_commit() {
     assert_eq!(wakes, 1);
 }
 
+fn widget_wakes(world: &World) -> usize {
+    std::iter::from_fn(|| world.handle.next_event(std::time::Duration::ZERO).unwrap())
+        .filter(|event| {
+            matches!(&event.kind, Some(wire::event::Kind::Change(change)) if change.table == "widget.snapshots")
+        })
+        .count()
+}
+
+#[test]
+fn asking_again_for_placed_widgets_changes_nothing_and_wakes_nobody() {
+    let world = World::new();
+    world.handle.attach_notify(Arc::new(English));
+    world.event(76, "2026-11-26T15:00:00.000Z");
+    world.run(
+        "medicine.add",
+        json!({"id": id(77), "name": "Vitamin D", "plan": {
+            "starts_on": "2026-01-01", "dose": "1 tablet", "rule": "FREQ=DAILY", "times": ["08:00", "21:00"]}}),
+    );
+    for ahead in [false, true] {
+        let placed = || {
+            world.clock.advance_ms(1_000);
+            let request = wire::MemberWidgetRequest {
+                owner_vault_id: world.vault_id(),
+                time_zone: "UTC".into(),
+                operation: Some(wire::member_widget_request::Operation::Replace(
+                    wire::MemberWidgetPlacements {
+                        ids: [
+                            "today/small",
+                            "today/large",
+                            "reminders/small",
+                            "health/small",
+                        ]
+                        .map(str::to_owned)
+                        .to_vec(),
+                        ahead,
+                    },
+                )),
+                ..Default::default()
+            };
+            let asked = wire::request::Kind::Room(wire::RoomRequest {
+                kind: Some(wire::room_request::Kind::MemberWidgets(request)),
+            });
+            match common::ask(&world.handle, asked) {
+                wire::response::Kind::Room(answer) => {
+                    answer.member_widgets.unwrap().snapshot.unwrap()
+                }
+                other => panic!("{other:?}"),
+            }
+        };
+        let first = placed();
+        widget_wakes(&world);
+        for _ in 0..3 {
+            assert_eq!(placed(), first);
+        }
+        assert_eq!(widget_wakes(&world), 0);
+
+        world.run(
+            "task.add",
+            json!({"id": id(78 + u64::from(ahead)), "title": "Oat milk", "due": "2026-11-26"}),
+        );
+        assert_eq!(widget_wakes(&world), 1);
+        assert_ne!(placed(), first);
+        assert_eq!(widget_wakes(&world), 0);
+    }
+}
+
 #[test]
 fn refreshing_a_new_owner_discards_the_old_placed_widget_snapshot() {
     use base64::Engine as _;

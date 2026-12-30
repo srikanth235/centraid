@@ -480,9 +480,7 @@ impl HandleState {
                                 .unwrap_or_default()
                         };
                         let batch = build(db, &owner, &clock, &ids, ahead)?;
-                        if replace(&store, &batch.snapshot)? {
-                            self.events().invalidate("widget.snapshots");
-                        }
+                        replace(&store, &batch.snapshot)?;
                         Ok(batch)
                     })();
                     Ok(result)
