@@ -86,6 +86,7 @@ impl Line {
     }
     fn missing(part: &Part) -> Self {
         let mut line = Self::new(part, "", "This item was deleted.", "Choose another");
+        line.style = Style::Row;
         line.open = Target::Choose;
         line
     }
@@ -163,6 +164,15 @@ pub fn display_title(saved: &Saved) -> String {
     )
 }
 
+fn capacity(saved: &Saved) -> usize {
+    match saved.recipe.size {
+        Size::Small => 2,
+        Size::Medium => 3,
+        Size::Large if saved.recipe.layout == Layout::Single => 6,
+        Size::Large => 5,
+    }
+}
+
 struct Drawing<'a> {
     facts: &'a [Fact],
     times: Times<'a>,
@@ -199,7 +209,7 @@ impl Drawing<'_> {
                 if list.is_empty() {
                     "Add a reminder".into()
                 } else {
-                    format!("Add to {name}")
+                    format!("Add to {}", clipped(name, 80))
                 },
                 Target::Add(part.item_id.clone()),
             )
@@ -227,7 +237,7 @@ impl Drawing<'_> {
                 if part.button == Some(Button::Tick) {
                     line.button = Some(Action::new(
                         "Done",
-                        format!("Complete {title}"),
+                        format!("Complete {}", clipped(title, 80)),
                         Target::Tick((*id).clone(), *rev),
                     ));
                 } else if self.saved.recipe.layout != Layout::Single {
@@ -243,7 +253,10 @@ impl Drawing<'_> {
             }
             return;
         }
-        if self.saved.recipe.layout != Layout::Single && add.is_some() && self.view.button.is_none()
+        if self.saved.recipe.layout != Layout::Single
+            && !tasks.is_empty()
+            && self.rows.len() < capacity(self.saved)
+            && self.view.button.is_none()
         {
             self.view.button = add;
         }
@@ -259,7 +272,7 @@ impl Drawing<'_> {
             line.open = Target::Open(Source::Reminders, id.clone());
             line.button = Some(Action::new(
                 "Done",
-                format!("Complete {title}"),
+                format!("Complete {}", clipped(title, 80)),
                 Target::Tick(id.clone(), rev),
             ));
             self.rows.push(line);
@@ -267,8 +280,26 @@ impl Drawing<'_> {
     }
 
     fn named(&mut self, part: &Part, id: &str) {
-        let Some(Fact::Item{title,heading,text,birthday,currency,target,saved,photo,..})=self.facts.iter().find(|f| matches!(f,Fact::Item{id:item,kind,..} if item==id && part.source.kind().is_some_and(|k|k.as_str()==kind))) else{
-            self.rows.push(Line::missing(part));return;
+        let Some(Fact::Item {
+            title,
+            heading,
+            text,
+            birthday,
+            currency,
+            target,
+            saved,
+            photo,
+            ..
+        }) = self.facts.iter().find(|f| {
+            matches!(
+                f,
+                Fact::Item { id: item, kind, .. }
+                    if item == id && part.source.kind().is_some_and(|k| k.as_str() == kind)
+            )
+        })
+        else {
+            self.rows.push(Line::missing(part));
+            return;
         };
         let line = match part.source {
             Source::List | Source::Filter => {
@@ -364,6 +395,7 @@ impl Drawing<'_> {
             });
         }
         if matches!(layout, Layout::Morning | Layout::Mix) {
+            self.extra += entries.len().saturating_sub(2);
             if let Some(first) = entries.first() {
                 let mut detail = first.when.clone();
                 if let Some(second) = entries.get(1) {
@@ -433,11 +465,20 @@ impl Drawing<'_> {
             } else {
                 "At"
             };
-            let mut line = Line::new(part, id, name, &format!("{label} {when}"));
+            let due = open
+                .iter()
+                .take_while(|next| next.0 <= self.times.clock.now)
+                .count();
+            let detail = if due > 1 {
+                format!("{label} {when} · {} more due", due - 1)
+            } else {
+                format!("{label} {when}")
+            };
+            let mut line = Line::new(part, id, name, &detail);
             if part.button == Some(Button::Taken) && ms <= self.times.clock.now {
                 line.button = Some(Action::new(
                     "Taken",
-                    format!("Mark {name} at {when} taken"),
+                    format!("Mark {} at {when} taken", clipped(name, 80)),
                     Target::Taken(id.clone(), rev, self.times.day.clone(), slot.clone()),
                 ));
             }
@@ -463,6 +504,9 @@ impl Drawing<'_> {
             })
             .collect::<Vec<_>>();
         people.sort_unstable();
+        if self.saved.recipe.layout == Layout::Morning {
+            self.extra += people.len().saturating_sub(1);
+        }
         for (day, title, id, age) in people {
             let text = age.map_or_else(
                 || format!("{title}’s birthday"),
@@ -519,6 +563,9 @@ impl Drawing<'_> {
             }
         }
         bills.sort_unstable();
+        if self.saved.recipe.layout == Layout::Morning {
+            self.extra += bills.len().saturating_sub(1);
+        }
         for (day, title, id, detail) in bills {
             let text = format!("{title} due {}", self.times.when(&day).to_lowercase());
             self.rows.push(Line::new(part, id, &text, &detail));
@@ -568,7 +615,7 @@ pub(super) fn draw(facts: &[Fact], clock: &Clock<'_>, saved: &Saved) -> Widget {
         let p = &recipe.parts[0];
         Target::Open(p.source, p.item_id.clone().unwrap_or_default())
     } else {
-        Target::Open(Source::Events, String::new())
+        Target::Choose
     };
     if recipe.layout == Layout::Morning {
         let wall = clock.zone.zoned_parts(clock.now);
@@ -606,17 +653,16 @@ pub(super) fn draw(facts: &[Fact], clock: &Clock<'_>, saved: &Saved) -> Widget {
         view.title = "Item unavailable".into();
         view.open = Target::Choose;
     }
-    let capacity = match recipe.size {
-        Size::Small => 2,
-        Size::Medium => 3,
-        Size::Large => {
-            if recipe.layout == Layout::Single {
-                6
-            } else {
-                5
-            }
-        }
-    };
+    if recipe.layout != Layout::Single {
+        view.open = rows
+            .first()
+            .map_or(Target::Choose, |line| line.open.clone());
+    } else if matches!(recipe.parts[0].source, Source::Payments | Source::Birthdays)
+        && let Some(first) = rows.first()
+    {
+        view.open = first.open.clone();
+    }
+    let capacity = capacity(saved);
     let remaining = extra + rows.len().saturating_sub(capacity);
     if remaining > 0 {
         view.more = format!("{remaining} more");

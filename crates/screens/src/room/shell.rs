@@ -350,7 +350,7 @@ impl RoomScreen for Settings {
             &settings_words::settings_widgets(EN),
             Handler::Open(super::member_widgets::ROOT.into()),
         )
-        .mark(blocks::glyph_mark("LayoutGrid", "graphite"))
+        .mark(blocks::glyph_mark("Grid", "graphite"))
         .chevron()
         .into_block();
         let apps_row = blocks::row(

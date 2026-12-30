@@ -449,3 +449,124 @@ fn system_picker_lists_only_live_recipe_names_without_installing_or_rendering_an
             .is_empty()
     );
 }
+
+#[test]
+fn all_six_item_menus_open_an_inert_preview_and_save_the_right_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path(), "widget-menus");
+    let make = |name: &str, input: Value, key: &str| {
+        command(&h, name, input, key)["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let list = make(
+        "container.create",
+        json!({"kind":"task_list","title":"Errands"}),
+        "list",
+    );
+    let filter = make(
+        "task_filter.create",
+        json!({"title":"Important","lists":[list],"due":"today","sort":"priority"}),
+        "filter",
+    );
+    let note = make(
+        "note.create",
+        json!({"title":"Packing","body":"Boots"}),
+        "note",
+    );
+    let person = make("person.add", json!({"title":"Fran"}), "person");
+    let account = make(
+        "account.add",
+        json!({"title":"Savings","type":"checking","currency":"USD"}),
+        "account",
+    );
+    let goal = make(
+        "goal.add",
+        json!({"id":h.with_vault(|v|Ok(v.ids().next())).unwrap(),"account_id":account,"title":"Travel","target_minor":10000,"currency":"USD","starting_minor":3500}),
+        "goal",
+    );
+    let album = make(
+        "container.create",
+        json!({"kind":"album","title":"Trip"}),
+        "album",
+    );
+    for (prefix, id) in [
+        ("reminders/list", list),
+        ("reminders/filter", filter),
+        ("notes/note", note),
+        ("person", person),
+        ("money/goal", goal),
+        ("photos/album", album),
+    ] {
+        let page = open(&h, &format!("{prefix}/{id}"));
+        let button = page
+            .room
+            .as_ref()
+            .unwrap()
+            .header
+            .as_ref()
+            .unwrap()
+            .keys
+            .iter()
+            .filter_map(|key| key.menu.as_ref())
+            .flat_map(|m| &m.sections)
+            .flat_map(|sec| &sec.items)
+            .find(|i| i.label == "Add as widget")
+            .unwrap_or_else(|| panic!("{prefix} missing action: {}", rendered(&page)));
+        let draft = last(send(&h, &page, press(&button.selector_id)));
+        let Some(wire::room::State::Ready(body)) = &draft.room.as_ref().unwrap().state else {
+            panic!("{prefix}: {}", rendered(&draft))
+        };
+        let card = body
+            .blocks
+            .iter()
+            .find_map(|b| match &b.kind {
+                Some(wire::room_block::Kind::WidgetPreview(card)) => Some(card),
+                _ => None,
+            })
+            .expect("preview");
+        assert!(
+            card.open_token.is_empty() && card.lines.iter().all(|line| line.open_token.is_empty())
+        );
+        assert!(
+            card.button
+                .as_ref()
+                .is_none_or(|button| button.token.is_empty())
+        );
+        let page = last(send(&h, &draft, press("form/save")));
+        assert!(
+            active(&h)
+                .iter()
+                .any(|w| w.recipe.parts[0].item_id.as_ref() == Some(&id)),
+            "{prefix}: {}",
+            rendered(&page)
+        );
+    }
+    assert_eq!(active(&h).len(), 6);
+    assert!(h.device().unwrap().get("widget.member").unwrap().is_none());
+}
+
+#[test]
+fn two_simultaneous_deliveries_of_a_glass_commit_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path(), "same-glass");
+    let id = create(
+        &h,
+        "Water",
+        json!({"source":"water","style":"number","button":"glass"}),
+    );
+    let cards = place(&h, &[&id]);
+    let token = &cards[0].lines[0].button.as_ref().unwrap().token;
+    let start = std::sync::Barrier::new(2);
+    let send = || {
+        start.wait();
+        tap(&h, &id, token).committed
+    };
+    std::thread::scope(|scope| {
+        let other = scope.spawn(send);
+        let first = send();
+        assert_ne!(first, other.join().unwrap());
+    });
+    assert_eq!(totals(&h).water_entries, 1);
+}

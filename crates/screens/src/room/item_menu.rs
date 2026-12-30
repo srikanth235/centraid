@@ -191,7 +191,7 @@ impl<'a> ItemMenu<'a> {
         self.own(
             "widget",
             &crate::strings::settings::widget_add(EN),
-            "LayoutGrid",
+            "Grid",
             Handler::Open(key),
         )
     }

@@ -2650,6 +2650,28 @@ fn notify_launch_writes_both_widget_snapshots_with_no_commit() {
 }
 
 #[test]
+fn refreshing_a_new_owner_discards_the_old_placed_widget_snapshot() {
+    use base64::Engine as _;
+    use prost::Message as _;
+    let world = World::new();
+    let store = world.handle.device().unwrap();
+    let previous = wire::MemberWidgetSnapshot {
+        owner_vault_id: "other".into(),
+        cards: vec![wire::MemberWidgetCard {
+            title: "Private".into(),
+            ..Default::default()
+        }],
+    };
+    let encoded = base64::engine::general_purpose::STANDARD.encode(previous.encode_to_vec());
+    let old = serde_json::json!({"v":1,"owner_vault_id":"other","snapshot":encoded});
+    store
+        .put_core_owned("widget.member", &old.to_string())
+        .unwrap();
+    assert!(refresh_widget(&world));
+    assert!(store.get("widget.member").unwrap().is_none());
+}
+
+#[test]
 fn notify_launch_on_a_core_without_a_vault_returns_rebootstrap_required() {
     let dir = tempfile::tempdir().unwrap();
     let handle = Core::open(CoreConfig::new(dir.path().join("unpaired.db"))).unwrap();
@@ -2662,6 +2684,9 @@ fn notify_launch_on_a_core_without_a_vault_returns_rebootstrap_required() {
         .put_core_owned("widget.health", r#"{"v":1,"owner_vault_id":"old"}"#)
         .unwrap();
 
+    device
+        .put_core_owned("widget.member", r#"{"v":1,"owner_vault_id":"old"}"#)
+        .unwrap();
     let error = handle
         .call(&wire::Request {
             kind: Some(wire::request::Kind::Notify(wire::NotifyRequest {
@@ -2682,6 +2707,7 @@ fn notify_launch_on_a_core_without_a_vault_returns_rebootstrap_required() {
         "the shell can distinguish this authoritative no-vault refusal from an empty schedule"
     );
     assert_eq!(device.get("widget.today").unwrap(), None);
+    assert_eq!(device.get("widget.member").unwrap(), None);
     assert_eq!(device.get("widget.health").unwrap(), None);
 }
 

@@ -167,6 +167,9 @@ impl Yours {
             );
         }
         if page.next.is_some() {
+            if !morning {
+                morning = b.run(&widgets::HAS_MORNING, &Args::new())?.rows.first() == Some(&true);
+            }
             yours.push(
                 blocks::row(
                     &mut b.sel,

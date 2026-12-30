@@ -237,3 +237,69 @@ fn week_hides_unselected_calendars_and_skips_past_events() {
     assert_eq!(result.lines.len(), 1, "{result:?}");
     assert_eq!(result.lines[0].text, "Tomorrow");
 }
+
+#[test]
+fn renamed_moved_and_skipped_occurrences_use_the_same_calendar_day() {
+    let w = World::new("widget-occurrences");
+    let zone = FireZone::named("UTC").unwrap();
+    let series = w.made("event.propose",json!({"title":"Daily","timing":"floating","starts":"2026-06-12T11:00","ends":"2026-06-12T12:00","rule":"FREQ=DAILY"}));
+    let saved = Saved::preview(
+        "Agenda".into(),
+        Recipe {
+            size: Size::Large,
+            layout: Layout::Single,
+            parts: vec![Part::new(Source::Events, None)],
+            show_amounts: false,
+        },
+    );
+    let display = || widgets::render(&w.reader(), &clock(&zone), &saved).unwrap();
+    w.ok("event.edit_occurrence",json!({"id":series,"action":"override","original_start":"2026-06-15T11:00","title":"Coffee"}));
+    let renamed = display();
+    assert_eq!(renamed.lines.len(), 1);
+    assert_eq!(renamed.lines[0].text, "Coffee");
+    w.ok(
+        "event.edit_occurrence",
+        json!({"id":series,"action":"skip","original_start":"2026-06-15T11:00"}),
+    );
+    assert!(display().lines.is_empty());
+    w.ok("event.edit_occurrence",json!({"id":series,"action":"override","original_start":"2026-06-16T11:00","starts":"2026-06-15T13:00","title":"Early"}));
+    let moved = display();
+    assert_eq!(moved.lines.len(), 1);
+    assert_eq!(moved.lines[0].text, "Early");
+}
+
+#[test]
+fn a_morning_recipe_on_a_later_page_still_hides_the_starter_until_trashed() {
+    let w = World::new("second-page");
+    let has = || {
+        w.reader()
+            .run(&widgets::HAS_MORNING, &Args::new())
+            .unwrap()
+            .rows[0]
+    };
+    let first =
+        json!({"layout":"single","size":"small","parts":[{"source":"water","style":"number"}]});
+    for n in 0..50 {
+        w.ok(
+            "vault.widget_create",
+            json!({"title":format!("Glass {n}"),"recipe":first}),
+        );
+    }
+    assert!(!has());
+    let recipe = Recipe {
+        layout: Layout::Morning,
+        size: Size::Large,
+        parts: MORNING.map(|s| Part::new(s, None)).to_vec(),
+        show_amounts: false,
+    };
+    let id = w.made(
+        "vault.widget_create",
+        json!({"title":"Dawn","recipe":recipe}),
+    );
+    let page = w.reader().run(&widgets::SAVED, &Args::new()).unwrap();
+    assert!(page.next.is_some());
+    assert!(page.rows.iter().all(|r| r.id != id));
+    assert!(has());
+    w.ok("entity.trash", json!({"id":id}));
+    assert!(!has());
+}

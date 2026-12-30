@@ -19,21 +19,62 @@ fn decode(row: &rusqlite::Row<'_>, pos: usize) -> rusqlite::Result<Recipe> {
     })
 }
 
-pub const SAVED:Read<Saved>=read(ReadDecl{
-    name:"widgets.saved",shape:Shape::PagedList,
-    sql:"SELECT e.id,e.title,e.edit_version,e.deleted_at IS NOT NULL,w.recipe,e.created_at FROM entity e INDEXED BY entity_by_created
-    CROSS JOIN widget w ON w.id=e.id WHERE e.kind='widget' AND (e.created_at,e.id)>(:a,:b)
-    ORDER BY e.created_at,e.id LIMIT :n",
-    params:&[],reads:&["widget"],across:&["entity"],bound:50,cursor:&[crate::read::asc_int("created_at","a"),asc_id("id","b")]
-},|r|Ok(Saved{id:get_id(r,0)?,title:r.get(1)?,rev:r.get(2)?,deleted:r.get(3)?,recipe:decode(r,4)?}));
+pub const SAVED: Read<Saved> = read(
+    ReadDecl {
+        name: "widgets.saved",
+        shape: Shape::PagedList,
+        sql: "SELECT e.id,e.title,e.edit_version,e.deleted_at IS NOT NULL,w.recipe,e.created_at
+              FROM entity e INDEXED BY entity_by_created CROSS JOIN widget w ON w.id=e.id
+              WHERE e.kind='widget' AND (e.created_at,e.id)>(:a,:b)
+              ORDER BY e.created_at,e.id LIMIT :n",
+        params: &[],
+        reads: &["widget"],
+        across: &["entity"],
+        bound: 50,
+        cursor: &[crate::read::asc_int("created_at", "a"), asc_id("id", "b")],
+    },
+    |r| {
+        Ok(Saved {
+            id: get_id(r, 0)?,
+            title: r.get(1)?,
+            rev: r.get(2)?,
+            deleted: r.get(3)?,
+            recipe: decode(r, 4)?,
+        })
+    },
+);
 
-pub const PLACED:Read<Saved>=read(ReadDecl{
-    name:"widgets.placed",shape:Shape::BoundedChild,
-    sql:"SELECT e.id,e.title,e.edit_version,e.deleted_at IS NOT NULL,w.recipe,e.created_at FROM entity e INDEXED BY entity_by_created
-    CROSS JOIN widget w ON w.id=e.id WHERE e.kind='widget' AND e.deleted_at IS NULL AND instr(:ids,e.id)>0
-    ORDER BY e.created_at,e.id LIMIT 33",
-    params:&[param("ids",ParamTy::Ids)],reads:&["widget"],across:&["entity"],bound:32,cursor:&[]
-},SAVED.row);
+pub const PLACED: Read<Saved> = read(
+    ReadDecl {
+        name: "widgets.placed",
+        shape: Shape::BoundedChild,
+        sql: "SELECT e.id,e.title,e.edit_version,e.deleted_at IS NOT NULL,w.recipe,e.created_at
+              FROM entity e INDEXED BY entity_by_created CROSS JOIN widget w ON w.id=e.id
+              WHERE e.kind='widget' AND e.deleted_at IS NULL AND instr(:ids,e.id)>0
+              ORDER BY e.created_at,e.id LIMIT 33",
+        params: &[param("ids", ParamTy::Ids)],
+        reads: &["widget"],
+        across: &["entity"],
+        bound: 32,
+        cursor: &[],
+    },
+    SAVED.row,
+);
+
+pub const HAS_MORNING: Read<bool> = read(
+    ReadDecl {
+        name: "widgets.has_morning",
+        shape: Shape::Aggregate,
+        sql: r#"SELECT count(*) > 0 FROM entity e INDEXED BY entity_by_created CROSS JOIN widget w ON w.id=e.id
+             WHERE e.kind='widget' AND e.deleted_at IS NULL AND instr(w.recipe,'"layout":"morning"')>0"#,
+        params: &[],
+        reads: &["widget"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    |r| r.get(0),
+);
 
 #[derive(Debug)]
 pub(crate) struct Event {
@@ -293,7 +334,13 @@ pub(crate) const FEED: Read<Fact> = read(
     fact,
 );
 
-pub const READS: &[ReadDecl] = &[SAVED.decl, PLACED.decl, CHOICES.decl, FEED.decl];
+pub const READS: &[ReadDecl] = &[
+    SAVED.decl,
+    PLACED.decl,
+    CHOICES.decl,
+    HAS_MORNING.decl,
+    FEED.decl,
+];
 
 mod draw;
 mod schedule;
@@ -475,21 +522,22 @@ pub struct Choice {
     pub title: String,
 }
 
-pub const CHOICES:Read<Choice>=read(
-    ReadDecl{
-        name:"widgets.choices",
-        shape:Shape::PagedList,
-        sql:"SELECT e.id,e.title,coalesce(nullif(e.title,''),n.sort_title,'') AS label
+pub const CHOICES: Read<Choice> = read(
+    ReadDecl {
+        name: "widgets.choices",
+        shape: Shape::PagedList,
+        sql: "SELECT e.id,e.title,coalesce(nullif(e.title,''),n.sort_title,'') AS label
              FROM entity e INDEXED BY entity_by_title LEFT JOIN note n ON n.id=e.id
              WHERE e.kind=:source AND e.kind IN ('task_list','task_filter','person','note','goal','album')
              AND e.deleted_at IS NULL AND (e.title,e.id)>(:a,:b)
              ORDER BY e.title,e.id LIMIT :n",
-        params:&[param("source",ParamTy::Text)],
-        reads:&["entity","note"],
-        across:&[],
-        bound:50,cursor:&[crate::read::asc("title","a"),asc_id("id","b")]
+        params: &[param("source", ParamTy::Text)],
+        reads: &["entity", "note"],
+        across: &[],
+        bound: 50,
+        cursor: &[crate::read::asc("title","a"),asc_id("id","b")],
     },
-    |row|Ok(Choice{id:get_id(row,0)?,title:row.get(2)?})
+    |row| Ok(Choice { id:get_id(row,0)?, title:row.get(2)? })
 );
 
 #[must_use]

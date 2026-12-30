@@ -127,7 +127,7 @@ pub(super) fn events(
     )?;
     let until = instant_ms(&through, zone).ok()?;
     let mut out = BTreeMap::new();
-    let mut exceptions = BTreeSet::new();
+    let mut exceptions = BTreeMap::new();
     let today = times.day.clone();
     let mut emit = |id: &str, title: &str, at: &str, end: &str| {
         let Ok(start) = instant_ms(at, zone) else {
@@ -164,7 +164,11 @@ pub(super) fn events(
     };
     for fact in facts {
         if let Fact::Exception(id, title, key, start, end, cancelled, base, stop, timing) = fact {
-            if !exceptions.insert((id, key.as_str())) || *cancelled {
+            if exceptions
+                .insert((id, key.as_str()), (*cancelled, title, start, end))
+                .is_some()
+                || *cancelled
+            {
                 continue;
             }
             if let Some(at) = start {
@@ -217,16 +221,20 @@ pub(super) fn events(
         };
         for item in items {
             let key = crate::glance::recurrence_key(&event.timing, &item);
-            if !exceptions.contains(&(&event.id, key.as_str()))
-                && !exceptions.contains(&(&event.id, item.original_start.as_str()))
-            {
-                emit(
-                    &event.id,
-                    &event.title,
-                    &item.start,
-                    &shift_temporal(&item.start, delta),
-                );
-            }
+            let change = exceptions
+                .get(&(&event.id, key.as_str()))
+                .or_else(|| exceptions.get(&(&event.id, item.original_start.as_str())));
+            let (title, finish) = match change {
+                Some((true, ..) | (_, _, Some(_), _)) => continue,
+                Some((_, title, _, end)) => (*title, (*end).clone()),
+                None => (&event.title, None),
+            };
+            emit(
+                &event.id,
+                title,
+                &item.start,
+                &finish.unwrap_or_else(|| shift_temporal(&item.start, delta)),
+            );
         }
     }
     Some(out.into_values().collect())
