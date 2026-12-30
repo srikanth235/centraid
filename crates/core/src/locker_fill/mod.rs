@@ -269,6 +269,21 @@ impl Slot {
     pub(crate) fn clear(&self) {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
+
+    /// A new ask cannot read the old switches and arrive after a revocation.
+    fn write_settings(&self, allowed: Allowed, save: impl FnOnce() -> Result<()>) -> Result<()> {
+        let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        save()?;
+        if slot.as_ref().is_some_and(|session| match &session.ask {
+            Ask::Fill { boxes, .. } => allowed.of_boxes(*boxes) != *boxes,
+            Ask::Save { .. } => !allowed.logins,
+            Ask::PasskeyNew(_) => !allowed.passkeys,
+            Ask::PasskeyUse(ask) => !allowed.passkeys || ask.password_too && !allowed.logins,
+        }) {
+            *slot = None;
+        }
+        Ok(())
+    }
 }
 
 /// Why an ask cannot go on. None carries a value or an item's name.
@@ -463,7 +478,14 @@ impl Desk {
     /// An ask that is not complete, or a passkey for a site its address does not match.
     pub fn start(&self, ask: &wire::locker_fill_request::Kind) -> Result<Option<String>> {
         use wire::locker_fill_request::Kind as K;
-        self.end_any();
+        let touched_ms = self.0.now_ms();
+        let mut slot = self
+            .0
+            .slot()
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        *slot = None;
         let (allowed, copy) = self.0.settings();
         let (place, ask) = match ask {
             K::Fill(ask) => {
@@ -505,14 +527,14 @@ impl Desk {
             }
         };
         let id = new_id();
-        *self.slot() = Some(Session {
+        *slot = Some(Session {
             id: id.clone(),
             place,
             ask,
             copy,
             key: None,
             opened: None,
-            touched_ms: self.0.now_ms(),
+            touched_ms,
         });
         Ok(Some(id))
     }
@@ -745,7 +767,8 @@ impl Desk {
                     }
                 }
                 if !logins.is_empty() {
-                    return Ok(Kept::Choose(logins.iter().map(Login::of).collect()));
+                    let choices = logins.iter().map(Login::of).collect();
+                    return self.with(id, |_| Ok(Kept::Choose(choices)));
                 }
                 Change::Login {
                     item: new_item(&place, &username, Some(&password)),
@@ -771,8 +794,7 @@ impl Desk {
                 }
             }
         };
-        opened.keep(change)?;
-        self.end(id);
+        self.keep(id, change)?;
         Ok(Kept::Saved)
     }
 
@@ -815,7 +837,7 @@ impl Desk {
             }))
         })?;
         if excluded {
-            self.end(id);
+            self.finish(id)?;
             return Ok(Made::Already);
         }
         let backup = self.0.backup();
@@ -854,15 +876,17 @@ impl Desk {
                 ask.client.settle(passkey::Ceremony::Create).1,
             ))
         })?;
-        opened.keep(Change::Passkey {
-            onto: match onto.as_slice() {
-                [one] => Some(one.item_id.clone()),
-                _ => None,
+        self.keep(
+            id,
+            Change::Passkey {
+                onto: match onto.as_slice() {
+                    [one] => Some(one.item_id.clone()),
+                    _ => None,
+                },
+                otherwise,
+                passkey,
             },
-            otherwise,
-            passkey,
-        })?;
-        self.end(id);
+        )?;
         Ok(Made::Ready(wire::ShellPasskeyMade {
             credential_id: made.credential_id,
             attestation_object: made.attestation_object,
@@ -994,6 +1018,26 @@ impl Desk {
             )
         });
         self.with(id, |_| Ok((opened, found)))
+    }
+
+    /// Claim the approval once, after preparing the change. Never hold the slot across a vault write.
+    fn keep(&self, id: &str, change: Change) -> Answer<()> {
+        let opened = {
+            let mut slot = self.slot();
+            let session = slot
+                .as_mut()
+                .filter(|session| session.id == id)
+                .ok_or(Refusal::Ended)?;
+            session.opened.take().ok_or(Refusal::Closed)?
+        };
+        if let Err(error) = opened.keep(change) {
+            if let Some(session) = self.slot().as_mut().filter(|session| session.id == id) {
+                session.opened = Some(opened);
+            }
+            return Err(error);
+        }
+        self.end(id);
+        Ok(())
     }
 
     /// Note the use. The page has its answer either way: a note that could not be kept is only a

@@ -459,6 +459,68 @@ fn a_delayed_check_or_save_cannot_cross_a_copy_replacement_or_revocation() {
 }
 
 #[test]
+fn a_failed_copy_replacement_cannot_leave_revoked_logins_available() {
+    let both = Both::new();
+    let item = both.app.login(1, "Rail", HERE, "alex", PASSWORD);
+    let filler = both.filler();
+    let id = filler.opened(&both_boxes());
+    let staging = both.copy().with_extension("half");
+    std::fs::create_dir(&staging).expect("block the replacement");
+    let settings = |logins| {
+        let value = centraid_core::locker_fill::Allowed {
+            logins,
+            codes: false,
+            passkeys: true,
+        };
+        both.app
+            .handle
+            .device_core_write("settings.locker-fill", Some(&value.kept()))
+            .expect("settings saved");
+    };
+    settings(true);
+    assert!(filler.desk.view(&id).is_some_and(|view| view.opened));
+    settings(false);
+    assert!(filler.desk.fill(&id, &item, false).is_err());
+    assert!(filler.desk.start(&both_boxes()).expect("checked").is_none());
+    assert!(both.left().is_empty());
+    std::fs::remove_dir(staging).expect("release the replacement");
+    both.app.handle.settle_filling();
+    assert!(filler.desk.start(&both_boxes()).expect("checked").is_none());
+    settings(true);
+    let fresh = filler.opened(&both_boxes());
+    assert!(filler.desk.fill(&fresh, &item, false).is_ok());
+}
+
+#[test]
+fn a_copy_that_cannot_be_retired_refuses_the_change_in_permission() {
+    let both = Both::new();
+    std::fs::remove_file(both.copy()).expect("take down the copy");
+    std::fs::create_dir(both.copy()).expect("block removal");
+    let answer = both.app.handle.device_core_write(
+        "settings.locker-fill",
+        Some(r#"{"v":1,"logins":false,"codes":false,"passkeys":true}"#),
+    );
+    assert!(answer.is_err());
+    assert!(both.app.desk().allowed().logins);
+}
+
+#[test]
+fn a_failed_save_can_retry_only_while_its_own_request_is_live() {
+    let both = Both::new();
+    let filler = both.filler();
+    let desk = &filler.desk;
+    let id = filler.opened(&save_at(HERE, "alex", NEW));
+    let waiting = both.folder.path().join("waiting");
+    std::fs::write(&waiting, b"busy").expect("block saving");
+    assert!(desk.save(&id, &Keep::AsNew).is_err());
+    assert!(desk.view(&id).is_some_and(|view| view.opened));
+    std::fs::remove_file(waiting).expect("free the folder");
+    assert!(matches!(desk.save(&id, &Keep::AsNew), Ok(Kept::Saved)));
+    assert!(desk.save(&id, &Keep::AsNew).is_err());
+    assert_eq!(both.left().len(), 1);
+}
+
+#[test]
 fn an_import_of_five_thousand_logins_fills_only_the_matching_site() {
     use std::fmt::Write as _;
 

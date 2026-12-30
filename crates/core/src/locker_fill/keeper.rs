@@ -57,6 +57,35 @@ impl Keeper {
         self.folder.is_some()
     }
 
+    /// A failed or interrupted rewrite must not leave the extension with a permission that is gone.
+    pub(crate) fn write_settings(
+        &self,
+        state: &HandleState,
+        value: Option<&str>,
+        save: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        let allowed = Allowed::of(value);
+        state.fill.write_settings(allowed, || {
+            let Some(folder) = &self.folder else {
+                return save();
+            };
+            let mut held = self.lock();
+            if held.front.is_some() && held.front != state.vault_hex() {
+                return save();
+            }
+            let next = Allowed {
+                codes: false,
+                ..allowed
+            };
+            if folder.said().is_none_or(|said| said[0] & !next.said() != 0) {
+                folder.remove_copy()?;
+            }
+            save()?;
+            held.allowed = (next != Allowed::NOTHING).then_some(next);
+            Ok(())
+        })
+    }
+
     /// Another vault is in front, or none: the copy of the one before goes first.
     pub fn bring_forward(&self, vault: Option<&str>) {
         let mut held = self.lock();
@@ -127,18 +156,17 @@ impl Keeper {
             return Ok(if spent { Said::Off } else { Said::Unspecified });
         };
         self.bring_forward(Some(&vault));
-        let allowed = source::allowed(state);
-        let off = said.off || allowed == Allowed::NOTHING;
-        {
+        let off = {
             let mut held = self.lock();
-            if key.is_none() || spent {
+            let allowed = source::allowed(state);
+            let off = said.off || allowed == Allowed::NOTHING;
+            if key.is_none() || spent || off {
                 folder.remove_copy()?;
-                held.key = None;
-            } else {
-                held.key = key;
             }
+            held.key = key.filter(|_| !spent);
             held.allowed = (!off).then_some(allowed);
-        }
+            off
+        };
         if off {
             return self.stop(state, folder, &vault);
         }

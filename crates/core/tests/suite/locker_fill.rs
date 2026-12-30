@@ -423,6 +423,136 @@ fn a_switch_that_is_off_starts_nothing_and_an_unreadable_one_counts_as_off() {
 }
 
 #[test]
+fn turning_off_filling_ends_pending_and_open_requests_in_the_app() {
+    let phone = Phone::new();
+    let item = phone.login(1, "Rail", HERE, "alex", PASSWORD);
+    let desk = phone.desk();
+    let change = |logins| {
+        let allowed = Allowed {
+            logins,
+            codes: true,
+            passkeys: true,
+        };
+        phone
+            .handle
+            .device_core_write("settings.locker-fill", Some(&allowed.kept()))
+            .expect("settings saved");
+    };
+    let open = opened(&desk, &both(HERE));
+    change(false);
+    assert!(desk.fill(&open, &item, false).is_err());
+    assert!(desk.start(&both(HERE)).expect("checked").is_none());
+    change(true);
+    let pending = started(&desk, &both(HERE));
+    change(false);
+    change(true);
+    assert!(desk.open(&pending).is_err());
+    let save = opened(&desk, &save_at(HERE, "next", NEW));
+    change(false);
+    assert!(desk.save(&save, &Keep::AsNew).is_err());
+    assert_eq!(phone.count(testdoor::locker_items), 1);
+    change(true);
+    let fresh = opened(&desk, &both(HERE));
+    change(true);
+    let unrelated = Allowed {
+        codes: false,
+        ..Allowed::default()
+    };
+    phone
+        .handle
+        .device_core_write("settings.locker-fill", Some(&unrelated.kept()))
+        .expect("codes turned off");
+    assert!(matches!(
+        desk.fill(&fresh, &item, false),
+        Ok(Filled::Ready(_))
+    ));
+}
+
+#[test]
+fn turning_off_filling_while_an_ask_starts_never_leaves_it_openable() {
+    let phone = Phone::new();
+    let desk = phone.desk();
+    let set = |logins| {
+        let allowed = Allowed {
+            logins,
+            ..Allowed::default()
+        };
+        phone
+            .handle
+            .device_core_write("settings.locker-fill", Some(&allowed.kept()))
+            .expect("saved");
+    };
+    let gate = std::sync::Barrier::new(2);
+    for _ in 0..50 {
+        set(true);
+        std::thread::scope(|scope| {
+            let starting = scope.spawn(|| {
+                gate.wait();
+                desk.start(&both(HERE)).expect("checked")
+            });
+            gate.wait();
+            set(false);
+            if let Some(id) = starting.join().expect("started") {
+                assert!(desk.open(&id).is_err());
+            }
+        });
+    }
+}
+
+#[test]
+fn turning_off_codes_or_passkeys_ends_their_requests_only() {
+    let phone = Phone::new();
+    let desk = phone.desk();
+    let change = |allowed: Allowed| {
+        phone
+            .handle
+            .device_core_write("settings.locker-fill", Some(&allowed.kept()))
+            .expect("settings saved");
+    };
+    let no_codes = Allowed {
+        codes: false,
+        ..Allowed::default()
+    };
+    let code = opened(&desk, &fill_at(HERE, &[Box_::Code]));
+    change(no_codes);
+    assert!(desk.view(&code).is_none());
+    let origin = "https://harbour-rail.example";
+    for ask in [
+        Ask::PasskeyUse(passkey_use(SITE, origin)),
+        Ask::PasskeyNew(passkey_new(SITE, origin, "alex")),
+    ] {
+        change(Allowed::default());
+        let id = opened(&desk, &ask);
+        change(no_codes);
+        assert!(desk.view(&id).is_some_and(|view| view.opened));
+        change(Allowed {
+            passkeys: false,
+            ..no_codes
+        });
+        assert!(desk.view(&id).is_none());
+    }
+}
+
+#[test]
+fn simultaneous_saves_need_a_separate_approval_for_a_second_login() {
+    let phone = Phone::new();
+    let desk = phone.desk();
+    let id = opened(&desk, &save_at(HERE, "alex", NEW));
+    let both = std::sync::Barrier::new(2);
+    let save = || {
+        both.wait();
+        matches!(desk.save(&id, &Keep::AsNew), Ok(Kept::Saved))
+    };
+    std::thread::scope(|scope| {
+        let first = scope.spawn(save);
+        let second = save();
+        assert_ne!(first.join().expect("joined"), second);
+    });
+    assert_eq!(phone.count(testdoor::locker_items), 1);
+    assert!(desk.view(&id).is_none());
+}
+
+#[test]
 fn a_login_is_kept_new_left_alone_or_changed_only_once_chosen() {
     let phone = Phone::new();
     let desk = phone.desk();

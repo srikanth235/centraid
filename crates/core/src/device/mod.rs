@@ -60,9 +60,17 @@ impl crate::handle::HandleState {
         value: Option<&str>,
     ) -> crate::error::Result<()> {
         let store = self.device()?;
-        match value {
-            Some(value) => store.put_core_owned(key, value)?,
-            None => store.delete_core_owned(key)?,
+        let save = || {
+            match value {
+                Some(value) => store.put_core_owned(key, value)?,
+                None => store.delete_core_owned(key)?,
+            }
+            Ok(())
+        };
+        if key == crate::locker_fill::ALLOWED_KEY {
+            self.filling.write_settings(self, value, save)?;
+        } else {
+            save()?;
         }
         self.device_write_effect(key);
         Ok(())
