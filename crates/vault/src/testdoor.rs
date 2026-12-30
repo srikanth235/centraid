@@ -37,6 +37,35 @@
 
 use rusqlite::Connection;
 
+pub fn seed_people(
+    vault: &crate::Vault,
+    people: &[(String, Option<&str>)],
+) -> crate::Result<Vec<String>> {
+    let mut ids = Vec::with_capacity(people.len());
+    vault.commit(|tx| {
+        let db = tx.connection();
+        let mut entity = db.prepare(
+            "INSERT INTO entity(id, kind, title, created_at, updated_at)
+             VALUES (?1, 'person', ?2, 1, 1)",
+        )?;
+        let mut person = db.prepare("INSERT INTO person(id) VALUES (?1)")?;
+        let mut birthday = db.prepare(
+            "INSERT INTO person_date(id, person_id, kind, date) VALUES (?1, ?1, 'birthday', ?2)",
+        )?;
+        for (index, (title, date)) in people.iter().enumerate() {
+            let id = (index as u128 + 1).to_be_bytes();
+            entity.execute(rusqlite::params![id, title])?;
+            person.execute([id])?;
+            if let Some(date) = date {
+                birthday.execute(rusqlite::params![id, date])?;
+            }
+            ids.push(crate::id::format_id_bytes(&id)?);
+        }
+        Ok(())
+    })?;
+    Ok(ids)
+}
+
 /// Open a pre-founded template schema copy in test mode (`synchronous = OFF`, zero `fsync`),
 /// skipping DDL execution and initial index rebuild.
 pub fn open_template_copy(

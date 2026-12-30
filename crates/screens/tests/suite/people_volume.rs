@@ -1,34 +1,26 @@
 use std::collections::BTreeSet;
-use std::path::Path;
 use std::sync::Arc;
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_core::Handle;
 use centraid_domain::apps::{calendar, people};
 use centraid_domain::read::Args;
 use centraid_vault::clock::{FixedClock, parse_iso_ms};
-use rusqlite::Connection;
 use serde_json::json;
 
 use super::room_support::{NOW, command, open, phone, phone_at, reader, tap};
 
-fn contacts(dir: &Path, count: i64) -> Connection {
-    let db = Connection::open(dir.join("vault.db")).unwrap();
-    db.pragma_update(None, "foreign_keys", "ON").unwrap();
-    let tx = db.unchecked_transaction().unwrap();
-    tx.execute(
-        "WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < ?1)
-         INSERT INTO entity(id, kind, title, created_at, updated_at)
-         SELECT CAST(printf('%016d', i) AS BLOB), 'person', printf('李 %04d', i % 100), 1, 1 FROM s",
-        [count],
-    )
-    .unwrap();
-    tx.execute(
-        "INSERT INTO person(id) SELECT id FROM entity WHERE kind = 'person' AND created_at = 1",
-        [],
-    )
-    .unwrap();
-    tx.commit().unwrap();
-    db
+fn contacts(
+    handle: &Handle,
+    count: usize,
+    birthday: impl Fn(usize) -> Option<&'static str>,
+) -> Vec<String> {
+    let people: Vec<_> = (1..=count)
+        .map(|i| (format!("李 {:04}", i % 100), birthday(i)))
+        .collect();
+    handle
+        .with_vault(|vault| Ok(centraid_vault::testdoor::seed_people(vault, &people)?))
+        .unwrap()
 }
 
 fn blocks(page: &wire::RoomShown) -> &[wire::RoomBlock] {
@@ -56,7 +48,7 @@ fn rows(page: &wire::RoomShown) -> impl Iterator<Item = &wire::RoomRow> {
 fn my_card_is_separate_from_the_ten_thousand_contact_limit() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path(), "roster-limit");
-    let db = contacts(dir.path(), 10_000);
+    contacts(&handle, 10_000, |_| None);
     let reader = reader(&handle);
     for decl in [&people::ROSTER.decl, &people::DERIVED_CONTACTS.decl] {
         let plan = reader.inspect(decl).unwrap();
@@ -93,12 +85,12 @@ fn my_card_is_separate_from_the_ten_thousand_contact_limit() {
     drop(page);
     blocks(&open(&handle, "people/touch", true));
 
-    db.execute_batch(
-        "INSERT INTO entity(id, kind, title, created_at, updated_at)
-         VALUES (zeroblob(16), 'person', 'One more', 1, 1);
-         INSERT INTO person(id) VALUES (zeroblob(16));",
-    )
-    .unwrap();
+    command(
+        &handle,
+        "person.add",
+        json!({"title":"One more"}),
+        "over-limit",
+    );
     let page = open(&handle, "people", true);
     assert!(matches!(
         page.room.unwrap().state,
@@ -110,12 +102,15 @@ fn my_card_is_separate_from_the_ten_thousand_contact_limit() {
 fn repeated_names_offer_each_twin_once_and_refill_after_a_dismissal() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path(), "doubles-pages");
-    let db = contacts(dir.path(), 52);
-    db.execute(
-        "UPDATE entity SET title = iif(n % 2 = 0, 'Anne', 'anne') WHERE created_at = 1",
-        [],
-    )
-    .unwrap();
+    for index in 0..52 {
+        let title = if index % 2 == 0 { "Anne" } else { "anne" };
+        command(
+            &handle,
+            "person.add",
+            json!({"title": title}),
+            &format!("person-{index}"),
+        );
+    }
     let reader = reader(&handle);
     let plan = reader.inspect(&people::DOUBLES.decl).unwrap();
     assert!(plan.findings.is_empty(), "{:?}", plan.findings);
@@ -165,15 +160,13 @@ fn upcoming_pages_finish_a_tied_day_before_moving_to_the_next_day_and_year() {
     let dir = tempfile::tempdir().unwrap();
     let clock = FixedClock::at(parse_iso_ms("2026-12-29T12:00:00.000Z").unwrap());
     let handle = phone_at(dir.path(), "new-year", Arc::new(clock));
-    let db = contacts(dir.path(), 153);
-    db.execute_batch(
-        "INSERT INTO person_date(id, person_id, kind, date)
-         SELECT id, id, 'birthday', CASE WHEN CAST(id AS TEXT) <= '0000000000000051' THEN '--12-30'
-                                        WHEN CAST(id AS TEXT) <= '0000000000000102' THEN '--12-31'
-                                        ELSE '--01-01' END
-         FROM entity WHERE kind = 'person' AND created_at = 1;",
-    )
-    .unwrap();
+    contacts(&handle, 153, |i| {
+        Some(match i {
+            1..=51 => "--12-30",
+            52..=102 => "--12-31",
+            _ => "--01-01",
+        })
+    });
     command(
         &handle,
         "person.set_birthday_alerts",
@@ -199,17 +192,15 @@ fn upcoming_pages_finish_a_tied_day_before_moving_to_the_next_day_and_year() {
 fn two_reminded_dates_on_a_page_boundary_keep_both_links_and_one_badge() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path(), "people-dates");
-    let db = contacts(dir.path(), 201);
-    db.execute_batch(
-        "INSERT INTO person_date(id, person_id, kind, date)
-         SELECT id, id, 'birthday', '--11-26' FROM entity WHERE kind = 'person' AND created_at = 1;
-         INSERT INTO person_date(id, person_id, kind, date)
-         VALUES (zeroblob(16), CAST('0000000000000200' AS BLOB), 'anniversary', '2000-11-26');
-         INSERT INTO reminder(id, entity_id, entity_kind, date_id, offset_min)
-         SELECT id, person_id, 'person', id, 0 FROM person_date
-         WHERE person_id = CAST('0000000000000200' AS BLOB);",
-    )
-    .unwrap();
+    let people = contacts(&handle, 201, |i| (i != 200).then_some("--11-26"));
+    for (kind, date) in [("birthday", "--11-26"), ("anniversary", "2000-11-26")] {
+        command(
+            &handle,
+            "person.add_date",
+            json!({"id":people[199], "kind":kind, "date":date, "reminders":[0]}),
+            kind,
+        );
+    }
     command(
         &handle,
         "person.set_birthday_alerts",
@@ -273,14 +264,13 @@ fn february_28_in_a_common_year_includes_every_page_of_leap_day_dates() {
     let dir = tempfile::tempdir().unwrap();
     let clock = FixedClock::at(parse_iso_ms("2026-02-28T12:00:00.000Z").unwrap());
     let handle = phone_at(dir.path(), "leap-birthdays", Arc::new(clock));
-    let db = contacts(dir.path(), 201);
-    db.execute_batch(
-        "INSERT INTO person_date(id, person_id, kind, date)
-         SELECT id, id, 'birthday', '--02-29' FROM entity WHERE kind = 'person' AND created_at = 1;
-         INSERT INTO person_date(id, person_id, kind, date)
-         VALUES (zeroblob(16), CAST('0000000000000200' AS BLOB), 'anniversary', '2000-02-29');",
-    )
-    .unwrap();
+    let people = contacts(&handle, 201, |_| Some("--02-29"));
+    command(
+        &handle,
+        "person.add_date",
+        json!({"id":people[199], "kind":"anniversary", "date":"2000-02-29"}),
+        "anniversary",
+    );
     let reader = reader(&handle);
     let dates = reader
         .all(
