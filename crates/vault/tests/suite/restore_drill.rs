@@ -89,7 +89,8 @@ fn add_a_chat_with_versions(rig: &Rig) {
     let saved = run(
         "thread.save_turn",
         serde_json::json!({"turn":{"question":{"text":"What is due?"},
-            "answer":{"outcome":"answered","text":"Nothing.","apps":["reminders"]}}}),
+            "answer":{"outcome":"answered","text":"One open reminder.",
+                "reply":{"kind":"items","of":"task","total":1},"cards":[{"entity_id": task["id"]}]}}}),
     );
     let thread = saved["thread_id"].as_str().expect("a thread").to_owned();
     run(
@@ -220,7 +221,7 @@ fn back_up_lose_everything_restore_in_the_order_of_r3_and_prove_it() {
 }
 
 #[test]
-fn a_chat_with_versions_a_work_line_and_receipts_survives_backup_and_restore() {
+fn a_chat_with_versions_a_reply_and_a_change_survives_backup_and_restore() {
     let rig = Rig::new("chat-drill");
     rig.grow(5, "chat-drill");
     add_a_chat_with_versions(&rig);
@@ -230,10 +231,7 @@ fn a_chat_with_versions_a_work_line_and_receipts_survives_backup_and_restore() {
     let parts = before
         .get("message_part")
         .expect("message parts are backed up");
-    assert!(
-        parts.len() >= 2,
-        "the work line and the step row: {parts:?}"
-    );
+    assert!(parts.len() >= 2, "the card and the step row: {parts:?}");
     let messages = before.get("message").expect("messages are backed up");
     assert_eq!(messages.len(), 4, "both versions of the question stay");
 
