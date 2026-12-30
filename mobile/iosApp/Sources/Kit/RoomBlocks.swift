@@ -139,7 +139,7 @@ struct RoomBlockView: View {
         case .chart(let chart)?:
             ChartCanvasView(chart: chart, onCanvas: callbacks.canvas)
         case .photoCrop(let crop)?:
-            PhotoCropCanvasView(crop: crop, callbacks: callbacks)
+            PhotoEditBlock(crop: crop, callbacks: callbacks)
         case .pdfPages(let grid)?:
             RoomPdfPagesBlock(grid: grid, callbacks: callbacks)
         case .pdfPage(let page)?:
@@ -706,26 +706,48 @@ struct RoomActionsBlock: View {
 
     @ScaledMetric(relativeTo: .footnote) private var roundColumnWidth: CGFloat = 84
 
+    private var crowded: Bool { pills.actions.count > 4 }
+    private var roundSide: CGFloat { crowded ? 48 : 52 }
+
+    @ViewBuilder private func roundGlyph(_ action: Centraid_Core_V1_RoomAction) -> some View {
+        let ink = action.primary ? AppAccent.shell.onFill : action.tonal ? tonalAccent.text : Surface.ink
+        if action.value.isEmpty {
+            CentraidIconView(iconKey: action.icon, tint: ink, size: 20)
+        } else {
+            Text(action.value)
+                .kitType(.key)
+                .monospacedDigit()
+                .foregroundStyle(ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        }
+    }
+
     /// ROUND GLYPH KEYS WITH THE LABEL BENEATH (Person): the primary one filled.
     private var roundBody: some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .top, spacing: crowded ? 2 : 8) {
             ForEach(pills.actions, id: \.selectorID) { action in
                 RoomActionButton(action: action, onTap: onTap) {
                     VStack(spacing: 6) {
-                        CentraidIconView(iconKey: action.icon, tint: action.primary ? AppAccent.shell.onFill : action.tonal ? tonalAccent.text : Surface.ink, size: 20)
-                            .frame(width: 52, height: 52)
+                        roundGlyph(action)
+                            .frame(width: roundSide, height: roundSide)
                             .background(action.primary ? AppAccent.shell.fill : action.tonal ? (tonalAccent.tint ?? tonalAccent.wash(dark: scheme == .dark)) : Surface.card, in: Circle())
                             .overlay(Circle().strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))
                         Text(action.label)
                             .kitType(.meta)
                             .foregroundStyle(Surface.body)
                             .multilineTextAlignment(.center)
-                            .fixedSize(horizontal: false, vertical: true)
+                            .fixedSize(horizontal: false, vertical: !crowded)
+                            .lineLimit(crowded ? 1 : nil)
+                            .minimumScaleFactor(crowded ? 0.6 : 1)
                             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     }
-                    .frame(minWidth: 52, maxWidth: min(125, max(84, roundColumnWidth)))
+                    .frame(minWidth: roundSide, maxWidth: min(125, max(84, roundColumnWidth)))
                     .contentShape(Rectangle())
                 }
+                .accessibilityValue(action.value)
+                .accessibilityAddTraits(crowded && action.primary ? .isSelected : [])
             }
         }
         .frame(maxWidth: .infinity)
@@ -2267,6 +2289,9 @@ struct RoomChoiceBlock: View {
                 }
                 .padding(.horizontal, max(margin - 4, 0))
 
+            case .looks:
+                PhotoLooksRow(choice: choice, callbacks: callbacks, pick: pick)
+
             case .swatches:
                 LazyVGrid(columns: pickerColumns, alignment: .leading, spacing: 4) {
                     ForEach(choice.options, id: \.id) { option in
@@ -2376,10 +2401,13 @@ private struct RoomSwatch: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let fill = KitHue.color(option.id, scheme: scheme) ?? Surface.border
+        let fill = option.hasRgb ? Color(paper: option.rgb) : KitHue.color(option.id, scheme: scheme) ?? Surface.border
         Button(action: action) {
             ZStack {
                 Circle().fill(fill).frame(width: 28, height: 28)
+                if option.hasRgb {
+                    Circle().strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline).frame(width: 28, height: 28)
+                }
                 if option.selected {
                     Circle().strokeBorder(Surface.ink, lineWidth: 2.5).frame(width: 40, height: 40)
                 }

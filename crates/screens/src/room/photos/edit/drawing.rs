@@ -152,6 +152,8 @@ enum Shape {
         text: String,
         at: Place,
         size: f64,
+        /// The width a line may take, in longer sides of the original.
+        across: f64,
     },
 }
 
@@ -160,6 +162,28 @@ struct Mark {
     id: u32,
     ink: Ink,
     shape: Shape,
+}
+
+/// The words in lines no wider than `across`, by the usual width of a letter; a longer word stays whole.
+fn folded(text: &str, size: f64, across: f64) -> String {
+    let most = (across / (size * LETTER)).floor().max(1.0) as usize;
+    let mut out = String::with_capacity(text.len());
+    let mut taken = 0;
+    for piece in text.split_inclusive([' ', '\n']) {
+        let word = piece.trim_end().chars().count();
+        if taken > 0 && taken + word > most {
+            out.truncate(out.trim_end_matches(' ').len());
+            out.push('\n');
+            taken = 0;
+        }
+        out.push_str(piece);
+        taken = if piece.ends_with('\n') {
+            0
+        } else {
+            taken + piece.chars().count()
+        };
+    }
+    out
 }
 
 /// The drawing would hold more than [`MOST_MARKS`] marks or [`MOST_POINTS`] points.
@@ -330,7 +354,13 @@ impl Mark {
                 points.iter().map(|point| placing.square(*point)).collect(),
                 reach + width / 2.0,
             ),
-            Shape::Words { text, at, size } => {
+            Shape::Words {
+                text,
+                at,
+                size,
+                across,
+            } => {
+                let text = folded(text, *size, *across);
                 let lines = text.lines().count().max(1) as f64;
                 let letters = text
                     .lines()
@@ -395,10 +425,15 @@ impl Mark {
                         .collect(),
                 })
             }
-            Shape::Words { text, at, size } => {
+            Shape::Words {
+                text,
+                at,
+                size,
+                across,
+            } => {
                 let (x, y) = placing.finished(*at);
                 wire::room_photo_mark::Kind::Words(wire::RoomPhotoWords {
-                    text: text.clone(),
+                    text: folded(text, *size, *across),
                     x: units(x),
                     y: units(y),
                     size: length(*size),
@@ -491,6 +526,7 @@ impl Drawing {
                 text: String::new(),
                 at: (x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)),
                 size: (WORDS_SIZE / placing.scale()).clamp(LEAST_SIZE, MOST_SIZE),
+                across: placing.across(),
             },
         )
     }
@@ -618,6 +654,14 @@ mod tests {
             Some(wire::room_photo_mark::Kind::Stroke(stroke)) => stroke,
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn long_words_break_between_words_and_never_inside_one() {
+        assert_eq!(folded("a day at the sea", 0.1, 0.5), "a day at\nthe sea");
+        assert_eq!(folded("one\ntwo three", 0.1, 0.42), "one\ntwo\nthree");
+        assert_eq!(folded("photographers", 0.1, 0.3), "photographers");
+        assert_eq!(folded("sea ", 0.1, 0.5), "sea ");
     }
 
     #[test]

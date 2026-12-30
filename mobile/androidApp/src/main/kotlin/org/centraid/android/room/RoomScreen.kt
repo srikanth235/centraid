@@ -396,8 +396,8 @@ private fun RoomStandardLayout(
     var messageHeightPx by remember(room.key) { mutableIntStateOf(0) }
     val toolbarHeight = remember(room.key) { mutableIntStateOf(0) }
     val noteHistory = remember(room.key) { mutableStateOf<NoteHistory?>(null) }
-    val preview = readyBlocks.firstOrNull()
-    val messageAnchor = if (preview?.photo_crop?.slider_only == false) remember(room.key) { CanvasMessageAnchor() } else null
+    val worksOnPhoto = readyBlocks.any(::isPhotoStage)
+    val messageAnchor = if (worksOnPhoto) remember(room.key) { CanvasMessageAnchor() } else null
     val density = LocalDensity.current
     val canvasFoot = if (hasBar && readyBlocks.any { it.note_editor == null && it.photo_grid == null && fillsPage(it) }) {
         with(density) { footerHeightPx.toDp() } + FOOT_REST
@@ -571,6 +571,11 @@ private fun RoomStandardLayout(
                     ) {
                         Box(Modifier.fillMaxSize().testTag("room-scroll-content")) {
                             RoomBlockView(readyBlocks.single(), onTap, onChange, Modifier.fillMaxSize(), onCanvas = onCanvas)
+                        }
+                    }
+                    worksOnPhoto -> CompositionLocalProvider(LocalBandHazeState provides null) {
+                        PhotoEditPage(readyBlocks, foot = with(density) { footerHeightPx.toDp() }) { block, shape ->
+                            RoomBlockView(block, onTap = onTap, onChange = onChange, modifier = shape, onCanvas = onCanvas)
                         }
                     }
                     else -> {

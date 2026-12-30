@@ -90,6 +90,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -173,6 +174,7 @@ import org.centraid.android.kit.KitMenuOption
 import org.centraid.android.kit.KitEmptyCard
 import org.centraid.android.theme.centraidColor
 import org.centraid.android.theme.centraidDark
+import org.centraid.android.theme.centraidType
 import org.centraid.design.CentraidScale
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.BasicText
@@ -250,7 +252,7 @@ internal fun RoomBlockView(
         block.banner != null -> RoomBannerBlock(block.banner!!, modifier, onTap)
         block.doc_cards != null -> RoomDocCardsBlock(block.doc_cards!!, onTap, modifier)
         block.photo_circle != null -> PhotoCircleCanvas(block.photo_circle!!, onCanvas, modifier)
-        block.photo_crop != null -> PhotoCropCanvas(block.photo_crop!!, onCanvas, modifier)
+        block.photo_crop != null -> PhotoEditBlock(block.photo_crop!!, onTap, onChange, onCanvas, modifier)
         block.pdf_pages != null -> RoomPdfPagesBlock(block.pdf_pages!!, onTap, onChange, modifier)
         block.pdf_page != null -> PdfPageCanvas(block.pdf_page!!, onTap, onChange, onCanvas, modifier)
         block.signature != null -> RoomSignatureBlock(block.signature!!, onTap, onCanvas, modifier)
@@ -1239,14 +1241,17 @@ internal fun RoomActionsBlock(
     if (pills.round && pills.actions.isNotEmpty()) {
         // Keep a short group together. Equal weights still let four keys shrink on a narrow phone.
         val density = LocalDensity.current
-        val labelDensity = Density(density.density, minOf(density.fontScale, 1.3f))
+        val crowded = pills.actions.size > 4
+        val labelDensity = Density(density.density, minOf(density.fontScale, if (crowded) 1f else 1.3f))
         val keyWidth = 84.dp * maxOf(labelDensity.fontScale, 1f)
-        Row(pillModifier, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+        val face = if (crowded) 48.dp else 52.dp
+        Row(pillModifier, horizontalArrangement = Arrangement.spacedBy(if (crowded) 2.dp else 8.dp, Alignment.CenterHorizontally)) {
             pills.actions.forEach { action ->
                 val filled = action.primary && action.enabled
                 val tonal = action.tonal && action.enabled && !filled
                 val appTone = appAccent()
                 val press = rememberInsetPress()
+                val tint = if (filled) appAccent("").onFill else if (tonal) appTone.text else Surface.ink
                 Column(
                     Modifier
                         .weight(1f, fill = false)
@@ -1255,6 +1260,8 @@ internal fun RoomActionsBlock(
                         .semantics {
                             role = Role.Button
                             contentDescription = action.label
+                            if (crowded && action.primary) selected = true
+                            if (action.value_.isNotEmpty()) stateDescription = action.value_
                         }
                         .testTag(action.selector_id.ifEmpty { "pill" }),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1262,16 +1269,29 @@ internal fun RoomActionsBlock(
                 ) {
                     Box(
                         Modifier
-                            .size(52.dp)
+                            .size(face)
                             .then(press.face(filled = filled))
                             .background(if (filled) appAccent("").fill else if (tonal) appTone.tint ?: appTone.wash(centraidDark()) else Surface.card, CircleShape)
                             .border(1.dp, Surface.border, CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
-                        CentraidIcon(iconKey = action.icon, tint = if (filled) appAccent("").onFill else if (tonal) appTone.text else Surface.ink, size = 20.dp)
+                        CompositionLocalProvider(LocalDensity provides labelDensity) {
+                            if (action.value_.isEmpty()) {
+                                CentraidIcon(iconKey = action.icon, tint = tint, size = 20.dp)
+                            } else {
+                                Text(action.value_, style = kitTextStyle(KitType.Key), color = tint, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
+                            }
+                        }
                     }
                     CompositionLocalProvider(LocalDensity provides labelDensity) {
-                        Text(action.label, style = kitTextStyle(KitType.Meta), color = Surface.body, textAlign = TextAlign.Center)
+                        if (crowded) {
+                            Text(
+                                action.label, style = centraidType("band", scales = false), color = Surface.body,
+                                textAlign = TextAlign.Center, maxLines = 1, softWrap = false, overflow = TextOverflow.Visible,
+                            )
+                        } else {
+                            Text(action.label, style = kitTextStyle(KitType.Meta), color = Surface.body, textAlign = TextAlign.Center)
+                        }
                     }
                 }
             }
@@ -1650,7 +1670,7 @@ private fun RoomPaletteChoice(choice: RoomChoice, pick: (String) -> Unit) {
                 Row(Modifier.fillMaxWidth()) {
                     line.forEach { option ->
                         val press = rememberInsetPress()
-                        val hue = if (swatch) resolveCanvasHueColor(option.id, Surface.border) else if (option.selected && picked.isNotEmpty()) resolveCanvasHueColor(picked, Surface.body) else Surface.body
+                        val hue = if (swatch) option.rgb?.let(::paperColor) ?: resolveCanvasHueColor(option.id, Surface.border) else if (option.selected && picked.isNotEmpty()) resolveCanvasHueColor(picked, Surface.body) else Surface.body
                         Box(
                             Modifier
                                 .weight(1f)
@@ -1701,6 +1721,10 @@ internal fun RoomChoiceBlock(
     val pick: (String) -> Unit = { optionId ->
         seq += 1L
         onChange(RoomChange(selector_id = choice.selector_id, seq = seq, option = optionId))
+    }
+    if (choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_LOOKS) {
+        PhotoLooksRow(choice, pick, modifier)
+        return
     }
     Column(
         modifier

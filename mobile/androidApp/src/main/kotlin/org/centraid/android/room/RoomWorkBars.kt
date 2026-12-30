@@ -182,7 +182,7 @@ private fun Colours(choice: RoomChoice, onChange: (RoomChange) -> Unit) {
             contentAlignment = Alignment.Center,
         ) {
             if (option.selected) Spacer(Modifier.size(36.dp).border(2.dp, Surface.ink, CircleShape))
-            Spacer(Modifier.size(26.dp).background(paperColor(option.rgb), CircleShape))
+            Spacer(Modifier.size(26.dp).background(paperColor(option.rgb ?: 0), CircleShape))
         }
     }
 }

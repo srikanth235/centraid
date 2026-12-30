@@ -1,6 +1,12 @@
 package org.centraid.android.room
 
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertContentDescriptionContains
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
@@ -9,9 +15,12 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.dp
 import centraid.core.v1.Room
 import centraid.core.v1.RoomAction
 import centraid.core.v1.RoomBlock
+import centraid.core.v1.RoomCanvasEvent
 import centraid.core.v1.RoomChip
 import centraid.core.v1.RoomChoice
 import centraid.core.v1.RoomChoiceStyle
@@ -24,6 +33,9 @@ import centraid.core.v1.RoomKind
 import centraid.core.v1.RoomNotice
 import centraid.core.v1.RoomOption
 import centraid.core.v1.RoomPhotoCrop
+import centraid.core.v1.RoomPhotoSlid
+import centraid.core.v1.RoomPhotoSlider
+import centraid.core.v1.RoomPhotoStage
 import centraid.core.v1.RoomReady
 import centraid.core.v1.RoomSection
 import centraid.core.v1.RoomSectionStyle
@@ -149,23 +161,36 @@ class RoomParityBlocksTest {
     }
 
     @Test
-    fun photoCropDrawsItsHintAndTheStraightenSlider() {
-        show(
-            RoomBlock(
-                photo_crop = RoomPhotoCrop(
-                    selector_id = "crop",
-                    photo = RoomThumb(ref = "", alt = "Beach", hue_key = "blue"),
-                    aspect_milli = 1500,
-                    crop_w_milli = 1000,
-                    crop_h_milli = 1000,
-                    hint = "Drag to move the crop, pinch to resize it",
-                    straighten_label = "Straighten +3°",
-                ),
-            ),
+    fun thePhotoStageSpeaksItsPhotoAndASliderItsNameAndValue() {
+        val sent = mutableListOf<RoomCanvasEvent>()
+        val stage = RoomPhotoCrop(
+            selector_id = "stage",
+            photo = RoomThumb(ref = "", alt = "Beach", hue_key = "blue"),
+            aspect_milli = 1500,
+            crop_w_milli = 1000,
+            crop_h_milli = 1000,
+            hint = "Drag to move the crop, pinch to resize it",
+            stage = RoomPhotoStage.ROOM_PHOTO_STAGE_CROP,
         )
+        val slider = RoomPhotoCrop(
+            selector_id = "straighten",
+            slider = RoomPhotoSlider(label = "Straighten", value_label = "+3°", value_ = 3, least = -15, most = 15),
+        )
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                Column {
+                    RoomBlockView(RoomBlock(photo_crop = stage), onTap = {}, onChange = {}, onCanvas = sent::add, modifier = Modifier.height(400.dp))
+                    RoomBlockView(RoomBlock(photo_crop = slider), onTap = {}, onChange = {}, onCanvas = sent::add)
+                }
+            }
+        }
 
-        rule.onNodeWithTag("crop").assertIsDisplayed()
-        rule.onNodeWithTag("crop-straighten").assertIsDisplayed()
+        rule.onNodeWithTag("stage").assertIsDisplayed().assertContentDescriptionContains("Beach", substring = true)
+        rule.onNodeWithTag("stage").performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }
+        assertEquals(500, sent.last().photo_crop?.crop_w_milli)
+        rule.onNodeWithTag("straighten").assertIsDisplayed().assertContentDescriptionEquals("Straighten")
+        rule.onNodeWithTag("straighten").performSemanticsAction(SemanticsActions.SetProgress) { it(6f) }
+        assertEquals(RoomPhotoSlid(value_ = 6, moving = false), sent.last().photo_slid)
     }
 
     @Test

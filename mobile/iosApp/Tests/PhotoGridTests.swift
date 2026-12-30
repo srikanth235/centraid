@@ -608,8 +608,14 @@ final class PhotosLibraryTests: XCTestCase {
                     $0.photoCrop.selectorID = "edit/crop"
                     $0.photoCrop.photo.alt = "Preview"
                     $0.photoCrop.hint = "Drag to move the crop"
+                    $0.photoCrop.stage = .crop
                 },
-                .with { $0.photoCrop.sliderOnly = true },
+                .with {
+                    $0.photoCrop.selectorID = "edit/straighten"
+                    $0.photoCrop.slider.label = "Straighten"
+                    $0.photoCrop.slider.least = -15
+                    $0.photoCrop.slider.most = 15
+                },
             ]
         }
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 667))

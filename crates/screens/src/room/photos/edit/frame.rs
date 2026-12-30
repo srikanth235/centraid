@@ -241,6 +241,11 @@ impl Placing {
         self.long * self.grow / (self.turned.0 * width).max(self.turned.1 * height)
     }
 
+    /// The width of the finished frame, in longer sides of the original.
+    pub fn across(&self) -> f64 {
+        self.turned.0 * self.crop[2] / (self.long * self.grow)
+    }
+
     /// The upright original in units of its longer side, for measuring on it.
     pub fn square(&self, (x, y): Place) -> Place {
         let (width, height) = if self.quarters % 2 == 1 {

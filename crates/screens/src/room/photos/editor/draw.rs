@@ -125,7 +125,7 @@ impl Draw {
             if let Some(wire::room_photo_mark::Kind::Words(written)) = &mut mark.kind
                 && let Some(id) = self.typed(drawing)
             {
-                written.entry = Some(entry(b, id, &written.text));
+                written.entry = Some(entry(b, id, drawing.said(id).unwrap_or_default()));
             }
         }
         sent

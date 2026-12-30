@@ -646,20 +646,39 @@ private fun PdfPageEntry(
     onChange: (RoomChange) -> Unit,
     modifier: Modifier,
 ) {
+    val density = LocalDensity.current
+    val style = with(density) {
+        TextStyle(color = ink, fontFamily = FontFamily.SansSerif, fontSize = size.toSp(), lineHeight = (size * LEADING).toSp())
+    }
+    InPlaceEntry(
+        field, style, hint = Color(0xFF6F6B64), onTap = onTap, onChange = onChange,
+        modifier = modifier.padding(
+            start = with(density) { maxOf(size * 0.08f, 1f).toDp() },
+            top = with(density) { (baseline - size * 0.93f).coerceAtLeast(0f).toDp() },
+        ),
+    )
+}
+
+/** Words typed where they are drawn. */
+@Composable
+internal fun InPlaceEntry(
+    field: RoomField,
+    style: TextStyle,
+    hint: Color,
+    onTap: (String) -> Unit,
+    onChange: (RoomChange) -> Unit,
+    modifier: Modifier,
+) {
     val text = field.text ?: return
     val state = rememberRoomText(field.selector_id, text.value_, text.accepted_seq, onChange)
     var input by remember(field.selector_id) { mutableStateOf(TextFieldValue(state.value, TextRange(state.value.length))) }
     if (input.text != state.value) input = TextFieldValue(state.value, TextRange(state.value.length))
     val focus = remember(field.selector_id) { FocusRequester() }
     LaunchedEffect(field.selector_id) { if (field.focused) runCatching { focus.requestFocus() } }
-    val density = LocalDensity.current
     val lines = text.kind == RoomTextKind.ROOM_TEXT_KIND_PARAGRAPH
-    val style = with(density) {
-        TextStyle(color = ink, fontFamily = FontFamily.SansSerif, fontSize = size.toSp(), lineHeight = (size * LEADING).toSp())
-    }
     val goes by rememberUpdatedState(text.submit_selector_id)
-    Box(modifier.padding(start = with(density) { maxOf(size * 0.08f, 1f).toDp() }, top = with(density) { (baseline - size * 0.93f).coerceAtLeast(0f).toDp() })) {
-        if (state.value.isEmpty() && field.hint.isNotEmpty()) Text(field.hint, style = style.copy(color = Color(0xFF6F6B64)), maxLines = 1)
+    Box(modifier) {
+        if (state.value.isEmpty() && field.hint.isNotEmpty()) Text(field.hint, Modifier.fillMaxWidth(), style = style.copy(color = hint), maxLines = 1)
         BasicTextField(
             value = input,
             onValueChange = { next ->

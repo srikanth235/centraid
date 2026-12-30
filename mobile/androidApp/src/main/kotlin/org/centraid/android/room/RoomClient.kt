@@ -36,6 +36,7 @@ import centraid.core.v1.ShareInResponse
 import org.centraid.android.kit.EffectReason
 import org.centraid.android.kit.searchesPdfPages
 import org.centraid.android.session.PendingFolderGrant
+import org.centraid.android.kit.PhotoEditJobs
 import org.centraid.android.session.RoomShellEffectPerformer
 import org.centraid.android.share.ShareInboxWriter
 import org.centraid.core.CentraidCore
@@ -620,7 +621,34 @@ internal class RoomClient internal constructor(
         }
     }
 
+    private class Rendering(val tab: String, val depth: Int, val job: String)
+
+    private val renderings = java.util.concurrent.ConcurrentHashMap<Long, Rendering>()
+
+    private fun rememberRendering(instance: Long, job: String) {
+        val page = byTab.value.values.firstOrNull { it.instance == instance } ?: return
+        renderings[instance] = Rendering(page.tab.ifEmpty { DEFAULT_TAB }, page.depth, job)
+    }
+
+    /** Stops an edited copy being made for a page that has closed. */
+    private fun stopLeftRenderings(shown: RoomShown) {
+        val tab = shown.tab.ifEmpty { DEFAULT_TAB }
+        val left = renderings.filter { (instance, page) ->
+            page.tab == tab && instance != shown.instance && when (shown.transition) {
+                RoomTransition.ROOM_TRANSITION_POP -> page.depth > shown.depth
+                RoomTransition.ROOM_TRANSITION_REPLACE -> true
+                else -> false
+            }
+        }
+        left.forEach { (instance, page) ->
+            renderings.remove(instance)
+            PhotoEditJobs.stop(page.job)
+        }
+    }
+
     private suspend fun answerRoomEffect(instance: Long, effect: ShellEffect, ownerRevisionAtResponse: Long) {
+        val edit = effect.render_edit?.takeIf { !it.cancel }
+        if (edit != null) rememberRendering(instance, edit.job_id)
         val ownerRevision = if (effect.owner_check != null && !effect.owner_check!!.cancel) {
             ownerRevisionAtResponse
         } else {
@@ -781,6 +809,7 @@ internal class RoomClient internal constructor(
                 }
             }
             if (shown.room?.secure == true) rememberSecureRevision(shown.instance, shown.revision)
+            stopLeftRenderings(shown)
             if (shown.transition != RoomTransition.ROOM_TRANSITION_RELOAD) {
                 selectedTab.value = tab
             }

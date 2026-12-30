@@ -2,7 +2,6 @@ package org.centraid.android.room
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
@@ -13,7 +12,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import centraid.core.v1.Room
 import centraid.core.v1.RoomAction
@@ -27,6 +25,8 @@ import centraid.core.v1.RoomMedia
 import centraid.core.v1.RoomMediaKind
 import centraid.core.v1.RoomOption
 import centraid.core.v1.RoomPhotoCrop
+import centraid.core.v1.RoomPhotoSlider
+import centraid.core.v1.RoomPhotoStage
 import centraid.core.v1.RoomPhotoGrid
 import centraid.core.v1.RoomPhotoStripItem
 import centraid.core.v1.RoomPhotoVerb
@@ -166,7 +166,14 @@ class PhotoNoticeLayoutTest {
 
     @Test
     fun duplicateCropMessageLeavesTheEditorControlsReachable() {
-        val crop = RoomPhotoCrop(selector_id = "edit/crop", aspect_milli = 750, crop_w_milli = 1000, crop_h_milli = 500)
+        val crop = RoomPhotoCrop(
+            selector_id = "edit/crop", aspect_milli = 750, crop_w_milli = 1000, crop_h_milli = 500,
+            stage = RoomPhotoStage.ROOM_PHOTO_STAGE_CROP,
+        )
+        val straighten = RoomPhotoCrop(
+            selector_id = "edit/straighten",
+            slider = RoomPhotoSlider(label = "Straighten", value_label = "0°", least = -15, most = 15),
+        )
         val ratio = RoomChoice(
             selector_id = "edit/ratio",
             style = RoomChoiceStyle.ROOM_CHOICE_STYLE_SEGMENTED,
@@ -185,18 +192,17 @@ class PhotoNoticeLayoutTest {
                 blocks = listOf(
                     RoomBlock(photo_crop = crop),
                     RoomBlock(choice = ratio),
-                    RoomBlock(photo_crop = crop.copy(selector_id = "edit/straighten", slider_only = true, straighten_label = "Straighten 0°")),
+                    RoomBlock(photo_crop = straighten),
                     RoomBlock(actions = RoomActions(actions = tools, keys = true)),
                     RoomBlock(prose = RoomProse(text = "This saves a new photo.")),
                 ),
             ),
         )
         rule.setContent { CentraidTheme(dark = false) { RoomView(room, onTap = taps::add, onChange = {}) } }
-        rule.onNodeWithTag("room-scroll-content").performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 10_000f) }
         val notice = bounds("room-status-line")
         val preview = bounds("edit/crop")
         assertTrue("notice $notice must fit in $preview", notice.top >= preview.top && notice.bottom <= preview.bottom)
-        for (tag in listOf("edit/ratio", "edit/straighten-straighten", "edit/rotate", "edit/flip", "edit/reset")) {
+        for (tag in listOf("edit/ratio", "edit/straighten", "edit/rotate", "edit/flip", "edit/reset")) {
             val control = bounds(tag)
             assertTrue("notice $notice obscures $tag $control", notice.bottom <= control.top || notice.top >= control.bottom)
         }

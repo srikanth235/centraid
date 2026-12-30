@@ -177,6 +177,12 @@ final class RoomStore: ObservableObject {
     private var pumpTask: Task<Void, Never>?
     private var effectTask: Task<Void, Never>?
     private var coreEffectTasks: [UUID: Task<Void, Never>] = [:]
+    private struct Render {
+        let instance: UInt64
+        let task: Task<Void, Never>
+    }
+
+    private var renders: [String: Render] = [:]
     private var locationRequests: [UInt64: CurrentLocationRequest] = [:]
     private var changeTask: Task<Void, Never>?
     private let documentText = DocumentTextIndex()
@@ -355,6 +361,8 @@ final class RoomStore: ObservableObject {
         effectTask = nil
         coreEffectTasks.values.forEach { $0.cancel() }
         coreEffectTasks.removeAll()
+        renders.values.forEach { $0.task.cancel() }
+        renders.removeAll()
         cancelOwnerCheck()
         changeTask?.cancel()
         changeTask = nil
@@ -3425,18 +3433,7 @@ final class RoomStore: ObservableObject {
                 }
             }
         case .renderEdit(let edit)?:
-            Task { @MainActor [weak self] in
-                let drawn = await Task.detached(priority: .userInitiated) {
-                    await PhotoEditRenderer.render(edit)
-                }.value
-                guard let drawn, let staged = await self?.stagePickedItems([drawn]) else {
-                    self?.answer(effect, instance: instance, failed: EffectReason.unreadable)
-                    return
-                }
-                var picked = Centraid_Core_V1_ShellPicked()
-                picked.items = staged
-                self?.answer(effect, instance: instance, picked: picked)
-            }
+            renderEdit(edit, effect: effect, instance: instance)
         case .photoDelete(let deletion)?:
             Task { [weak self] in
                 guard let self else { return }
@@ -3478,6 +3475,44 @@ final class RoomStore: ObservableObject {
         default:
             answer(effect, instance: instance, failed: EffectReason.unavailable)
         }
+    }
+
+    private func renderEdit(_ edit: Centraid_Core_V1_ShellRenderEdit, effect: Centraid_Core_V1_ShellEffect, instance: UInt64) {
+        let job = edit.jobID
+        if edit.cancel {
+            renders.removeValue(forKey: job)?.task.cancel()
+            answer(effect, instance: instance, failed: EffectReason.cancelled)
+            return
+        }
+        let progress: @Sendable (UInt32) -> Void = { [weak self] permille in
+            Task { @MainActor in self?.rendering(edit, permille: permille, instance: instance) }
+        }
+        let task = Task { [weak self] in
+            let made = await PhotoEditRenderer.render(edit, progress: progress)
+            defer { self?.renders[job] = nil }
+            switch made {
+            case .failure(.cancelled):
+                self?.answer(effect, instance: instance, failed: EffectReason.cancelled)
+            case .failure(.because(let reason)):
+                self?.answer(effect, instance: instance, failed: reason)
+            case .success(let item):
+                guard let staged = await self?.stagePickedItems([item]), !Task.isCancelled else {
+                    self?.answer(effect, instance: instance, failed: Task.isCancelled ? EffectReason.cancelled : EffectReason.failed)
+                    return
+                }
+                self?.answer(effect, instance: instance, picked: .with { $0.items = staged })
+            }
+        }
+        renders[job] = Render(instance: instance, task: task)
+    }
+
+    private func rendering(_ edit: Centraid_Core_V1_ShellRenderEdit, permille: UInt32, instance: UInt64) {
+        guard !edit.progressSelectorID.isEmpty, renders[edit.jobID] != nil else { return }
+        sendCanvas(instance: instance, event: .with {
+            $0.selectorID = edit.progressSelectorID
+            $0.photoRendering.jobID = edit.jobID
+            $0.photoRendering.donePermille = permille
+        })
     }
 
     /// What the phone says of itself, for Chat's model plan; sent at launch and on every change.
@@ -4325,7 +4360,11 @@ final class RoomStore: ObservableObject {
     /// back on the stack, where the core no longer answers it.
     let places = PagePlaces()
     private var closedInstances: Set<UInt64> = [] {
-        didSet { places.forget(closedInstances.subtracting(oldValue)) }
+        didSet {
+            let closed = closedInstances.subtracting(oldValue)
+            places.forget(closed)
+            for render in renders.values where closed.contains(render.instance) { render.task.cancel() }
+        }
     }
 
     func apply(_ shown: Centraid_Core_V1_RoomShown) {

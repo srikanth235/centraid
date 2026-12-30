@@ -589,6 +589,21 @@ private struct PdfPageEntry: View {
     let ink: Color
     let callbacks: RoomCallbacks
 
+    var body: some View {
+        InPlaceEntry(field: field, font: .custom("Helvetica", fixedSize: size), ink: ink, callbacks: callbacks)
+            .padding(.leading, max(size * 0.08, 1))
+            .padding(.top, max(baseline - size * 0.92, 0))
+    }
+}
+
+/// Words typed where they are drawn.
+struct InPlaceEntry: View {
+    let field: Centraid_Core_V1_RoomField
+    let font: Font
+    let ink: Color
+    var hint = Color(paper: 0x6F6B64)
+    let callbacks: RoomCallbacks
+
     @State private var typed = ""
     @State private var sync = RoomTextSync()
     @FocusState private var focused: Bool
@@ -602,10 +617,10 @@ private struct PdfPageEntry: View {
         TextField(
             "",
             text: $typed.onTyping(edited),
-            prompt: Text(field.hint).foregroundColor(Color(paper: 0x6F6B64)),
+            prompt: Text(field.hint).foregroundColor(hint),
             axis: lines ? .vertical : .horizontal
         )
-        .font(.custom("Helvetica", fixedSize: size))
+        .font(font)
         .foregroundStyle(ink)
         .tint(accent.fill)
         .textFieldStyle(.plain)
@@ -613,8 +628,6 @@ private struct PdfPageEntry: View {
         .submitLabel(lines || text.submitSelectorID.isEmpty ? .return : .next)
         .onSubmit { if !text.submitSelectorID.isEmpty { callbacks.tap(text.submitSelectorID) } }
         .focused($focused)
-        .padding(.leading, max(size * 0.08, 1))
-        .padding(.top, max(baseline - size * 0.92, 0))
         .environment(\.colorScheme, .light)
         .accessibilityLabel(field.label)
         .accessibilityHint(field.error)

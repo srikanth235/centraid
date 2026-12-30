@@ -714,6 +714,7 @@ message RoomPhotoStroke {
 
 // The system's bold face, upright whatever the photo was turned by, its lines centred on each other.
 message RoomPhotoWords {
+  // Already broken into lines: the phone breaks none itself, except in the field of `entry`.
   string text = 1;
   // The centre of the block of lines.
   sint32 x = 2;
