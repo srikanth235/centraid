@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +48,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import centraid.core.v1.RoomChatMessage
 import centraid.core.v1.RoomChatStarter
 import centraid.core.v1.RoomChatThread
 import org.centraid.android.kit.CentraidIcon
@@ -130,7 +132,7 @@ internal fun ChatTranscript(thread: RoomChatThread, env: ChatEnv, modifier: Modi
         ) {
             thread.earlier?.let { ChatButtons(listOf(it), env.onTap, Modifier.padding(bottom = 16.dp)) }
             if (head.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) { head.forEach { ChatMessageView(it, env) } }
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) { ChatMessages(head, env) }
             }
             Column(
                 Modifier
@@ -138,7 +140,7 @@ internal fun ChatTranscript(thread: RoomChatThread, env: ChatEnv, modifier: Modi
                     .onSizeChanged { tailPx = it.height }
                     .onGloballyPositioned { tailTop = it.positionInParent().y.toInt() },
                 verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) { tail.forEach { ChatMessageView(it, env) } }
+            ) { ChatMessages(tail, env) }
             Spacer(Modifier.height(spacer))
         }
         if (awayFromBottom && thread.latest_label.isNotEmpty()) {
@@ -160,6 +162,11 @@ internal fun ChatTranscript(thread: RoomChatThread, env: ChatEnv, modifier: Modi
             }
         }
     }
+}
+
+@Composable
+private fun ChatMessages(messages: List<RoomChatMessage>, env: ChatEnv) = messages.forEach { message ->
+    key(message.key) { ChatMessageView(remember(message) { message }, env) }
 }
 
 private const val AT_BOTTOM_PX = 16

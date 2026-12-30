@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,7 +93,9 @@ internal fun RoomChatLayout(room: Room, onTap: (String) -> Unit, onChange: (Room
     }
     LaunchedEffect(dictation.listening) { if (dictation.listening) reader.stop() }
     val keyboardUp = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val env = ChatEnv(onTap, onChange, reader, dictation.listening)
+    val tap by rememberUpdatedState(onTap)
+    val change by rememberUpdatedState(onChange)
+    val env = remember(reader, dictation.listening) { ChatEnv({ tap(it) }, { change(it) }, reader, dictation.listening) }
     val opener = room.header_?.keys?.firstOrNull { it.role == RoomKeyRole.ROOM_KEY_ROLE_LEADING }?.selector_id.orEmpty()
     Column(modifier.fillMaxSize().background(Surface.page).navigationFootPadding().testTag("room-chat")) {
         room.header_?.let { ChatHeader(it, onTap) }

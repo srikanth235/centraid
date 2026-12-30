@@ -34,15 +34,22 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.view.drawToBitmap
+import centraid.core.v1.Room
 import centraid.core.v1.RoomAction
+import centraid.core.v1.RoomBlock
 import centraid.core.v1.RoomChatEnded
 import centraid.core.v1.RoomChatMessage
 import centraid.core.v1.RoomChatPart
 import centraid.core.v1.RoomChatReply
+import centraid.core.v1.RoomChatThread
 import centraid.core.v1.RoomChatVersions
+import centraid.core.v1.RoomInitials
+import centraid.core.v1.RoomKind
+import centraid.core.v1.RoomReady
 import centraid.core.v1.RoomRichLine
 import centraid.core.v1.RoomRichSpan
 import org.centraid.android.kit.appAccent
+import org.centraid.android.room.LocalSearchPhotoPaths
 import org.centraid.android.theme.CentraidTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -150,6 +157,63 @@ class ChatMenuTest {
         message = answer
         rule.onNodeWithTag("chat-lead").assertIsDisplayed()
         rule.onAllNodesWithTag("chat-menu-Core").assertCountEquals(0)
+    }
+
+    @Test
+    fun anOpenMenuStaysWithItsAnswerWhenEarlierMessagesArrive() {
+        fun turn(at: Int) = listOf(
+            RoomChatMessage(key = "q$at", mine = true, text = "Question $at"),
+            answer.copy(key = "a$at", text = "Answer $at", reply = RoomChatReply(lead = line("Answer $at")), menu = listOf(action("again$at", "Try again"))),
+        )
+        var thread by mutableStateOf(RoomChatThread(messages = turn(2) + turn(3)))
+        rule.setContent { CentraidTheme(dark = false) { ChatTranscript(thread, env) } }
+        rule.onNodeWithText("Answer 2").performTouchInput { longClick() }
+        thread = RoomChatThread(messages = turn(1) + turn(2) + turn(3))
+        rule.onNodeWithText("Answer 1").assertExists()
+        rule.onNodeWithText("Try again").performClick()
+        assertEquals(listOf("again2"), taps)
+    }
+
+    @Test
+    fun aNewMessageDoesNotDrawTheOnesBeforeItAgain() {
+        var looked = 0
+        val paths = object : AbstractMap<String, String>() {
+            override val entries = emptySet<Map.Entry<String, String>>()
+            override fun get(key: String): String? = null.also { looked++ }
+        }
+        fun room(count: Int) = Room(
+            kind = RoomKind.ROOM_KIND_CHAT, key = "chat",
+            ready = RoomReady(
+                blocks = listOf(
+                    RoomBlock(
+                        chat_thread = RoomChatThread(
+                            messages = List(count) { at ->
+                                val face = RoomInitials(text = "RK", hue_key = "people", round = true, photo = "face").takeIf { at < 2 }
+                                answer.copy(key = "a$at", reply = RoomChatReply(lead = line("Answer $at"), face = face))
+                            },
+                        ),
+                    ),
+                ),
+            ),
+        )
+        var count by mutableStateOf(2)
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                CompositionLocalProvider(LocalSearchPhotoPaths provides paths) {
+                    val shown = count
+                    RoomChatLayout(room(shown), onTap = { taps += "$shown $it" }, onChange = {})
+                }
+            }
+        }
+        rule.waitForIdle()
+        val before = looked
+        assertTrue(before >= 2)
+        count = 3
+        rule.onNodeWithText("Answer 2").assertExists()
+        assertEquals(before, looked)
+        val copies = rule.onNodeWithText("Answer 0").fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        rule.runOnUiThread { copies.first { it.label == "Copy" }.action() }
+        assertEquals(listOf("3 copy"), taps)
     }
 
     @Test
