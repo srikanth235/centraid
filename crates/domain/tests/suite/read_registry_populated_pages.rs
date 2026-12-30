@@ -1304,6 +1304,94 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
 }
 
 #[test]
+fn library_windows_seek_from_the_nearer_end_only_with_a_current_count() {
+    use centraid_domain::read::door::run_on;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering::Relaxed},
+    };
+
+    let world = World::new("photo-windows");
+    world.made("note.create", json!({"title":"With an attachment"}));
+    let mut db = Connection::open(world.vault.path()).expect("fixture");
+    db.execute_batch(
+        "PRAGMA foreign_keys=ON;
+         INSERT INTO blob(hash,size) VALUES(zeroblob(32),1);
+         WITH RECURSIVE photos(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM photos WHERE n<4000)
+         INSERT INTO entity(id,kind,title,created_at,updated_at)
+           SELECT CAST(printf('%016d',n) AS BLOB),'photo','Tied',1,1 FROM photos;
+         INSERT INTO photo(id,blob,media_type,form,taken_at,effective_at)
+           SELECT id,zeroblob(32),'image/jpeg','photo',1,1 FROM entity WHERE kind='photo';",
+    )
+    .expect("tied photos");
+    let reader = world.reader();
+    let tally = || {
+        let stamp = reader
+            .run(&photos::STAMP, &Args::new())
+            .expect("stamp")
+            .rows
+            .remove(0);
+        let count = reader
+            .run(&photos::LIBRARY_COUNT, &Args::new())
+            .expect("count")
+            .rows
+            .remove(0);
+        (stamp, count)
+    };
+    let old = tally();
+    db.execute_batch(
+        "UPDATE entity SET parent_id=(SELECT id FROM note LIMIT 1), parent_kind='note'
+           WHERE id=CAST('0000000000000002' AS BLOB);
+         UPDATE entity SET archived_at=1 WHERE id=CAST('0000000000000003' AS BLOB);",
+    )
+    .expect("hide an attachment and an archived photo");
+    let rows = run_on(&db, &photos::LIBRARY_GRID, &Args::new()).expect("top");
+    world.ok("entity.trash", json!({"id": rows.rows[0].id}));
+    let current = tally();
+    let (ids, _) = walk_ids(&reader, &photos::LIBRARY_GRID, Args::new(), 3997, |p| {
+        p.id.clone()
+    });
+    let width = photos::LIBRARY_WINDOW.decl.bound;
+    let steps = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&steps);
+    db.progress_handler(
+        100,
+        Some(move || {
+            counter.fetch_add(1, Relaxed);
+            false
+        }),
+    )
+    .expect("count work");
+    let window = |start: usize, hint| {
+        steps.store(0, Relaxed);
+        let page = run_on(
+            &db,
+            &photos::LIBRARY_WINDOW,
+            &photos::window_args(start, hint),
+        )
+        .expect("window");
+        assert_eq!(
+            page.rows
+                .into_iter()
+                .map(|tile| tile.id)
+                .collect::<Vec<_>>(),
+            ids[start..(start + width).min(ids.len())]
+        );
+        steps.load(Relaxed)
+    };
+    let tail = ids.len() - width;
+    for start in [0, ids.len() / 2, tail, ids.len() - 1, ids.len()] {
+        window(start, Some(&current));
+        window(start, Some(&old));
+    }
+    let mut other = old.clone();
+    other.0.writes = current.0.writes;
+    other.0.owner.clone_from(&ids[0]);
+    window(tail, Some(&other));
+    assert!(window(tail, Some(&current)) * 2 < window(tail, None));
+}
+
+#[test]
 fn populated_hot_reads_walk_complete_pages_across_every_domain_app() {
     let shape = Year3Shape::YEAR_3;
     assert_eq!(shape.rows(), 27_600);
@@ -1352,10 +1440,7 @@ fn populated_hot_reads_walk_complete_pages_across_every_domain_app() {
     ] {
         let start = offset.min(photo_rows.len());
         let page = reader
-            .run(
-                &photos::LIBRARY_WINDOW,
-                &Args::new().int("newer", i64::try_from(start).expect("fixture size")),
-            )
+            .run(&photos::LIBRARY_WINDOW, &photos::window_args(start, None))
             .expect("window at known rank");
         assert_eq!(
             page.rows.into_iter().map(|row| row.id).collect::<Vec<_>>(),

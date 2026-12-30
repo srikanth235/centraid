@@ -353,6 +353,20 @@ macro_rules! hidden_photos {
     };
 }
 
+/// The count supplies a shorter seek from the oldest end only while its stamp is current.
+#[must_use]
+pub fn window_args(newer: usize, cached: Option<&(Stamp, Tally)>) -> Args {
+    let newer = i64::try_from(newer).unwrap_or(i64::MAX);
+    let (owner, writes, older) = cached.map_or(("", -1, -1), |(stamp, tally)| {
+        (stamp.owner.as_str(), stamp.writes, tally.count - 1 - newer)
+    });
+    Args::new()
+        .int("newer", newer)
+        .int("older", older)
+        .text("owner", owner)
+        .int("writes", writes)
+}
+
 pub const LIBRARY_WINDOW: Read<PhotoTile> = read(
     ReadDecl {
         name: "photos.library_window",
@@ -364,15 +378,26 @@ pub const LIBRARY_WINDOW: Read<PhotoTile> = read(
                     p.motion_blob IS NOT NULL AS live \
              FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id=p.id \
              WHERE (p.effective_at,p.id) <= ( \
-                SELECT w.effective_at,w.id FROM photo w INDEXED BY photo_by_effective \
-                WHERE w.effective_at >= -9223372036854775808 AND w.id NOT IN hidden \
-                ORDER BY w.effective_at DESC,w.id DESC LIMIT 1 OFFSET :newer) \
+                SELECT a.effective_at,a.id FROM photo a WHERE a.id = CASE \
+                  WHEN :older >= 0 AND :older < :newer AND EXISTS ( \
+                    SELECT 1 FROM vault WHERE id=1 AND self_id=:owner AND writes=:writes) THEN \
+                    (SELECT w.id FROM photo w INDEXED BY photo_by_effective \
+                     WHERE w.effective_at >= -9223372036854775808 AND w.id NOT IN hidden \
+                     ORDER BY w.effective_at ASC,w.id ASC LIMIT 1 OFFSET :older) \
+                  ELSE (SELECT w.id FROM photo w INDEXED BY photo_by_effective \
+                        WHERE w.effective_at >= -9223372036854775808 AND w.id NOT IN hidden \
+                        ORDER BY w.effective_at DESC,w.id DESC LIMIT 1 OFFSET :newer) END) \
                AND e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL \
                AND (p.effective_at,p.id) < (:a,:b) \
              ORDER BY p.effective_at DESC,p.id DESC LIMIT :n"
         ),
-        params: &[param("newer", ParamTy::Int)],
-        reads: &["photo", "entity"],
+        params: &[
+            param("newer", ParamTy::Int),
+            param("older", ParamTy::Int),
+            param("owner", ParamTy::OptId),
+            param("writes", ParamTy::Int),
+        ],
+        reads: &["photo", "entity", "vault"],
         across: &[],
         bound: 200,
         cursor: &[desc_int("at", "a"), desc_id("id", "b")],

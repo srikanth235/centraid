@@ -1397,7 +1397,7 @@ impl LibraryPage {
         let mut tiles = b
             .run(
                 &reads::LIBRARY_WINDOW,
-                &Args::new().int("newer", i64::try_from(start).unwrap_or(0)),
+                &reads::window_args(start, self.tally.as_ref()),
             )?
             .rows;
         tiles.reverse();
