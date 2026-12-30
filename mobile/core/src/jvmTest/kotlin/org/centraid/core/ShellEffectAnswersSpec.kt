@@ -10,6 +10,8 @@ import centraid.core.v1.ShellOwnerCheck
 import centraid.core.v1.ShellPosition
 import centraid.core.v1.ShellPreviewClosed
 import centraid.core.v1.ShellPreviewFile
+import centraid.core.v1.ShellScanCode
+import centraid.core.v1.ShellScanned
 import centraid.core.v1.ShellStoreRead
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.StringSpec
@@ -52,6 +54,15 @@ class ShellEffectAnswersSpec : StringSpec({
         }
         shouldThrow<IllegalArgumentException> {
             ShellEffectAnswers.roomResult(ShellEffect(effect_id = 14, owner_check = ShellOwnerCheck()), result)
+        }
+    }
+
+    "what was scanned answers only a scan" {
+        val result = ShellEffectResult(effect_id = 15, scanned = ShellScanned(type_instead = true))
+        val scan = ShellEffect(effect_id = 15, scan_code = ShellScanCode())
+        ShellEffectAnswers.roomResult(scan, result).effect_result shouldBe result
+        shouldThrow<IllegalArgumentException> {
+            ShellEffectAnswers.roomResult(ShellEffect(effect_id = 15, owner_check = ShellOwnerCheck()), result)
         }
     }
 
