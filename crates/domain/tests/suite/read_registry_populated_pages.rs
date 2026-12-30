@@ -682,7 +682,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         json!({ "title": "Audit filter", "lists": [task_list] }),
     );
     for n in 0..51 {
-        world.ok("vault.widget_create",json!({"title":format!("Glass {n}"),"recipe":{"size":"small","layout":"single","parts":[{"source":"water","style":"number"}]}}));
+        world.ok("widget.create",json!({"title":format!("Glass {n}"),"recipe":{"size":"small","layout":"single","parts":[{"source":"water","style":"number"}]}}));
     }
     let ids = world.seed_year3();
     let mut bills =

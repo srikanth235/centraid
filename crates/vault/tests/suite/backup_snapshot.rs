@@ -663,10 +663,7 @@ fn a_restored_widget_keeps_its_recipe_and_reference_to_the_original_note() {
         .execute(
             &Registry::with_system_commands().expect("registry"),
             &Principal::owner("phone"),
-            &Command::new(
-                "vault.widget_create",
-                json!({"title":"Travel","recipe":recipe}),
-            ),
+            &Command::new("widget.create", json!({"title":"Travel","recipe":recipe})),
         )
         .expect("create widget");
     assert_eq!(

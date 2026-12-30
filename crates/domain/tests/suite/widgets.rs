@@ -115,7 +115,7 @@ fn list_and_filter_use_saved_order_live_sources_and_do_not_leak_deleted_items() 
     let mut draft = single(Source::List, list.clone());
     draft.recipe.parts[0].order = Some(Order::Name);
     let id = w.made(
-        "vault.widget_create",
+        "widget.create",
         json!({"title":"Errands","recipe":draft.recipe}),
     );
     let placed = reader
@@ -281,7 +281,7 @@ fn a_morning_recipe_on_a_later_page_still_hides_the_starter_until_trashed() {
         json!({"layout":"single","size":"small","parts":[{"source":"water","style":"number"}]});
     for n in 0..50 {
         w.ok(
-            "vault.widget_create",
+            "widget.create",
             json!({"title":format!("Glass {n}"),"recipe":first}),
         );
     }
@@ -292,10 +292,7 @@ fn a_morning_recipe_on_a_later_page_still_hides_the_starter_until_trashed() {
         parts: MORNING.map(|s| Part::new(s, None)).to_vec(),
         show_amounts: false,
     };
-    let id = w.made(
-        "vault.widget_create",
-        json!({"title":"Dawn","recipe":recipe}),
-    );
+    let id = w.made("widget.create", json!({"title":"Dawn","recipe":recipe}));
     let page = w.reader().run(&widgets::SAVED, &Args::new()).unwrap();
     assert!(page.next.is_some());
     assert!(page.rows.iter().all(|r| r.id != id));

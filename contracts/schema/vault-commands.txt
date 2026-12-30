@@ -195,8 +195,8 @@ txn.undo_loan_payment
 txn.unlink_transfer
 vault.export_all
 vault.rename
-vault.widget_create
-vault.widget_edit
+widget.create
+widget.edit
 workout.add
 workout.edit
 workout.log

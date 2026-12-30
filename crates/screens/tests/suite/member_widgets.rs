@@ -41,7 +41,7 @@ fn tap(h: &Handle, id: &str, token: &str) -> wire::MemberWidgetResult {
 fn create(h: &Handle, title: &str, part: Value) -> String {
     command(
         h,
-        "vault.widget_create",
+        "widget.create",
         json!({"title":title,"recipe":{"layout":"single","size":"small","parts":[part]}}),
         title,
     )["id"]

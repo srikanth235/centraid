@@ -1,6 +1,6 @@
 action,kind,verb,qualifier,command,target,here,inverse,confirm,chat
-vault.widget_create,vault,widget_create,,vault.widget_create,one,,pair:entity.trash,none,handoff:open
-vault.widget_edit,vault,widget_edit,,vault.widget_edit,one,,restore,none,handoff:open
+widget.create,widget,create,,widget.create,one,,pair:entity.trash,none,handoff:open
+widget.edit,widget,edit,,widget.edit,one,,restore,none,handoff:open
 goal.add,goal,add,,goal.add,one,,pair:entity.trash,none,handoff:open
 goal.edit,goal,edit,,goal.edit,one,,restore,none,handoff:open
 goal.record,goal,record,,goal.record,one,,restore,none,handoff:open

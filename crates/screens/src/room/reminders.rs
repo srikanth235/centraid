@@ -206,7 +206,9 @@ pub fn registry() -> Registry {
         .exact(CATCH_UP, || Box::new(CatchUp::default()))
         .with(Box::new(|key| {
             if let Some(rest) = key.strip_prefix("reminders/list/") {
-                if let Some(id) = rest.strip_suffix("/new") {
+                if let Some(id) = rest.strip_suffix("/new")
+                    && !id.contains('/')
+                {
                     let mut detail = TaskListDetail::new(id.to_owned());
                     detail.capturing = true;
                     return Some(Box::new(detail));

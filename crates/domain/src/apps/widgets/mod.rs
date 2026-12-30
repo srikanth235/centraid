@@ -65,8 +65,8 @@ pub const HAS_MORNING: Read<bool> = read(
     ReadDecl {
         name: "widgets.has_morning",
         shape: Shape::Aggregate,
-        sql: r#"SELECT count(*) > 0 FROM entity e INDEXED BY entity_by_created CROSS JOIN widget w ON w.id=e.id
-             WHERE e.kind='widget' AND e.deleted_at IS NULL AND instr(w.recipe,'"layout":"morning"')>0"#,
+        sql: "SELECT count(*) > 0 FROM widget w INDEXED BY widget_by_layout
+              CROSS JOIN entity e ON e.id=w.id WHERE w.layout='morning' AND e.deleted_at IS NULL",
         params: &[],
         reads: &["widget"],
         across: &["entity"],
