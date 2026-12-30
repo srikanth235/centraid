@@ -432,13 +432,13 @@ impl Mark {
                 across,
             } => {
                 let (x, y) = placing.finished(*at);
-                wire::room_photo_mark::Kind::Words(wire::RoomPhotoWords {
+                wire::room_photo_mark::Kind::Words(Box::new(wire::RoomPhotoWords {
                     text: folded(text, *size, *across),
                     x: units(x),
                     y: units(y),
                     size: length(*size),
                     entry: None,
-                })
+                }))
             }
         };
         wire::RoomPhotoMark {

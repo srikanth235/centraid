@@ -52,7 +52,9 @@ fn tool_icon(tool: DrawTool) -> &'static str {
     }
 }
 
-const KEYS: [(&str, &str, fn(Locale) -> String); 6] = [
+type Way = (&'static str, &'static str, fn(Locale) -> String);
+
+const KEYS: [Way; 6] = [
     ("left", "ArrowLeft", words::draw_left),
     ("right", "ArrowRight", words::draw_right),
     ("up", "ArrowUp", words::draw_up),
