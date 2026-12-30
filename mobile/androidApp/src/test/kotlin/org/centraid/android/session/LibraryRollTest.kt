@@ -29,6 +29,18 @@ class LibraryRollTest {
     }
 
     @Test
+    fun aPhotoIsLiveOnlyWhenAClipIsInsideItWhateverItsName() {
+        val clip = "Camera:MotionPhoto=\"1\" Item:Semantic=\"MotionPhoto\" Item:Length=\"900\"".toByteArray()
+        val unread = { error("the phone already said") }
+        assertEquals(900L, LibraryRoll.motionOf(clip, "IMG_1.jpg", 5_000, unread)?.lengthBytes)
+        assertEquals(null, LibraryRoll.motionOf(ByteArray(0), "PXL_1.MP.jpg", 5_000, unread))
+        assertEquals(null, LibraryRoll.motionOf(clip, "PXL_1.MP.jpg", 900, unread))
+        assertEquals(null, LibraryRoll.motionOf(null, "IMG_1.jpg", 5_000, unread))
+        assertEquals(null, LibraryRoll.motionOf(null, "PXL_1.MP.jpg", 5_000) { null })
+        assertEquals(700L, LibraryRoll.motionOf(null, "MVIMG_1.jpg", 5_000) { LibraryRoll.MotionXmpInfo(700) }?.lengthBytes)
+    }
+
+    @Test
     fun resumeProofReadsOnlyTheFirstAndBoundaryWindowsWithoutMovingTheStream() {
         val file = java.io.File.createTempFile("centraid-resume", ".bin")
         try {

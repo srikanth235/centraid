@@ -26,6 +26,7 @@ import org.centraid.core.CentraidCore
 import org.centraid.core.CoreOutcome
 import java.io.ByteArrayOutputStream
 import java.io.ByteArrayInputStream
+import java.io.FileInputStream
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.time.Instant
@@ -175,7 +176,7 @@ internal object LibraryRoll {
                 } else {
                     Position(cursor.getLong(0), cursor.getLong(5), initial = false, ceiling = ceiling)
                 }
-                assets += assetOf(version, cursor, cursorOf(version, next), changed = !position.initial, volume = volume)
+                assets += assetOf(context, version, cursor, cursorOf(version, next), changed = !position.initial, volume = volume)
             }
         }
         if (!more) {
@@ -212,7 +213,7 @@ internal object LibraryRoll {
             while (cursor.moveToNext()) {
                 if (assets.size == limit) { more = true; break }
                 next = Position(cursor.getLong(0), position.modified, true, ceiling, position.added)
-                assets += assetOf(version, cursor, cursorOf(version, next), changed = cursor.getLong(0) <= position.added, volume = volume)
+                assets += assetOf(context, version, cursor, cursorOf(version, next), changed = cursor.getLong(0) <= position.added, volume = volume)
             }
         }
         if (!more) {
@@ -238,13 +239,20 @@ internal object LibraryRoll {
                     val version = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && key.volume != "external") {
                         MediaStore.getVersion(context, key.volume)
                     } else storeVersion(context)
-                    assetOf(version, cursor, after = "", changed = true, volume = key.volume)
+                    assetOf(context, version, cursor, after = "", changed = true, volume = key.volume)
                 } else null
             }
         }
     }
 
-    private fun assetOf(version: String, cursor: Cursor, after: String, changed: Boolean, volume: String): RollAssetRecord {
+    private fun assetOf(
+        context: Context,
+        version: String,
+        cursor: Cursor,
+        after: String,
+        changed: Boolean,
+        volume: String,
+    ): RollAssetRecord {
         val id = cursor.getLong(0)
         val video = cursor.getInt(1) == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
         val taken = cursor.getLong(3).takeIf { it > 0L } ?: (cursor.getLong(4) * 1_000L)
@@ -261,8 +269,14 @@ internal object LibraryRoll {
         val caption = cursor.optionalString("description")?.trim().orEmpty()
         val starred = (cursor.optionalInt("is_favorite") ?: 0) != 0
         val relativePath = cursor.optionalString("relative_path").orEmpty()
-        val xmpMotion = cursor.optionalBlob("xmp")?.let(::parseMotionXmp)
-        val hasMotion = !video && (xmpMotion != null || isMotionFilename(title))
+        val motion = if (video) null else motionOf(cursor.optionalBlob("xmp"), title, cursor.getLong(2)) {
+            runCatching {
+                val uri = ContentUris.withAppendedId(MediaStore.Files.getContentUri(volume), id)
+                context.contentResolver.openFileDescriptor(uri, "r")?.use { file ->
+                    FileInputStream(file.fileDescriptor).use { motionInChannel(it.channel) }
+                }
+            }.getOrNull()
+        }
         val exif = JSONObject().apply {
             if (width > 0) put("ImageWidth", width)
             if (height > 0) put("ImageLength", height)
@@ -291,9 +305,9 @@ internal object LibraryRoll {
             caption = caption,
             burstId = extractBurstId(title),
             exif = exif,
-            hasMotion = hasMotion,
-            motionByteSize = xmpMotion?.lengthBytes ?: 0L,
-            motionDurationSeconds = xmpMotion?.durationSeconds ?: 0.0,
+            hasMotion = motion != null,
+            motionByteSize = motion?.lengthBytes ?: 0L,
+            motionDurationSeconds = motion?.durationSeconds ?: 0.0,
             relativePath = relativePath,
             hasOffset = taken > 0L,
         )
@@ -770,7 +784,16 @@ internal object LibraryRoll {
 
     internal data class MotionRange(val startOffset: Long, val length: Long)
 
-    internal fun motionRangeInChannel(channel: FileChannel): MotionRange? {
+    internal fun motionOf(xmp: ByteArray?, title: String, size: Long, inFile: () -> MotionXmpInfo?): MotionXmpInfo? = when {
+        xmp != null -> parseMotionXmp(xmp)
+        isMotionFilename(title) -> inFile()
+        else -> null
+    }?.takeIf { it.lengthBytes < size }
+
+    internal fun motionRangeInChannel(channel: FileChannel): MotionRange? =
+        motionInChannel(channel)?.let { MotionRange(channel.size() - it.lengthBytes, it.lengthBytes) }
+
+    private fun motionInChannel(channel: FileChannel): MotionXmpInfo? {
         val totalSize = runCatching { channel.size() }.getOrNull()?.takeIf { it > 0L } ?: return null
         val savedPosition = runCatching { channel.position() }.getOrDefault(0L)
         return try {
@@ -782,9 +805,7 @@ internal object LibraryRoll {
                 if (n <= 0) break
                 pos += n
             }
-            val info = parseMotionXmp(buf.array().copyOf(pos.toInt())) ?: return null
-            if (info.lengthBytes <= 0L || info.lengthBytes >= totalSize) return null
-            MotionRange(totalSize - info.lengthBytes, info.lengthBytes)
+            parseMotionXmp(buf.array().copyOf(pos.toInt()))?.takeIf { it.lengthBytes < totalSize }
         } finally {
             runCatching { channel.position(savedPosition) }
         }
