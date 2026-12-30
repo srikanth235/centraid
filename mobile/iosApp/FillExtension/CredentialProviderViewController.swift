@@ -6,7 +6,6 @@ import SwiftUI
 final class CredentialProviderViewController: ASCredentialProviderViewController {
     private lazy var pages = FillPages { [weak self] answer in self?.finish(answer) }
     private var passkey: (site: String, clientDataHash: Data)?
-    private var forCode = false
     private var ended = false
 
     override func viewDidLoad() {
@@ -23,19 +22,9 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     // MARK: Filling
 
     override func prepareCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
-        fill(serviceIdentifiers, boxes: [.username, .password])
-    }
-
-    @available(iOS 18.0, *)
-    override func prepareOneTimeCodeCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
-        forCode = true
-        fill(serviceIdentifiers, boxes: [.code])
-    }
-
-    private func fill(_ identifiers: [ASCredentialServiceIdentifier], boxes: [Centraid_Core_V1_LockerFillBox]) {
         var ask = Centraid_Core_V1_LockerFillAsk()
-        ask.place = Self.place(identifiers.first)
-        ask.boxes = boxes
+        ask.place = Self.place(serviceIdentifiers.first)
+        ask.boxes = [.username, .password]
         pages.start(.fill(ask))
     }
 
@@ -134,12 +123,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         switch answer {
         case .login(let login):
             ended = true
-            if #available(iOS 18.0, *), forCode {
-                extensionContext.completeOneTimeCodeRequest(using: ASOneTimeCodeCredential(code: login.code))
-            } else {
-                let credential = ASPasswordCredential(user: login.username, password: login.password)
-                extensionContext.completeRequest(withSelectedCredential: credential)
-            }
+            let credential = ASPasswordCredential(user: login.username, password: login.password)
+            extensionContext.completeRequest(withSelectedCredential: credential)
         case .passkeyMade(let made):
             guard let passkey else { return cancel(.failed) }
             ended = true

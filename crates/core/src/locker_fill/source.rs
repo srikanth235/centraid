@@ -23,6 +23,7 @@ pub(super) trait Source: Send + Sync {
     fn slot(&self) -> &Slot;
     fn now_ms(&self) -> i64;
     fn allowed(&self) -> Allowed;
+    fn fills_codes(&self) -> bool;
 
     fn standing(&self) -> Standing {
         Standing::Ready
@@ -80,6 +81,10 @@ impl Source for InVault {
         allowed(&self.0)
     }
 
+    fn fills_codes(&self) -> bool {
+        !self.0.filling.watches()
+    }
+
     fn open(&self) -> Answer<Arc<dyn Opened>> {
         let (key, key_id) = locker_key_of(&self.0)?;
         Ok(Arc::new(OpenVault {
@@ -102,7 +107,13 @@ pub(super) fn allowed(state: &HandleState) -> Allowed {
     state
         .device()
         .and_then(|store| Ok(store.get(ALLOWED_KEY)?))
-        .map_or(Allowed::NOTHING, |kept| Allowed::of(kept.as_deref()))
+        .map_or(Allowed::NOTHING, |kept| {
+            let allowed = Allowed::of(kept.as_deref());
+            Allowed {
+                codes: allowed.codes && !state.filling.watches(),
+                ..allowed
+            }
+        })
 }
 
 /// The key Locker is sealed under and its generation, made when Locker holds none yet.

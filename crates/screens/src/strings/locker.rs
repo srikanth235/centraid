@@ -255,6 +255,7 @@ catalog! {
     plain fill_on_may = ("Locker may fill", "Locker may fill");
     plain fill_on_logins = ("Usernames and passwords", "Usernames and passwords");
     plain fill_on_codes = ("One-time codes", "One-time codes");
+    plain fill_on_no_codes = ("Locker can’t fill one-time codes on this phone. Open the login in Locker and copy its code.", "Locker can’t fill one-time codes on this phone. Open the login in Locker and copy its code.");
     plain fill_on_passkeys = ("Passkeys", "Passkeys");
     plain fill_on_note = ("The phone asks for your face, finger or passcode each time. A login for another address asks before it is filled.", "The phone asks for your face, finger or passcode each time. A login for another address asks before it is filled.");
     plain fill_on_chrome = ("Chrome has a switch of its own: in Chrome’s Settings, open Autofill services and choose “Autofill using another service”.", "Chrome has a switch of its own: in Chrome’s Settings, open Autofill services and choose “Autofill using another service”.");

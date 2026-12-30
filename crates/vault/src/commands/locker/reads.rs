@@ -152,7 +152,6 @@ pub struct FillableLogin {
     /// Each address and how it is matched, in order.
     pub addresses: Vec<(String, Option<String>)>,
     pub password: Option<SealedValue>,
-    pub code: Option<SealedValue>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -162,7 +161,7 @@ pub struct FillablePasskey {
     pub key: SealedValue,
 }
 
-/// All that filling in other apps needs of Locker, and nothing else it holds.
+/// All that filling through the copy needs of Locker, and nothing else it holds.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Fillable {
     pub logins: Vec<FillableLogin>,
@@ -174,7 +173,7 @@ pub const FILLABLE_FIELDS_SQL: &str = "SELECT f.item_id, f.id, f.kind, f.field_k
             f.match_mode, f.value_sealed, f.key_id
        FROM locker_item_field f JOIN entity e ON e.id = f.item_id
       WHERE e.deleted_at IS NULL
-        AND (f.kind IN ('url', 'otp') OR (f.single = 1 AND f.field_key IN ('username', 'password')))
+        AND (f.kind = 'url' OR (f.single = 1 AND f.field_key IN ('username', 'password')))
       ORDER BY f.item_id, f.position, f.id";
 
 /// Every live login and passkey that can be offered, in the order of their ids, in three statements
@@ -207,26 +206,19 @@ pub fn fillable(connection: &Connection) -> Result<Fillable> {
         let login = &mut logins[at];
         let kind: String = row.get(2)?;
         let key: Option<String> = row.get(3)?;
-        let sealed = || sealed_value(row, 1, 6, 7);
         match (kind.as_str(), key.as_deref()) {
             ("url", _) => {
                 if let Some(address) = row.get::<_, Option<String>>(4)? {
                     login.addresses.push((address, row.get(5)?));
                 }
             }
-            ("otp", _) => {
-                if login.code.is_none() {
-                    login.code = sealed()?;
-                }
-            }
             (_, Some("username")) => login.username = row.get(4)?,
-            (_, Some("password")) => login.password = sealed()?,
+            (_, Some("password")) => login.password = sealed_value(row, 1, 6, 7)?,
             _ => {}
         }
     }
     logins.retain(|login| {
         login.password.is_some()
-            || login.code.is_some()
             || login
                 .username
                 .as_deref()

@@ -20,11 +20,14 @@ use crate::error::Result;
 use crate::handle::HandleState;
 
 #[derive(Clone, Default)]
-pub struct Keeper(Arc<Mutex<Held>>);
+pub struct Keeper {
+    /// Outside the lock: it never changes, and what is asked while the lock is held may ask for it.
+    folder: Option<FillFolder>,
+    held: Arc<Mutex<Held>>,
+}
 
 #[derive(Default)]
 struct Held {
-    folder: Option<FillFolder>,
     key: Option<FillKey>,
     front: Option<String>,
     /// What the vault in front may fill, once it was asked.
@@ -37,19 +40,21 @@ struct Held {
 impl Keeper {
     #[must_use]
     pub fn at(folder: impl Into<PathBuf>, judge: Judge) -> Self {
-        Self(Arc::new(Mutex::new(Held {
+        Self {
             folder: Some(FillFolder::at(folder)),
-            judge: Some(judge),
-            ..Held::default()
-        })))
+            held: Arc::new(Mutex::new(Held {
+                judge: Some(judge),
+                ..Held::default()
+            })),
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, Held> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn watches(&self) -> bool {
-        self.lock().folder.is_some()
+        self.folder.is_some()
     }
 
     /// Another vault is in front, or none: the copy of the one before goes first.
@@ -59,7 +64,7 @@ impl Keeper {
             return;
         }
         if held.front.is_some()
-            && let Some(folder) = &held.folder
+            && let Some(folder) = &self.folder
             && let Err(error) = folder.remove_copy()
         {
             tracing::error!(%error, "the copy of the vault before could not be removed");
@@ -72,7 +77,7 @@ impl Keeper {
     /// A vault is erased from this phone: what waited for it goes, and the key is never used again.
     pub fn erased(&self, vault: Option<&str>) {
         let mut held = self.lock();
-        let Some(folder) = held.folder.clone() else {
+        let Some(folder) = &self.folder else {
             return;
         };
         let gone = folder
@@ -95,7 +100,7 @@ impl Keeper {
     /// It could not be removed, so the change must not go on.
     pub(crate) fn changing(&self, vault: Option<&str>) -> centraid_vault::Result<()> {
         let held = self.lock();
-        match &held.folder {
+        match &self.folder {
             Some(folder) if held.front.is_none() || held.front.as_deref() == vault => {
                 folder.remove_copy()
             }
@@ -113,7 +118,7 @@ impl Keeper {
         front: Option<&HandleState>,
         said: &wire::LockerFillCopy,
     ) -> Result<Said> {
-        let Some(folder) = self.lock().folder.clone() else {
+        let Some(folder) = &self.folder else {
             return Ok(Said::Unspecified);
         };
         let key = FillKey::of(&said.key);
@@ -135,7 +140,7 @@ impl Keeper {
             held.allowed = (!off).then_some(allowed);
         }
         if off {
-            return self.stop(state, &folder, &vault);
+            return self.stop(state, folder, &vault);
         }
         if self.lock().key.is_none() {
             return Ok(Said::NewKey);
@@ -155,7 +160,7 @@ impl Keeper {
         };
         let (folder, key) = {
             let mut held = self.lock();
-            let (Some(folder), Some(key)) = (held.folder.clone(), held.key.clone()) else {
+            let (Some(folder), Some(key)) = (&self.folder, held.key.clone()) else {
                 return Ok(());
             };
             if held.front.as_deref() != Some(vault.as_str()) {
@@ -165,9 +170,9 @@ impl Keeper {
             (folder, key)
         };
         if self.lock().allowed.is_none() {
-            return self.stop(state, &folder, &vault).map(|_| ());
+            return self.stop(state, folder, &vault).map(|_| ());
         }
-        change::drain(state, &folder, &key, &vault)?;
+        change::drain(state, folder, &key, &vault)?;
         self.ask_backup(state);
         let (refused, at) = locker_key::read_failed_unlocks(&folder.refusals())?;
         if refused > 0 {
@@ -251,7 +256,8 @@ pub(crate) struct Watch {
 impl Watch {
     fn write(&self, connection: &Connection) -> Result<()> {
         let held = self.keeper.lock();
-        let (Some(folder), Some(key), Some(allowed)) = (&held.folder, &held.key, held.allowed)
+        let (Some(folder), Some(key), Some(allowed)) =
+            (&self.keeper.folder, &held.key, held.allowed)
         else {
             return Ok(());
         };

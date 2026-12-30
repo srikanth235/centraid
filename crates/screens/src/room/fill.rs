@@ -138,10 +138,12 @@ impl RoomScreen for TurnOn {
         } else {
             content.extend(Self::steps(b));
         }
-        let allowed = b
+        let (allowed, codes) = b
             .door
             .locker_fill()
-            .map_or_else(Allowed::default, |desk| desk.allowed());
+            .map_or((Allowed::default(), true), |desk| {
+                (desk.allowed(), desk.fills_codes())
+            });
         let mut switches = vec![
             form::toggle(
                 &mut b.sel,
@@ -150,14 +152,18 @@ impl RoomScreen for TurnOn {
                 allowed.logins,
             )
             .build(),
-            form::toggle(
-                &mut b.sel,
-                "codes",
-                &words::fill_on_codes(EN),
-                allowed.codes,
-            )
-            .build(),
         ];
+        if codes {
+            switches.push(
+                form::toggle(
+                    &mut b.sel,
+                    "codes",
+                    &words::fill_on_codes(EN),
+                    allowed.codes,
+                )
+                .build(),
+            );
+        }
         if self.grant != FollowGrant::Limited {
             switches.push(
                 form::toggle(
@@ -180,6 +186,9 @@ impl RoomScreen for TurnOn {
                 .into_block(),
             blocks::footnote(&words::fill_on_note(EN)),
         ]);
+        if !codes {
+            content.push(blocks::footnote(&words::fill_on_no_codes(EN)));
+        }
         if b.door.platform() == "android" {
             content.push(blocks::footnote(&words::fill_on_chrome(EN)));
         }

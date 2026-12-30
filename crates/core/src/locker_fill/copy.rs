@@ -1,7 +1,7 @@
 //! What the iPhone's sealed copy holds, how the app writes it, and how the fill extension fills from it.
 //! The file itself is [`centraid_vault::file::fill_copy`]'s.
 //!
-//! A name, an address and a username are sealed with the rest. Each password, code key and passkey key is
+//! A name, an address and a username are sealed with the rest. Each password and passkey key is
 //! sealed once more on its own, so the extension opens the one that was chosen and no other.
 
 use std::collections::BTreeSet;
@@ -43,7 +43,6 @@ struct CopiedLogin {
     username: Option<String>,
     addresses: Vec<(String, Option<String>)>,
     password: Option<String>,
-    code: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -81,7 +80,6 @@ impl Head {
 }
 
 const PASSWORD: &str = "password";
-const CODE: &str = "code";
 const PASSKEY: &str = "passkey";
 
 fn cell(kind: &str, id: &str) -> String {
@@ -130,9 +128,8 @@ pub(super) fn write(
     let mut logins = Vec::new();
     for login in &held.logins {
         let password = login.password.as_ref().filter(|_| allowed.logins);
-        let code = login.code.as_ref().filter(|_| allowed.codes);
         let username = login.username.as_ref().filter(|_| allowed.logins);
-        if password.is_none() && code.is_none() && username.is_none() {
+        if password.is_none() && username.is_none() {
             continue;
         }
         logins.push(CopiedLogin {
@@ -143,9 +140,6 @@ pub(super) fn write(
             addresses: login.addresses.clone(),
             password: password
                 .map(|sealed| again(PASSWORD, &login.item_id, sealed))
-                .transpose()?,
-            code: code
-                .map(|sealed| again(CODE, &login.item_id, sealed))
                 .transpose()?,
         });
     }
@@ -215,6 +209,10 @@ impl Source for InCopy {
 
     fn allowed(&self) -> Allowed {
         Head::of(&self.folder).map_or(Allowed::NOTHING, |head| head.allowed)
+    }
+
+    fn fills_codes(&self) -> bool {
+        false
     }
 
     fn backup(&self) -> Option<Backup> {
@@ -319,7 +317,7 @@ impl Opened for OpenCopy {
             username: login.username.clone(),
             address: login.addresses.first().map(|(address, _)| address.clone()),
             has_password: login.password.is_some(),
-            has_code: login.code.is_some(),
+            has_code: false,
         });
         let new = self.new_items().map(|item| LoginRef {
             item_id: item.item_id.clone(),
@@ -415,11 +413,8 @@ impl Opened for OpenCopy {
         }
     }
 
-    fn code_seed(&self, item_id: &str) -> Answer<Option<Zeroizing<String>>> {
-        self.login(item_id)
-            .and_then(|login| login.code.as_deref())
-            .map(|sealed| self.plain(CODE, item_id, sealed))
-            .transpose()
+    fn code_seed(&self, _: &str) -> Answer<Option<Zeroizing<String>>> {
+        Ok(None)
     }
 
     fn passkey_key(&self, passkey: &PasskeyRef) -> Answer<Zeroizing<String>> {

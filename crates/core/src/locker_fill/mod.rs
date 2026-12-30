@@ -169,16 +169,16 @@ impl Allowed {
         })
     }
 
-    /// The three answers as the copy says them outside its seal.
+    /// The answers as the copy says them outside its seal. It has none for codes: see [`Desk::fills_codes`].
     fn said(self) -> u8 {
-        u8::from(self.logins) | u8::from(self.codes) << 1 | u8::from(self.passkeys) << 2
+        u8::from(self.logins) | u8::from(self.passkeys) << 1
     }
 
     const fn heard(said: u8) -> Self {
         Self {
             logins: said & 1 != 0,
-            codes: said & 2 != 0,
-            passkeys: said & 4 != 0,
+            codes: false,
+            passkeys: said & 2 != 0,
         }
     }
 
@@ -439,6 +439,13 @@ impl Desk {
     #[must_use]
     pub fn allowed(&self) -> Allowed {
         self.0.allowed()
+    }
+
+    /// Whether this phone can fill one-time codes. One that fills through the copy cannot: iOS offers codes
+    /// only from a list the app registers with it, and Locker registers nothing.
+    #[must_use]
+    pub fn fills_codes(&self) -> bool {
+        self.0.fills_codes()
     }
 
     #[must_use]

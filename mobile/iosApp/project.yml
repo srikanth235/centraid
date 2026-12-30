@@ -613,7 +613,6 @@ targets:
             ASCredentialProviderExtensionCapabilities:
               ProvidesPasswords: true
               ProvidesPasskeys: true
-              ProvidesOneTimeCodes: true
               SupportsSavePasswordCredentials: true
         UIAppFonts:
           - InstrumentSans_470Book.ttf

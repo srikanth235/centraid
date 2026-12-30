@@ -414,12 +414,7 @@ fn a_vault_that_is_erased_takes_its_copy_its_key_and_what_waits() {
 fn a_switch_that_is_off_leaves_its_secrets_out_of_the_copy() {
     let both = Both::new();
     let app = &both.app;
-    let rail = app.login(1, "Harbour Rail", HERE, "alex", PASSWORD);
-    app.add(
-        &item(2),
-        "Codes only",
-        &[app.sealed(&item(2), "otp_seed", CODE_KEY)],
-    );
+    app.login(1, "Harbour Rail", HERE, "alex", PASSWORD);
     let vault_desk = app.desk();
     made(&vault_desk, passkey_new(SITE, ORIGIN, "alex"));
     let set = |kept: &str| {
@@ -429,12 +424,12 @@ fn a_switch_that_is_off_leaves_its_secrets_out_of_the_copy() {
         inside(&both)
     };
     let all = inside(&both);
-    assert_eq!(cells(&all), (1, 1, 1));
-    let codes = set(r#"{"v":1,"logins":false,"codes":true,"passkeys":false}"#);
-    assert_eq!(cells(&codes), (0, 1, 0));
-    assert!(!codes.to_string().contains(&rail));
+    assert_eq!(cells(&all), (1, 1));
+    let passkeys = set(r#"{"v":1,"logins":false,"codes":true,"passkeys":true}"#);
+    assert_eq!(cells(&passkeys), (0, 1));
+    assert_eq!(passkeys["logins"], json!([]));
     let logins = set(r#"{"v":1,"logins":true,"codes":false,"passkeys":false}"#);
-    assert_eq!(cells(&logins), (1, 0, 0));
+    assert_eq!(cells(&logins), (1, 0));
     let filler = both.filler();
     assert!(
         filler
@@ -453,16 +448,64 @@ fn inside(both: &Both) -> serde_json::Value {
     serde_json::from_slice(&plain).expect("JSON")
 }
 
-fn cells(copied: &serde_json::Value) -> (usize, usize, usize) {
+fn cells(copied: &serde_json::Value) -> (usize, usize) {
     let logins = copied["logins"].as_array().expect("a list");
-    let with = |cell: &str| {
-        logins
-            .iter()
-            .filter(|login| login[cell].is_string())
-            .count()
-    };
+    let passwords = logins
+        .iter()
+        .filter(|login| login["password"].is_string())
+        .count();
     let passkeys = copied["passkeys"].as_array().expect("a list").len();
-    (with("password"), with("code"), passkeys)
+    (passwords, passkeys)
+}
+
+#[test]
+fn a_phone_that_fills_through_the_copy_fills_no_codes_and_copies_no_code_key() {
+    let both = Both::new();
+    let app = &both.app;
+    let coded = item(2);
+    app.add(
+        &coded,
+        "Harbour Rail",
+        &[
+            json!({ "field_key": "url", "value": HERE }),
+            app.sealed(&coded, "password", PASSWORD),
+            app.sealed(&coded, "otp_seed", CODE_KEY),
+        ],
+    );
+    app.add(
+        &item(3),
+        "Codes only",
+        &[app.sealed(&item(3), "otp_seed", CODE_KEY)],
+    );
+    let copied = inside(&both);
+    assert_eq!(cells(&copied), (1, 0));
+    assert!(copied["logins"][0].get("code").is_none());
+    assert!(!copied.to_string().contains("Codes only"));
+
+    let filler = both.filler();
+    for desk in [&filler.desk, &app.desk()] {
+        assert!(!desk.fills_codes() && !desk.allowed().codes);
+        let only = desk.start(&fill_at(HERE, &[Box_::Code])).expect("answers");
+        assert!(only.is_none());
+    }
+    let id = filler.opened(&fill_at(HERE, &[Box_::Password, Box_::Code]));
+    let answer = filled(filler.desk.fill(&id, &coded, false));
+    assert_eq!(
+        (answer.password.as_str(), answer.code.as_str()),
+        (PASSWORD, "")
+    );
+
+    app.handle
+        .device_core_write(
+            "settings.locker-fill",
+            Some(r#"{"v":1,"logins":false,"codes":true,"passkeys":false}"#),
+        )
+        .expect("kept");
+    assert!(
+        !both.copy().exists(),
+        "codes alone are nothing to fill here"
+    );
+    assert!(Phone::new().desk().fills_codes());
 }
 
 #[test]
@@ -681,11 +724,19 @@ fn uses_stop_being_noted_long_before_a_login_could_not_be_kept() {
     let both = Both::new();
     let rail = both.app.login(1, "Harbour Rail", HERE, "alex", PASSWORD);
     let filler = both.filler();
-    for _ in 0..105 {
+    let used = || {
         let id = filler.opened(&both_boxes());
         filled(filler.desk.fill(&id, &rail, false));
+        both.left().len()
+    };
+    assert_eq!(used(), 1);
+    let one = both.left().remove(0);
+    for n in 0..98 {
+        let another = one.with_file_name(format!("019a1111-1111-7111-8111-{n:012}.change"));
+        std::fs::copy(&one, another).expect("another beside it");
     }
-    assert_eq!(both.left().len(), 100);
+    assert_eq!(used(), 100);
+    assert_eq!(used(), 100);
     let id = filler.opened(&save_at(FERRY, "alexr", OTHER));
     assert_eq!(
         filler.desk.save(&id, &Keep::Decide).expect("left"),

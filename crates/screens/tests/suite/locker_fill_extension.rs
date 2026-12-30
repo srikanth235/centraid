@@ -1,5 +1,6 @@
 //! The iPhone's fill extension (#1301): the same pages over the sealed copy, in a process with no vault.
 
+use super::locker_fill::turned_on;
 use super::room_support::*;
 
 use centraid_api_proto::core_v1 as wire;
@@ -432,4 +433,29 @@ fn without_a_working_backup_the_page_makes_no_passkey_and_says_what_to_do_first(
             matches!(page.check("wall/unlock", &KEY), Some(Fill::Login(login)) if login.password == PASSWORD)
         );
     }
+}
+
+#[test]
+fn the_page_that_turns_filling_on_has_no_switch_for_codes_where_the_phone_fills_none() {
+    let both = Both::new();
+    let opened = room_call(
+        &both.app,
+        wire::room_request::Kind::Open(wire::RoomOpen {
+            key: "settings/locker-fill".to_owned(),
+            tab: "home".to_owned(),
+            platform: "ios".to_owned(),
+            root: true,
+            ..Default::default()
+        }),
+    );
+    let page = turned_on(&both.app, &opened, wire::FollowGrant::Granted);
+    assert!(page.contains("Usernames and passwords") && page.contains("Passkeys"));
+    assert!(!page.contains("One-time codes") && !page.contains("field/codes"));
+    assert!(page.contains("Open the login in Locker and copy its code."));
+
+    let instance = opened.shown[0].instance;
+    change_flag(&both.app, instance, "field/logins", false);
+    assert!(both.dir.path().join("filling/copy").exists());
+    change_flag(&both.app, instance, "field/passkeys", false);
+    assert!(!both.dir.path().join("filling/copy").exists());
 }
