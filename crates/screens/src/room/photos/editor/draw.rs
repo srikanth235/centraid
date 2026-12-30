@@ -161,7 +161,7 @@ impl Draw {
                 ..key(sel, tool.id(), &tool_name(tool), tool_icon(tool))
             })
             .collect();
-        vec![blocks::round_actions(tools), inks]
+        vec![blocks::round_picks(tools), inks]
     }
 
     /// The bar of the chosen mark, or of the words being typed.

@@ -144,7 +144,7 @@ impl Looks {
                 )
             }
         };
-        vec![blocks::round_actions(keys), card]
+        vec![blocks::round_picks(keys), card]
     }
 
     pub(super) fn filters(

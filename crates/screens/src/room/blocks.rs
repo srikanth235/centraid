@@ -1334,6 +1334,16 @@ pub fn round_actions(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
 }
 
 #[must_use]
+pub fn round_picks(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
+    block(B::Actions(wire::RoomActions {
+        actions,
+        round: true,
+        picks: true,
+        ..wire::RoomActions::default()
+    }))
+}
+
+#[must_use]
 pub fn intro(
     title: &str,
     body: &str,

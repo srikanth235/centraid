@@ -1260,7 +1260,7 @@ internal fun RoomActionsBlock(
                         .semantics {
                             role = Role.Button
                             contentDescription = action.label
-                            if (crowded && action.primary) selected = true
+                            if (pills.picks) selected = action.primary
                             if (action.value_.isNotEmpty()) stateDescription = action.value_
                         }
                         .testTag(action.selector_id.ifEmpty { "pill" }),

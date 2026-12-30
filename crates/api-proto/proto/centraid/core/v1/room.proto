@@ -1127,6 +1127,8 @@ message RoomActions {
   bool keys = 5;
   // Things to pick from: round chips as wide as their words, wrapping onto further lines, the chosen one (`primary`) filled.
   bool wrap = 6;
+  // With `round`: one of them is in hand, the `primary` one, and it is spoken as selected.
+  bool picks = 7;
 }
 
 message RoomAction {

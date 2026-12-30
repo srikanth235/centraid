@@ -736,7 +736,7 @@ struct RoomActionsBlock: View {
                             .background(action.primary ? AppAccent.shell.fill : action.tonal ? (tonalAccent.tint ?? tonalAccent.wash(dark: scheme == .dark)) : Surface.card, in: Circle())
                             .overlay(Circle().strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))
                         Text(action.label)
-                            .kitType(.meta)
+                            .kitType(crowded ? .hour : .meta)
                             .foregroundStyle(Surface.body)
                             .multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: !crowded)
@@ -748,7 +748,7 @@ struct RoomActionsBlock: View {
                     .contentShape(Rectangle())
                 }
                 .accessibilityValue(action.value)
-                .accessibilityAddTraits(crowded && action.primary ? .isSelected : [])
+                .accessibilityAddTraits(pills.picks && action.primary ? .isSelected : [])
             }
         }
         .frame(maxWidth: .infinity)
@@ -1264,7 +1264,7 @@ struct RoomRowBlock: View {
             // `rowBody` holds this key's room, so a long title wraps beside it and never runs under it.
             if !row.trailingSelectorID.isEmpty {
                 trailingKey
-                    .padding(.horizontal, inCard == .no ? CentraidGeometry.pageMargin : 14)
+                    .padding(.horizontal, (row.boxHue.isEmpty ? 0 : 14) + (inCard == .no ? CentraidGeometry.pageMargin : 14))
                     .padding(.bottom, dynamicTypeSize.isAccessibilitySize ? 8 : 0)
             }
         }
