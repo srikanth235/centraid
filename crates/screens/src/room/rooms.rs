@@ -1523,8 +1523,11 @@ impl Rooms {
                 continue;
             };
             let mut preserved = Vec::new();
-            for removed in suffix.drain(..) {
+            for mut removed in suffix.drain(..) {
                 if !removed.screen.key().starts_with("locker") {
+                    removed.parent =
+                        Some(crate::strings::locker::title(crate::strings::Locale::En));
+                    removed.parent_key = Some(super::locker::LOCKER.to_owned());
                     preserved.push(removed);
                 }
             }

@@ -2310,7 +2310,7 @@ impl LockerItemForm {
         if field.kind == "otp"
             && let Some(code) = entries.first_mut()
         {
-            code.accessory = Some(scan::key(b, field.key));
+            code.accessory = scan::key(b, field.key);
         }
         let holds_day =
             b.ui.fields
@@ -2359,7 +2359,7 @@ impl LockerItemForm {
                 }
                 let mut secret = secret.build();
                 if added.kind == "otp" {
-                    secret.accessory = Some(scan::key(b, &value_field));
+                    secret.accessory = scan::key(b, &value_field);
                 }
                 entries.push(secret);
             }
@@ -2937,7 +2937,7 @@ impl RoomScreen for LockerItemForm {
             ("gen:make", _) => return Outcome::push(make::MAKE),
             (_, Input::Tap) if tag.starts_with(scan::SCAN) => {
                 let title = e.ui.fields.value("title").unwrap_or_default();
-                return scan::ask(&tag[scan::SCAN.len()..], title, e.door.has_camera());
+                return scan::ask(&tag[scan::SCAN.len()..], title, e.door);
             }
             (_, Input::Effect(_)) => {
                 let Some(name) = tag.strip_prefix(scan::SCANNED) else {

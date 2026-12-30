@@ -59,24 +59,42 @@ fn heard(handle: &Handle, form: &wire::RoomShown, outcome: Outcome) -> wire::Roo
     effect_answer(handle, form.instance, effect, outcome)
 }
 
-#[test]
-fn a_phone_with_no_camera_is_asked_for_a_picture() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let handle = unlocked(dir.path(), "scan-picture");
+fn new_login(handle: &Handle, no_camera: bool, pickers_leave: bool) -> wire::RoomShown {
     let opened = first(room_call(
-        &handle,
+        handle,
         wire::room_request::Kind::Open(wire::RoomOpen {
             key: "locker/new".to_owned(),
             tab: "home".to_owned(),
             root: true,
             platform: "android".to_owned(),
-            no_camera: true,
+            no_camera,
+            pickers_leave,
             ..Default::default()
         }),
     ));
-    first(change_flag(&handle, opened.instance, "field/more", true));
-    let (_, page) = scan(&tap(&handle, opened.instance, "scan/otp_seed"));
+    first(change_flag(handle, opened.instance, "field/more", true))
+}
+
+#[test]
+fn a_phone_with_no_camera_is_asked_for_a_picture() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = unlocked(dir.path(), "scan-picture");
+    let form = new_login(&handle, true, false);
+    let (_, page) = scan(&tap(&handle, form.instance, "scan/otp_seed"));
     assert_eq!(page.title, "Choose a picture of the QR code");
+    assert_eq!(page.picture_label, "Choose a picture of it");
+}
+
+#[test]
+fn a_picture_is_not_offered_where_choosing_it_would_lock_locker() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = unlocked(dir.path(), "scan-leaves");
+    let form = new_login(&handle, false, true);
+    let (_, page) = scan(&tap(&handle, form.instance, "scan/otp_seed"));
+    assert_eq!(page.title, "Point at the QR code");
+    assert_eq!(page.picture_label, "");
+    let form = new_login(&handle, true, true);
+    assert!(field(&form, "field/otp_seed").accessory.is_none());
 }
 
 #[test]

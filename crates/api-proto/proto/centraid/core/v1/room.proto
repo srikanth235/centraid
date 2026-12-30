@@ -3219,6 +3219,9 @@ message RoomOpen {
   repeated string cannot_open = 13;
   // This phone's PDF renderer cannot say where words stand on a page: no screen offers to find any.
   bool no_pdf_search = 14;
+  // The phone's own pickers take the app out of front, which locks Locker: no Locker page that has to
+  // stay open offers one.
+  bool pickers_leave = 15;
 }
 
 message RoomSend {

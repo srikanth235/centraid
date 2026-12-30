@@ -79,6 +79,10 @@ pub(super) fn section(
                 Handler::Tag(format!("{OPEN}{id}")),
             )
             .meta(&sized(note))
+            .mark(blocks::glyph_mark(
+                super::docs::kind_icon(doc_kind::kind_of(&note.media_type, &note.name)),
+                "locker",
+            ))
         } else {
             blocks::still_row(
                 &mut b.sel,
@@ -101,7 +105,7 @@ pub(super) fn section(
             &words::file_add(EN),
             Handler::Open(format!("{ADD}{item_id}")),
         )
-        .add()
+        .mark(blocks::glyph_mark("Plus", "locker"))
         .into_block(),
     );
     vec![
@@ -145,7 +149,15 @@ pub(super) struct AddFile {
     item_id: String,
     /// What a photo or a scan is called: the phone knows neither by a name of its own.
     called: Option<String>,
+    from_photos: bool,
     waiting: Option<Chosen>,
+}
+
+/// A photo picker may give a number in place of the photo's name.
+fn numbered(chosen: &Chosen) -> bool {
+    doc_kind::name_of(&chosen.name)
+        .bytes()
+        .all(|byte| byte.is_ascii_digit())
 }
 
 impl AddFile {
@@ -153,11 +165,13 @@ impl AddFile {
         Self {
             item_id: item_id.to_owned(),
             called: None,
+            from_photos: false,
             waiting: None,
         }
     }
 
-    fn keep(&mut self, e: &Event<'_>) -> Outcome {
+    /// Adds the chosen file, then `after`.
+    fn keep(&mut self, e: &Event<'_>, after: Nav) -> Outcome {
         let Some(chosen) = self.waiting.take() else {
             return Outcome::default();
         };
@@ -172,7 +186,7 @@ impl AddFile {
         };
         match e.door.act(&Act::new("locker.set_field", input)) {
             Ok(done) => Outcome {
-                nav: Nav::Pop,
+                nav: after,
                 ..Outcome::done(&words::file_added(EN), done.undo)
             },
             Err(refused) => Outcome::refuse(&refused.0),
@@ -185,10 +199,13 @@ impl AddFile {
                 let mut files = picked.items.iter().map(Chosen::of);
                 self.waiting = files.next();
                 drop(files.collect::<Vec<_>>());
+                if self.from_photos && self.waiting.as_ref().is_some_and(numbered) {
+                    self.called = Some(words::file_photo(EN));
+                }
                 if self.waiting.is_none() {
                     Outcome::default()
                 } else if e.door.locker_unlocked() {
-                    self.keep(e)
+                    self.keep(e, Nav::Pop)
                 } else {
                     ask_to_unlock_as(UNLOCK)
                 }
@@ -265,7 +282,7 @@ impl RoomScreen for AddFile {
             (PICKED, Input::Effect(result)) => return self.picked(e, result.outcome.as_ref()),
             (UNLOCK, Input::Effect(result)) => {
                 return match opened_for(e, result.outcome.as_ref()) {
-                    Ok(true) => self.keep(e),
+                    Ok(true) => self.keep(e, Nav::Swap(format!("locker/item/{}", self.item_id))),
                     Ok(false) => {
                         self.waiting = None;
                         Outcome::default()
@@ -283,6 +300,7 @@ impl RoomScreen for AddFile {
             "scan" => Some(words::file_scanned(EN)),
             _ => None,
         };
+        self.from_photos = tag == "photo";
         self.waiting = None;
         Outcome::effect(PICKED, ask)
     }

@@ -9,6 +9,7 @@ use zeroize::Zeroizing;
 
 use super::attachments::camera_refused;
 use super::blocks;
+use super::door::Door;
 use super::screen::{Build, Input, Outcome};
 use super::selector::Handler;
 use crate::strings::{Locale, fill, locker as words, shared};
@@ -17,23 +18,25 @@ const EN: Locale = Locale::En;
 pub(super) const SCAN: &str = "scan:";
 pub(super) const SCANNED: &str = "scanned:";
 
-/// The key beside the code field `name`.
-pub(super) fn key(b: &mut Build<'_>, name: &str) -> wire::RoomAction {
-    blocks::action(
-        &mut b.sel,
-        &format!("scan/{name}"),
-        &words::scan_key(EN),
-        "",
-        Handler::Tag(format!("{SCAN}{name}")),
-    )
+/// The key beside the code field `name`, on a phone with a way to read a code.
+pub(super) fn key(b: &mut Build<'_>, name: &str) -> Option<wire::RoomAction> {
+    (b.door.has_camera() || b.door.picks_in_app()).then(|| {
+        blocks::action(
+            &mut b.sel,
+            &format!("scan/{name}"),
+            &words::scan_key(EN),
+            "",
+            Handler::Tag(format!("{SCAN}{name}")),
+        )
+    })
 }
 
-pub(super) fn ask(name: &str, title: &str, camera: bool) -> Outcome {
+pub(super) fn ask(name: &str, title: &str, door: &dyn Door) -> Outcome {
     let title = title.trim();
     Outcome::effect(
         &format!("{SCANNED}{name}"),
         wire::shell_effect::Kind::ScanCode(wire::ShellScanCode {
-            title: if camera {
+            title: if door.has_camera() {
                 words::scan_title(EN)
             } else {
                 words::scan_title_picture(EN)
@@ -45,7 +48,11 @@ pub(super) fn ask(name: &str, title: &str, camera: bool) -> Outcome {
             },
             close_label: shared::kit_cancel(EN),
             light_label: words::scan_light(EN),
-            picture_label: words::scan_picture(EN),
+            picture_label: if door.picks_in_app() {
+                words::scan_picture(EN)
+            } else {
+                String::new()
+            },
             type_label: words::scan_type(EN),
         }),
     )

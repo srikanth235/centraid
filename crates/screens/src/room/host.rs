@@ -47,6 +47,7 @@ pub struct RoomRuntime {
     biometry: Mutex<String>,
     no_camera: AtomicBool,
     no_pdf_search: AtomicBool,
+    pickers_leave: AtomicBool,
     cannot_open: Mutex<Vec<String>>,
     first_weekday: AtomicU32,
     currency: Mutex<String>,
@@ -82,6 +83,7 @@ impl RoomRuntime {
             biometry: Mutex::new(String::new()),
             no_camera: AtomicBool::new(false),
             no_pdf_search: AtomicBool::new(false),
+            pickers_leave: AtomicBool::new(false),
             cannot_open: Mutex::new(Vec::new()),
             first_weekday: AtomicU32::new(1),
             currency: Mutex::new(String::new()),
@@ -523,6 +525,10 @@ impl Door for CtxDoor<'_> {
 
     fn has_camera(&self) -> bool {
         !self.runtime.no_camera.load(Ordering::Acquire)
+    }
+
+    fn picks_in_app(&self) -> bool {
+        !self.runtime.pickers_leave.load(Ordering::Acquire)
     }
 
     fn finds_in_pdf(&self) -> bool {
@@ -1538,6 +1544,8 @@ impl RoomHost for RoomRuntime {
                     self.no_camera.store(open.no_camera, Ordering::Release);
                     self.no_pdf_search
                         .store(open.no_pdf_search, Ordering::Release);
+                    self.pickers_leave
+                        .store(open.pickers_leave, Ordering::Release);
                     self.cannot_open
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)

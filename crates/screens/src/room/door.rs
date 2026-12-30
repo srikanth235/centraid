@@ -112,6 +112,11 @@ pub trait Door {
         true
     }
 
+    /// Whether a page stays open while the phone's own picker is up.
+    fn picks_in_app(&self) -> bool {
+        true
+    }
+
     /// Whether the phone's PDF renderer can say where words stand on a page.
     fn finds_in_pdf(&self) -> bool {
         true

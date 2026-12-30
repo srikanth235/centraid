@@ -172,6 +172,18 @@ fn a_scan_and_a_new_photo_are_called_by_what_they_are() {
 }
 
 #[test]
+fn a_photo_the_picker_only_numbers_is_called_a_photo_and_a_document_keeps_its_number() {
+    let phone = Phone::new("files-numbered");
+    for (from, name, called) in [("photo", "19.jpg", "Photo"), ("file", "2024.pdf", "2024")] {
+        let sheet = phone.sheet(&phone.page());
+        phone.pick_from(from, &sheet, &phone.copy(PDF), name);
+        let page = text(&phone.page());
+        assert!(page.contains(called), "{page}");
+        assert!(!page.contains("\"19\""), "{page}");
+    }
+}
+
+#[test]
 fn a_file_is_kept_sealed_and_opens_from_memory_on_its_item() {
     let phone = Phone::new("files-kept");
     let added = phone.add(PDF, NAME);
@@ -348,7 +360,8 @@ fn a_file_chosen_while_locker_locked_waits_for_the_owner() {
     let handle = &phone.handle;
     for (owner, kept) in [(cancelled(), 0), (refused(), 0), (passed(), 1)] {
         handle.locker_unlock().expect("unlocks");
-        let page = phone.page();
+        open(handle, "locker", true);
+        let page = open(handle, &format!("locker/item/{ITEM}"), false);
         let sheet = phone.sheet(&page);
         assert!(!text(&sheet).contains("Passport"));
         let asked = tap(handle, sheet.instance, "add/photo");
@@ -371,8 +384,14 @@ fn a_file_chosen_while_locker_locked_waits_for_the_owner() {
         );
         let check = owner_prompt(&waiting).expect("the owner is asked");
         assert!(phone.files().is_empty());
-        owner_answer(handle, sheet.instance, check, owner);
+        let answer = owner_answer(handle, sheet.instance, check, owner);
         assert!(!path.exists(), "the copy is gone");
+        if kept > 0 {
+            assert_eq!(said(&answer), "File added.");
+            let item = shown_at(&answer, key_of(&page));
+            assert!(text(&item).contains("Passport"));
+            assert!(text(&item).contains("back \"Locker\""));
+        }
         assert_eq!(phone.files().len(), kept);
     }
 }

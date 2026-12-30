@@ -127,7 +127,7 @@ fn modified_label(id: &str) -> String {
     }
 }
 
-fn kind_icon(kind: super::doc_kind::Kind) -> &'static str {
+pub(super) fn kind_icon(kind: super::doc_kind::Kind) -> &'static str {
     use super::doc_kind::Kind;
     match kind {
         Kind::Image => "Image",

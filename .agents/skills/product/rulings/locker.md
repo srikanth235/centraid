@@ -23,6 +23,7 @@ The wall protects access to the item. Sealing protects individual values whereve
 - Plaintext export uses the OS save sheet after confirmation, a fresh owner check and a receipt before opening secrets. Require a passcode. No sharing.
 - A copy survives leaving the view and backgrounding until its original expiry. Clear only the latest owned copy, never newer clipboard content. Android may clear an expired copy on return. Explicit Lock or changing vault clears the owned copy immediately, including after restart (2026-11-22).
 - [Chat](../../assistant/SKILL.md) guides requests to Locker. The owner’s 2026-11-12 intent includes protected Reveal, help naming and filing, masked confirmation and sealing of a supplied value, or opening the editor when none is supplied. Direct masked editing in Chat remains (target).
+- A phone whose own picker takes Centraid out of front locks Locker behind it, so there the scan page offers no picture of the code, and a file chosen for a saved item is added only after the owner check on return (#1301, 2026-12-30).
 
 ## How does Locker fill on Android?
 
