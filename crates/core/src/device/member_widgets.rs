@@ -96,6 +96,7 @@ impl Targets {
         action: &Action,
     ) -> wire::MemberWidgetButton {
         wire::MemberWidgetButton {
+            opens_app: matches!(action.target, Target::Add(_)),
             text: action.text.clone(),
             spoken: action.spoken.clone(),
             token: self.token(id, rev, version, &action.target),

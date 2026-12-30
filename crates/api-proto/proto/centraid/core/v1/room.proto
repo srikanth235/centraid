@@ -3810,6 +3810,7 @@ message MemberWidgetButton {
   string text = 1;
   string spoken = 2;
   string token = 3;
+  bool opens_app = 110;
 }
 
 message MemberWidgetLine {

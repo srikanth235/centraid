@@ -116,6 +116,8 @@ fn tick_replaces_the_row_and_quick_add_opens_the_right_list() {
         json!({"title":"Unrelated","body":"Away"}),
         "note",
     );
+    assert!(cards[0].button.as_ref().unwrap().opens_app);
+    assert!(!cards[0].lines[0].button.as_ref().unwrap().opens_app);
     let quick = tap(&h, &id, &cards[0].button.as_ref().unwrap().token);
     assert_eq!(quick.open_room, format!("reminders/list/{list}/new"));
     assert!(!quick.committed);
