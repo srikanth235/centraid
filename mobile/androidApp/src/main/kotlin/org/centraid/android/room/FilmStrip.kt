@@ -3,6 +3,7 @@ package org.centraid.android.room
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -33,6 +35,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -167,6 +170,7 @@ private fun FilmWindow(
     Canvas(
         Modifier
             .fillMaxSize()
+            .systemGestureExclusion()
             .clearAndSetSemantics {}
             .pointerInput(track, selector) {
                 awaitEachGesture {
@@ -249,6 +253,7 @@ private fun FilmGrip(trim: RoomVideoTrim, handle: FilmHandle, selector: String, 
     val earlier = if (start) trim.start_earlier else trim.end_earlier
     val later = if (start) trim.start_later else trim.end_later
     val seconds = (trim.length_ms / SECOND_MS).roundToInt()
+    var focused by remember { mutableStateOf(false) }
     val step by rememberUpdatedState { forward: Boolean ->
         val key = (if (forward) later else earlier)?.takeIf { it.enabled }
         if (key != null) onTap(key.selector_id)
@@ -264,6 +269,8 @@ private fun FilmGrip(trim: RoomVideoTrim, handle: FilmHandle, selector: String, 
                 if (press.type == KeyEventType.KeyDown) step(press.key == Key.DirectionRight)
                 true
             }
+            .onFocusChanged { focused = it.isFocused }
+            .then(if (focused) Modifier.border(2.dp, Color.White, RoundedCornerShape(10.dp)) else Modifier)
             .focusable()
             .semantics {
                 contentDescription = if (start) trim.start_name else trim.end_name
