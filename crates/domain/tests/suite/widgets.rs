@@ -197,6 +197,7 @@ fn named_parts_are_read_together_and_album_uses_only_a_live_photo() {
     assert_eq!(r.answered(), 1);
     assert!(first.spoken.contains("Get tickets"));
     assert!(first.spoken.contains("8 days"));
+    assert!(first.spoken.contains("Tue 23 Jun"));
     assert_eq!(first.lines[2].photo.as_ref(), Some(&photo));
     w.ok("entity.trash", json!({"id":photo}));
     let second = widgets::render(&r, &c, &preview).unwrap();

@@ -11,7 +11,7 @@ use centraid_vault::{
         money_repeat::payment_days,
         widget::{Button, Layout, Part, Size, Source, Style},
     },
-    time::zone::wall_weekday,
+    time::zone::{parse_wall_iso, wall_weekday},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -123,6 +123,17 @@ impl Widget {
             version: 0,
         }
     }
+}
+
+fn short_date(day: &str) -> Option<String> {
+    let wall = parse_wall_iso(day)?;
+    let weekday = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        .get(usize::try_from(wall_weekday(wall)).ok()?)?;
+    let month = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ]
+    .get(usize::try_from(wall.month - 1).ok()?)?;
+    Some(format!("{weekday} {} {month}", wall.day))
 }
 
 fn money(minor: i64, currency: &str) -> String {
@@ -337,6 +348,7 @@ impl Drawing<'_> {
                     } else {
                         number(days, "day")
                     };
+                    let day = short_date(&day).unwrap_or(day);
                     let detail = age.map_or_else(
                         || format!("Birthday · {day}"),
                         |years| format!("Turns {years} on {day}"),

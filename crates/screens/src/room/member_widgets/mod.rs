@@ -138,11 +138,20 @@ impl Yours {
             let recipe = &saved.recipe;
             morning |= recipe.layout == Layout::Morning;
             let detail = match recipe.layout {
-                Layout::Morning => words::morning(EN),
-                Layout::Evening => words::evening(EN),
-                Layout::Week => words::week(EN),
-                Layout::Mix => words::mix(EN),
-                Layout::Single => label(recipe.parts[0].source),
+                Layout::Single => match recipe.parts[0].source {
+                    Source::List => words::one_list(EN),
+                    Source::Filter => words::one_filter(EN),
+                    Source::Note => words::one_note(EN),
+                    Source::Goal => words::one_goal(EN),
+                    Source::Album => words::one_album(EN),
+                    Source::Person => words::one_person(EN),
+                    Source::Water if recipe.parts[0].button.is_some() => words::glass_hint(EN),
+                    source => label(source),
+                },
+                _ => words::parts(
+                    EN,
+                    recipe.parts.iter().filter(|part| !part.off).count() as u64,
+                ),
             };
             let menu =
                 super::item_menu::ItemMenu::new(&mut b.sel, &format!("widget/{id}/menu"), id)
@@ -307,13 +316,10 @@ impl RoomScreen for Placement {
         for (index, text) in steps.iter().enumerate() {
             body.push(blocks::line(&format!("{}. {text}", index + 1), None));
         }
-        if !android {
-            body.push(blocks::footnote(&words::iphone3meta(EN)));
-        }
         body.push(blocks::footnote(&if android {
             words::android4(EN)
         } else {
-            words::iphone4(EN)
+            words::iphone3meta(EN)
         }));
         page.ready(body).build()
     }

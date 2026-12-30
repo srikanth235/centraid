@@ -229,6 +229,18 @@ fn parts(b: &mut Build<'_>, recipe: &Recipe, names: &[Choice]) -> Vec<wire::Room
                 &format!("move/{index}"),
             )
             .menu(menu);
+            if recipe.layout == Layout::Morning {
+                let hint = match part.source {
+                    Source::Events => words::events_hint(EN),
+                    Source::Medicines if part.button.is_some() => words::dose_hint(EN),
+                    Source::Birthdays => words::today_tomorrow(EN),
+                    Source::Payments => words::bills_hint(EN),
+                    Source::Reminders => words::tasks_hint(EN),
+                    Source::Water if part.button.is_some() => words::glass_hint(EN),
+                    _ => String::new(),
+                };
+                row = row.meta(&hint);
+            }
             if recipe.layout == Layout::Mix && part.item_id.is_some() {
                 row = row.meta(&words::item(EN));
             }
