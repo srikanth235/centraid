@@ -1,6 +1,8 @@
 package org.centraid.android.room.chat
 
 import centraid.core.v1.RoomAction
+import centraid.core.v1.RoomChatChange
+import centraid.core.v1.RoomChatChangeRow
 import centraid.core.v1.RoomChatComposer
 import centraid.core.v1.RoomChatMessage
 import centraid.core.v1.RoomChatThread
@@ -63,6 +65,8 @@ internal fun chatParts(message: RoomChatMessage): List<ChatPart> = buildList {
     }
     if (message.ended != null) add(ChatPart.ENDED)
 }
+
+internal fun oneChange(change: RoomChatChange): RoomChatChangeRow? = change.rows.singleOrNull()?.takeIf { change.remaining.isEmpty() }
 
 internal fun chatPhotoRefs(message: RoomChatMessage): List<String> = buildList {
     message.reply?.rows?.mapNotNullTo(this) { it.mark?.thumb?.ref }

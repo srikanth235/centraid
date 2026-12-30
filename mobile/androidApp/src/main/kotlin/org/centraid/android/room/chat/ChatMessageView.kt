@@ -106,10 +106,21 @@ private fun ChatPartView(part: ChatPart, message: RoomChatMessage, env: ChatEnv,
         ChatPart.VERSIONS -> message.versions?.let { ChatVersions(it, env.onTap) }
         ChatPart.LOOKING -> ChatLooking(message.looking)
         ChatPart.TALK -> ChatTalk(message, env.onTap, said)
-        ChatPart.LEAD -> reply?.let { ChatLead(it, env.onTap, said) }
+        ChatPart.LEAD -> reply?.let {
+            val dismiss = message.change?.takeIf { change -> oneChange(change) == null }?.dismiss
+            if (dismiss == null) {
+                ChatLead(it, env.onTap, said)
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.weight(1f)) { ChatLead(it, env.onTap, said) }
+                    ChatDismiss(dismiss, env.onTap)
+                }
+            }
+        }
         ChatPart.STATUS -> ChatStatus(message.chips)
         ChatPart.ITEMS -> ChatItems(message.items, env.onTap)
-        ChatPart.CHANGE, ChatPart.GRAPH -> Unit
+        ChatPart.CHANGE -> message.change?.let { ChatChangeCard(it, env.onTap) }
+        ChatPart.GRAPH -> Unit
         ChatPart.ROWS -> reply?.let { ChatRows(it, env.onTap) }
         ChatPart.MORE -> reply?.takeIf { it.rows.isEmpty() }?.let { ChatRows(it, env.onTap) }
         ChatPart.ADD -> reply?.takeIf { it.rows.isEmpty() && it.more == null }?.let { ChatRows(it, env.onTap) }

@@ -43,6 +43,7 @@ import centraid.core.v1.RoomCalendarView
 import centraid.core.v1.RoomCategoryGrid
 import centraid.core.v1.RoomCategoryTile
 import centraid.core.v1.RoomChatBanner
+import centraid.core.v1.RoomChatChange
 import centraid.core.v1.RoomChatPhase
 import centraid.core.v1.RoomChatSetup
 import centraid.core.v1.RoomChip
@@ -83,6 +84,7 @@ import org.centraid.android.kit.UndoPill
 import org.centraid.android.kit.appAccent
 import org.centraid.android.room.chat.ChatBannerCard
 import org.centraid.android.room.chat.ChatButtons
+import org.centraid.android.room.chat.ChatChangeCard
 import org.centraid.android.room.chat.ChatGlyphKey
 import org.centraid.android.room.chat.ChatPill
 import org.centraid.android.room.chat.ChatSetupCard
@@ -345,12 +347,13 @@ class RoomCardPressTest {
                 ChatSetupCard(setup, taps::add)
                 ChatBannerCard(RoomChatBanner(title = "Chat", action = action("Update")), taps::add)
                 ChatButtons(listOf(action("Eating out").copy(primary = true)), taps::add)
+                ChatChangeCard(RoomChatChange(confirm = action("Confirm")), taps::add)
                 val ink = appAccent("")
                 ChatGlyphKey("ArrowUp", "Send", "send", ink.onFill, fill = ink.fill) { taps += "send" }
                 ChatGlyphKey("ArrowUp", "Send", "disabled", Surface.meta, enabled = false, fill = Surface.border) { taps += "disabled" }
             },
             check = {
-                for (id in listOf("save", "filter", "Download", "Update", "Eating out", "send", "disabled")) {
+                for (id in listOf("save", "filter", "Download", "Update", "Eating out", "Confirm", "send", "disabled")) {
                     val node = rule.onNodeWithTag(id).assertIsDisplayed()
                     val bounds = node.fetchSemanticsNode().boundsInRoot
                     val inset = with(rule.density) { if (id == "send" || id == "filter") 14.dp.toPx() else 11.dp.toPx() }
