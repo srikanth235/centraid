@@ -18,6 +18,7 @@ import org.centraid.android.notify.Notify
 import org.centraid.android.notify.NotifyOwner
 import org.centraid.android.glance.GlanceSnapshot
 import org.centraid.android.glance.GlanceWidgets
+import org.centraid.android.glance.MemberWidgets
 import org.centraid.android.glance.HealthSnapshot
 import org.centraid.android.glance.HealthWidget
 import org.centraid.android.room.RoomClient
@@ -147,13 +148,16 @@ internal object AppSession {
             Notify.replayPresses(context, core)
         }
 
-        suspend fun refreshWidgets(refreshNotifications: Boolean) {
+        private val widgetLock = Mutex()
+
+        suspend fun refreshWidgets(refreshNotifications: Boolean, vaultChanged: Boolean = false) = widgetLock.withLock {
             val owner = if (refreshNotifications) notificationOwner.refresh() else activeVaultOwnerId
             val validOwner = owner.takeIf(String::isNotEmpty)
             GlanceSnapshot.store(context, currentDeviceValue(GlanceSnapshot.KEY, validOwner))
             HealthSnapshot.store(context, currentDeviceValue(HealthSnapshot.KEY, validOwner))
             GlanceWidgets.reload(context)
             HealthWidget.reload(context)
+            if (owner.isNotEmpty() || vaultChanged) MemberWidgets.update(context, this, owner)
         }
 
         private suspend fun currentDeviceValue(key: String, owner: String?): String? {
@@ -449,6 +453,7 @@ internal object AppSession {
         val rooms = RoomClient(core, scope, LastAppearance.read(context)) { uri ->
             org.centraid.android.kit.mediaOpens(context.contentResolver, uri)
         }
+        rooms.canPinWidget = { MemberWidgets.canPin(context) }
         scope.launch { rooms.appearance.collect { LastAppearance.keep(context, it) } }
         rooms.attach()
         val effects = ShellEffects(context, core, screens, scope)
@@ -489,9 +494,9 @@ internal object AppSession {
                 }
                 when (changed) {
                     "widget.snapshots" -> open.refreshWidgets(refreshNotifications = false)
-                    "shelf" -> {
+                    "vault", "shelf" -> {
                         effects.resetThumbnails()
-                        open.refreshWidgets(refreshNotifications = true)
+                        open.refreshWidgets(refreshNotifications = true, vaultChanged = true)
                     }
                 }
             }

@@ -122,6 +122,7 @@ public class MainActivity : FragmentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         NotifyTaps.note(intent)
+        org.centraid.android.glance.MemberWidgets.arrived(this, intent)
         val open = AppSession.current.value ?: return
         open.scope.launch {
             if (intent.action == ShareInReceiverActivity.SHARE_READY) open.drainShareInbox()
@@ -194,6 +195,7 @@ public class MainActivity : FragmentActivity() {
                     AppSession.unpin()
                     try {
                         rust.attach(opened, scope)
+                        org.centraid.android.glance.MemberWidgets.arrived(this@MainActivity, intent)
                         deliverShareFailure(opened)
                         value = opened
                         opened.scope.launch { NotifyTaps.flush(opened.rooms, opened.screens, opened.notificationOwner) }

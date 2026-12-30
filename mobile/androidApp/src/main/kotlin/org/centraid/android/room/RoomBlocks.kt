@@ -232,6 +232,7 @@ internal fun RoomBlockView(
         block.category_grid != null -> RoomCategoryGridBlock(block.category_grid!!, onTap, modifier)
         block.intro != null -> RoomIntroBlock(block.intro!!, onTap, modifier)
         block.setup != null -> RoomSetupBlock(block.setup!!, onTap, modifier)
+        block.widget_preview != null -> org.centraid.android.glance.MemberPreview(block.widget_preview!!, modifier)
         block.photo_shelves != null -> RoomPhotoShelvesBlock(block.photo_shelves!!, onTap, modifier)
         block.health_metrics != null -> RoomHealthMetricsBlock(block.health_metrics!!, onTap, modifier)
         block.month != null -> RoomMonthBlock(block.month!!, onTap, modifier)

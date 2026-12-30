@@ -370,6 +370,13 @@ internal class ShellEffects(
 
     private suspend fun performShellVariant(effect: ShellEffect): ShellEffectResult {
         val outcome = when {
+            effect.pin_widget != null -> {
+                if (org.centraid.android.glance.MemberWidgets.pin(context, effect.pin_widget!!)) {
+                    ShellEffectResult(done = ShellDone())
+                } else {
+                    ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
+                }
+            }
             effect.open_settings != null -> {
                 if (effect.open_settings!!.choose) {
                     val page = ui ?: return ShellEffectResult(

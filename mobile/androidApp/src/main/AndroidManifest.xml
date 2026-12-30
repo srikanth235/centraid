@@ -240,6 +240,29 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".glance.ChooseWidgetActivity"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+        <receiver android:name=".glance.WidgetButton" android:exported="false" />
+        <receiver android:name=".glance.ConfirmWidget" android:exported="false" />
+        <receiver
+            android:name=".glance.YourWidget"
+            android:exported="false"
+            android:label="@string/widget_member">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.USER_UNLOCKED" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/member_widget" />
+        </receiver>
         <!-- Home-screen widgets (`glance/`): home_screen only (never keyguard). -->
         <receiver
             android:name="org.centraid.android.glance.UpNextWidget"

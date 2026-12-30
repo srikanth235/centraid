@@ -107,6 +107,7 @@ internal class RoomClient internal constructor(
     /** A chat room arrived that was not shown before: the facts it decides its phase from go again. */
     @Volatile var onChatRoomShown: (() -> Unit)? = null
     private val chatRoomsShown = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+    @Volatile var canPinWidget: () -> Boolean = { false }
     @Volatile var shellEffectPerformer: (suspend (ShellEffect) -> ShellEffectResult)? = null
     @Volatile var followReadPerformer: (suspend (ShellEffect, PendingFolderGrant) -> FollowRequest)? = null
     @Volatile var followPassAccepted: ((FollowRequest) -> Unit)? = null
@@ -161,6 +162,7 @@ internal class RoomClient internal constructor(
                                 tab = tab,
                                 root = root,
                                 platform = PLATFORM,
+                                can_pin_widget = canPinWidget(),
                                 time_zone = ZoneId.systemDefault().id,
                                 photo_delete_supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
                                 biometry = biometry,
@@ -493,6 +495,7 @@ internal class RoomClient internal constructor(
         return sendOpen(
             RoomOpen(
                 deep_link = url,
+                can_pin_widget = canPinWidget(),
                 tab = tab,
                 root = false,
                 platform = PLATFORM,

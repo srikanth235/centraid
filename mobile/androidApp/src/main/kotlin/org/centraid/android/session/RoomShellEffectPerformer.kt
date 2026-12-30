@@ -12,6 +12,7 @@ internal class RoomShellEffectPerformer(
         effect.store_read != null -> run(effect)
         effect.phone_watch != null -> run(effect)
         effect.open_settings != null -> run(effect)
+        effect.pin_widget != null -> run(effect)
         effect.open_url != null -> run(effect)
         effect.release_grant != null -> run(effect)
         effect.open_screen != null -> run(effect)
