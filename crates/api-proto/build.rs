@@ -16,10 +16,11 @@ use std::path::PathBuf;
 /// Every file in the tree, named rather than globbed: a `.proto` that is not on
 /// this list is a file nothing generates from, and a glob would hide that.
 /// `tests/tree.rs` asserts the list and the directory agree.
-const PROTOS: [&str; 29] = [
+const PROTOS: [&str; 30] = [
     "proto/centraid/core/v1/value.proto",
     "proto/centraid/core/v1/room.proto",
     "proto/centraid/core/v1/locker_fill.proto",
+    "proto/centraid/core/v1/locker_filler.proto",
     "proto/centraid/core/v1/query.proto",
     "proto/centraid/core/v1/content.proto",
     "proto/centraid/core/v1/change.proto",
@@ -81,7 +82,8 @@ const PROTOS: [&str; 29] = [
 ];
 
 /// Messages that carry a secret out of Locker or into it: `src/lib.rs` says what each may print.
-const HELD_BACK: [&str; 7] = [
+const HELD_BACK: [&str; 8] = [
+    ".centraid.core.v1.LockerFillCopy",
     ".centraid.core.v1.LockerSaveAsk",
     ".centraid.core.v1.LockerPasskeyClient",
     ".centraid.core.v1.ShellFillLogin",

@@ -14,6 +14,7 @@ macro_rules! says_only_its_name {
 }
 
 says_only_its_name!(
+    LockerFillCopy,
     LockerSaveAsk,
     LockerPasskeyClient,
     ShellFillLogin,

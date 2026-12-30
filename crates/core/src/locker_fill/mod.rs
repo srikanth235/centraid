@@ -462,7 +462,7 @@ impl Desk {
                 ask.password_too &= allowed.logins;
                 (place, Ask::PasskeyUse(ask))
             }
-            K::End(_) | K::Offered(_) | K::Browsers(_) => {
+            K::End(_) | K::Offered(_) | K::Browsers(_) | K::Copy(_) => {
                 return Err(incomplete("this request starts no fill"));
             }
         };
