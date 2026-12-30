@@ -55,6 +55,8 @@ pub struct MessageRow {
     pub outcome: String,
     pub refusal: Option<String>,
     pub notice: Option<String>,
+    /// What kind of answer it is and the days it is about, as Chat's core wrote it.
+    pub reply: Option<String>,
     pub created_at: String,
     /// On a question that heads a group of versions: how many later versions it has.
     pub revisions: i64,
@@ -72,6 +74,7 @@ impl MessageRow {
             outcome: row.get("outcome")?,
             refusal: row.get("refusal")?,
             notice: row.get("notice")?,
+            reply: row.get("reply")?,
             created_at: instant(row, "created_at")?,
             revisions: row.get("revisions")?,
             newest: row.get("newest")?,
@@ -214,7 +217,7 @@ pub const MESSAGES: Read<MessageRow> = read(
     ReadDecl {
         name: "chat.messages",
         shape: Shape::PagedList,
-        sql: "SELECT thread_id, ordinal, role, text, outcome, refusal, notice, created_at, \
+        sql: "SELECT thread_id, ordinal, role, text, outcome, refusal, notice, reply, created_at, \
                      CASE WHEN role = 'user' THEN (SELECT count(*) FROM message v \
                        WHERE v.thread_id = message.thread_id AND v.role = 'user' \
                          AND v.version_group = message.ordinal AND v.revises IS NOT NULL) \
@@ -247,7 +250,7 @@ pub const EXCHANGE: Read<MessageRow> = read(
     ReadDecl {
         name: "chat.exchange",
         shape: Shape::BoundedChild,
-        sql: "SELECT thread_id, ordinal, role, text, outcome, refusal, notice, created_at, \
+        sql: "SELECT thread_id, ordinal, role, text, outcome, refusal, notice, reply, created_at, \
                      0 AS revisions, ordinal AS newest \
               FROM message \
               WHERE thread_id = :thread_id AND ordinal >= :first AND ordinal < :before \

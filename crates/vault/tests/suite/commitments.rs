@@ -1147,6 +1147,11 @@ const TEXT: &[(&str, &str, Text)] = &[
     ),
     ("message", "text", Text::Found),
     (
+        "message",
+        "reply",
+        Text::Not("the kind of an answer and the days asked for; its items are cards, read live"),
+    ),
+    (
         "message_part",
         "label",
         Text::Not("a pasted image's own name; a photo's or document's title is read live"),

@@ -136,6 +136,7 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
         "workout.log",
         "workout.edit",
         "thread.save_turn",
+        "thread.revise_reply",
         "thread.settle_proposal",
         "task_list.section_add",
         "task_list.section_edit",

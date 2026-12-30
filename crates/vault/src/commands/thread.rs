@@ -40,6 +40,12 @@
 //! confirmed proposal made are rows of part `step` (the verb, and the item it touched), saved when it
 //! settles as applied, so a reopened chat can say what was done.
 //!
+//! ## An answer keeps what it is, never its words about an item
+//!
+//! `message.reply` is the kind of answer and the days it is about, as Chat's core wrote it; the
+//! items are its cards. The room says the answer again from both, so an item reads as it is now.
+//! [`revise_reply`] keeps what a tap on the answer's own buttons chose.
+//!
 //! ## What the vault defines, and what a lookup says
 //!
 //! A refusal's reason and a notice are rows of `message_refusal` and `message_notice` (A1): this
@@ -124,6 +130,16 @@ fn question_schema() -> Value {
     })
 }
 
+/// What kind of answer it is and the days it is about. No word of an item: those are cards.
+fn reply_schema() -> Value {
+    json!({
+      "type": "object",
+      "required": ["kind"],
+      "maxProperties": 12,
+      "properties": { "kind": { "type": "string", "pattern": "^[a-z][a-z_]{0,23}$" } }
+    })
+}
+
 fn answer_schema() -> Value {
     let apps: Vec<Value> = roster::ids().map(Value::from).collect();
     json!({
@@ -135,6 +151,7 @@ fn answer_schema() -> Value {
         "text": { "type": "string", "maxLength": 20_000 },
         "refusal": { "type": "string", "minLength": 1 },
         "notice": { "type": "string", "minLength": 1 },
+        "reply": reply_schema(),
         "cards": { "type": "array", "maxItems": 50, "items": card_schema() },
         "apps": { "type": "array", "maxItems": 12, "uniqueItems": true, "items": { "enum": apps } }
       }
@@ -153,7 +170,6 @@ fn save_turn_schema() -> &'static str {
           "properties": {
             "thread_id": { "type": "string", "minLength": 1 },
             "revise_last": { "type": "boolean" },
-            "append_to": {"type":"integer","minimum":0},
             "scope_app": { "enum": scopes },
             "turn_context": { "type": ["string", "null"], "maxLength": 262_144 },
             "turn": {
@@ -263,9 +279,6 @@ fn pre_thread_named(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 fn pre_revise(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if !revises(ctx) {
         return Ok(None);
-    }
-    if ctx.input.get("append_to").is_some() {
-        return Ok(Some("A new `version` cannot extend an answer.".to_owned()));
     }
     let nothing = || Some("There is no earlier question to ask again.".to_owned());
     let Some(thread_id) = ctx.optional_str("thread_id") else {
@@ -444,6 +457,7 @@ struct AnswerInput {
     text: Option<String>,
     refusal: Option<String>,
     notice: Option<String>,
+    reply: Option<Value>,
     #[serde(default)]
     cards: Vec<CardInput>,
     #[serde(default)]
@@ -460,7 +474,6 @@ struct TurnInput {
 struct SaveTurnInput {
     thread_id: Option<String>,
     revise_last: Option<bool>,
-    append_to: Option<i64>,
     scope_app: Option<String>,
     turn_context: Option<String>,
     turn: TurnInput,
@@ -491,8 +504,8 @@ fn insert_message(
     let thread_bytes = crate::id::parse_id_bytes(thread_id)?;
     ctx.connection().execute(
         "INSERT INTO message
-           (thread_id, ordinal, role, text, outcome, refusal, notice, revises, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+           (thread_id, ordinal, role, text, outcome, refusal, notice, reply, revises, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)",
         rusqlite::params![
             thread_bytes,
             ordinal,
@@ -501,11 +514,12 @@ fn insert_message(
             outcome,
             answer.refusal,
             answer.notice,
+            answer.reply.as_ref().map(Value::to_string),
             revises,
             ctx.now_ms,
         ],
     )?;
-    append_cards(ctx.connection(), &thread_bytes, ordinal, &answer.cards)?;
+    insert_cards(ctx.connection(), &thread_bytes, ordinal, &answer.cards)?;
     for (position, app) in answer.apps.iter().enumerate() {
         ctx.connection().execute(
             "INSERT INTO message_part (part, thread_id, ordinal, position, qualifier)
@@ -521,18 +535,21 @@ fn insert_message(
     Ok(())
 }
 
-fn append_cards(
+fn insert_cards(
     conn: &rusqlite::Connection,
     thread: &[u8; 16],
     ordinal: i64,
     cards: &[CardInput],
 ) -> Result<()> {
-    if cards.is_empty() {
-        return Ok(());
-    }
-    let mut next:i64=conn.query_row("SELECT CAST(coalesce(max(position),-1) AS INTEGER)+1 FROM message_part WHERE part = 'card' AND thread_id=?1 AND ordinal=?2",rusqlite::params![thread,ordinal],|r|r.get(0))?;
-    let mut insert=conn.prepare_cached("INSERT INTO message_part (part, thread_id,ordinal,position,entity_id,qualifier)
-        SELECT 'card', ?1,?2,?3,?4,?5 WHERE ?4 IS NULL OR NOT EXISTS(SELECT 1 FROM message_part WHERE part = 'card' AND thread_id=?1 AND ordinal=?2 AND entity_id=?4 AND qualifier IS ?5)")?;
+    let mut insert = conn.prepare_cached(
+        "INSERT INTO message_part (part, thread_id, ordinal, position, entity_id, qualifier)
+         SELECT 'card', ?1, ?2, ?3, ?4, ?5
+          WHERE ?4 IS NULL OR NOT EXISTS (
+            SELECT 1 FROM message_part
+             WHERE part = 'card' AND thread_id = ?1 AND ordinal = ?2
+               AND entity_id = ?4 AND qualifier IS ?5)",
+    )?;
+    let mut next = 0_i64;
     for card in cards {
         let id = if find(conn, &card.entity_id)?.is_some() {
             Some(crate::id::parse_id_bytes(&card.entity_id)?)
@@ -584,27 +601,6 @@ fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
             "UPDATE thread SET turn_context = ?2 WHERE id = ?1",
             rusqlite::params![thread_bytes, turn_context],
         )?;
-    }
-
-    if let Some(ordinal) = input.append_to {
-        let target = last_answer(connection, &thread_id)?;
-        if created
-            || !target.is_some_and(|(last, outcome)| last == ordinal && outcome == "answered")
-        {
-            return Err(crate::error::VaultError::Refused {
-                sentence: "This result belongs to an earlier answer.".into(),
-            });
-        }
-        append_cards(connection, &thread_bytes, ordinal, &answer.cards)?;
-        ctx.touch(&thread_id)?;
-        let title: String = connection.query_row(
-            "SELECT title FROM entity WHERE id=?1",
-            [thread_bytes],
-            |r| r.get(0),
-        )?;
-        return Ok(
-            json!({"thread_id":thread_id,"assistant_ordinal":ordinal,"title":title,"created":false,"released":[]}),
-        );
     }
 
     // A REVISION IS A NEW VERSION OF THE LAST QUESTION: the old exchange stays, and the new
@@ -821,6 +817,68 @@ fn settle_proposal(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     Ok(json!({ "thread_id": input.thread_id, "assistant_ordinal": ordinal, "settled": true }))
 }
 
+// ---------------------------------------------------------------------------
+// thread.revise_reply
+// ---------------------------------------------------------------------------
+
+const REVISE_REPLY: &str = "thread.revise_reply";
+
+fn revise_reply_schema() -> &'static str {
+    static SCHEMA: OnceLock<String> = OnceLock::new();
+    SCHEMA.get_or_init(|| {
+        json!({
+          "type": "object",
+          "required": ["thread_id", "assistant_ordinal", "reply", "text"],
+          "additionalProperties": false,
+          "properties": {
+            "thread_id": { "type": "string", "minLength": 1 },
+            "assistant_ordinal": { "type": "integer", "minimum": 0 },
+            "reply": reply_schema(),
+            "text": { "type": "string", "minLength": 1, "maxLength": 20_000 }
+          }
+        })
+        .to_string()
+    })
+}
+
+fn answered_reply(ctx: &CommandCtx<'_, '_>) -> Result<bool> {
+    Ok(ctx.connection().query_row(
+        "SELECT EXISTS (SELECT 1 FROM message WHERE thread_id = ?1 AND ordinal = ?2
+            AND outcome = 'answered' AND reply IS NOT NULL)",
+        rusqlite::params![
+            crate::id::parse_id_bytes(ctx.required_str("thread_id")?)?,
+            ctx.input["assistant_ordinal"].as_i64()
+        ],
+        |row| row.get(0),
+    )?)
+}
+
+fn pre_revise_reply(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    if let Some(sentence) = unusable(ctx, ctx.required_str("thread_id")?)? {
+        return Ok(Some(sentence));
+    }
+    Ok((!answered_reply(ctx)?).then(|| "This answer is no longer here.".to_owned()))
+}
+
+/// What a tap on an answer's own button chose, so the chat opens on it again.
+fn revise_reply(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
+    let thread = ctx.required_str("thread_id")?.to_owned();
+    let ordinal = ctx.input["assistant_ordinal"].as_i64();
+    ctx.connection().execute(
+        "UPDATE message SET reply = ?3, text = ?4, updated_at = ?5
+          WHERE thread_id = ?1 AND ordinal = ?2",
+        rusqlite::params![
+            crate::id::parse_id_bytes(&thread)?,
+            ordinal,
+            ctx.input["reply"].to_string(),
+            ctx.required_str("text")?,
+            ctx.now_ms
+        ],
+    )?;
+    ctx.touch(&thread)?;
+    Ok(json!({ "thread_id": thread, "assistant_ordinal": ordinal }))
+}
+
 fn pre_rename(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if ctx.required_str("title")?.trim().is_empty() {
         return Ok(Some("A chat needs a title.".to_owned()));
@@ -895,6 +953,21 @@ pub fn definitions() -> Vec<CommandDefinition> {
             handler: settle_proposal,
             // The settled line is what was said, like the turn it replaces.
             sealed_input: &["text", "turn_context"],
+        },
+        CommandDefinition {
+            name: REVISE_REPLY,
+            owner_schema: "thread",
+            input_schema: revise_reply_schema(),
+            idempotency: Idempotency::Idempotent,
+            risk: Risk::Low,
+            confirm: false,
+            preconditions: &[CommandCondition {
+                predicate: "the_answer_is_here",
+                check: pre_revise_reply,
+            }],
+            postconditions: &[],
+            handler: revise_reply,
+            sealed_input: &["reply", "text"],
         },
         CommandDefinition::plain(
             "thread.rename",

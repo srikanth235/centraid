@@ -107,6 +107,8 @@ pub struct StoredMessage {
     pub outcome: String,
     pub refusal: Option<String>,
     pub notice: Option<String>,
+    /// What kind of answer it is and the days it is about, as `thread.save_turn` was given it.
+    pub reply: Option<String>,
     pub cards: Vec<StoredCard>,
     pub attachments: Vec<StoredAttachment>,
 }
@@ -191,7 +193,7 @@ fn thread_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ThreadRow> {
 fn messages_of(connection: &Connection, thread_id: &str) -> Result<Vec<StoredMessage>> {
     let thread_id_bytes = crate::id::parse_id_bytes(thread_id)?;
     let mut statement = connection.prepare(
-        "SELECT ordinal, role, text, outcome, refusal, notice
+        "SELECT ordinal, role, text, outcome, refusal, notice, reply
            FROM message WHERE thread_id = ?1 ORDER BY ordinal",
     )?;
     let mut messages = statement
@@ -203,6 +205,7 @@ fn messages_of(connection: &Connection, thread_id: &str) -> Result<Vec<StoredMes
                 outcome: row.get(3)?,
                 refusal: row.get(4)?,
                 notice: row.get(5)?,
+                reply: row.get(6)?,
                 cards: Vec::new(),
                 attachments: Vec::new(),
             })

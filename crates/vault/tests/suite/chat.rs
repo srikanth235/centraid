@@ -960,6 +960,12 @@ fn a_purged_item_leaves_none_of_its_words_in_a_chat_and_its_card_is_a_tombstone(
     let thread = saved["thread_id"].as_str().unwrap().to_owned();
     w.ok(
         "thread.save_turn",
+        json!({ "thread_id": thread, "turn": { "question": { "text": "which note?" },
+            "answer": { "outcome": "answered", "text": "Quarterly zanzibar plan is a note.",
+                "reply": { "kind": "list" }, "cards": [card(&note)] } } }),
+    );
+    w.ok(
+        "thread.save_turn",
         json!({ "thread_id": thread, "turn": { "question": { "text": "and this?", "attachments": [
             { "form": "image", "label": "receipt", "thumbnail_data_uri": PIXEL_A }] },
             "answer": answered("A receipt.") } }),
@@ -982,6 +988,7 @@ fn a_purged_item_leaves_none_of_its_words_in_a_chat_and_its_card_is_a_tombstone(
     // No text column of the chat holds a word of what was purged.
     for (table, column) in [
         ("message", "text"),
+        ("message", "reply"),
         ("message_part", "qualifier"),
         ("message_part", "label"),
     ] {
@@ -1442,4 +1449,34 @@ fn a_long_first_question_names_the_chat_by_whole_words() {
     );
     assert_eq!(title(&"a".repeat(80)), format!("{}…", "a".repeat(60)));
     assert_eq!(title(&"a".repeat(60)), "a".repeat(60));
+}
+
+#[test]
+fn a_tap_on_an_answers_own_button_is_kept_and_only_an_answer_takes_one() {
+    let w = world("chat_revise_reply");
+    let ravi = w.bare(Kind::Person, "Ravi Kumar", None);
+    let shah = w.bare(Kind::Person, "Ravi Shah", None);
+    let saved = turn(
+        &w,
+        None,
+        "when is ravi's birthday",
+        json!({ "outcome": "answered", "text": "Which Ravi?",
+            "reply": { "kind": "which", "name": "Ravi" }, "cards": [card(&ravi), card(&shah)] }),
+    );
+    let thread = saved["thread_id"].as_str().unwrap();
+    let revise = |ordinal: i64| {
+        json!({ "thread_id": thread, "assistant_ordinal": ordinal,
+            "reply": { "kind": "which", "name": "Ravi", "picked": 1 }, "text": "Ravi Shah." })
+    };
+    w.ok("thread.revise_reply", revise(1));
+    let message = &w.vault().chat_thread(thread).unwrap().unwrap().messages[1];
+    assert_eq!(message.text, "Ravi Shah.");
+    assert_eq!(
+        serde_json::from_str::<Value>(message.reply.as_deref().unwrap()).unwrap()["picked"],
+        1
+    );
+    assert_eq!(message.cards.len(), 2);
+    w.refused("thread.revise_reply", revise(0));
+    turn(&w, Some(thread), "hello", answered("Hello."));
+    w.refused("thread.revise_reply", revise(3));
 }
