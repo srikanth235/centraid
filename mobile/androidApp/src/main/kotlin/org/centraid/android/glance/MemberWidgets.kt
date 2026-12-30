@@ -29,6 +29,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.centraid.android.MainActivity
 import org.centraid.android.session.AppSession
+import org.centraid.design.KitWords
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -87,7 +88,7 @@ internal object MemberWidgets {
     internal const val ITEM = "widget.item"
     internal const val SLOT = AppWidgetManager.EXTRA_APPWIDGET_ID
 
-    private fun file(context: Context) = AtomicFile(File(context.noBackupFilesDir, "widget-slots"))
+    internal fun file(context: Context) = AtomicFile(File(context.noBackupFilesDir, "widget-slots"))
     private val sizes = mapOf(
         MemberWidgetSize.MEMBER_WIDGET_SIZE_SMALL to SmallWidget::class.java,
         MemberWidgetSize.MEMBER_WIDGET_SIZE_MEDIUM to MediumWidget::class.java,
@@ -167,26 +168,27 @@ internal object MemberWidgets {
         session.scope.launch { withTimeoutOrNull(8000L) { deliver(app, session, intent, true) } }
     }
 
+    /** The vault in front is [owner]'s now, or there is none: what another vault left goes. */
+    fun front(context: Context, owner: String, slots: Set<Int> = placed(context)): Slots {
+        val saved = Slots.read(file(context))
+        val next = saved.retained(owner, slots)
+        if (saved.owner != owner) clear(context, slots)
+        if (owner.isEmpty()) file(context).delete() else if (saved != next) next.write(file(context))
+        return next
+    }
+
     suspend fun update(context: Context, session: AppSession.Open, owner: String) {
         if (!unlocked(context)) return
         withContext(Dispatchers.IO) {
             lock.withLock {
-                val slots = placed(context)
-                val saved = Slots.read(file(context))
-                if (slots.isEmpty() && saved.ids.isEmpty()) return@withLock
                 if (session.activeVaultOwnerId != owner) return@withLock
-                if (owner.isEmpty()) {
-                    clear(context, slots)
-                    return@withLock
-                }
-                val next = saved.retained(owner, slots)
-                if (saved != next) {
-                    clear(context, slots)
-                    next.write(file(context))
-                }
+                val slots = placed(context)
+                val none = slots.isEmpty() && Slots.read(file(context)).ids.isEmpty()
+                val next = front(context, owner, slots)
+                if (owner.isEmpty() || none) return@withLock
                 val result = session.core.widgetRequest(MemberWidgetRequest(owner_vault_id = owner, replace = next.placements()))
                 if (session.activeVaultOwnerId != owner) return@withLock
-                if (result?.snapshot == null) clear(context, slots)
+                if (result?.snapshot == null) clear(context, slots, KitWords.WIDGET_REFRESH)
                 else publish(context, session, slots, next, result.snapshot!!)
             }
         }
@@ -252,7 +254,7 @@ internal object MemberWidgets {
             val id = saved.ids[slot]
             val card = cards[id]
             val views = MemberViews.draw(
-                context, card ?: MemberViews.blank(sizeOf(context, slot), id != null), images, saved.owner, slot,
+                context, card ?: MemberViews.blank(sizeOf(context, slot), if (id == null) KitWords.WIDGET_CHOOSE else KitWords.WIDGET_CHOOSE_ANOTHER), images, saved.owner, slot,
                 sizes(manager.getAppWidgetOptions(slot)), if (card == null) chooser(context, slot) else null,
             )
             manager.updateAppWidget(slot, views)
@@ -290,11 +292,16 @@ internal object MemberWidgets {
         return PendingIntent.getActivity(context, slot, choose, PendingIntent.FLAG_IMMUTABLE)
     }
 
-    private fun clear(context: Context, slots: Set<Int>) {
+    /** The vault did not open: no card stays on the Home Screen as if it were current. */
+    fun unopened(context: Context) {
+        if (unlocked(context)) clear(context, placed(context), KitWords.WIDGET_REFRESH)
+    }
+
+    private fun clear(context: Context, slots: Set<Int>, ask: String = KitWords.WIDGET_CHOOSE) {
         val manager = AppWidgetManager.getInstance(context)
         val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         for (slot in slots) {
-            val blank = MemberViews.blank(sizeOf(context, slot), false)
+            val blank = MemberViews.blank(sizeOf(context, slot), ask)
             manager.updateAppWidget(slot, MemberViews.draw(context, blank, emptyMap(), "", slot, sizes(manager.getAppWidgetOptions(slot)), open))
         }
         schedule(context, null)

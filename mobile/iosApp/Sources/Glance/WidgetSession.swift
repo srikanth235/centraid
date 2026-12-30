@@ -19,12 +19,26 @@ enum WidgetSession {
         }, WidgetBook.signal as CFString, nil, .deliverImmediately)
     }
 
-    static func clear() {
+    static func clear() { front(nil) }
+
+    /// The vault did not open: nothing saved from it stays on the Home Screen as if it were current.
+    static func unopened() {
+        TodayGlanceWriter.clear()
+        HealthGlanceWriter.clear()
+        clear()
+    }
+
+    /// The vault in front is `owner`'s now, or there is none: the saved cards of any other vault go.
+    static func front(
+        _ owner: String?, in directory: URL? = TodayGlanceSnapshot.containerURL(),
+        reload: () -> Void = { WidgetCenter.shared.reloadTimelines(ofKind: WidgetBook.kind) }
+    ) {
+        guard let file = directory?.appendingPathComponent(WidgetBook.file),
+              FileManager.default.fileExists(atPath: file.path) else { return }
+        if let owner, WidgetBook.read(in: directory)?.owner == owner { return }
         generation &+= 1
-        if let directory = TodayGlanceSnapshot.containerURL() {
-            try? FileManager.default.removeItem(at: directory.appendingPathComponent(WidgetBook.file))
-        }
-        WidgetCenter.shared.reloadTimelines(ofKind: WidgetBook.kind)
+        try? FileManager.default.removeItem(at: file)
+        reload()
     }
 
     @discardableResult
@@ -71,7 +85,8 @@ enum WidgetSession {
             var cursor = ""
             repeat {
                 let answer = try await core.widgetRequest(owner: owner, .choicesAfter(cursor))
-                guard current(), answer.hasChoices else { return }
+                guard current() else { return }
+                guard answer.hasChoices else { throw CocoaError(.fileReadUnknown) }
                 choices += answer.choices.items.compactMap {
                     guard (1...3).contains($0.size.rawValue) else { return nil }
                     return WidgetChoice(id: owner + "/" + $0.id, title: $0.title, size: $0.size.rawValue)
@@ -84,7 +99,8 @@ enum WidgetSession {
             placed.ids = Array(ids.sorted().prefix(32))
             placed.ahead = true
             let result = try await core.widgetRequest(owner: owner, .replace(placed))
-            guard current(), result.hasSnapshot, result.snapshot.ownerVaultID == owner else { return }
+            guard current() else { return }
+            guard result.hasSnapshot, result.snapshot.ownerVaultID == owner else { throw CocoaError(.fileReadUnknown) }
             let cards = result.snapshot.cards.filter { placed.ids.contains($0.id) }
             let pictures = await WidgetPictures(cards).load(
                 photos: { await rooms.widgetPhotos($0, owner: owner) }, file: { await rooms.documentFile($0) }
@@ -96,7 +112,7 @@ enum WidgetSession {
             )
             try publish(book)
         } catch {
-            if current(), WidgetBook.read() != nil { clear() }
+            if current() { clear() }
         }
     }
 

@@ -616,7 +616,10 @@ enum Notifications {
         _ notifyReq: Centraid_Core_V1_NotifyRequest,
         core: any ScreenCore
     ) async -> [Centraid_Core_V1_NotifyPressResult] {
-        await applyNotify(notifyReq, core: core, gate: ownerGate, backend: UserNotificationBackend())
+        await applyNotify(
+            notifyReq, core: core, gate: ownerGate, backend: UserNotificationBackend(),
+            cards: { WidgetSession.front($0) }
+        )
     }
 
     @MainActor @discardableResult
@@ -625,10 +628,15 @@ enum Notifications {
         core: any ScreenCore,
         gate: NotificationOwnerGate,
         backend: any NotificationScheduleBackend,
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        cards: (String?) -> Void = { _ in }
     ) async -> [Centraid_Core_V1_NotifyPressResult] {
         func persistOwner(_ owner: String?) {
-            if gate === ownerGate, defaults.string(forKey: activeOwnerKey) != owner { WidgetSession.clear() }
+            if gate === ownerGate, defaults.string(forKey: activeOwnerKey) != owner {
+                TodayGlanceWriter.clear()
+                HealthGlanceWriter.clear()
+            }
+            cards(owner)
             if let owner {
                 defaults.set(owner, forKey: activeOwnerKey)
             } else {
@@ -644,7 +652,7 @@ enum Notifications {
         } catch let failure as Core.Failure {
             if case .launched? = notifyReq.kind,
                case .refused(let error) = failure,
-               error.code == .rebootstrapRequired {
+               [.rebootstrapRequired, .noVault].contains(error.code) {
                 await transitionActiveOwner(
                     to: nil,
                     gate: gate,

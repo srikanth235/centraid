@@ -1,7 +1,7 @@
 use super::{
     LAST_HOUR,
     card::{Action, Drawing, Ribbon, Row, Sky, Target, clipped, face, number, sentence},
-    draw::{Pen, money, safe_name, turns},
+    draw::{Pen, money, safe_name, turning},
     facts::Fact,
     schedule::{self, Appointment, weekday},
 };
@@ -114,9 +114,9 @@ impl Pen<'_, '_> {
                 };
                 let next = self.times.birthday(date)?;
                 (next.days < days).then(|| {
+                    let when = self.times.when(&next.day);
                     let mut row =
-                        Row::new(&turns(name, &next), &self.times.when(&next.day), "Gift")
-                            .open(Source::Person, id);
+                        Row::new(&turning(name, &next), &when, "Gift").open(Source::Person, id);
                     row.picture = Some(face(name, hash.as_ref()));
                     (next.day, row)
                 })
@@ -133,10 +133,10 @@ impl Pen<'_, '_> {
         let doses = self.doses();
         let due = doses
             .iter()
-            .filter(|dose| dose.status.is_none() && dose.ms <= now)
+            .filter(|dose| dose.due(now))
             .collect::<Vec<_>>();
         let first = due.first()?;
-        let mut detail = format!("Due at {}", self.times.time(first.ms));
+        let mut detail = self.dose_words(first);
         if due.len() > 1 {
             detail.push_str(&format!(", {} more due", due.len() - 1));
         }
@@ -755,7 +755,7 @@ impl Pen<'_, '_> {
                 )
             }
             Source::Person => match item.date.as_deref().and_then(|d| self.times.birthday(d)) {
-                Some(next) => (self.gap(next.days), turns(&item.title, &next)),
+                Some(next) => (self.gap(next.days), turning(&item.title, &next)),
                 None => ("Birthday".into(), title),
             },
             Source::Event => {

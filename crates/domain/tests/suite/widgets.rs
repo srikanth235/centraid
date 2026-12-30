@@ -45,13 +45,18 @@ fn drawn(w: &World, clock: &Clock<'_>, saved: &Saved) -> Widget {
         .remove(0)
 }
 
+fn label(view: &Widget) -> String {
+    format!("{}{}", view.label, view.label_tail)
+}
+
 fn words(view: &Widget) -> String {
+    let label = label(view);
     let rows = view
         .rows
         .iter()
         .flat_map(|row| [row.text.as_str(), &row.detail, &row.spoken]);
     [
-        view.label.as_str(),
+        label.as_str(),
         &view.answer,
         &view.note,
         &view.more,
@@ -296,7 +301,7 @@ fn a_countdown_runs_to_an_event_and_ticks_the_list_the_member_picked() {
     assert!(saved.recipe.valid());
     let view = drawn(&w, &utc("10:00"), &saved);
     assert_eq!(view.ground, "terracotta");
-    assert_eq!(view.label, "Goa in");
+    assert_eq!(label(&view), "Goa in");
     assert_eq!(view.answer, "18 days");
     assert_eq!(view.note, "Fri 3 Jul");
     assert_eq!(view.heading.as_deref(), Some("4 left to do"));
@@ -334,7 +339,7 @@ fn a_repeating_event_counts_to_its_next_date_and_follows_a_moved_one() {
     w.ok("event.edit_occurrence", json!({"id":event,"action":"override","original_start":"2026-07-01","starts":"2026-07-05","title":"Rent late"}));
     let moved = drawn(&w, &utc("10:00"), &saved);
     assert_eq!(moved.answer, "20 days");
-    assert_eq!(moved.label, "Rent late in");
+    assert_eq!(label(&moved), "Rent late in");
 }
 
 #[test]
@@ -406,6 +411,13 @@ fn medicines_show_each_dose_and_offer_taken_only_when_one_is_due() {
     let record = |slot: &str, status: &str| {
         w.ok("medicine.record", json!({"id":id,"expected_rev":rev(),"dose":{"day":"2026-06-15","slot":slot,"status":status,"at":"2026-06-15T08:05:00.000Z"}}));
     };
+    let two = drawn(&w, &utc("17:06"), &saved);
+    assert_eq!(two.label, "Was due at 08:00");
+    assert_eq!(two.spoken, "Vitamin D, was due at 08:00, 2 missed");
+    assert_eq!(
+        two.doses.iter().map(|d| d.state).collect::<Vec<_>>(),
+        [DoseState::Now, DoseState::Due, DoseState::Later]
+    );
     record("08:00", "taken");
     let due = drawn(&w, &utc("14:10"), &saved);
     assert_eq!(
@@ -418,6 +430,10 @@ fn medicines_show_each_dose_and_offer_taken_only_when_one_is_due() {
         [DoseState::Taken, DoseState::Now, DoseState::Later]
     );
     assert_eq!(due.doses[0].label, "08");
+    assert!(due.refresh.contains(&utc("15:00").now));
+    let late = drawn(&w, &utc("15:00"), &saved);
+    assert_eq!(late.label, "Was due at 14:00");
+    assert_eq!(late.spoken, "Vitamin D, was due at 14:00, 1 missed");
     let waiting = drawn(&w, &utc("13:00"), &saved);
     assert_eq!(waiting.label, "Next at 14:00");
     assert!(waiting.button.is_none());
@@ -458,12 +474,12 @@ fn birthdays_photos_and_documents_draw_from_live_items_only() {
     );
     let view = drawn(&w, &utc("10:00"), &one(Source::Person, Some(&ravi)));
     assert_eq!(
-        (view.label.as_str(), &*view.answer),
-        ("Ravi Kumar turns 41", "8 days")
+        (view.label.as_str(), &*view.label_tail, &*view.answer),
+        ("Ravi Kumar", " turns 41", "8 days")
     );
     assert_eq!(view.picture.as_ref().unwrap().initials, "RK");
     let next = drawn(&w, &utc("10:00"), &one(Source::Birthdays, None));
-    assert_eq!(next.label, view.label);
+    assert_eq!(label(&next), label(&view));
     let after = at(&FireZone::named("UTC").unwrap(), "2026-06-24T10:00:00Z");
     assert_eq!(
         drawn(&w, &after, &one(Source::Birthdays, None)).answer,
@@ -477,7 +493,10 @@ fn birthdays_photos_and_documents_draw_from_live_items_only() {
         json!({"from":album,"rel":"contains","to":photo}),
     );
     let shown = drawn(&w, &utc("10:00"), &one(Source::Album, Some(&album)));
-    assert_eq!(shown.label, "Goa, 3 years ago");
+    assert_eq!(
+        (&*shown.label, &*shown.label_tail),
+        ("Goa", ", 3 years ago")
+    );
     assert_eq!(shown.picture.unwrap().photo, photo);
     let memory = drawn(&w, &utc("10:00"), &one(Source::Memories, None));
     assert_eq!(memory.label, "3 years ago");
@@ -494,6 +513,25 @@ fn birthdays_photos_and_documents_draw_from_live_items_only() {
     let page = drawn(&w, &utc("10:00"), &one(Source::Document, Some(&lease)));
     assert_eq!(page.label, "Flat lease");
     assert_eq!(page.picture.unwrap().hash, "b".repeat(64));
+}
+
+#[test]
+fn a_long_name_is_cut_and_never_the_words_after_it() {
+    let w = World::new("widget-long-names");
+    let long = "Bartholomew Montgomery-Fitzgerald";
+    let id = w.made("person.add", json!({"title":long}));
+    w.ok(
+        "person.add_date",
+        json!({"id":id,"kind":"birthday","date":"1985-06-16"}),
+    );
+    let view = drawn(&w, &utc("10:00"), &one(Source::Person, Some(&id)));
+    assert_eq!((&*view.label, &*view.label_tail), (long, " turns 41"));
+    assert_eq!(view.spoken, format!("{long} turns 41 tomorrow"));
+    let words = "A long note with plain words. ".repeat(40);
+    let note = w.made("note.create", json!({"title":"Plan","body":words}));
+    let view = drawn(&w, &utc("10:00"), &one(Source::Note, Some(&note)));
+    assert_eq!(view.answer.chars().count(), 400);
+    assert!(!view.answer.contains('…'));
 }
 
 #[test]

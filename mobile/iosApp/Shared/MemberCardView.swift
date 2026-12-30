@@ -184,8 +184,30 @@ private struct MemberTile: View {
         .accessibilityHidden(true)
     }
 
-    private var label: some View {
-        counting(card.label, until: card.labelUntil, 15, soft: true, strong: false)
+    @ViewBuilder private var label: some View {
+        if card.labelTail.isEmpty {
+            counting(card.label, until: card.labelUntil, 15, soft: true, strong: false)
+        } else {
+            named(15, strong: false).foregroundStyle(paint.soft)
+        }
+    }
+
+    /// The label and the words after it on one line: only the name is ever cut.
+    private func named(_ size: CGFloat, strong: Bool) -> some View {
+        func line(_ size: CGFloat) -> some View {
+            HStack(spacing: 0) {
+                Text(card.label).lineLimit(1)
+                Text(card.labelTail).lineLimit(1).fixedSize()
+            }
+            .font(font(size, strong))
+        }
+        return ViewThatFits(in: .horizontal) {
+            line(size)
+            line(size * 0.93)
+            line(size * 0.87)
+        }
+        .environment(\.layoutDirection, .leftToRight)
+        .accessibilityHidden(true)
     }
 
     private func answer(_ size: CGFloat, _ tight: CGFloat = -0.8) -> some View {
@@ -364,12 +386,11 @@ private struct MemberTile: View {
 
     private var nextSmall: some View {
         padded {
-            HStack(spacing: 6 * k) {
+            HStack(alignment: .top, spacing: 6 * k) {
                 label
                 Spacer(minLength: 0)
                 if let picture = card.picture { face(picture, 34, on: paint.panel) }
             }
-            .frame(minHeight: 34 * k)
             Spacer(minLength: 0)
             counting(card.answer, until: card.answerUntil, 30, tight: -0.6)
             words(card.note, 15, soft: true, strong: false, lines: 2).padding(.top, 2 * k)
@@ -384,7 +405,7 @@ private struct MemberTile: View {
                 Spacer(minLength: 0)
                 button(card.button)
             }
-            .padding(inset(16, 16, 14, 14))
+            .padding(inset(16, 16, 16, 14))
             .frame(width: 172 * k, alignment: .topLeading).frame(maxHeight: .infinity, alignment: .topLeading)
             .background(paint.panel)
             VStack(alignment: .leading, spacing: 0) {
@@ -530,25 +551,31 @@ private struct MemberTile: View {
         }
     }
 
+    /// Every dose of the day has its place. Without a button the pills take its room.
     private var medicines: some View {
-        padded(12, 16, 12) {
+        let count = CGFloat(max(1, card.doses.count))
+        let grow = card.button == nil ? 1.5 : 1
+        let wide = min(36 * grow, (126 - 6 * (count - 1)) / count)
+        let high = min(18 * grow, wide * 0.66)
+        return padded {
             label
             answer(22, -0.3).padding(.top, k)
-            HStack(spacing: 4 * k) {
+            Spacer(minLength: 0)
+            HStack(spacing: 0) {
                 ForEach(card.doses.indices, id: \.self) { i in
                     if i > 0 { Spacer(minLength: 0) }
-                    VStack(spacing: 4 * k) {
-                        DosePill(state: card.doses[i].state, paint: paint, flat: flat, k: k)
-                            .frame(maxWidth: 36 * k).frame(height: 20 * k)
-                        words(card.doses[i].label, 12, soft: true, strong: false)
+                    VStack(spacing: 2 * k) {
+                        DosePill(state: card.doses[i].state, paint: paint, flat: flat, k: k * high / 20)
+                            .frame(width: wide * k, height: high * k)
+                        words(card.doses[i].label, 12 * min(grow, 1.2), soft: true, strong: false)
+                            .frame(width: (wide + 6) * k).padding(.horizontal, -3 * k)
                     }
                 }
                 if card.doses.count == 1 { Spacer(minLength: 0) }
             }
-            .padding(.top, 9 * k)
             .accessibilityHidden(true)
             Spacer(minLength: 0)
-            button(card.button, height: 34)
+            button(card.button)
         }
     }
 
@@ -563,9 +590,9 @@ private struct MemberTile: View {
                 words(card.label, 13, soft: true, strong: false)
                 if !card.note.isEmpty { words(card.note, 12, soft: true, strong: false) }
             }
-            .frame(width: 78 * k)
+            .frame(width: 88 * k)
         }
-        .frame(width: 100 * k, height: 100 * k)
+        .frame(width: 112 * k, height: 112 * k)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityHidden(true)
     }
@@ -611,14 +638,14 @@ private struct MemberTile: View {
     }
 
     private var touch: some View {
-        padded(13, 14, 12) {
+        padded {
             HStack(spacing: 10 * k) {
                 if let picture = card.picture { face(picture, 42, on: paint.panel) }
                 words(card.label, 20)
             }
-            words(card.note, 14, soft: true, strong: false, lines: 2).padding(.top, 7 * k)
+            words(card.note, 14, soft: true, strong: false, lines: 2).padding(.top, 6 * k)
             Spacer(minLength: 0)
-            button(card.button, height: 34)
+            button(card.button)
         }
     }
 
@@ -626,12 +653,11 @@ private struct MemberTile: View {
         ZStack(alignment: .bottom) {
             if let picture = card.picture { image(picture).accessibilityHidden(true) }
             if !card.label.isEmpty {
-                Text(card.label).font(font(15)).lineLimit(1).minimumScaleFactor(0.8)
+                named(15, strong: true)
                     .foregroundStyle(flat ? Color.primary : .white)
                     .padding(inset(12, 16, 13, 16))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(flat ? paint.panel : Color(CentraidAsset.surfaceTile))
-                    .accessibilityHidden(true)
             }
         }
     }
@@ -642,12 +668,29 @@ private struct MemberTile: View {
                 .flipsForRightToLeftLayoutDirection(true)
             Fold(under: false).fill(paint.panel).frame(width: 40 * k, height: 40 * k)
                 .flipsForRightToLeftLayoutDirection(true)
-            padded {
-                words(card.answer, 20, tight: -0.2, lines: small ? 5 : 4)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .padding(.trailing, small ? 0 : 24 * k)
+            padded(16, 16, small ? 40 : 16) {
+                ViewThatFits(in: .vertical) {
+                    written(20)
+                    written(18)
+                    written(16)
+                    written(14)
+                    Color.clear.overlay(alignment: .topLeading) { written(14) }.clipped()
+                        .mask(LinearGradient(
+                            stops: [.init(color: .black, location: 0.78), .init(color: .clear, location: 1)],
+                            startPoint: .top, endPoint: .bottom
+                        ))
+                }
+                .padding(.trailing, small ? 0 : 24 * k)
             }
         }
+    }
+
+    /// The whole note. One that is too long fades out at the end of the paper.
+    private func written(_ size: CGFloat) -> some View {
+        Text(card.answer).font(font(size)).tracking(-0.2 * k)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityHidden(true)
     }
 
     private var document: some View {
@@ -825,9 +868,11 @@ private struct DosePill: View {
                     }
                 }
                 .clipShape(Capsule()).widgetAccentable()
-        case .later:
-            Capsule().strokeBorder(paint.bar, lineWidth: 1.8 * k)
-                .overlay { Rectangle().fill(paint.bar).frame(width: 1.8 * k) }
+        case .later, .due:
+            let tint = state == .due ? paint.accent : paint.bar
+            Capsule().strokeBorder(tint, lineWidth: 1.8 * k)
+                .overlay { Rectangle().fill(tint).frame(width: 1.8 * k) }
+                .widgetAccentable(state == .due)
         case .skipped:
             Capsule().strokeBorder(paint.bar, lineWidth: 1.8 * k)
                 .overlay { Capsule().fill(paint.bar).frame(width: 12 * k, height: 2.2 * k) }

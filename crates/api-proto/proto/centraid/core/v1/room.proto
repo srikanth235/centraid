@@ -3913,9 +3913,12 @@ enum MemberWidgetSky {
 enum MemberWidgetDoseState {
   MEMBER_WIDGET_DOSE_STATE_UNSPECIFIED = 0;
   MEMBER_WIDGET_DOSE_STATE_TAKEN = 1;
+  // The one the button marks.
   MEMBER_WIDGET_DOSE_STATE_NOW = 2;
   MEMBER_WIDGET_DOSE_STATE_LATER = 3;
   MEMBER_WIDGET_DOSE_STATE_SKIPPED = 4;
+  // Past its time as well, and still to take.
+  MEMBER_WIDGET_DOSE_STATE_DUE = 5;
 }
 
 message MemberWidgetButton {
@@ -4006,6 +4009,8 @@ message MemberWidgetCard {
   repeated int64 refresh_at_ms = 24;
   // The moment this card starts to be true, 0 when it is true now. A phone that draws ahead gets several per id.
   int64 from_ms = 25;
+  // Follows the label on its line. Only the label may end in "…".
+  string label_tail = 26;
 }
 
 // Widgets to choose from, drawn as they are: two small ones share a row.

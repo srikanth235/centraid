@@ -89,6 +89,46 @@ final class MemberWidgetTests: XCTestCase {
         XCTAssertNil(WidgetBook.read(in: dir))
     }
 
+    func testOpeningAnotherVaultOrNoneLeavesNothingOfTheFirst() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let suite = "MemberWidgetTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let file = dir.appendingPathComponent(WidgetBook.file)
+        let card = try XCTUnwrap(MemberCard(sample(), owner: "one"))
+        let cases: [(WidgetLaunchCore, stays: Bool)] = [
+            (.init(owner: "one"), true), (.init(owner: "two"), false), (.init(owner: nil), false),
+        ]
+        for (core, stays) in cases {
+            try WidgetSession.publish(.init(owner: "one", choices: [], cards: [card]), in: dir) {}
+            var redraws = 0
+            _ = await Notifications.applyNotify(
+                .with { $0.kind = .launched(.init()) }, core: core, gate: NotificationOwnerGate(activeOwner: "one"),
+                backend: WidgetLaunchBackend(), defaults: defaults,
+                cards: { WidgetSession.front($0, in: dir) { redraws += 1 } }
+            )
+            XCTAssertEqual(FileManager.default.fileExists(atPath: file.path), stays)
+            XCTAssertEqual(redraws, stays ? 0 : 1)
+        }
+    }
+
+    func testACardThatCannotBeReadIsNotKept() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent(WidgetBook.file)
+        try Data("{".utf8).write(to: file)
+        var redraws = 0
+        WidgetSession.front("one", in: dir) { redraws += 1 }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        WidgetSession.front(nil, in: dir) { redraws += 1 }
+        XCTAssertEqual(redraws, 1)
+    }
+
     func testEveryDrawingShowsInEverySizeInBothDirections() throws {
         for drawing in Centraid_Core_V1_MemberWidgetDrawing.allCases where drawing != .unspecified {
             for size in [Centraid_Core_V1_MemberWidgetSize.small, .medium, .large] {
@@ -126,4 +166,37 @@ final class MemberWidgetTests: XCTestCase {
             XCTAssertNotNil(ImageRenderer(content: view).uiImage)
         }
     }
+}
+
+/// Answers a launch for one vault, or that there is none.
+private actor WidgetLaunchCore: ScreenCore {
+    nonisolated let updates = AsyncStream<Centraid_Core_V1_ScreenUpdate> { $0.finish() }
+    private let owner: String?
+
+    init(owner: String?) { self.owner = owner }
+
+    func call(_ request: Centraid_Core_V1_Request) async throws -> Centraid_Core_V1_Response {
+        guard let owner else { throw Core.Failure.refused(.with { $0.code = .noVault }) }
+        guard case .notify(let notify)? = request.kind, case .launched? = notify.kind else { return .init() }
+        return .with { $0.notify.schedule = .with { $0.ownerVaultID = owner } }
+    }
+
+    func call(_ request: Centraid_Core_V1_Request, lane: Core.Lane) async throws -> Centraid_Core_V1_Response {
+        try await call(request)
+    }
+}
+
+@MainActor
+private final class WidgetLaunchBackend: NotificationScheduleBackend {
+    func permissionState() async -> NotificationPermissionState { .denied }
+    func requestPermission() async -> Bool { false }
+    func locationAccess() async -> Centraid_Core_V1_LocationAccess { .unspecified }
+    func setCategories(_: [Centraid_Core_V1_NotificationCategory]) {}
+    func pending() async -> [NotificationOSRecord] { [] }
+    func delivered() async -> [NotificationOSRecord] { [] }
+    func removePending(_: [String]) {}
+    func removeDelivered(_: [String]) {}
+    func add(_: Centraid_Core_V1_PendingNotification, now _: Date) async throws {}
+    func rememberedImmediates(owner _: String) -> Set<String> { [] }
+    func rememberImmediates(_: Set<String>, owner _: String) {}
 }

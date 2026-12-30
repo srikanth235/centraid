@@ -97,7 +97,10 @@ impl Row {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DoseState {
     Taken,
+    /// The one the button marks.
     Now,
+    /// Past its time as well, and still to take.
+    Due,
     Later,
     Skipped,
 }
@@ -131,6 +134,8 @@ pub struct Widget {
     pub tone: Tone,
     pub sky: Sky,
     pub label: String,
+    /// The words after a name, which stay when the name is cut.
+    pub label_tail: String,
     pub answer: String,
     pub note: String,
     pub label_until: i64,
@@ -162,6 +167,7 @@ impl Widget {
             tone: Tone::Color,
             sky: Sky::None,
             label: String::new(),
+            label_tail: String::new(),
             answer: String::new(),
             note: String::new(),
             label_until: 0,

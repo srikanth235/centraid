@@ -441,6 +441,11 @@ internal object AppSession {
                 Log.w("Centraid", "the core did not open: ${opened.failure}")
                 damagedFlag.value = opened.failure is CoreFailure.VaultDamaged
                 unopenedFlag.value = opened.failure !is CoreFailure.VaultDamaged
+                GlanceSnapshot.store(context, null)
+                HealthSnapshot.store(context, null)
+                GlanceWidgets.reload(context)
+                HealthWidget.reload(context)
+                MemberWidgets.unopened(context)
                 return null
             }
         }

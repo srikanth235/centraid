@@ -86,6 +86,7 @@ fn dose(value: &Dose) -> wire::MemberWidgetDose {
         state: match value.state {
             DoseState::Taken => D::Taken,
             DoseState::Now => D::Now,
+            DoseState::Due => D::Due,
             DoseState::Later => D::Later,
             DoseState::Skipped => D::Skipped,
         }
@@ -180,6 +181,7 @@ impl Targets {
             }
             .into(),
             label: view.label.clone(),
+            label_tail: view.label_tail.clone(),
             answer: view.answer.clone(),
             note: view.note.clone(),
             label_until_ms: view.label_until,

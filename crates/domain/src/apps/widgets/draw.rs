@@ -131,11 +131,15 @@ fn since_words(since: &Since) -> String {
     }
 }
 
-pub(super) fn turns(name: &str, birthday: &Birthday) -> String {
-    birthday.turns.map_or_else(
-        || format!("{name}’s birthday"),
-        |age| format!("{name} turns {age}"),
-    )
+fn turns(birthday: &Birthday) -> String {
+    birthday
+        .turns
+        .map_or_else(|| "’s birthday".into(), |age| format!(" turns {age}"))
+}
+
+/// “Ana Díaz turns 41”: a long name is cut, never the words after it.
+pub(super) fn turning(name: &str, birthday: &Birthday) -> String {
+    clipped(name, 24) + &turns(birthday)
 }
 
 pub(super) struct DoseAt<'f> {
@@ -145,6 +149,16 @@ pub(super) struct DoseAt<'f> {
     pub slot: &'f str,
     pub rev: i64,
     pub status: Option<&'f str>,
+}
+
+impl DoseAt<'_> {
+    pub fn due(&self, now: i64) -> bool {
+        self.status.is_none() && self.ms <= now
+    }
+
+    pub fn missed(&self, now: i64) -> bool {
+        self.status.is_none() && self.ms + LAST_HOUR <= now
+    }
 }
 
 pub(super) struct Tasks<'f> {
@@ -338,8 +352,8 @@ impl<'f> Pen<'f, '_> {
         };
         let words = if words.is_empty() { title } else { &words };
         self.view.drawing = Drawing::Paper;
-        self.view.answer = clipped(words, 220);
-        self.view.spoken = sentence([title, &self.view.answer]);
+        self.view.answer = words.chars().take(400).collect();
+        self.view.spoken = sentence([title, &clipped(words, 220)]);
     }
 
     fn picture(&self, id: &str, name: &str) -> Picture {
@@ -354,20 +368,21 @@ impl<'f> Pen<'f, '_> {
             self.say(name, "Add a birthday");
             return;
         };
-        let what = turns(name, &next);
+        let turns = turns(&next);
         let when = self.days(next.days);
         self.view.spoken = match next.days {
-            0 | 1 => format!("{what} {}", when.to_lowercase()),
-            _ => format!("{what} in {when}"),
+            0 | 1 => format!("{name}{turns} {}", when.to_lowercase()),
+            _ => format!("{name}{turns} in {when}"),
         };
+        self.view.label = clipped(name, 60);
         let filled = self.recipe.look == Look::Photo && !picture.hash.is_empty();
         self.view.picture = Some(picture);
         if filled {
             self.view.drawing = Drawing::Photo;
-            self.view.label = format!("{}, {}", clipped(&what, 28), when.to_lowercase());
+            self.view.label_tail = format!("{turns}, {}", when.to_lowercase());
         } else {
             self.view.drawing = Drawing::Face;
-            self.view.label = clipped(&what, 60);
+            self.view.label_tail = turns;
             self.view.answer = when;
         }
     }
@@ -381,11 +396,11 @@ impl<'f> Pen<'f, '_> {
         }
     }
 
-    /// `name` is what the days run to: “Goa”, “Ravi turns 41”.
+    /// `name` and `tail` are what the days run to: “Goa”, “Ravi” and “ turns 41”.
     fn count(
         &mut self,
         own: &'static str,
-        name: &str,
+        (name, tail): (&str, &str),
         days: i64,
         day: &str,
         ongoing: bool,
@@ -394,11 +409,8 @@ impl<'f> Pen<'f, '_> {
         self.paint(own);
         let medium = self.recipe.size == Size::Medium;
         self.view.drawing = Drawing::Count;
-        self.view.label = if days > 1 {
-            format!("{} in", clipped(name, 28))
-        } else {
-            clipped(name, 32)
-        };
+        self.view.label = clipped(name, 60);
+        self.view.label_tail = format!("{tail}{}", if days > 1 { " in" } else { "" });
         self.view.answer = if ongoing {
             "Now".into()
         } else {
@@ -406,9 +418,9 @@ impl<'f> Pen<'f, '_> {
         };
         let date = short_date(day).unwrap_or_default();
         let when = if days > 1 {
-            format!("{name} in {}", self.view.answer)
+            format!("{name}{tail} in {}", self.view.answer)
         } else {
-            format!("{name}, {}", self.view.answer.to_lowercase())
+            format!("{name}{tail}, {}", self.view.answer.to_lowercase())
         };
         self.view.spoken = sentence([when.as_str(), &date]);
         if shown.date && (medium || !shown.dots) {
@@ -469,7 +481,8 @@ impl<'f> Pen<'f, '_> {
             next.day.clone()
         };
         let days = self.times.days_to(&last).unwrap_or_default();
-        self.count("terracotta", &next.title, days, &next.day, ongoing, shown);
+        let name = (next.title.as_str(), "");
+        self.count("terracotta", name, days, &next.day, ongoing, shown);
     }
 
     fn goal(&mut self, part: &Part, item: &Item) {
@@ -483,7 +496,7 @@ impl<'f> Pen<'f, '_> {
                 return;
             };
             let days = self.times.days_to(day).unwrap_or_default();
-            self.count("navy", &name, days, day, false, countdown);
+            self.count("navy", (&name, ""), days, day, false, countdown);
             return;
         }
         self.paint("navy");
@@ -502,14 +515,15 @@ impl<'f> Pen<'f, '_> {
         ]);
     }
 
-    fn photo(&mut self, id: &str, caption: &str) {
+    fn photo(&mut self, id: &str, (name, tail): (String, String)) {
         self.view.drawing = Drawing::Photo;
-        self.view.label = clipped(caption, 60);
         self.view.picture = Some(Picture {
             photo: id.to_owned(),
             ..Picture::default()
         });
-        self.view.spoken = format!("A photo. {caption}");
+        self.view.spoken = format!("A photo. {name}{tail}");
+        self.view.label = clipped(&name, 60);
+        self.view.label_tail = tail;
     }
 
     fn taken(&self, look: &Seen) -> Option<String> {
@@ -541,14 +555,14 @@ impl<'f> Pen<'f, '_> {
             .map_or(0, |(then, now)| now - then);
         let place = look.place.as_deref().unwrap_or_default();
         let caption = match (source, place) {
-            (Source::Photo, "") if years < 1 => day
-                .as_deref()
-                .and_then(short_date)
-                .unwrap_or_else(|| "A photo".into()),
+            (Source::Photo, "") if years < 1 => {
+                let day = day.as_deref().and_then(short_date);
+                (day.unwrap_or_else(|| "A photo".into()), String::new())
+            }
             (Source::Photo, place) => years_ago(place, years),
             _ => years_ago(&item.title, years),
         };
-        self.photo(photo, &caption);
+        self.photo(photo, caption);
     }
 
     fn memories(&mut self) {
@@ -572,7 +586,7 @@ impl<'f> Pen<'f, '_> {
             Source::Memories,
             &format!("{year:04}{}", day.get(4..).unwrap_or_default()),
         );
-        self.photo(id, &years_ago(place.as_deref().unwrap_or_default(), years));
+        self.photo(id, years_ago(place.as_deref().unwrap_or_default(), years));
     }
 
     fn document(&mut self, item: &Item) {
@@ -646,6 +660,7 @@ impl<'f> Pen<'f, '_> {
                     .map(|(_, status)| status);
                 if status.is_none() {
                     self.times.change(ms);
+                    self.times.change(ms + LAST_HOUR);
                 }
                 doses.push(DoseAt {
                     ms,
@@ -659,6 +674,19 @@ impl<'f> Pen<'f, '_> {
         }
         doses.sort_by(|a, b| (a.ms, a.name, a.id).cmp(&(b.ms, b.name, b.id)));
         doses
+    }
+
+    /// “Next at 14:00”, then “Due at 14:00”, and an hour later “Was due at 14:00”.
+    pub fn dose_words(&self, dose: &DoseAt<'_>) -> String {
+        let now = self.times.clock.now;
+        let word = if dose.missed(now) {
+            "Was due"
+        } else if dose.due(now) {
+            "Due"
+        } else {
+            "Next"
+        };
+        format!("{word} at {}", self.times.time(dose.ms))
     }
 
     pub fn take(&self, dose: &DoseAt<'_>) -> Action {
@@ -691,16 +719,16 @@ impl<'f> Pen<'f, '_> {
         let next = doses.iter().position(|dose| dose.status.is_none());
         self.view.drawing = Drawing::Doses;
         if let Some(dose) = next.map(|at| &doses[at]) {
-            let due = dose.ms <= now;
-            let at = self.times.time(dose.ms);
-            self.view.label = format!("{} at {at}", if due { "Due" } else { "Next" });
+            let words = self.dose_words(dose);
+            let missed = doses.iter().filter(|dose| dose.missed(now)).count();
+            let said = words[..1].to_lowercase() + &words[1..];
+            self.view.spoken = match missed {
+                0 => format!("{}, {said}", dose.name),
+                n => format!("{}, {said}, {n} missed", dose.name),
+            };
+            self.view.label = words;
             self.view.answer = clipped(dose.name, 60);
-            self.view.button = (due && part.button).then(|| self.take(dose));
-            self.view.spoken = format!(
-                "{}, {} at {at}",
-                dose.name,
-                if due { "due" } else { "next" }
-            );
+            self.view.button = (dose.due(now) && part.button).then(|| self.take(dose));
         } else {
             self.view.label = "Today".into();
             self.view.answer = "None left".into();
@@ -712,15 +740,17 @@ impl<'f> Pen<'f, '_> {
             .min(doses.len().saturating_sub(4));
         self.view.doses = doses
             .iter()
+            .enumerate()
             .skip(from)
             .take(4)
-            .map(|dose| Dose {
+            .map(|(at, dose)| Dose {
                 label: self.times.hour(dose.slot),
                 state: match dose.status {
                     Some("taken") => DoseState::Taken,
                     Some(_) => DoseState::Skipped,
-                    None if dose.ms <= now => DoseState::Now,
-                    None => DoseState::Later,
+                    None if !dose.due(now) => DoseState::Later,
+                    None if next == Some(at) => DoseState::Now,
+                    None => DoseState::Due,
                 },
             })
             .collect();
@@ -756,7 +786,7 @@ impl<'f> Pen<'f, '_> {
                         && let Some(next) = birthday.as_deref().and_then(|d| self.times.birthday(d))
                         && next.day == event.day
                     {
-                        near.birthday = Some((turns(name, &next), id));
+                        near.birthday = Some((turning(name, &next), id));
                     }
                 }
                 Fact::About(at, title, id, rev) if *at == event.id && near.task.is_none() => {
@@ -1108,8 +1138,9 @@ impl<'f> Pen<'f, '_> {
                             item.date.as_deref().and_then(|d| self.times.birthday(d))
                     {
                         self.opens(Source::Person, id);
-                        let name = turns(&item.title, &next);
-                        self.count("purple", &name, next.days, &next.day, false, shown);
+                        let turns = turns(&next);
+                        let name = (item.title.as_str(), turns.as_str());
+                        self.count("purple", name, next.days, &next.day, false, shown);
                     } else {
                         let picture = self.picture(id, &item.title);
                         self.birthday(id, &item.title, item.date.as_deref(), picture);
@@ -1137,19 +1168,20 @@ impl<'f> Pen<'f, '_> {
     }
 }
 
-fn years_ago(what: &str, years: i64) -> String {
-    let gap = match years {
-        n if n < 1 => String::new(),
-        1 => "a year ago".into(),
-        n => format!("{n} years ago"),
+/// A name and how long ago it was: “Goa” and “, 3 years ago”.
+fn years_ago(what: &str, years: i64) -> (String, String) {
+    let name = match (what.trim(), years) {
+        ("", n) if n < 1 => "A photo".into(),
+        ("", 1) => "A year ago".into(),
+        ("", n) => format!("{n} years ago"),
+        (what, _) => what.to_owned(),
     };
-    match (what.trim(), gap.as_str()) {
-        ("", "") => "A photo".into(),
-        ("", "a year ago") => "A year ago".into(),
-        ("", gap) => gap.into(),
-        (what, "") => clipped(what, 40),
-        (what, gap) => format!("{}, {gap}", clipped(what, 28)),
-    }
+    let tail = match years {
+        n if n < 1 || what.trim().is_empty() => String::new(),
+        1 => ", a year ago".into(),
+        n => format!(", {n} years ago"),
+    };
+    (name, tail)
 }
 
 fn list_ground(color: Option<&str>) -> &'static str {

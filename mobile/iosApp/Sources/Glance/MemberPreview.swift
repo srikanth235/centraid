@@ -15,7 +15,7 @@ extension MemberCard {
             selection: owner.isEmpty ? "" : owner + "/" + source.id, size: source.size.rawValue, drawing: drawing,
             ground: source.ground, quiet: source.tone != .color, sky: sky,
             label: source.label, answer: source.answer, note: source.note,
-            labelUntil: Self.moment(source.labelUntilMs), answerUntil: Self.moment(source.answerUntilMs),
+            labelTail: source.labelTail, labelUntil: Self.moment(source.labelUntilMs), answerUntil: Self.moment(source.answerUntilMs),
             heading: source.heading, picture: source.hasPicture ? Self.picture(source.picture) : nil,
             percent: Int(source.percent),
             dots: source.hasDots ? Dots(lit: Int(source.dots.lit), total: Int(source.dots.total)) : nil,

@@ -1,6 +1,7 @@
 package org.centraid.android.glance
 
 import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -28,6 +29,7 @@ import centraid.core.v1.MemberWidgetRow
 import centraid.core.v1.MemberWidgetSize
 import centraid.core.v1.MemberWidgetSpan
 import org.centraid.android.R
+import org.centraid.design.KitWords
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -84,6 +86,30 @@ class MemberWidgetTest {
         val full = Slots("a", (1..32).associateWith { it.toString() })
         assertNull(full.assign(33, "new"))
         assertEquals(32, full.assign(33, "1")?.placements()?.ids?.size)
+    }
+
+    @Test
+    fun openingAnotherVaultOrNoneLeavesNothingOfTheFirst() {
+        val manager = AppWidgetManager.getInstance(context)
+        val file = MemberWidgets.file(context)
+        for (owner in listOf("a", "b", "")) {
+            val slot = shadowOf(manager).createWidget(SmallWidget::class.java, R.layout.member_frame)
+            val first = Slots("a", mapOf(slot to "x"))
+            first.write(file)
+            val shown = card.copy(size = MemberWidgetSize.MEMBER_WIDGET_SIZE_SMALL)
+            manager.updateAppWidget(slot, MemberViews.draw(context, shown, emptyMap(), "a", slot))
+            fun spoken() = all(shadowOf(manager).getViewFor(slot)).mapNotNull { it.contentDescription?.toString() }
+            assertTrue(spoken().containsAll(listOf(card.spoken, card.rows[0].button!!.spoken)))
+            MemberWidgets.front(context, owner)
+            if (owner == "a") {
+                assertEquals(first, Slots.read(file))
+                assertTrue(card.spoken in spoken())
+            } else {
+                assertEquals(Slots(owner, emptyMap()), Slots.read(file))
+                assertEquals(owner.isNotEmpty(), file.baseFile.exists())
+                assertEquals(listOf("${KitWords.WIDGET_MEMBER}. ${KitWords.WIDGET_CHOOSE}"), spoken())
+            }
+        }
     }
 
     @Test

@@ -5,11 +5,13 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.Icon
 import android.os.Build
@@ -74,9 +76,8 @@ internal fun widgetPaint(
 
 /** Every widget, on the Home Screen and inside Centraid. */
 internal object MemberViews {
-    /** What stands where no widget is chosen, or where the chosen one was deleted. */
-    fun blank(size: MemberWidgetSize?, missing: Boolean): MemberWidgetCard {
-        val ask = if (missing) KitWords.WIDGET_CHOOSE_ANOTHER else KitWords.WIDGET_CHOOSE
+    /** What stands where no widget is chosen, where the chosen one was deleted, or where it cannot be read. */
+    fun blank(size: MemberWidgetSize?, ask: String): MemberWidgetCard {
         return MemberWidgetCard(
             size = size ?: MemberWidgetSize.MEMBER_WIDGET_SIZE_SMALL, drawing = MemberWidgetDrawing.MEMBER_WIDGET_DRAWING_SAY,
             tone = MemberWidgetTone.MEMBER_WIDGET_TONE_QUIET, label = KitWords.WIDGET_MEMBER, answer = ask,
@@ -90,7 +91,7 @@ internal object MemberViews {
         sizes: List<SizeF> = emptyList(), tap: PendingIntent? = null,
     ): RemoteViews {
         val known = card.size.value in 1..3 && card.drawing.value in 1..15 && card.rows.size <= 12 && card.percent in 0..100
-        val shown = if (known) card else blank(card.size, true)
+        val shown = if (known) card else blank(card.size, KitWords.WIDGET_CHOOSE_ANOTHER)
         val each = sizes.ifEmpty { listOf(SizeF(if (shown.size.value == 1) 158f else 338f, if (shown.size.value == 3) 354f else 158f)) }
         val copies = if (turns(shown)) 2 else 1
         val sharp = sharpness(each, copies, context.resources.displayMetrics)
@@ -424,7 +425,18 @@ private class MemberTile(
     }
 
     private fun label(x: Float = 16f, y: Float = 16f, room: Float = w - 32) =
-        counting(card.label, card.label_until_ms, x, y, room, 15f, Ink.Soft, strong = false)
+        if (card.label_tail.isEmpty()) counting(card.label, card.label_until_ms, x, y, room, 15f, Ink.Soft, strong = false)
+        else put(named(room, 15f, strong = false), x, y, Ink.Soft)
+
+    /** The label and the words after it on one line: only the name is ever cut. */
+    private fun named(room: Float, size: Float, strong: Boolean): Fit {
+        val whole = fit(card.label + card.label_tail, room, size, strong, least = 0.87f)
+        val brush = whole.lines.paint
+        val space = room * u - 2
+        if (card.label_tail.isEmpty() || brush.measureText(card.label + card.label_tail) <= space) return whole
+        val name = TextUtils.ellipsize(card.label, brush, space - brush.measureText(card.label_tail), TextUtils.TruncateAt.END)
+        return fit("$name${card.label_tail}", room, whole.size / grown, strong, least = 1f)
+    }
 
     // Touch
 
@@ -509,7 +521,7 @@ private class MemberTile(
 
     private fun nextSmall() {
         val face = card.picture
-        label(16f, 24f, w - 32 - (if (face == null) 0f else 40f))
+        label(room = w - 32 - (if (face == null) 0f else 40f))
         face?.let { face(it, w - 50, 16f, 34f) }
         val top = above(card.note, 16f, h - 16, w - 32, 15f, Ink.Soft, false, 2)
         val high = fit("0", 50f, 30f).high
@@ -520,7 +532,7 @@ private class MemberTile(
         panel(0f, 0f, 172f, h, 0f)
         val y = label(16f, 16f, 142f)
         words(card.answer, 16f, y + 3, 142f, 24f, lines = 2)
-        button(card.button, 16f, h - 50, 142f, 36f)
+        button(card.button, 16f, h - 52, 142f, 36f)
         val room = w - 226
         val fits = card.rows.map { fit(it.text, room, 14f, false, 2) }
         val gap = if (fits.size > 1) (h - 31 - fits.sumOf { it.high.toDouble() }.toFloat()) / (fits.size - 1) else 0f
@@ -615,41 +627,53 @@ private class MemberTile(
     }
 
     private fun medicines() {
-        val y = words(card.answer, 16f, label(16f, 12f) + 1, w - 32, 22f) + 9
+        val top = words(card.answer, 16f, label() + 1, w - 32, 22f)
+        val room = h - (if (card.button == null) 16 else 52) - top
+        val grow = ((room - 10) / 34).coerceIn(1f, 1.5f)
         val count = card.doses.size
-        val wide = min(36f, (w - 32 - 4 * (count - 1)) / max(1, count))
+        val wide = min(36 * grow, (w - 32 - 6 * (count - 1)) / max(1, count))
+        val high = min(18 * grow, wide * 0.66f)
+        val times = card.doses.map { fit(it.label, wide + 6, 12 * min(grow, 1.2f), false) }
+        val y = top + (room - high - 2 - (times.maxOfOrNull { it.high } ?: 0f)) / 2
         val step = if (count > 1) (w - 32 - wide) / (count - 1) else 0f
         card.doses.forEachIndexed { index, dose ->
             val x = 16 + step * index
-            pill(dose.state, x, y, wide)
-            centered(dose.label, x + wide / 2, y + 23, 12f, Ink.Soft, false)
+            pill(dose.state, x, y, wide, high)
+            put(times[index], x + (wide - times[index].wide) / 2, y + high + 2, Ink.Soft)
         }
-        button(card.button, 16f, h - 46, w - 32, 34f)
+        button(card.button, 16f, h - 52, w - 32, 36f)
     }
 
-    private fun pill(state: MemberWidgetDoseState, x: Float, y: Float, wide: Float) {
+    private fun pill(state: MemberWidgetDoseState, x: Float, y: Float, wide: Float, high: Float) {
         val middle = x + wide / 2
+        val half = high / 2
+        val bold = high / 20
         when (state) {
             MemberWidgetDoseState.MEMBER_WIDGET_DOSE_STATE_TAKEN -> {
-                panel(x, y, wide, 20f, 10f) { it.text }
-                icon("Check", middle, y + 10, 15f, 3.4f) { it.ground }
+                panel(x, y, wide, high, half) { it.text }
+                icon("Check", middle, y + half, 15 * bold, 3.4f) { it.ground }
             }
             MemberWidgetDoseState.MEMBER_WIDGET_DOSE_STATE_NOW -> {
-                panel(x, y, wide, 20f, 10f) { it.accent }
+                panel(x, y, wide, high, half) { it.accent }
                 shape { look ->
-                    val half = Path().apply {
-                        val round = floatArrayOf(0f, 0f, 10f, 10f, 10f, 10f, 0f, 0f)
-                        addRoundRect(middle, y, x + wide, y + 20, round, Path.Direction.CW)
+                    val end = Path().apply {
+                        val round = floatArrayOf(0f, 0f, half, half, half, half, 0f, 0f)
+                        addRoundRect(middle, y, x + wide, y + high, round, Path.Direction.CW)
                     }
-                    drawPath(half, fill(look.text))
+                    drawPath(end, fill(look.text))
                 }
             }
             else -> shape { look ->
-                drawRoundRect(x + 1, y + 1, x + wide - 1, y + 19, 9f, 9f, line(look.bar, 1.8f))
+                val color = if (state == MemberWidgetDoseState.MEMBER_WIDGET_DOSE_STATE_DUE) look.accent else look.bar
+                val edge = 1.8f * bold
+                val inside = edge / 2
+                drawRoundRect(
+                    x + inside, y + inside, x + wide - inside, y + high - inside, half - inside, half - inside, line(color, edge),
+                )
                 if (state == MemberWidgetDoseState.MEMBER_WIDGET_DOSE_STATE_SKIPPED) {
-                    drawLine(middle - 6, y + 10, middle + 6, y + 10, line(look.bar, 2.2f))
+                    drawLine(middle - 6 * bold, y + half, middle + 6 * bold, y + half, line(color, 2.2f * bold))
                 } else {
-                    drawLine(middle, y + 1, middle, y + 19, line(look.bar, 1.8f))
+                    drawLine(middle, y + inside, middle, y + high - inside, line(color, edge))
                 }
             }
         }
@@ -658,13 +682,15 @@ private class MemberTile(
     private fun ring() {
         val cx = w / 2
         val cy = h / 2
+        val radius = min(w, h) / 2 - 16 - 7
         shape { look ->
-            drawCircle(cx, cy, 50f, line(look.dim, 14f))
-            drawArc(cx - 50, cy - 50, cx + 50, cy + 50, -90f, 3.6f * card.percent, false, line(look.accent, 14f))
+            drawCircle(cx, cy, radius, line(look.dim, 14f))
+            drawArc(cx - radius, cy - radius, cx + radius, cy + radius, -90f, 3.6f * card.percent, false, line(look.accent, 14f))
         }
-        val answer = fit(card.answer, 78f, 24f)
-        val name = fit(card.label, 74f, 13f, false)
-        val note = if (card.note.isEmpty()) null else fit(card.note, 70f, 12f, false)
+        val room = 2 * radius - 24
+        val answer = fit(card.answer, room, 24f)
+        val name = fit(card.label, room - 4, 13f, false)
+        val note = if (card.note.isEmpty()) null else fit(card.note, room - 8, 12f, false)
         var y = cy - (answer.high + name.high + (note?.high ?: 0f)) / 2
         for ((line, color) in listOf(answer to Ink.Text, name to Ink.Soft, note to Ink.Soft)) {
             if (line != null) y = put(line, cx - line.wide / 2, y, color)
@@ -696,16 +722,16 @@ private class MemberTile(
     }
 
     private fun touch() {
-        card.picture?.let { face(it, 14f, 13f, 42f) }
-        val name = fit(card.label, w - 80, 20f)
-        put(name, 66f, 34 - name.high / 2)
-        words(card.note, 14f, 62f, w - 28, 14f, Ink.Soft, false, 2)
-        button(card.button, 14f, h - 46, w - 28, 34f)
+        card.picture?.let { face(it, 16f, 16f, 42f) }
+        val name = fit(card.label, w - 84, 20f)
+        put(name, 68f, 37 - name.high / 2)
+        words(card.note, 16f, 64f, w - 32, 14f, Ink.Soft, false, 2)
+        button(card.button, 16f, h - 52, w - 32, 36f)
     }
 
     private fun photo() {
         val strip = context.getColor(R.color.centraid_surface_tile)
-        val name = fit(card.label, w - 32, 15f)
+        val name = named(w - 32, 15f, strong = true)
         val high = if (card.label.isEmpty()) 0f else name.high + 25
         shape { drawColor(strip) }
         card.picture?.image()?.let { crop(it, 0f, 0f, w, h) }
@@ -727,7 +753,26 @@ private class MemberTile(
             drawPath(under, fill(look.bar))
             drawPath(fold, fill(look.panel))
         }
-        words(card.answer, 16f, 16f, w - (if (small) 32 else 56), 20f, lines = if (small) 5 else 4)
+        val space = h - 16 - (if (small) 40 else 16)
+        val wide = w - (if (small) 32 else 56)
+        val fit = listOf(20f, 18f, 16f, 14f).firstNotNullOfOrNull { size ->
+            fit(card.answer, wide, size, lines = Int.MAX_VALUE).takeIf { it.high <= space }
+        }
+        if (fit != null) {
+            put(fit, 16f, 16f)
+            return
+        }
+        val long = fit(card.answer, wide, 14f, lines = Int.MAX_VALUE).lines
+        val shown = (0 until long.lineCount).count { long.getLineBottom(it) / u <= space }.coerceAtLeast(1)
+        put(fit(card.answer.take(long.getLineEnd(shown - 1)).trimEnd(), wide, 14f, lines = shown), 16f, 16f)
+        fade(14f, 16 + long.getLineTop(shown - 1) / u, wide + 4, 16 + long.getLineBottom(shown - 1) / u)
+    }
+
+    /** Lets the last line of a note that goes on run out into the paper. */
+    private fun fade(x: Float, top: Float, wide: Float, bottom: Float) = shape { look ->
+        val clear = look.ground and 0x00FFFFFF
+        val brush = Paint().apply { shader = LinearGradient(0f, top - 4, 0f, bottom, clear, look.ground, Shader.TileMode.CLAMP) }
+        drawRect(x, top - 4, x + wide, bottom, brush)
     }
 
     private fun document() {

@@ -158,11 +158,17 @@ final class ShellModel: ObservableObject {
                 await MainActor.run { ShellModel.shared.attach(core) }
             } catch Core.Failure.vaultDamaged {
                 NSLog("centraid: the vault is damaged")
-                await MainActor.run { ShellModel.shared.vaultDamaged = true }
+                await MainActor.run {
+                    WidgetSession.unopened()
+                    ShellModel.shared.vaultDamaged = true
+                }
             } catch {
                 NotificationStartupTrace.mark(.coreOpenCompleted, succeeded: false)
                 NSLog("centraid: the core did not open: %@", String(describing: error))
-                await MainActor.run { ShellModel.shared.vaultUnopened = true }
+                await MainActor.run {
+                    WidgetSession.unopened()
+                    ShellModel.shared.vaultUnopened = true
+                }
             }
         }
     }

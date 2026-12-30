@@ -9,7 +9,7 @@ struct MemberCard: Codable, Equatable, Sendable {
 
     enum Sky: Int, Codable { case none, sun, moon }
 
-    enum DoseState: Int, Codable { case taken = 1, now, later, skipped }
+    enum DoseState: Int, Codable { case taken = 1, now, later, skipped, due }
 
     struct Action: Codable, Equatable {
         let text: String
@@ -60,6 +60,8 @@ struct MemberCard: Codable, Equatable, Sendable {
     let label: String
     let answer: String
     let note: String
+    /// The words after a name, which stay when the name is cut.
+    let labelTail: String
     let labelUntil: Date?
     let answerUntil: Date?
     let heading: String
