@@ -408,6 +408,7 @@ impl RoomScreen for GoalRoom {
                 "Pencil",
                 Handler::Open(format!("{key}/edit")),
             )
+            .widget()
             .trash(item_menu::to_trash(&goal.id, true))
             .build();
         room(wire::RoomKind::PushedPage, &key)

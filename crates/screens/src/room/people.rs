@@ -425,6 +425,7 @@ fn person_menu<'a>(sel: &'a mut Sel, at: &str, id: &str, starred: bool) -> ItemM
             "Copy",
             Handler::Open(format!("person/{id}/merge")),
         )
+        .widget()
         .history(&format!("person/{id}"))
 }
 

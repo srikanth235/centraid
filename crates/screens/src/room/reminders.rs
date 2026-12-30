@@ -485,6 +485,7 @@ fn list_menu<'a>(sel: &'a mut Sel, at: &str, id: &str) -> ItemMenu<'a> {
             "Pencil",
             Handler::Open(format!("reminders/list/{id}/style")),
         )
+        .widget()
         .trash(super::trash::move_question("reminders", id))
 }
 

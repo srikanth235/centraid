@@ -2857,6 +2857,7 @@ impl RoomScreen for AlbumDetail {
                 "Pencil",
                 Handler::Open(super::naming::rename_route(&self.id)),
             )
+            .widget()
             .trash(super::trash::move_question("photos", &self.id))
             .build();
 

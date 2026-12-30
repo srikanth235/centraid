@@ -50,6 +50,7 @@ pub struct RoomRuntime {
     cannot_open: Mutex<Vec<String>>,
     first_weekday: AtomicU32,
     currency: Mutex<String>,
+    can_pin_widget: AtomicBool,
     photo_delete_supported: AtomicBool,
     time_zone: Mutex<Option<String>>,
     facts: Mutex<Option<wire::RoomDeviceFacts>>,
@@ -85,6 +86,7 @@ impl RoomRuntime {
             cannot_open: Mutex::new(Vec::new()),
             first_weekday: AtomicU32::new(1),
             currency: Mutex::new(String::new()),
+            can_pin_widget: AtomicBool::new(false),
             photo_delete_supported: AtomicBool::new(false),
             time_zone: Mutex::new(None),
             facts: Mutex::new(None),
@@ -504,6 +506,9 @@ impl Door for CtxDoor<'_> {
         self.runtime.undo_generation.load(Ordering::Acquire)
     }
 
+    fn can_pin_widget(&self) -> bool {
+        self.runtime.can_pin_widget.load(Ordering::Acquire)
+    }
     fn photo_delete_supported(&self) -> bool {
         self.runtime.photo_delete_supported.load(Ordering::Acquire)
             && super::follow::status(self, "camera_roll").is_none_or(|status| {
@@ -1486,6 +1491,10 @@ impl RoomHost for RoomRuntime {
                 if !open.platform.is_empty() {
                     open.platform.clone_into(
                         &mut self.platform.lock().unwrap_or_else(PoisonError::into_inner),
+                    );
+                    self.can_pin_widget.store(
+                        open.platform == "android" && open.can_pin_widget,
+                        Ordering::Release,
                     );
                     self.photo_delete_supported.store(
                         matches!(open.platform.as_str(), "ios" | "android")

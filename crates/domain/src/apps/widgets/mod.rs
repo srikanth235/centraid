@@ -293,7 +293,7 @@ pub(crate) const FEED: Read<Fact> = read(
     fact,
 );
 
-pub const READS: &[ReadDecl] = &[SAVED.decl, PLACED.decl, FEED.decl];
+pub const READS: &[ReadDecl] = &[SAVED.decl, PLACED.decl, CHOICES.decl, FEED.decl];
 
 mod draw;
 mod schedule;
@@ -400,14 +400,53 @@ pub fn render(
     clock: &Clock<'_>,
     saved: &Saved,
 ) -> Result<Widget, crate::read::ReadError> {
+    preview(reader, clock, saved).map(|(card, _)| card)
+}
+
+pub fn preview(
+    reader: &crate::read::Reader,
+    clock: &Clock<'_>,
+    saved: &Saved,
+) -> Result<(Widget, Vec<Choice>), crate::read::ReadError> {
     if !saved.recipe.valid() || saved.deleted {
-        return Ok(Widget::missing(saved));
+        return Ok((Widget::missing(saved), Vec::new()));
     }
     let args = clock
         .args(saved)
         .ok_or(crate::read::ReadError::StaleCursor)?;
     let facts = reader.run(&FEED, &args)?.rows;
-    Ok(draw::draw(&facts, clock, saved))
+    let choices = facts
+        .iter()
+        .filter_map(|fact| {
+            let Fact::Item {
+                id,
+                kind,
+                title,
+                heading,
+                ..
+            } = fact
+            else {
+                return None;
+            };
+            saved
+                .recipe
+                .parts
+                .iter()
+                .any(|part| {
+                    part.item_id.as_ref() == Some(id)
+                        && part.source.kind().is_some_and(|k| k.as_str() == kind)
+                })
+                .then(|| Choice {
+                    id: id.clone(),
+                    title: if title.is_empty() {
+                        heading.clone().unwrap_or_default()
+                    } else {
+                        title.clone()
+                    },
+                })
+        })
+        .collect();
+    Ok((draw::draw(&facts, clock, saved), choices))
 }
 
 #[must_use]
@@ -428,4 +467,32 @@ pub fn render_on(
         .ok_or(crate::read::ReadError::StaleCursor)?;
     let facts = crate::read::door::run_on(connection, &FEED, &args)?.rows;
     Ok(draw::draw(&facts, clock, saved))
+}
+
+#[derive(Debug)]
+pub struct Choice {
+    pub id: String,
+    pub title: String,
+}
+
+pub const CHOICES:Read<Choice>=read(
+    ReadDecl{
+        name:"widgets.choices",
+        shape:Shape::PagedList,
+        sql:"SELECT e.id,e.title,coalesce(nullif(e.title,''),n.sort_title,'') AS label
+             FROM entity e INDEXED BY entity_by_title LEFT JOIN note n ON n.id=e.id
+             WHERE e.kind=:source AND e.kind IN ('task_list','task_filter','person','note','goal','album')
+             AND e.deleted_at IS NULL AND (e.title,e.id)>(:a,:b)
+             ORDER BY e.title,e.id LIMIT :n",
+        params:&[param("source",ParamTy::Text)],
+        reads:&["entity","note"],
+        across:&[],
+        bound:50,cursor:&[crate::read::asc("title","a"),asc_id("id","b")]
+    },
+    |row|Ok(Choice{id:get_id(row,0)?,title:row.get(2)?})
+);
+
+#[must_use]
+pub const fn dependencies() -> &'static ReadDecl {
+    &FEED.decl
 }

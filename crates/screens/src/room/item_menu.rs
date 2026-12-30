@@ -186,6 +186,17 @@ impl<'a> ItemMenu<'a> {
     }
 
     #[must_use]
+    pub fn widget(self) -> Self {
+        let key = format!("settings/widgets/new/{}", self.id);
+        self.own(
+            "widget",
+            &crate::strings::settings::widget_add(EN),
+            "LayoutGrid",
+            Handler::Open(key),
+        )
+    }
+
+    #[must_use]
     pub fn own(mut self, name: &str, label: &str, icon: &str, handler: Handler) -> Self {
         let item = self.item(name, label, icon, handler);
         self.own.push(item);

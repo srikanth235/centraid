@@ -257,3 +257,159 @@ fn trash_refreshes_the_device_copy_and_wrong_vault_cannot_request_it() {
     assert_eq!(snapshot.cards[0].lines[0].text, "This item was deleted.");
     assert!(!snapshot.cards[0].spoken.contains("Sensitive"));
 }
+
+use super::promise_support::{last, open, push, rendered, send, tap as press, text_change};
+fn option(id: &str, value: &str) -> wire::room_event::Kind {
+    wire::room_event::Kind::Change(wire::RoomChange {
+        selector_id: id.to_string(),
+        seq: 1,
+        value: Some(wire::room_change::Value::Option(value.to_string())),
+    })
+}
+
+fn active(h: &Handle) -> Vec<centraid_domain::apps::widgets::Saved> {
+    centraid_domain::read::Reader::open(h.path())
+        .unwrap()
+        .all(
+            &centraid_domain::apps::widgets::SAVED,
+            &centraid_domain::read::Args::new(),
+        )
+        .unwrap()
+        .into_iter()
+        .filter(|s| !s.deleted)
+        .collect()
+}
+
+fn select_platform(h: &Handle, platform: &str, pin: bool) -> wire::RoomShown {
+    last(call(
+        h,
+        wire::room_request::Kind::Open(wire::RoomOpen {
+            key: "settings".into(),
+            root: true,
+            tab: "home".into(),
+            platform: platform.into(),
+            can_pin_widget: pin,
+            time_zone: "UTC".into(),
+            ..Default::default()
+        }),
+    ))
+}
+
+#[test]
+fn morning_editor_reorders_resizes_and_every_change_has_one_undo() {
+    use centraid_vault::commands::widget::{Size, Source};
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path(), "widget-settings");
+    let settings = select_platform(&h, "ios", true);
+    let page = last(send(&h, &settings, press("row/widgets")));
+    assert!(
+        rendered(&page).contains("start/morning"),
+        "{}",
+        rendered(&page)
+    );
+    let draft = last(send(&h, &page, press("start/morning")));
+    let resized = last(send(&h, &draft, option("field/size/choice", "medium")));
+    let toggled = last(send(&h, &resized, press("part/5")));
+    assert!(
+        rendered(&toggled).contains("Water today"),
+        "{}",
+        rendered(&toggled)
+    );
+    let reordered = last(send(&h, &toggled, press("up/5")));
+    let placement = last(send(&h, &reordered, press("form/save")));
+    let view = rendered(&placement);
+    assert!(
+        view.contains("Tap Edit, then Add Widget") && !view.contains("place/pin"),
+        "{view}"
+    );
+    let saved = active(&h);
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].recipe.size, Size::Medium);
+    assert_eq!(saved[0].recipe.parts[4].source, Source::Water);
+    let id = &saved[0].id;
+    let yours = last(send(&h, &placement, press("header/verb")));
+    assert!(!rendered(&yours).contains("start/morning"));
+    let editor = last(send(&h, &yours, press(&format!("widget/{id}"))));
+    let typed = last(send(&h, &editor, text_change("field/title", 1, "At dawn")));
+    let changed = last(send(&h, &typed, press("form/save")));
+    assert_eq!(active(&h)[0].title, "At dawn");
+    let restored = last(send(&h, &changed, press("status/undo")));
+    assert_eq!(active(&h)[0].title, "Morning", "{}", rendered(&restored));
+    let removed = last(send(
+        &h,
+        &restored,
+        press(&format!("widget/{id}/menu/trash")),
+    ));
+    assert!(active(&h).is_empty(), "{}", rendered(&removed));
+    let back = last(send(&h, &removed, press("status/undo")));
+    assert_eq!(active(&h).len(), 1);
+    let trash = last(send(&h, &back, press(&format!("widget/{id}/menu/trash"))));
+    let recovered = last(send(&h, &trash, press(&format!("restore/{id}"))));
+    assert_eq!(active(&h).len(), 1);
+    send(&h, &recovered, press("status/undo"));
+    assert!(active(&h).is_empty());
+}
+
+#[test]
+fn android_placement_is_opt_in_and_create_can_be_undone_from_placement() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path(), "widget-pin");
+    let settings = select_platform(&h, "android", true);
+    let page = last(send(&h, &settings, press("row/widgets")));
+    let new = last(send(&h, &page, press("start/week")));
+    let placement = last(send(&h, &new, press("form/save")));
+    let response = send(&h, &placement, press("place/pin"));
+    let id = active(&h)[0].id.clone();
+    assert!(response.effects.iter().any(|e|matches!(&e.kind,Some(wire::shell_effect::Kind::PinWidget(p)) if p.id==id && p.owner_vault_id==h.device_vault_id())));
+    select_platform(&h, "android", false);
+    let manual = push(&h, &format!("settings/widgets/place/{id}"));
+    assert!(!rendered(&manual).contains("place/pin"));
+    let page = open(&h, "settings/widgets");
+    let draft = last(send(&h, &page, press("start/evening")));
+    let placement = last(send(&h, &draft, press("form/save")));
+    send(&h, &placement, press("status/undo"));
+    assert_eq!(active(&h).len(), 1);
+}
+
+#[test]
+fn custom_starts_empty_picks_a_list_and_saves_a_live_recipe() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path(), "widget-pick");
+    let list = command(
+        &h,
+        "container.create",
+        json!({"kind":"task_list","title":"Errands"}),
+        "list",
+    );
+    let id = list["id"].as_str().unwrap();
+    command(
+        &h,
+        "task.add",
+        json!({"title":"Oat milk","parent_id":id}),
+        "task",
+    );
+    let list_page = open(&h, &format!("reminders/list/{id}"));
+    assert!(
+        rendered(&list_page).contains("Add as widget"),
+        "{}",
+        rendered(&list_page)
+    );
+    let page = open(&h, "settings/widgets");
+    let new = last(send(&h, &page, press("start/mix")));
+    assert!(rendered(&new).contains("Choose at least one part"));
+    let picker = last(send(&h, &new, press("part/add")));
+    let lists = last(send(&h, &picker, press("part/6")));
+    let chosen = last(send(&h, &lists, press(&format!("choose/{id}"))));
+    assert!(
+        rendered(&chosen).contains("Oat milk"),
+        "{}",
+        rendered(&chosen)
+    );
+    let named = last(send(
+        &h,
+        &chosen,
+        text_change("field/title", 1, "Groceries"),
+    ));
+    send(&h, &named, press("form/save"));
+    assert_eq!(active(&h)[0].recipe.parts[0].item_id.as_deref(), Some(id));
+}
