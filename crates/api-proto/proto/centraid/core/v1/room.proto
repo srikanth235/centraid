@@ -3823,6 +3823,7 @@ message MemberWidgetLine {
   string photo_id = 7;
   string open_token = 8;
   MemberWidgetButton button = 9;
+  string unit = 110;
 }
 
 message MemberWidgetCard {

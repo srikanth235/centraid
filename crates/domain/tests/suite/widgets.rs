@@ -150,10 +150,14 @@ fn goal_amounts_off_strips_the_progress_value_and_the_spoken_amount() {
     let mut saved = single(Source::Goal, goal);
     let a = widgets::render(&w.reader(), &clock(&zone), &saved).unwrap();
     assert!(a.lines[0].percent.is_none());
+    assert!(!a.lines[0].text.chars().any(char::is_numeric));
+    assert!(!a.lines[0].detail.chars().any(char::is_numeric));
     assert!(!a.spoken.chars().any(char::is_numeric));
     saved.recipe.show_amounts = true;
     let b = widgets::render(&w.reader(), &clock(&zone), &saved).unwrap();
     assert_eq!(b.lines[0].percent, Some(52));
+    assert!(b.lines[0].text.contains("42,000"));
+    assert!(b.lines[0].detail.contains("80,000"));
     assert!(b.spoken.contains("52 percent saved"));
 }
 

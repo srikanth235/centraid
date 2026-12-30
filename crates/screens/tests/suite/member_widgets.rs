@@ -67,6 +67,7 @@ fn glass_is_once_even_when_delivered_again_after_restart() {
     let _other = create(&h, "Never placed", json!({"source":"events","style":"row"}));
     let cards = place(&h, &[&id, &id]);
     assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].lines[0].unit, "litres");
     let button = cards[0].lines[0].button.as_ref().unwrap();
     let result = tap(&h, &id, &button.token);
     assert!(result.committed, "{result:?}");

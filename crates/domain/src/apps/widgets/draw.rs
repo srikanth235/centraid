@@ -47,6 +47,7 @@ pub struct Line {
     pub style: Style,
     pub text: String,
     pub detail: String,
+    pub unit: String,
     pub spoken: String,
     pub percent: Option<u32>,
     pub photo: Option<String>,
@@ -78,6 +79,7 @@ impl Line {
             text,
             detail,
             spoken,
+            unit: String::new(),
             percent: None,
             photo: None,
             open: Target::Open(part.source, id.to_owned()),
@@ -339,7 +341,16 @@ impl Drawing<'_> {
                         || format!("Birthday · {day}"),
                         |years| format!("Turns {years} on {day}"),
                     );
-                    Line::new(part, id, &format!("{title} · {label}"), &detail)
+                    let mut line = Line::new(part, id, &format!("{title} · {label}"), &detail);
+                    if self.saved.recipe.layout == Layout::Single {
+                        if days < 2 {
+                            line.text = label;
+                        } else {
+                            line.text = days.to_string();
+                            line.unit = "days".into();
+                        }
+                    }
+                    line
                 } else {
                     Line::new(part, id, title, "Add a birthday")
                 }
@@ -371,6 +382,10 @@ impl Drawing<'_> {
                         money(*target, currency)
                     );
                     let mut line = Line::new(part, id, &name, &detail);
+                    if self.saved.recipe.layout == Layout::Single {
+                        line.text = money(*saved, currency);
+                        line.detail = format!("of {}", money(*target, currency));
+                    }
                     line.percent = Some(pct);
                     line.spoken = format!("{}. {pct} percent saved.", line.spoken);
                     line
@@ -416,15 +431,17 @@ impl Drawing<'_> {
         for f in self.facts {
             if let Fact::Water(ml, count) = f {
                 let litres = ml / 1000.0;
-                let text = format!(
-                    "{litres} {}",
-                    if (*ml - 1000.0).abs() < f64::EPSILON {
-                        "litre"
-                    } else {
-                        "litres"
-                    }
-                );
-                let mut row = Line::new(part, "", &text, "Water today");
+                let unit = if (*ml - 1000.0).abs() < f64::EPSILON {
+                    "litre"
+                } else {
+                    "litres"
+                };
+                let mut row = Line::new(part, "", &format!("{litres} {unit}"), "Water today");
+                if part.style == Style::Number && self.saved.recipe.layout == Layout::Single {
+                    row.text = litres.to_string();
+                    row.unit = unit.into();
+                    row.detail.clear();
+                }
                 if part.button == Some(Button::Glass) {
                     row.button = Some(Action::new(
                         "Glass",
@@ -629,7 +646,7 @@ pub(super) fn draw(facts: &[Fact], clock: &Clock<'_>, saved: &Saved) -> Widget {
             "Friday",
             "Saturday",
         ][index];
-        view.subtitle = format!("{weekday} {}", wall.day);
+        view.subtitle = std::mem::replace(&mut view.title, format!("{weekday} {}", wall.day));
     }
     let mut drawing = Drawing {
         facts,

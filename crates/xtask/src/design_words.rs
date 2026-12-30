@@ -25,7 +25,7 @@ pub const WORDS_SOURCE: &str = "crates/screens/src/strings/shared.rs";
 
 /// A word the kit shares with one screen's own catalogue is read from there,
 /// as `<module>::<key>`, rather than spelled twice in Rust.
-pub const OTHER_SOURCES: [(&str, &str); 10] = [
+pub const OTHER_SOURCES: [(&str, &str); 11] = [
     ("calendar", "crates/screens/src/strings/calendar.rs"),
     ("docs", "crates/screens/src/strings/docs.rs"),
     ("home", "crates/screens/src/strings/home.rs"),
@@ -36,11 +36,12 @@ pub const OTHER_SOURCES: [(&str, &str); 10] = [
     ("photos", "crates/screens/src/strings/photos.rs"),
     ("reminders", "crates/screens/src/strings/reminders.rs"),
     ("room", "crates/screens/src/strings/room.rs"),
+    ("widgets", "crates/screens/src/strings/widgets.rs"),
 ];
 
 /// Member name to the Rust key. Exactly the words a native kit view reads; a
 /// word nothing native draws stays Rust's alone.
-const CONSTANTS: [(&str, &str); 112] = [
+const CONSTANTS: [(&str, &str); 121] = [
     ("ADD_ATTACHMENT", "kit_add_attachment"),
     ("ALL_DAY", "all_day"),
     ("BACK", "back"),
@@ -151,6 +152,18 @@ const CONSTANTS: [(&str, &str); 112] = [
         "WIDGET_REMINDERS_DESCRIPTION",
         "room::widget_reminders_description",
     ),
+    ("WIDGET_MEMBER", "room::widget_member"),
+    (
+        "WIDGET_MEMBER_DESCRIPTION",
+        "room::widget_member_description",
+    ),
+    ("WIDGET_CHOOSE", "room::widget_choose"),
+    ("WIDGET_OPEN", "room::widget_open_centraid"),
+    ("WIDGET_SMALL", "widgets::small"),
+    ("WIDGET_MEDIUM", "widgets::medium"),
+    ("WIDGET_LARGE", "widgets::large"),
+    ("WIDGET_CHOOSE_ANOTHER", "room::widget_choose_another"),
+    ("WIDGET_EMPTY", "room::widget_empty"),
     ("WIDGET_TODAY", "room::widget_today"),
     (
         "WIDGET_UP_NEXT_DESCRIPTION",
@@ -599,7 +612,10 @@ pub fn kotlin(words: &KitWords) -> String {
 /// their labels and descriptions are emitted as XML resources from Rust copy.
 #[must_use]
 pub fn android_xml(words: &KitWords) -> String {
-    const RESOURCES: [(&str, &str); 6] = [
+    const RESOURCES: [(&str, &str); 9] = [
+        ("widget_member", "WIDGET_MEMBER"),
+        ("widget_member_description", "WIDGET_MEMBER_DESCRIPTION"),
+        ("widget_choose", "WIDGET_CHOOSE"),
         ("widget_today", "WIDGET_TODAY"),
         ("widget_today_description", "WIDGET_UP_NEXT_DESCRIPTION"),
         ("widget_reminders", "WIDGET_REMINDERS"),

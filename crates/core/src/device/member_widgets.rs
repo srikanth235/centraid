@@ -112,6 +112,7 @@ impl Targets {
                 icon: icon(line.source).to_owned(),
                 text: line.text.clone(),
                 detail: line.detail.clone(),
+                unit: line.unit.clone(),
                 spoken: line.spoken.clone(),
                 percent: line.percent,
                 photo_id: line.photo.clone().unwrap_or_default(),
