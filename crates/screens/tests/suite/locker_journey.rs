@@ -489,6 +489,13 @@ fn the_export_page_warns_in_amber_and_holds_one_card_of_what_leaves_the_format_a
             ("Where", "Where you choose", true),
         ]
     );
+    assert!(
+        card.facts[0]
+            .note
+            .contains("Passkey keys and the files you added stay out."),
+        "{}",
+        card.facts[0].note
+    );
     let room = export.room.as_ref().unwrap();
     assert_eq!(room.foot.as_ref().unwrap().label, "Write the file");
     assert_eq!(
