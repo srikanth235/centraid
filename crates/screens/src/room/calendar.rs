@@ -1759,19 +1759,21 @@ impl RoomScreen for CalendarRoot {
                 && let Some(md) = day.get(5..10)
                 && let Some((date_year, _, _)) = parse_ymd(day)
             {
-                let mut dates = match b.run(
+                let mut dates = match read_all_pages(
+                    b,
                     &reads::PERSON_DATES_ON_MD,
-                    &Args::new().text("md", md).int("year", i64::from(date_year)),
+                    Args::new().text("md", md).int("year", i64::from(date_year)),
                 ) {
-                    Ok(page) => page.rows,
+                    Ok(dates) => dates,
                     Err(error) => return calendar_failed(b, &error.0),
                 };
                 if md == "02-28" && !is_leap_year(date_year) {
-                    let feb_29 = match b.run(
+                    let feb_29 = match read_all_pages(
+                        b,
                         &reads::PERSON_DATES_FEB29,
-                        &Args::new().int("year", i64::from(date_year)),
+                        Args::new().int("year", i64::from(date_year)),
                     ) {
-                        Ok(answer) => answer.rows,
+                        Ok(dates) => dates,
                         Err(error) => return calendar_failed(b, &error.0),
                     };
                     dates.extend(feb_29);

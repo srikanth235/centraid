@@ -3,7 +3,9 @@
 use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, exported, plain};
-use crate::read::{DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, param, read};
+use crate::read::{
+    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, asc_int, param, read,
+};
 
 use super::{Item, Trashed, id, instant, opt_id, opt_instant, photos, trash};
 
@@ -723,18 +725,22 @@ pub const SNOOZE: Read<SnoozeRow> = read(
 pub const PERSON_DATES_ON_MD: Read<PersonDateOnDay> = read(
     ReadDecl {
         name: "calendar.person_dates_on_md",
-        shape: Shape::BoundedChild,
-        sql: "SELECT d.id, d.person_id, e.title AS person_name, d.kind, d.label, d.date \
+        shape: Shape::PagedList,
+        sql: "SELECT d.id, d.person_id, e.title AS person_name, d.kind, d.label, d.date, d.rowid AS date_row \
               FROM person_date d INDEXED BY person_date_by_day CROSS JOIN entity e ON e.id = d.person_id \
               WHERE substr(d.date, -5) = :md \
+                AND (d.person_id, d.rowid) > (:after_person, :after_row) \
                 AND (substr(d.date, 1, 2) = '--' OR substr(d.date, 1, 4) <= printf('%04d', :year)) \
                 AND e.deleted_at IS NULL \
-              ORDER BY d.person_id ASC LIMIT 201",
+              ORDER BY d.person_id, d.rowid LIMIT :n",
         params: &[param("md", ParamTy::Text), param("year", ParamTy::Int)],
         reads: &[],
         across: &["person_date", "entity"],
         bound: 200,
-        cursor: &[],
+        cursor: &[
+            asc_id("person_id", "after_person"),
+            asc_int("date_row", "after_row"),
+        ],
     },
     PersonDateOnDay::of,
 );
@@ -742,18 +748,22 @@ pub const PERSON_DATES_ON_MD: Read<PersonDateOnDay> = read(
 pub const PERSON_DATES_FEB29: Read<PersonDateOnDay> = read(
     ReadDecl {
         name: "calendar.person_dates_feb29",
-        shape: Shape::BoundedChild,
-        sql: "SELECT d.id, d.person_id, e.title AS person_name, d.kind, d.label, d.date \
+        shape: Shape::PagedList,
+        sql: "SELECT d.id, d.person_id, e.title AS person_name, d.kind, d.label, d.date, d.rowid AS date_row \
               FROM person_date d INDEXED BY person_date_by_day CROSS JOIN entity e ON e.id = d.person_id \
               WHERE substr(d.date, -5) = '02-29' \
+                AND (d.person_id, d.rowid) > (:after_person, :after_row) \
                 AND (substr(d.date, 1, 2) = '--' OR substr(d.date, 1, 4) <= printf('%04d', :year)) \
                 AND e.deleted_at IS NULL \
-              ORDER BY d.person_id ASC LIMIT 201",
+              ORDER BY d.person_id, d.rowid LIMIT :n",
         params: &[param("year", ParamTy::Int)],
         reads: &[],
         across: &["person_date", "entity"],
         bound: 200,
-        cursor: &[],
+        cursor: &[
+            asc_id("person_id", "after_person"),
+            asc_int("date_row", "after_row"),
+        ],
     },
     PersonDateOnDay::of,
 );

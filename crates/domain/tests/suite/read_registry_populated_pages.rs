@@ -811,6 +811,11 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         "person.add_date",
         json!({ "id": person, "kind": "anniversary", "date": "06-15", "reminders": [1440] }),
     );
+    world.ok(
+        "person.add_date",
+        json!({ "id": person, "kind": "other", "date": "--02-29" }),
+    );
+    world.made("person.add", json!({ "title": "Person 0000" }));
     let trashed_event = id_for(&world, "event");
     world.ok("entity.trash", json!({ "id": trashed_event }));
     world.ok(

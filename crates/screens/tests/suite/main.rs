@@ -99,6 +99,7 @@ mod people_import;
 mod people_photo;
 mod people_picker;
 mod people_touch_kinds;
+mod people_volume;
 mod permission_words;
 mod person_edit_form;
 mod person_links;

@@ -333,7 +333,7 @@ pub const ROSTER: Read<RosterPerson> = read(
                      p.last_touch_at AS last_touch \
               FROM entity e INDEXED BY entity_by_title_nocase JOIN person p ON p.id = e.id \
               WHERE e.kind = 'person' AND e.deleted_at IS NULL \
-                AND ((e.title COLLATE NOCASE),e.created_at,e.id) > (:a COLLATE NOCASE,:b,:c) \
+                AND (e.title,e.created_at,e.id) > (:a COLLATE NOCASE,:b,:c) \
               ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT :n",
         params: &[],
         reads: &["person"],
@@ -388,7 +388,7 @@ pub const DERIVED_CONTACTS: Read<DerivedContact> = read(
             contact_dates!(),
             " FROM entity e INDEXED BY entity_by_title_nocase \
               WHERE e.kind = 'person' AND e.deleted_at IS NULL \
-                AND ((e.title COLLATE NOCASE),e.created_at,e.id) > (:a COLLATE NOCASE,:b,:c) \
+                AND (e.title,e.created_at,e.id) > (:a COLLATE NOCASE,:b,:c) \
               ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT :n"
         ),
         params: &[
@@ -492,11 +492,11 @@ pub const UPCOMING_DATES: Read<super::calendar::PersonDateOnDay> = read(
     ReadDecl {
         name: "people.upcoming_dates",
         shape: Shape::PagedList,
-        sql: "SELECT d.id, d.person_id, e.title AS person_name, d.kind, d.label, d.date, \
-                     substr(d.date, -5) AS md \
+        sql: "WITH dates AS NOT MATERIALIZED ( \
+              SELECT d.id, d.person_id, e.title AS person_name, d.kind, d.label, d.date, \
+                     substr(d.date, -5) AS md, d.rowid AS date_row \
               FROM person_date d INDEXED BY person_date_by_day CROSS JOIN entity e ON e.id = d.person_id \
-              WHERE substr(d.date, -5) >= :from_md AND substr(d.date, -5) <= :to_md \
-                AND (substr(d.date, -5), d.person_id) > (:after_md, :after_person) \
+              WHERE substr(d.date, -5) <= :to_md \
                 AND e.deleted_at IS NULL \
                 AND (EXISTS (SELECT 1 FROM reminder r INDEXED BY reminder_key \
                              WHERE r.entity_id = d.person_id AND r.date_id = d.id) \
@@ -504,7 +504,14 @@ pub const UPCOMING_DATES: Read<super::calendar::PersonDateOnDay> = read(
                          AND EXISTS (SELECT 1 FROM birthday_alert WHERE id = 1 AND is_on = 1) \
                          AND d.person_id IS NOT (SELECT self_id FROM vault WHERE id = 1) \
                          AND NOT EXISTS (SELECT 1 FROM birthday_alert_off o WHERE o.person_id = d.person_id))) \
-              ORDER BY substr(d.date, -5) ASC, d.person_id ASC LIMIT :n",
+              ) \
+              SELECT * FROM (SELECT * FROM dates WHERE md = max(:from_md, :after_md) \
+                             AND (person_id, date_row) > (:after_person, :after_row) \
+                             ORDER BY person_id, date_row LIMIT :n) \
+              UNION ALL \
+              SELECT * FROM (SELECT * FROM dates WHERE md > max(:from_md, :after_md) \
+                             ORDER BY md, person_id, date_row LIMIT :n) \
+              LIMIT :n",
         params: &[
             param("from_md", ParamTy::Text),
             param("to_md", ParamTy::Text),
@@ -512,7 +519,11 @@ pub const UPCOMING_DATES: Read<super::calendar::PersonDateOnDay> = read(
         reads: &["reminder", "birthday_alert", "birthday_alert_off"],
         across: &["person_date", "entity", "vault"],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("md", "after_md"), asc_id("person_id", "after_person")],
+        cursor: &[
+            asc("md", "after_md"),
+            asc_id("person_id", "after_person"),
+            asc_int("date_row", "after_row"),
+        ],
     },
     super::calendar::PersonDateOnDay::of,
 );
@@ -1015,20 +1026,30 @@ pub struct Double {
 pub const DOUBLES: Read<Double> = read(
     ReadDecl {
         name: "people.doubles",
-        shape: Shape::BoundedChild,
-        sql: "SELECT a.id AS held, b.id AS twin, a.title AS title \
+        shape: Shape::PagedList,
+        sql: "SELECT a.id AS held, b.id AS twin, a.title AS title, \
+                     a.created_at AS held_at, a.n AS held_row, b.created_at AS twin_at \
               FROM entity a INDEXED BY entity_by_title_nocase \
               CROSS JOIN entity b INDEXED BY entity_by_title_nocase \
                 ON b.kind = 'person' AND b.title = a.title COLLATE NOCASE \
                AND (b.created_at, b.id) > (a.created_at, a.id) AND b.deleted_at IS NULL \
               WHERE a.kind = 'person' AND a.deleted_at IS NULL AND a.title <> '' \
+                AND (a.title, a.created_at, a.id, a.n, b.created_at, b.id) \
+                  > (:after_title COLLATE NOCASE, :after_at, :after_id, :after_row, :twin_at, :twin_id) \
                 AND NOT EXISTS (SELECT 1 FROM vault v WHERE v.id = 1 AND v.self_id IN (a.id, b.id)) \
-              LIMIT 51",
+              ORDER BY a.title COLLATE NOCASE, a.created_at, a.id, a.n, b.created_at, b.id LIMIT :n",
         params: &[],
         reads: &["entity", "vault"],
         across: &[],
         bound: 50,
-        cursor: &[],
+        cursor: &[
+            asc("title", "after_title"),
+            asc_int("held_at", "after_at"),
+            asc_id("held", "after_id"),
+            asc_int("held_row", "after_row"),
+            asc_int("twin_at", "twin_at"),
+            asc_id("twin", "twin_id"),
+        ],
     },
     |row| {
         Ok(Double {

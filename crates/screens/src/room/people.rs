@@ -70,14 +70,19 @@ const EN: Locale = Locale::En;
 const MAX_PERSON_CHILDREN: usize = 500;
 const MAX_ROSTER_PEOPLE: usize = 10_000;
 
-fn read_person_pages_up_to<R: 'static>(
+fn read_roster_pages<R: 'static>(
     b: &mut Build<'_>,
     read: &Read<R>,
     base: Args,
-    limit: usize,
+    person_id: impl Fn(&R) -> &str,
 ) -> Result<Vec<R>, super::door::Refused> {
-    let answer = b.pages(read, &base, limit + 1, LastPage::Keep)?;
-    if answer.rows.len() > limit {
+    let answer = b.pages(read, &base, MAX_ROSTER_PEOPLE + 1, LastPage::Keep)?;
+    if answer.rows.len() <= MAX_ROSTER_PEOPLE {
+        return Ok(answer.rows);
+    }
+    let card = b.run(&reads::SELF_ID, &Args::new())?.rows.pop();
+    let includes_card = card.is_some_and(|me| answer.rows.iter().any(|row| person_id(row) == me.0));
+    if answer.next.is_some() || answer.rows.len() - usize::from(includes_card) > MAX_ROSTER_PEOPLE {
         return Err(super::door::Refused(shared::read_failed(EN)));
     }
     Ok(answer.rows)
@@ -88,7 +93,11 @@ pub(super) fn read_person_pages<R: 'static>(
     read: &Read<R>,
     base: Args,
 ) -> Result<Vec<R>, super::door::Refused> {
-    read_person_pages_up_to(b, read, base, MAX_PERSON_CHILDREN)
+    let answer = b.pages(read, &base, MAX_PERSON_CHILDREN + 1, LastPage::Keep)?;
+    if answer.rows.len() > MAX_PERSON_CHILDREN {
+        return Err(super::door::Refused(shared::read_failed(EN)));
+    }
+    Ok(answer.rows)
 }
 
 const PREVIEW_LIMIT: usize = 3;
@@ -552,7 +561,7 @@ fn with_derived_contacts(b: &mut Build<'_>, people: &mut [reads::RosterPerson]) 
         [person] => b
             .run(&reads::DERIVED_CONTACT, &args.text("person", &person.id))
             .map(|answer| answer.rows),
-        _ => read_person_pages_up_to(b, &reads::DERIVED_CONTACTS, args, MAX_ROSTER_PEOPLE),
+        _ => read_roster_pages(b, &reads::DERIVED_CONTACTS, args, |row| &row.id),
     };
     let Ok(rows) = rows else { return };
     let derived: BTreeMap<_, _> = rows.iter().map(|row| (row.id.as_str(), row)).collect();
@@ -731,7 +740,11 @@ fn upcoming_dates(
     let Some(end) = crate::kit::civil::plus_days(today, UPCOMING_DAYS) else {
         return Vec::new();
     };
-    let to = end.get(5..10).unwrap_or("12-31").to_owned();
+    let to = match end.get(5..10) {
+        Some("02-28") => "02-29",
+        other => other.unwrap_or("12-31"),
+    }
+    .to_owned();
     let ranges = if to.as_str() >= from {
         vec![(from.to_owned(), to)]
     } else {
@@ -743,8 +756,8 @@ fn upcoming_dates(
     let mut out = Vec::new();
     for (from_md, to_md) in ranges {
         let args = Args::new().text("from_md", &from_md).text("to_md", &to_md);
-        if let Ok(answer) = b.run(&reads::UPCOMING_DATES, &args) {
-            for date in answer.rows {
+        if let Ok(dates) = b.all(&reads::UPCOMING_DATES, &args) {
+            for date in dates {
                 let md = date
                     .date
                     .get(date.date.len().saturating_sub(5)..)
@@ -981,8 +994,8 @@ impl RoomScreen for TouchPage {
             .title(&words::tab_touch(EN))
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN));
         frame = frame.band(people_band(b, TOUCH));
-        let read = read_person_pages_up_to(b, &reads::ROSTER, Args::new(), MAX_ROSTER_PEOPLE)
-            .and_then(|roster| {
+        let read =
+            read_roster_pages(b, &reads::ROSTER, Args::new(), |row| &row.id).and_then(|roster| {
                 let recent = b.run(&reads::RECENT_TOUCHES, &Args::new())?;
                 Ok((roster, recent.rows))
             });
@@ -1571,15 +1584,14 @@ impl RoomScreen for PeopleList {
             return frame.ready(results).build();
         }
 
-        let mut window =
-            match read_person_pages_up_to(b, &reads::ROSTER, Args::new(), MAX_ROSTER_PEOPLE) {
-                Ok(rows) => rows,
-                Err(refused) => {
-                    return frame
-                        .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                        .build();
-                }
-            };
+        let mut window = match read_roster_pages(b, &reads::ROSTER, Args::new(), |row| &row.id) {
+            Ok(rows) => rows,
+            Err(refused) => {
+                return frame
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
 
         let self_id = b
             .run(&reads::SELF_ID, &Args::new())
