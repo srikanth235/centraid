@@ -10,6 +10,7 @@ import "centraid/core/v1/assist.proto";
 import "centraid/core/v1/chat_screens.proto";
 import "centraid/core/v1/content.proto";
 import "centraid/core/v1/kit_screens.proto";
+import "centraid/core/v1/locker_fill.proto";
 import "centraid/core/v1/route.proto";
 
 enum RoomKind {
@@ -322,7 +323,16 @@ message RoomBlock {
     RoomPdfPages pdf_pages = 89;
     RoomSignature signature = 90;
     RoomPhotoCircle photo_circle = 97;
+    RoomMade made = 120;
   }
+}
+
+// WHAT LOCKER MADE, alone in a card with the key that makes another. Drawn in even letters, larger when
+// `large` (a PIN).
+message RoomMade {
+  string text = 1;
+  bool large = 2;
+  RoomAction again = 3;
 }
 
 // A MONTH IN A CARD: its title between a key back and a key forward, the weekday letters, and a cell
@@ -766,6 +776,9 @@ message RoomVideoTrim {
   RoomAction start_later = 11;
   RoomAction end_earlier = 12;
   RoomAction end_later = 13;
+  // The same two times for a screen reader: "11 seconds".
+  string start_spoken = 14;
+  string end_spoken = 15;
 }
 
 // A PERSON'S PICTURE BEING CUT (`PersonPhotoCrop`): the circle stays where it is, and the photo moves
@@ -1717,6 +1730,7 @@ message RoomField {
     RoomItemPick item = 15;
     RoomFilePick file = 16;
     RoomSecret secret = 17;
+    RoomSlider slider = 18;
   }
   // A unit drawn after the input, on the label's line: "Every [2] weeks".
   string suffix = 63;
@@ -1734,6 +1748,14 @@ message RoomField {
   RoomAction accessory = 68;
   // The record's own title (a task, an event): drawn larger and bold. Every other field is plain.
   bool title = 69;
+}
+
+// A whole number between two ends, moved one step at a time. The value is drawn beside the label and sent
+// back as `RoomChange.integer`.
+message RoomSlider {
+  int64 value = 1;
+  int64 least = 2;
+  int64 most = 3;
 }
 
 message RoomFieldGroup {
@@ -2041,6 +2063,8 @@ message RoomWall {
   RoomAction unlock = 3;
   string failure = 4;
   string note = 5;
+  // Run `unlock` as the page appears, once, without a tap.
+  bool ask_now = 6;
 }
 
 message RoomTile {
@@ -2970,6 +2994,8 @@ message RoomPhotoMeasured {
   bool high_dynamic_range = 4;
   // The video has no sound to keep.
   bool silent = 5;
+  // This phone cannot write a video in a high dynamic range, so one it encodes again loses it.
+  bool standard_range_only = 6;
 }
 
 // How many pixels of the phone's small copy of the original, before any edit, have each brightness:
@@ -3199,6 +3225,9 @@ message RoomOpen {
   repeated string cannot_open = 13;
   // This phone's PDF renderer cannot say where words stand on a page: no screen offers to find any.
   bool no_pdf_search = 14;
+  // The phone's own pickers take the app out of front, which locks Locker: no Locker page that has to
+  // stay open offers one.
+  bool pickers_leave = 15;
   bool can_pin_widget = 110;
 }
 
@@ -3326,6 +3355,9 @@ message ShellEffect {
     DeleteModelFile delete_model_file = 19;
     ShellSetAppIcon set_app_icon = 42;
     ShellCurrentLocation current_location = 43;
+    ShellFillAnswer fill_answer = 44;
+    ShellShowSealedFile show_sealed_file = 45;
+    ShellScanCode scan_code = 46;
     PinMemberWidget pin_widget = 110;
   }
 }
@@ -3342,6 +3374,35 @@ message ShellSetAppIcon {
 message ShellModelDownloadPause {
   string name = 1;
   string models_dir = 2;
+}
+
+// Show a file kept in Locker, from these bytes alone. The shell shields it from capture, offers no share,
+// save or copy, writes it nowhere and drops it when it closes, the app leaves the screen, or the room that
+// asked turns into Locker's wall. Answered with `ShellPreviewClosed` or `ShellFailed`.
+message ShellShowSealedFile {
+  string name = 1;
+  string media_type = 2;
+  ShellPreviewKind kind = 3;
+  bytes data = 4;
+}
+
+// Read one QR code with the camera, or from a picture. The shell draws these words and nothing it read, and
+// answers `ShellScanned`, or `ShellFailed` when closed or not allowed. A phone with no camera draws the
+// page without one. A picture is read and kept nowhere.
+message ShellScanCode {
+  string title = 1;
+  string body = 2;
+  string close_label = 3;
+  string light_label = 4;
+  string picture_label = 5;
+  string type_label = 6;
+}
+
+message ShellScanned {
+  // The code's text. Empty when the chosen picture holds no code.
+  string text = 1;
+  // The member would rather type it.
+  bool type_instead = 2;
 }
 
 // The original vault file stays local. Keep its MIME type for Share even if the
@@ -3438,8 +3499,8 @@ message ShellPhoneWatch {
   repeated string folder_refs = 3;
 }
 
-// Open the OS settings page where the member can allow `system` (a store, `notifications`, `photos`
-// or `camera`); empty is the app's own page. Answered with `ShellDone`.
+// Open the OS settings page where the member can allow `system` (a store, `notifications`, `photos`,
+// `camera` or `autofill`); empty is the app's own page. Answered with `ShellDone`.
 message ShellOpenSettings {
   string system = 1;
   // Open the phone's own page for choosing which photos Centraid sees instead (`camera_roll`).
@@ -3507,10 +3568,15 @@ message ShellPickPhoto {
   bool for_chat = 3;
   // Take one photo with the camera instead. It never enters the phone's own library.
   bool camera = 4;
+  // As `ShellPickFile.temporary`.
+  bool temporary = 5;
 }
 
 // The document scanner. Answered with `ShellPicked` (one page per item).
-message ShellScanDocument {}
+message ShellScanDocument {
+  // As `ShellPickFile.temporary`.
+  bool temporary = 1;
+}
 
 // Draw an edited copy from exactly one local `path` or library `os_ref`, in the order
 // `RoomPhotoColours` states, and name it `name`: a JPEG of a photo, or a video when `cut` is set. The
@@ -3542,16 +3608,19 @@ message ShellRenderEdit {
   string progress_selector_id = 15;
   // The part of a video to keep. Absent for a photo.
   RoomVideoCut cut = 16;
-  // No frame changes: the phone may cut without encoding again, as long as the new video starts and
-  // ends where `cut` says. When false, encode once, at the original's frame rate.
+  // No frame changes: the phone copies the frames instead of encoding them again, as long as the new
+  // file then holds no picture or sound from outside `cut`. When false, encode once, at the original's
+  // frame rate.
   bool copy_frames = 17;
   // The size to save. A video's are even. 0 when `copy_frames` is set, and when the original's size is
   // not known: then the phone works them out by the same rounding, a video's down to even.
   uint32 out_width = 18;
   uint32 out_height = 19;
-  // The colours of a high dynamic range video change, so it is saved in the standard range. When
-  // false the range is kept.
+  // A high dynamic range video is saved in the standard range, because its colours change or because
+  // the phone can write no other. When false the range is kept.
   bool standard_range = 20;
+  // The original's, because a file in the store has no name to tell it by.
+  string media_type = 21;
 }
 
 // Copy to the clipboard. `sealed` marks it sensitive; it is cleared after `lease_s` seconds if still ours.
@@ -3592,6 +3661,8 @@ message ShellModelDownload {
 }
 
 // What the OS says about a grant (`notifications`, `photos`, `camera`, or a store). Answered with `ShellGrant`.
+// `autofill` asks whether the phone fills in other apps from Centraid: LIMITED is on for names, passwords
+// and codes on a phone that takes no passkeys from an app, UNAVAILABLE a phone that cannot be told to.
 message ShellPermissionStatus {
   string kind = 1;
 }
@@ -3661,6 +3732,7 @@ message ShellEffectResult {
     ShellPhotoDeleted photo_deleted = 7;
     ShellPreviewClosed preview_closed = 8;
     ShellPosition position = 9;
+    ShellScanned scanned = 10;
   }
 }
 

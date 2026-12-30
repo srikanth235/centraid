@@ -141,12 +141,16 @@ private fun affine(a: Float, b: Float, x: Float, c: Float, d: Float, y: Float): 
 private const val ONE = 4096
 private const val COLOUR_ROWS = 64
 
-internal class PhotoColours(matrix: IntArray, curve: IntArray, val unchanged: Boolean) {
+internal class PhotoColours(private val matrix: IntArray, val curve: IntArray, val unchanged: Boolean) {
     private val parts = Array(9) { at ->
         val by = matrix[at / 3 * 5 + at % 3]
         IntArray(256) { by * curve[it] }
     }
     private val added = IntArray(3) { matrix[it * 5 + 4] + matrix[it * 5 + 3] * 255 + ONE / 2 }
+
+    /** The same numbers for a video's shader: the matrix a column at a time, then what is added. */
+    val columns: FloatArray get() = FloatArray(9) { matrix[it % 3 * 5 + it / 3].toFloat() }
+    val addedAfter: FloatArray get() = FloatArray(3) { added[it].toFloat() }
 
     fun colour(pixels: IntArray, count: Int = pixels.size) {
         if (unchanged) return

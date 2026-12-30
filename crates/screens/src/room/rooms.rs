@@ -27,6 +27,13 @@ pub enum Move {
     Reload,
 }
 
+/// What closes after five idle minutes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Secret {
+    Locker,
+    Fill,
+}
+
 /// The room on top of a tab, as the shell draws it.
 #[derive(Debug, Clone)]
 pub struct Shown {
@@ -531,7 +538,7 @@ impl Rooms {
             unread: None,
         };
         rebuild(&mut entry, door)?;
-        Self::check_location(&mut entry, door);
+        Self::check_grant(&mut entry, door);
         self.next += 1;
         if !replace && let Some(stack) = self.stacks.get_mut(tab) {
             for old in stack {
@@ -590,8 +597,10 @@ impl Rooms {
         Ok(self.shown(tab, movement))
     }
 
-    fn check_location(entry: &mut Entry, door: &dyn Door) {
-        if let Some(check) = super::location::check(&entry.screen.key(), door) {
+    fn check_grant(entry: &mut Entry, door: &dyn Door) {
+        let key = entry.screen.key();
+        if let Some(check) = super::location::check(&key, door).or_else(|| super::fill::check(&key))
+        {
             let _ = take_outcome(entry, check, door);
         }
     }
@@ -1514,8 +1523,11 @@ impl Rooms {
                 continue;
             };
             let mut preserved = Vec::new();
-            for removed in suffix.drain(..) {
+            for mut removed in suffix.drain(..) {
                 if !removed.screen.key().starts_with("locker") {
+                    removed.parent =
+                        Some(crate::strings::locker::title(crate::strings::Locale::En));
+                    removed.parent_key = Some(super::locker::LOCKER.to_owned());
                     preserved.push(removed);
                 }
             }
@@ -1584,25 +1596,25 @@ impl Rooms {
             .collect()
     }
 
-    pub(super) fn is_locker_input(&self, instance: u64, event: &wire::RoomEvent) -> bool {
-        let Some(entry) = self
+    /// Whose five idle minutes `event` starts again, if it is the member's own input there.
+    pub(super) fn secret_input(&self, instance: u64, event: &wire::RoomEvent) -> Option<Secret> {
+        let entry = self
             .active_tab
             .as_ref()
             .and_then(|tab| self.stacks.get(tab))
             .and_then(|stack| stack.last())
-        else {
-            return false;
-        };
-        if self.locker_left_ms.is_some()
-            || entry.id != instance
-            || !entry.last.as_ref().is_some_and(|room| {
-                room.secure
-                    && (room.key == super::locker::LOCKER || room.key.starts_with("locker/"))
-            })
+            .filter(|entry| entry.id == instance)?;
+        let room = entry.last.as_ref().filter(|room| room.secure)?;
+        let secret = if room.key.starts_with(centraid_core::locker_fill::ROOM) {
+            Secret::Fill
+        } else if self.locker_left_ms.is_none()
+            && (room.key == super::locker::LOCKER || room.key.starts_with("locker/"))
         {
-            return false;
-        }
-        match &event.kind {
+            Secret::Locker
+        } else {
+            return None;
+        };
+        let counts = match &event.kind {
             Some(E::Tap(tap)) => entry
                 .handlers
                 .get(&tap.selector_id)
@@ -1612,7 +1624,56 @@ impl Rooms {
                 Some(Handler::Field(_) | Handler::SearchTerm | Handler::Tag(_))
             ),
             _ => false,
+        };
+        counts.then_some(secret)
+    }
+
+    /// Close every page over another app, and give what cancels the owner check one waits on.
+    pub(super) fn close_fill(&mut self) -> Vec<wire::ShellEffect> {
+        let is_fill = |entry: &Entry| {
+            entry
+                .screen
+                .key()
+                .starts_with(centraid_core::locker_fill::ROOM)
+        };
+        let mut cancelled = Vec::new();
+        for stack in self.stacks.values_mut() {
+            for entry in stack.iter_mut().filter(|entry| is_fill(entry)) {
+                entry.screen.clear_ephemeral();
+                scrub_secret_snapshot(entry);
+                cancelled.extend(cancel_owner_prompts(entry));
+            }
+            stack.retain(|entry| !is_fill(entry));
         }
+        self.stacks.retain(|_, stack| !stack.is_empty());
+        if self
+            .active_tab
+            .as_ref()
+            .is_some_and(|tab| !self.stacks.contains_key(tab))
+        {
+            self.active_tab = None;
+        }
+        cancelled
+    }
+
+    /// Draw the pages over another app again.
+    pub(super) fn redraw_fill(&mut self, door: &dyn Door) -> Vec<Shown> {
+        let tabs: Vec<String> = self
+            .stacks
+            .iter_mut()
+            .filter_map(|(tab, stack)| {
+                let entry = stack.last_mut()?;
+                (entry
+                    .screen
+                    .key()
+                    .starts_with(centraid_core::locker_fill::ROOM)
+                    && rebuild(entry, door).is_ok())
+                .then(|| tab.clone())
+            })
+            .collect();
+        tabs.iter()
+            .map(|tab| self.shown(tab, Move::Reload))
+            .collect()
     }
 
     /// Whether a page that shows what an import file holds is still open.
@@ -1764,7 +1825,7 @@ impl Rooms {
                 continue;
             };
             let _ = rebuild(entry, door);
-            Self::check_location(entry, door);
+            Self::check_grant(entry, door);
         }
         tabs.into_iter()
             .filter_map(|tab| {
@@ -2148,6 +2209,7 @@ fn confirm_cancel(room: &wire::Room) -> Option<String> {
 fn is_owner_prompt(tag: &str) -> bool {
     tag == "locker:unlock"
         || tag == super::locker_import::UNLOCK
+        || tag == super::fill::UNLOCK
         || tag.starts_with("locker:history-reveal:")
         || tag.starts_with("chat:reveal:")
 }
@@ -2912,7 +2974,7 @@ fn app_hue_for_room_key(key: &str) -> Option<&'static str> {
         "people" | "person" => Some("people"),
         "money" => Some("money"),
         "photos" | "photo" => Some("photos"),
-        "locker" => Some("locker"),
+        "locker" | "fill" => Some("locker"),
         "docs" => Some("docs"),
         "calendar" => Some("calendar"),
         "reminders" => Some("reminders"),

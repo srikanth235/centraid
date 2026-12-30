@@ -161,6 +161,50 @@ pub fn seed_of(entry: &str) -> Result<String, SeedRefusal> {
         .collect())
 }
 
+/// Why the text of a QR code is not a one-time-code seed. None carries the text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScanRefusal {
+    /// The picture holds no code, or an empty one.
+    Nothing,
+    Website,
+    Wifi,
+    /// A passkey sign-in from another screen.
+    Passkey,
+    /// One app moving many keys at once.
+    Several,
+    /// Text of another kind.
+    Other,
+    Seed(SeedRefusal),
+}
+
+/// The seed in the text of a scanned QR code. Only an `otpauth://` link is one: loose text that happens
+/// to be base32 may be anything, and a member who means it types it.
+///
+/// # Errors
+/// A [`ScanRefusal`] saying what the code is instead; never its text.
+pub fn seed_in_code(text: &str) -> Result<String, ScanRefusal> {
+    let text = text.trim();
+    let starts = |scheme: &str| {
+        text.get(..scheme.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
+    };
+    if text.is_empty() {
+        Err(ScanRefusal::Nothing)
+    } else if starts("otpauth://") {
+        seed_of(text).map_err(ScanRefusal::Seed)
+    } else if starts("otpauth-migration:") {
+        Err(ScanRefusal::Several)
+    } else if starts("http://") || starts("https://") {
+        Err(ScanRefusal::Website)
+    } else if starts("wifi:") {
+        Err(ScanRefusal::Wifi)
+    } else if starts("fido:/") {
+        Err(ScanRefusal::Passkey)
+    } else {
+        Err(ScanRefusal::Other)
+    }
+}
+
 fn secret_of_uri(rest: &str) -> Result<String, SeedRefusal> {
     let (kind, after) = rest.split_once('/').ok_or(SeedRefusal::NotASeed)?;
     if kind.eq_ignore_ascii_case("hotp") {
@@ -388,6 +432,57 @@ mod tests {
             SeedRefusal::Unsupported,
         ] {
             assert!(!refusal.sentence().contains("JBSW"));
+        }
+    }
+
+    #[test]
+    fn a_scanned_code_is_taken_only_when_it_is_for_one_time_codes() {
+        for link in [
+            "otpauth://totp/Harbour%20Rail:alex?secret=JBSWY3DPEHPK3PXP",
+            " OTPAUTH://totp/x?secret=jbsw-y3dp-ehpk-3pxp&digits=6\n",
+        ] {
+            assert_eq!(seed_in_code(link), Ok("JBSWY3DPEHPK3PXP".to_owned()));
+        }
+        for (text, why) in [
+            ("", ScanRefusal::Nothing),
+            (" \n", ScanRefusal::Nothing),
+            (
+                "https://harbour-rail.example/otpauth://totp/x?secret=JBSWY3DPEHPK3PXP",
+                ScanRefusal::Website,
+            ),
+            ("HTTP://harbour-rail.example", ScanRefusal::Website),
+            ("WIFI:T:WPA;S:Cabin;P:not-a-real-one;;", ScanRefusal::Wifi),
+            ("FIDO:/0123456789", ScanRefusal::Passkey),
+            (
+                "otpauth-migration://offline?data=CgA%3D",
+                ScanRefusal::Several,
+            ),
+            ("JBSWY3DPEHPK3PXP", ScanRefusal::Other),
+            ("otpauth", ScanRefusal::Other),
+            ("BEGIN:VCARD", ScanRefusal::Other),
+            ("ключ", ScanRefusal::Other),
+            (
+                "otpauth://hotp/x?secret=JBSWY3DPEHPK3PXP&counter=1",
+                ScanRefusal::Seed(SeedRefusal::CounterBased),
+            ),
+            (
+                "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&digits=8",
+                ScanRefusal::Seed(SeedRefusal::Unsupported),
+            ),
+            (
+                "otpauth://totp/x?secret=JBSWY3DP",
+                ScanRefusal::Seed(SeedRefusal::TooShort),
+            ),
+            (
+                "otpauth://totp/x?secret=not!base32",
+                ScanRefusal::Seed(SeedRefusal::NotASeed),
+            ),
+            (
+                "otpauth://steam/x?secret=JBSWY3DPEHPK3PXP",
+                ScanRefusal::Seed(SeedRefusal::NotASeed),
+            ),
+        ] {
+            assert_eq!(seed_in_code(text), Err(why), "{text}");
         }
     }
 

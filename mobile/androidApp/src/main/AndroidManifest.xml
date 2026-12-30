@@ -138,6 +138,11 @@
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
+        <!-- An app that asks for a login is known by its certificate, which Android shows only of apps named here. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <!-- An installed but unavailable Block Store cannot be treated as an empty store. -->
         <package android:name="com.google.android.gms" />
         <package android:name="com.google.android.apps.healthdata" />
@@ -344,6 +349,32 @@
                 android:name="android.autofill"
                 android:resource="@xml/centraid_autofill_service" />
         </service>
+
+        <!-- Android 14 and later: passkeys, and passwords an app asks for by name. -->
+        <service
+            android:name="org.centraid.android.autofill.CentraidCredentialService"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="Centraid"
+            android:permission="android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.credentials.CredentialProviderService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.credentials.provider"
+                android:resource="@xml/centraid_credential_provider" />
+        </service>
+
+        <!-- Locker's page over another app. It is in no list of recent apps, and turning the phone keeps it. -->
+        <activity
+            android:name="org.centraid.android.autofill.FillActivity"
+            android:configChanges="density|fontScale|keyboard|keyboardHidden|layoutDirection|locale|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="Locker"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Centraid.Over"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- "Send a copy" (#816): the copies `PhotoHandOff` writes, and
              nothing else. Not exported; a receiving app reads one copy

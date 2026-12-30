@@ -14,7 +14,7 @@ use centraid_domain::catalogue::ACTIONS;
 use centraid_vault::CommandStatus;
 
 use super::door::{Done, Door, Refused};
-use super::rooms::{Refusal, Rooms};
+use super::rooms::{Refusal, Rooms, Secret};
 use super::screen::Registry;
 use super::selector::Act;
 use crate::strings::{Locale, room as words};
@@ -47,6 +47,7 @@ pub struct RoomRuntime {
     biometry: Mutex<String>,
     no_camera: AtomicBool,
     no_pdf_search: AtomicBool,
+    pickers_leave: AtomicBool,
     cannot_open: Mutex<Vec<String>>,
     first_weekday: AtomicU32,
     currency: Mutex<String>,
@@ -83,6 +84,7 @@ impl RoomRuntime {
             biometry: Mutex::new(String::new()),
             no_camera: AtomicBool::new(false),
             no_pdf_search: AtomicBool::new(false),
+            pickers_leave: AtomicBool::new(false),
             cannot_open: Mutex::new(Vec::new()),
             first_weekday: AtomicU32::new(1),
             currency: Mutex::new(String::new()),
@@ -530,6 +532,10 @@ impl Door for CtxDoor<'_> {
         !self.runtime.no_camera.load(Ordering::Acquire)
     }
 
+    fn picks_in_app(&self) -> bool {
+        !self.runtime.pickers_leave.load(Ordering::Acquire)
+    }
+
     fn finds_in_pdf(&self) -> bool {
         !self.runtime.no_pdf_search.load(Ordering::Acquire)
     }
@@ -669,6 +675,10 @@ impl Door for CtxDoor<'_> {
             .map_err(|error| Refused::of(&error))
     }
 
+    fn locker_fill(&self) -> Option<centraid_core::locker_fill::Desk> {
+        self.ctx.locker_fill()
+    }
+
     fn locker_unlock_failed(&self) -> std::result::Result<u32, Refused> {
         self.ctx
             .locker_unlock_failed()
@@ -709,6 +719,49 @@ impl Door for CtxDoor<'_> {
         let done = self.act(&Act::new("locker.import", input))?;
         self.ctx.locker_import_forget();
         Ok(done)
+    }
+
+    fn locker_file_sealed(
+        &self,
+        item_id: &str,
+        path: &std::path::Path,
+        name: &str,
+        media_type: &str,
+    ) -> std::result::Result<serde_json::Value, Refused> {
+        self.ctx
+            .locker_file_sealed(item_id, path, name, media_type)
+            .map_err(|error| Refused::of(&error))
+    }
+
+    fn locker_file_note(
+        &self,
+        item_id: &str,
+        field_id: &str,
+    ) -> std::result::Result<centraid_core::locker_files::FileNote, Refused> {
+        self.ctx
+            .locker_file_note(item_id, field_id)
+            .map_err(|error| Refused::of(&error))
+    }
+
+    fn locker_file_renamed(
+        &self,
+        item_id: &str,
+        field_id: &str,
+        name: &str,
+    ) -> std::result::Result<serde_json::Value, Refused> {
+        self.ctx
+            .locker_file_renamed(item_id, field_id, name)
+            .map_err(|error| Refused::of(&error))
+    }
+
+    fn locker_file_opened(
+        &self,
+        item_id: &str,
+        field_id: &str,
+    ) -> std::result::Result<centraid_core::locker_files::OpenedFile, Refused> {
+        self.ctx
+            .locker_file_opened(item_id, field_id)
+            .map_err(|error| Refused::of(&error))
     }
 
     fn locker_reveal_field(
@@ -1481,6 +1534,7 @@ impl RoomHost for RoomRuntime {
         } else {
             Vec::new()
         };
+        let mut fill_effects = Vec::new();
         let mut shown = match &request.kind {
             Some(K::Open(open)) => {
                 if !open.platform.is_empty() {
@@ -1499,6 +1553,8 @@ impl RoomHost for RoomRuntime {
                     self.no_camera.store(open.no_camera, Ordering::Release);
                     self.no_pdf_search
                         .store(open.no_pdf_search, Ordering::Release);
+                    self.pickers_leave
+                        .store(open.pickers_leave, Ordering::Release);
                     self.cannot_open
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
@@ -1548,12 +1604,22 @@ impl RoomHost for RoomRuntime {
             }
             Some(K::Send(send)) => {
                 let event = send.event.clone().unwrap_or_default();
-                let locker_input = rooms.is_locker_input(send.instance, &event);
+                let secret = rooms.secret_input(send.instance, &event);
                 let updated = rooms
                     .event(&door, send.instance, &event)
                     .map_err(|r| refused(&r))?;
-                if locker_input && updated.is_some() && ctx.locker_epoch() == epoch {
-                    ctx.locker_activity();
+                if updated.is_some() {
+                    match secret {
+                        Some(Secret::Locker) if ctx.locker_epoch() == epoch => {
+                            ctx.locker_activity();
+                        }
+                        Some(Secret::Fill) => {
+                            if let Some(desk) = ctx.locker_fill() {
+                                desk.touch();
+                            }
+                        }
+                        _ => {}
+                    }
                 }
                 let mut shown: Vec<_> = updated.into_iter().collect();
                 shown.extend(rooms.take_transitions());
@@ -1574,6 +1640,10 @@ impl RoomHost for RoomRuntime {
                 match wire::room_lifecycle::Phase::try_from(lifecycle.phase).ok() {
                     Some(wire::room_lifecycle::Phase::Background) => {
                         ctx.locker_import_forget();
+                        if let Some(desk) = ctx.locker_fill() {
+                            desk.end_any();
+                        }
+                        fill_effects = rooms.close_fill();
                         let shown = rooms.background(&door, || ctx.locker_lock());
                         if ctx.locker_epoch() == epoch {
                             ctx.locker_cancel_check();
@@ -1584,10 +1654,16 @@ impl RoomHost for RoomRuntime {
                         self.update_biometry(&lifecycle.biometry);
                         rooms.returned(&door, || ctx.locker_lock())
                     }
-                    Some(wire::room_lifecycle::Phase::Idle)
-                        if !expired && !ctx.locker_unlocked() =>
-                    {
-                        rooms.lock_locker(&door)
+                    Some(wire::room_lifecycle::Phase::Idle) => {
+                        let mut shown = if !expired && !ctx.locker_unlocked() {
+                            rooms.lock_locker(&door)
+                        } else {
+                            Vec::new()
+                        };
+                        if fill_closes_in_ms(ctx) == 0 {
+                            shown.extend(rooms.redraw_fill(&door));
+                        }
+                        shown
                     }
                     _ => Vec::new(),
                 }
@@ -1607,7 +1683,8 @@ impl RoomHost for RoomRuntime {
         if !rooms.reviews_an_import() {
             ctx.locker_import_forget();
         }
-        let effects = rooms.take_effects();
+        let mut effects = rooms.take_effects();
+        effects.append(&mut fill_effects);
         if effects.iter().any(|effect| {
             effect.kind.as_ref().is_some_and(
                 |kind| matches!(kind, wire::shell_effect::Kind::OwnerCheck(check) if check.cancel),
@@ -1616,8 +1693,68 @@ impl RoomHost for RoomRuntime {
             ctx.locker_cancel_check();
         }
         let result = response(ctx, shown, effects);
-        rooms.locker_was_open = result.locks_in_ms > 0;
+        rooms.locker_was_open = ctx.locker_locks_in_ms() > 0;
         Ok(result)
+    }
+
+    fn fill(
+        &self,
+        ctx: &dyn RoomCtx,
+        request: &wire::LockerFillRequest,
+    ) -> Result<wire::LockerFillResponse> {
+        use wire::locker_fill_request::Kind as K;
+        let Some(kind) = &request.kind else {
+            return Err(CoreError::InvalidRequest {
+                detail: "a fill request names what it is for".to_owned(),
+            });
+        };
+        let desk = ctx.locker_fill();
+        match kind {
+            K::Offered(asked) => return Ok(super::fill::offered(desk.as_ref(), asked)),
+            K::Browsers(_) => {
+                return Ok(wire::LockerFillResponse {
+                    browsers: centraid_core::locker_fill::browsers::privileged_list(),
+                    ..Default::default()
+                });
+            }
+            _ => {}
+        }
+        if let K::End(end) = kind
+            && let Some(desk) = &desk
+        {
+            let in_hand = end
+                .room
+                .strip_prefix(centraid_core::locker_fill::ROOM)
+                .is_some_and(|id| desk.view(id).is_some());
+            if !in_hand && desk.closes_in_ms() > 0 {
+                return Ok(wire::LockerFillResponse::default());
+            }
+            desk.end_any();
+        }
+        let cancelled = self
+            .rooms
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .close_fill();
+        for effect in cancelled {
+            ctx.push_effect(effect);
+        }
+        let started = match (&desk, kind) {
+            (_, K::End(_)) => None,
+            (None, _) if ctx.opening() => {
+                return Err(CoreError::Unavailable {
+                    reason: "the vault is still opening".to_owned(),
+                });
+            }
+            (None, _) => None,
+            (Some(desk), kind) => desk.start(kind)?,
+        };
+        Ok(wire::LockerFillResponse {
+            room: started
+                .map(|id| format!("{}{id}", centraid_core::locker_fill::ROOM))
+                .unwrap_or_default(),
+            ..Default::default()
+        })
     }
 
     fn changed(&self, ctx: &dyn RoomCtx, tables: &[String]) {
@@ -1707,9 +1844,17 @@ fn response(
             .collect(),
         effects,
         secure_epoch,
-        locks_in_ms: ctx.locker_locks_in_ms(),
+        locks_in_ms: [ctx.locker_locks_in_ms(), fill_closes_in_ms(ctx)]
+            .into_iter()
+            .filter(|left| *left > 0)
+            .min()
+            .unwrap_or(0),
         member_widgets: None,
     }
+}
+
+fn fill_closes_in_ms(ctx: &dyn RoomCtx) -> u64 {
+    ctx.locker_fill().map_or(0, |desk| desk.closes_in_ms())
 }
 
 #[cfg(test)]

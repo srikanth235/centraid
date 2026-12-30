@@ -10,6 +10,7 @@ use rusqlite::OptionalExtension;
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency};
 use crate::error::Result;
 
+use super::addresses::passkey_site;
 use super::custody::{
     ITEM_LIVE_CHECK, NONE, assert_fresh_id, assert_key_generation, assert_sealed_cell, sentence_of,
 };
@@ -28,7 +29,6 @@ struct SetPasskeyInput {
     display_name: Option<String>,
     credential_id: Option<String>,
     algorithm: Option<String>,
-    sign_count: Option<i64>,
     private_key: Option<String>,
     key_id: Option<String>,
 }
@@ -40,7 +40,6 @@ struct ExistingPasskey {
     display_name: Option<String>,
     credential_id: Option<String>,
     algorithm: Option<String>,
-    sign_count: i64,
     private_key: Option<String>,
     key_id: Option<String>,
     created_at: i64,
@@ -55,9 +54,9 @@ fn sealing_value(input: &SetPasskeyInput) -> bool {
 
 fn refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let input: SetPasskeyInput = ctx.parse_input()?;
-    if input.rp_id.trim().is_empty() {
+    let Some(site) = passkey_site(&input.rp_id) else {
         return Ok(Some("a passkey is for a site".to_owned()));
-    }
+    };
     if let Err(error) = assert_sealed_cell("private_key", input.private_key.as_deref()) {
         return Ok(Some(sentence_of(error)));
     }
@@ -67,9 +66,6 @@ fn refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         .is_some_and(|key| key.len() > SEALED_VALUE_BUDGET_BYTES)
     {
         return Ok(Some(crate::error::TOO_LONG.to_owned()));
-    }
-    if input.sign_count.is_some_and(|count| count < 0) {
-        return Ok(Some("a passkey sign count cannot be negative".to_owned()));
     }
     if let Err(error) = assert_key_generation(input.key_id.as_deref(), sealing_value(&input), ctx) {
         return Ok(Some(sentence_of(error)));
@@ -91,13 +87,13 @@ fn refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             Some(ref passkey_bytes) => ctx.connection().query_row(
                 "SELECT COUNT(*) FROM locker_item_passkey
                   WHERE rp_id = ?1 AND credential_id = ?2 AND id <> ?3",
-                rusqlite::params![input.rp_id.trim(), credential_id, passkey_bytes.as_slice()],
+                rusqlite::params![site, credential_id, passkey_bytes.as_slice()],
                 |row| row.get(0),
             )?,
             None => ctx.connection().query_row(
                 "SELECT COUNT(*) FROM locker_item_passkey
                   WHERE rp_id = ?1 AND credential_id = ?2",
-                rusqlite::params![input.rp_id.trim(), credential_id],
+                rusqlite::params![site, credential_id],
                 |row| row.get(0),
             )?,
         };
@@ -144,7 +140,6 @@ pub(super) fn set_passkey() -> CommandDefinition {
             "display_name": { "type": "string" },
             "credential_id": { "type": "string" },
             "algorithm": { "type": "string" },
-            "sign_count": { "type": "integer", "minimum": 0 },
             "private_key": { "type": "string" },
             "key_id": { "type": "string", "minLength": 1 }
           }
@@ -157,11 +152,12 @@ pub(super) fn set_passkey() -> CommandDefinition {
             let id = input.passkey_id.clone().unwrap_or_else(|| ctx.next_id());
             let id_bytes = crate::id::parse_id_bytes(&id)?;
             let item_id_bytes = crate::id::parse_id_bytes(&input.item_id)?;
+            let site = passkey_site(&input.rp_id).unwrap_or_default();
             let existing: Option<ExistingPasskey> = ctx
                 .connection()
                 .query_row(
                     "SELECT rp_name, user_handle, user_name, display_name, credential_id, algorithm,
-                            sign_count, private_key, key_id, created_at FROM locker_item_passkey
+                            private_key, key_id, created_at FROM locker_item_passkey
                       WHERE id = ?1 AND item_id = ?2",
                     [id_bytes.as_slice(), item_id_bytes.as_slice()],
                     |row| {
@@ -172,10 +168,9 @@ pub(super) fn set_passkey() -> CommandDefinition {
                             display_name: row.get(3)?,
                             credential_id: row.get(4)?,
                             algorithm: row.get(5)?,
-                            sign_count: row.get(6)?,
-                            private_key: row.get(7)?,
-                            key_id: row.get(8)?,
-                            created_at: row.get(9)?,
+                            private_key: row.get(6)?,
+                            key_id: row.get(7)?,
+                            created_at: row.get(8)?,
                         })
                     },
                 )
@@ -208,14 +203,11 @@ pub(super) fn set_passkey() -> CommandDefinition {
             let algorithm = input
                 .algorithm
                 .or_else(|| existing.as_ref().and_then(|row| row.algorithm.clone()));
-            let sign_count = input
-                .sign_count
-                .unwrap_or_else(|| existing.as_ref().map_or(0, |row| row.sign_count));
             ctx.connection().execute(
                 "INSERT INTO locker_item_passkey
                    (id, item_id, rp_id, rp_name, user_handle, user_name, display_name,
-                    credential_id, algorithm, sign_count, private_key, key_id, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                    credential_id, algorithm, private_key, key_id, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
                  ON CONFLICT(id) DO UPDATE SET
                    rp_id = excluded.rp_id,
                    rp_name = excluded.rp_name,
@@ -224,21 +216,19 @@ pub(super) fn set_passkey() -> CommandDefinition {
                    display_name = excluded.display_name,
                    credential_id = excluded.credential_id,
                    algorithm = excluded.algorithm,
-                   sign_count = excluded.sign_count,
                    private_key = excluded.private_key,
                    key_id = excluded.key_id,
                    updated_at = excluded.updated_at",
                 rusqlite::params![
                     id_bytes.as_slice(),
                     item_id_bytes.as_slice(),
-                    input.rp_id.trim(),
+                    site,
                     rp_name,
                     user_handle,
                     user_name,
                     display_name,
                     credential_id,
                     algorithm,
-                    sign_count,
                     stored,
                     stored_key_id,
                     created_at,

@@ -1,0 +1,171 @@
+syntax = "proto3";
+
+package centraid.core.v1;
+
+// FILLING IN OTHER APPS (#1301): the phone's fill service states where the member is and what the page
+// asks for, opens the room the core names, and takes the answer as a `ShellFillAnswer` effect.
+//
+// Nothing in Locker is read before the owner check of that room, so a suggestion never names an item.
+// One page is open at a time: starting another, `end`, or the app leaving the screen drops it with its key.
+
+enum LockerFillBox {
+  LOCKER_FILL_BOX_UNSPECIFIED = 0;
+  LOCKER_FILL_BOX_USERNAME = 1;
+  LOCKER_FILL_BOX_PASSWORD = 2;
+  LOCKER_FILL_BOX_CODE = 3;
+}
+
+// Where the member is. The phone states only what the system vouches for, never words on the page. With
+// `app`, `address` is that app's own claim, and counts only when the core knows it as a browser.
+message LockerFillPlace {
+  // The page's address with its scheme, or the bare site name.
+  string address = 1;
+  // The package name of the app in front, on Android.
+  string app = 2;
+  // What the system calls that app. Told to the member and used as a new login's title, never matched.
+  string app_name = 3;
+  // SHA-256 of each certificate the system takes the app under, the one in use first. Without one, no login
+  // is matched to it.
+  repeated bytes signers = 4;
+}
+
+// Start filling. `room` in the answer is the page to open.
+message LockerFillAsk {
+  LockerFillPlace place = 1;
+  repeated LockerFillBox boxes = 2;
+  // The member tapped "All logins in Locker": show the list even when one login matches.
+  bool all = 3;
+}
+
+// Offer to keep a login the member just used somewhere else.
+message LockerSaveAsk {
+  LockerFillPlace place = 1;
+  string username = 2;
+  string password = 3;
+}
+
+// The two ways a phone states what a site signs. A phone that is given the hash sends `client_data_hash`
+// (32 bytes). One that is not sends `challenge`, and the core writes the client data and answers it.
+message LockerPasskeyClient {
+  bytes client_data_hash = 1;
+  bytes challenge = 2;
+  // The origin the system vouches for: https for a page, `android:apk-key-hash:` for an app.
+  string origin = 3;
+  // The phone itself matched the site to the page or app: always on iPhone, and on Android for an app
+  // whose link to the site was checked. Without it, `origin` must be https and belong to the site.
+  bool site_checked = 4;
+}
+
+message LockerPasskeyNewAsk {
+  LockerPasskeyClient client = 1;
+  string site = 2;
+  string site_name = 3;
+  // 1 to 64 bytes.
+  bytes user_handle = 4;
+  string user_name = 5;
+  string display_name = 6;
+  // COSE algorithm numbers the site takes, best first. Only -7 (ES256) is made here.
+  repeated sint32 algorithms = 7;
+  repeated bytes exclude = 8;
+}
+
+message LockerPasskeyUseAsk {
+  LockerPasskeyClient client = 1;
+  string site = 2;
+  // Empty when the site takes any passkey.
+  repeated bytes allow = 3;
+  // The page has a password box too, so the room offers "Use a password instead".
+  bool password_too = 4;
+}
+
+message LockerFillEnd {
+  string room = 1;
+}
+
+// What the keyboard may say. Reads nothing in Locker.
+message LockerFillOffered {
+  LockerFillPlace place = 1;
+  repeated LockerFillBox boxes = 2;
+  // The page takes a passkey.
+  bool passkey = 3;
+}
+
+// Which browsers are taken at their word for the page that is open.
+message LockerFillBrowsers {}
+
+message LockerFillRequest {
+  oneof kind {
+    LockerFillAsk fill = 1;
+    LockerSaveAsk save = 2;
+    LockerPasskeyNewAsk passkey_new = 3;
+    LockerPasskeyUseAsk passkey_use = 4;
+    LockerFillEnd end = 5;
+    LockerFillOffered offered = 6;
+    LockerFillBrowsers browsers = 7;
+  }
+}
+
+message LockerFillSuggestion {
+  // Always "Locker": an item is never named before the owner check.
+  string title = 1;
+  // The site or app as it is really registered, or empty when it does not read as one.
+  string subtitle = 2;
+  // The key that opens the whole list.
+  string all_label = 3;
+}
+
+message LockerFillResponse {
+  // The `RoomOpen.key` to open as a root in its own tab. Empty when the member turned this off.
+  string room = 1;
+  // Set for `offered`, and absent when nothing may be offered.
+  LockerFillSuggestion suggestion = 2;
+  // Set for `browsers`: the JSON Android takes as a list of privileged apps.
+  string browsers = 3;
+}
+
+// THE END OF A FILL ROOM, once per room. The phone passes the answer to the system and closes the page; it
+// keeps no copy, logs nothing of it and answers `ShellDone`.
+message ShellFillAnswer {
+  oneof answer {
+    ShellFillLogin login = 1;
+    ShellPasskeyMade passkey_made = 2;
+    ShellPasskeySigned passkey_signed = 3;
+    // The login is kept, or there was nothing to do.
+    ShellFillSaved saved = 4;
+    // The member closed the page, or it cannot go on. Nothing is filled.
+    ShellFillEnded ended = 5;
+  }
+}
+
+// Only the boxes the page asked for are set.
+message ShellFillLogin {
+  string username = 1;
+  string password = 2;
+  string code = 3;
+}
+
+message ShellPasskeyMade {
+  bytes credential_id = 1;
+  bytes attestation_object = 2;
+  bytes authenticator_data = 3;
+  // The public key as a DER SubjectPublicKeyInfo, and its COSE algorithm.
+  bytes public_key = 4;
+  sint32 algorithm = 5;
+  // Set when the ask carried a challenge and not a hash.
+  bytes client_data_json = 6;
+}
+
+message ShellPasskeySigned {
+  bytes credential_id = 1;
+  bytes authenticator_data = 2;
+  bytes signature = 3;
+  bytes user_handle = 4;
+  bytes client_data_json = 5;
+}
+
+message ShellFillSaved {}
+
+message ShellFillEnded {
+  // The site named a passkey that is already kept here, so none was made.
+  bool already_here = 1;
+}

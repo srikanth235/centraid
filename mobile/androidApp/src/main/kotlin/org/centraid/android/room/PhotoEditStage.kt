@@ -28,7 +28,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -57,9 +60,11 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -71,10 +76,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomAction
 import centraid.core.v1.RoomBlock
@@ -92,19 +100,28 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.centraid.android.kit.CentraidIcon
+import org.centraid.android.kit.FilmFacts
+import org.centraid.android.kit.FilmSurface
 import org.centraid.android.kit.KitGeometry
 import org.centraid.android.kit.KitText
 import org.centraid.android.kit.KitType
+import org.centraid.android.kit.KitWords
+import org.centraid.android.kit.LocalFilmPreview
 import org.centraid.android.kit.PhotoColours
+import org.centraid.android.kit.PhotoEditJobs
 import org.centraid.android.kit.PhotoEditPlan
 import org.centraid.android.kit.PhotoEditPreview
 import org.centraid.android.kit.PhotoPreviewPixels
+import org.centraid.android.kit.PhotoSize
 import org.centraid.android.kit.Surface
 import org.centraid.android.kit.drawMarks
+import org.centraid.android.kit.filmUri
 import org.centraid.android.kit.hueColor
 import org.centraid.android.kit.kitTextStyle
+import org.centraid.android.kit.rememberFilmPreview
 import org.centraid.android.theme.centraidColor
 import org.centraid.design.CentraidScale
 
@@ -117,6 +134,17 @@ internal fun isPhotoStage(block: RoomBlock): Boolean = block.photo_crop?.let { i
 /** The stage takes what the page's other blocks leave of it; the page scrolls once that is too little. */
 @Composable
 internal fun PhotoEditPage(blocks: List<RoomBlock>, foot: Dp, block: @Composable (RoomBlock, Modifier) -> Unit) {
+    val writing by PhotoEditJobs.writing.collectAsState(false)
+    val view = LocalView.current
+    DisposableEffect(view, writing) {
+        view.keepScreenOn = writing
+        onDispose { view.keepScreenOn = false }
+    }
+    CompositionLocalProvider(LocalFilmPreview provides rememberFilmPreview()) { PhotoEditColumn(blocks, foot, block) }
+}
+
+@Composable
+private fun PhotoEditColumn(blocks: List<RoomBlock>, foot: Dp, block: @Composable (RoomBlock, Modifier) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val page = constraints.maxHeight
         Layout(
@@ -150,10 +178,11 @@ internal fun PhotoEditBlock(
     modifier: Modifier = Modifier,
 ) {
     val slider = crop.slider
-    if (slider != null) {
-        PhotoSliderCard(slider, crop.selector_id, onCanvas, modifier)
-    } else {
-        PhotoEditStage(crop, onTap, onChange, onCanvas, modifier)
+    val trim = crop.trim
+    when {
+        slider != null -> PhotoSliderCard(slider, crop.selector_id, onCanvas, modifier)
+        trim != null -> FilmStrip(trim, crop.selector_id, onTap, onCanvas, modifier)
+        else -> PhotoEditStage(crop, onTap, onChange, onCanvas, modifier)
     }
 }
 
@@ -208,9 +237,10 @@ private fun PhotoEditStage(
             val place = PhotoEditPlace.of(crop, stage, with(density) { 12.dp.toPx() })
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 PhotoEditPicture(crop, place, stage, bare, onCanvas)
-                when (crop.stage) {
-                    RoomPhotoStage.ROOM_PHOTO_STAGE_CROP -> PhotoCropFrame(crop, place.frame, onCanvas)
-                    RoomPhotoStage.ROOM_PHOTO_STAGE_DRAW -> PhotoDrawLayer(crop, place.frame, onTap, onChange, onCanvas)
+                when {
+                    crop.stage == RoomPhotoStage.ROOM_PHOTO_STAGE_CROP -> PhotoCropFrame(crop, place.frame, onCanvas)
+                    crop.stage == RoomPhotoStage.ROOM_PHOTO_STAGE_DRAW -> PhotoDrawLayer(crop, place.frame, onTap, onChange, onCanvas)
+                    crop.cut != null -> FilmTouch(crop, place.frame)
                     else -> Box(
                         Modifier
                             .fillMaxSize()
@@ -261,6 +291,78 @@ private fun PhotoEditPicture(crop: RoomPhotoCrop, place: PhotoEditPlace, stage: 
             if (!bare && crop.stage != RoomPhotoStage.ROOM_PHOTO_STAGE_DRAW) drawing(crop, frame)
         }
     }
+    if (crop.cut != null) FilmPicture(crop, plan, place, colours)
+}
+
+/** The playing video over its still, moved by the same steps: the stage clips it, the plan turns and cuts it. */
+@Composable
+private fun FilmPicture(crop: RoomPhotoCrop, plan: PhotoEditPlan, place: PhotoEditPlace, colours: PhotoColours) {
+    val film = LocalFilmPreview.current ?: return
+    LaunchedEffect(film, colours) { film.colour(colours) }
+    LaunchedEffect(film, film.facts, crop.cut) { crop.cut?.let(film::keep) }
+    LaunchedEffect(film, crop.play_label.isEmpty()) { if (crop.play_label.isEmpty()) film.pause() }
+    val player = film.player ?: return
+    val whole = place.whole
+    val sideways = plan.quarters % 2 == 1
+    val upright = PhotoSize(
+        (if (sideways) whole.height else whole.width).roundToInt().coerceAtLeast(1),
+        (if (sideways) whole.width else whole.height).roundToInt().coerceAtLeast(1),
+    )
+    val frame = place.frame
+    val matrix = plan.onto(upright, whole.left, whole.top, whole.width, whole.height)
+    FilmSurface(
+        player,
+        Modifier
+            .drawWithContent {
+                clipRect(frame.left, frame.top, frame.right, frame.bottom) {
+                    drawIntoCanvas {
+                        val canvas = it.nativeCanvas
+                        canvas.save()
+                        canvas.concat(matrix)
+                        this@drawWithContent.drawContent()
+                        canvas.restore()
+                    }
+                }
+            }
+            .layout { content, limits ->
+                val shown = content.measure(Constraints.fixed(upright.width, upright.height))
+                layout(limits.constrainWidth(shown.width), limits.constrainHeight(shown.height)) { shown.place(0, 0) }
+            }
+            .clearAndSetSemantics {},
+    )
+}
+
+/** The picture plays or stops where it is touched; its key stays for a screen reader while it plays. */
+@Composable
+private fun FilmTouch(crop: RoomPhotoCrop, frame: Rect) {
+    val film = LocalFilmPreview.current ?: return
+    val plays = crop.play_label.isNotEmpty() && film.player != null
+    Box(
+        Modifier
+            .fillMaxSize()
+            .pointerInput(film, plays) { detectTapGestures(onTap = { if (plays) film.toggle() }) }
+            .semantics { contentDescription = crop.photo?.alt.orEmpty() }
+            .testTag(crop.selector_id),
+    )
+    if (!plays) return
+    Box(
+        Modifier
+            .offset {
+                IntOffset((frame.center.x - 32.dp.toPx()).roundToInt(), (frame.center.y - 32.dp.toPx()).roundToInt())
+            }
+            .size(64.dp)
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = film::toggle)
+            .semantics { contentDescription = if (film.playing) KitWords.PAUSE else crop.play_label }
+            .testTag("${crop.selector_id}-play"),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (!film.playing) {
+            Box(Modifier.fillMaxSize().background(Surface.card.copy(alpha = 0.9f)), contentAlignment = Alignment.Center) {
+                CentraidIcon("Play", tint = Surface.ink, size = 26.dp)
+            }
+        }
+    }
 }
 
 private fun DrawScope.drawing(crop: RoomPhotoCrop, frame: Rect) = drawIntoCanvas {
@@ -280,8 +382,18 @@ private fun rememberEditPreview(crop: RoomPhotoCrop, stage: Int, onCanvas: (Room
     val preview = remember(resolver.scopeKey, ref) { PhotoEditPreview() }
     val edge = min(stage, MOST_EDGE)
     val told by rememberUpdatedState(onCanvas)
+    val film = LocalFilmPreview.current
+    val filmed = crop.cut != null
     LaunchedEffect(preview, edge > 0) {
         if (edge <= 0 || resolver.scopeKey.isEmpty() || !shouldResolvePhotoReference(ref)) return@LaunchedEffect
+        if (filmed) {
+            val uri = resolver.resolveVideo(ref)?.let(::filmUri)
+            launch { preview.loaded(uri?.let { PhotoPreviewPixels.load(media, it.toString(), edge) }) }
+            uri?.let { film?.open(it) }?.let {
+                told(RoomCanvasEvent(selector_id = crop.selector_id, photo_measured = it.measured()))
+            }
+            return@LaunchedEffect
+        }
         val path = resolver.resolve(listOf(ref))[ref]
         coroutineScope {
             val size = async { path?.let { PhotoPreviewPixels.measured(media, it) } }
@@ -353,6 +465,15 @@ internal fun PhotoStageKey(action: RoomAction, onTap: (String) -> Unit, modifier
         }
     }
 }
+
+private fun FilmFacts.measured() = RoomPhotoMeasured(
+    width = upright.width,
+    height = upright.height,
+    length_ms = lengthMs,
+    high_dynamic_range = highDynamicRange,
+    standard_range_only = standardRangeOnly,
+    silent = silent,
+)
 
 private sealed interface CropGrip {
     data object Inside : CropGrip

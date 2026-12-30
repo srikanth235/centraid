@@ -207,7 +207,7 @@ pub fn ask(kind: &str, home: &str) -> Outcome {
     match kind.rsplit('-').next().unwrap_or(kind) {
         "scan" => Outcome::effect(
             &format!("{PREFIX}{suffix}"),
-            wire::shell_effect::Kind::ScanDocument(wire::ShellScanDocument {}),
+            wire::shell_effect::Kind::ScanDocument(wire::ShellScanDocument::default()),
         ),
         "photo" | "edited" | "camera" => Outcome::effect(
             &format!("{PREFIX}{suffix}"),
@@ -243,6 +243,16 @@ pub(super) struct Picked {
     size: i64,
 }
 
+/// Why the phone let no camera be used, when that is why it `failed`.
+pub(super) fn camera_refused(failed: &wire::ShellFailed) -> Option<String> {
+    let state = match failed.reason.as_str() {
+        effect_reason::DENIED => permission::State::Refused,
+        effect_reason::UNAVAILABLE => permission::State::Restricted,
+        _ => return None,
+    };
+    Some(permission::says(EN, permission::Resource::Camera, state))
+}
+
 /// What the phone's picker answered: `None` when nothing was picked, or the sentence of a refusal.
 pub(super) fn picked(kind: &str, input: &Input) -> Result<Option<Picked>, String> {
     use wire::shell_effect_result::Outcome as Answer;
@@ -253,16 +263,9 @@ pub(super) fn picked(kind: &str, input: &Input) -> Result<Option<Picked>, String
     let item = match result.outcome.as_ref() {
         Some(Answer::Failed(failed)) if failed.cancelled => return Ok(None),
         Some(Answer::Failed(failed))
-            if ["camera", "scan"].contains(&kind.rsplit('-').next().unwrap_or(kind))
-                && [effect_reason::DENIED, effect_reason::UNAVAILABLE]
-                    .contains(&failed.reason.as_str()) =>
+            if ["camera", "scan"].contains(&kind.rsplit('-').next().unwrap_or(kind)) =>
         {
-            let state = if failed.reason == effect_reason::DENIED {
-                permission::State::Refused
-            } else {
-                permission::State::Restricted
-            };
-            return Err(permission::says(EN, permission::Resource::Camera, state));
+            return Err(camera_refused(failed).unwrap_or_else(unavailable));
         }
         Some(Answer::Picked(picked)) => match picked.items.first() {
             Some(item) => item,

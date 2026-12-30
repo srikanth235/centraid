@@ -77,6 +77,7 @@ catalog! {
     plain edit_trim = ("Trim", "Trim");
     plain edit_saves_video = ("Saves a new video. The original stays as it is.", "Saves a new video. The original stays as it is.");
     plain edit_leaves_range = ("Saves a new video. This one is HDR, and with new colours it’s saved without HDR. The original stays as it is.", "Saves a new video. This one is HDR, and with new colours it’s saved without HDR. The original stays as it is.");
+    plain edit_loses_range = ("Saves a new video. This one is HDR, which this phone can’t write, so it’s saved without HDR. The original stays as it is.", "Saves a new video. This one is HDR, which this phone can’t write, so it’s saved without HDR. The original stays as it is.");
     plain edit_saved_video = ("Saved as a new video", "Saved as a new video");
     plain edit_saving_video = ("Saving the new video", "Saving the new video");
     plain edit_saving_share = ("{n}%", "{n}%");
@@ -94,6 +95,8 @@ catalog! {
     plain trim_start_later = ("Start one second later", "Start one second later");
     plain trim_end_earlier = ("End one second earlier", "End one second earlier");
     plain trim_end_later = ("End one second later", "End one second later");
+    counted trim_seconds = ("{n} second", "{n} seconds");
+    counted trim_minutes = ("{n} minute", "{n} minutes");
     plain trim_too_short = ("This video is too short to trim.", "This video is too short to trim.");
     plain edit_ratio_wide = ("16 : 9", "16 : 9");
     plain edit_ratio_tall = ("9 : 16", "9 : 16");

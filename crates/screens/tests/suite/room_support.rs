@@ -185,6 +185,24 @@ pub fn change_moment(
     )
 }
 
+pub fn change_integer(
+    handle: &Handle,
+    instance: u64,
+    selector_id: &str,
+    seq: u64,
+    value: i64,
+) -> wire::RoomResponse {
+    send(
+        handle,
+        instance,
+        wire::room_event::Kind::Change(wire::RoomChange {
+            selector_id: selector_id.to_owned(),
+            seq,
+            value: Some(wire::room_change::Value::Integer(value)),
+        }),
+    )
+}
+
 pub fn change_flag(
     handle: &Handle,
     instance: u64,
@@ -261,12 +279,26 @@ pub fn owner_answer(
     effect_id: u64,
     owner: wire::ShellOwner,
 ) -> wire::RoomResponse {
+    effect_answer(
+        handle,
+        instance,
+        effect_id,
+        wire::shell_effect_result::Outcome::Owner(owner),
+    )
+}
+
+pub fn effect_answer(
+    handle: &Handle,
+    instance: u64,
+    effect_id: u64,
+    outcome: wire::shell_effect_result::Outcome,
+) -> wire::RoomResponse {
     send(
         handle,
         instance,
         wire::room_event::Kind::EffectResult(wire::ShellEffectResult {
             effect_id,
-            outcome: Some(wire::shell_effect_result::Outcome::Owner(owner)),
+            outcome: Some(outcome),
         }),
     )
 }

@@ -452,18 +452,18 @@ internal fun decodeSampled(file: File, sample: Int): Bitmap? = BitmapFactory.dec
 )
 
 /** How many pages the PDF at [file] has; 0 when it is not one. */
-internal fun pdfPageCount(file: File): Int = runCatching {
-    ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
-        PdfRenderer(fd).use { it.pageCount }
-    }
-}.getOrDefault(0)
+internal fun pdfPageCount(file: File): Int = pdfPageCount(PreviewSource.OnDisk(file))
+
+internal fun pdfPageCount(source: PreviewSource): Int = runCatching {
+    source.descriptor()?.use { fd -> PdfRenderer(fd).use { it.pageCount } }
+}.getOrNull() ?: 0
 
 /** One page of the PDF at [file] on white, its longest side [longest] pixels; null when it is not one. */
 internal fun pdfPage(file: File, index: Int, longest: Int = 1600): Bitmap? =
-    renderPdfPage(file, index) { width, height -> longest.toFloat() / maxOf(width, height) }
+    renderPdfPage(PreviewSource.OnDisk(file), index) { width, height -> longest.toFloat() / maxOf(width, height) }
 
-internal fun renderPdfPage(file: File, index: Int, scaleOf: (Int, Int) -> Float): Bitmap? = runCatching {
-    ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+internal fun renderPdfPage(source: PreviewSource, index: Int, scaleOf: (Int, Int) -> Float): Bitmap? = runCatching {
+    source.descriptor()?.use { fd ->
         PdfRenderer(fd).use { renderer ->
             if (index !in 0 until renderer.pageCount) return@use null
             renderer.openPage(index).use { page ->

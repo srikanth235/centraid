@@ -1169,6 +1169,9 @@ reach = "manual: needs a paired gateway or restore flow (cargo xtask backup-fake
 [AndroidLocker]
 reach = "manual: secure room: the owner check runs first"
 
+[AndroidLockerFill]
+reach = "manual: the phone's own list, over another app"
+
 [AndroidPeople]
 room = "people"
 world = "demo"
@@ -2046,19 +2049,35 @@ platforms = ["ios", "android"]
 reach = "launch"
 
 [VideoEditAdjust]
-reach = "manual: not built yet (target)"
+room = "photos/photo/{photo:Tram ride}/edit"
+events = ["#edit/tool/adjust"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [VideoEditCrop]
-reach = "manual: not built yet (target)"
+room = "photos/photo/{photo:Tram ride}/edit"
+events = ["#edit/tool/crop"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [VideoEditFilters]
-reach = "manual: not built yet (target)"
+room = "photos/photo/{photo:Tram ride}/edit"
+events = ["#edit/tool/filters"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [VideoEditSaving]
-reach = "manual: not built yet (target)"
+reach = "manual: change a video and tap Save; shown only while it is written"
 
 [VideoTrim]
-reach = "manual: not built yet (target)"
+room = "photos/photo/{photo:Tram ride}/edit"
+events = ["#edit/tool/trim"]
+world = "demo"
+platforms = ["ios", "android"]
+reach = "launch"
 
 [PhotoLive]
 room = "photos/photo/{photo:Waves at the beach}"
@@ -2124,16 +2143,16 @@ reach = "manual: not built yet (target)"
 reach = "manual: not built yet (target)"
 
 [LockerScanCode]
-reach = "manual: not built yet (target)"
+reach = "manual: secure room: the owner check runs first"
 
 [LockerPhrase]
-reach = "manual: not built yet (target)"
+reach = "manual: secure room: the owner check runs first"
 
 [LockerPin]
-reach = "manual: not built yet (target)"
+reach = "manual: secure room: the owner check runs first"
 
 [LockerFiles]
-reach = "manual: not built yet (target)"
+reach = "manual: secure room: the owner check runs first"
 
 [CalendarDrag]
 reach = "manual: in Calendar's day or 3 days hold an event, then drag it"

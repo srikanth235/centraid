@@ -9,6 +9,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -51,6 +52,7 @@ import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.ReaderException
 import com.google.zxing.common.HybridBinarizer
+import centraid.core.v1.ShellScanCode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -164,7 +166,10 @@ private fun Viewfinder() {
 }
 
 @Composable
-private fun CameraPreview(onRead: (String) -> Unit) {
+internal fun CameraPreview(onRead: (String) -> Unit, light: Boolean = false, onHasLight: (Boolean) -> Unit = {}) {
+    val hasLight by rememberUpdatedState(onHasLight)
+    var bound by remember { mutableStateOf<Camera?>(null) }
+    LaunchedEffect(bound, light) { bound?.cameraControl?.enableTorch(light) }
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val read by rememberUpdatedState(onRead)
@@ -211,6 +216,9 @@ private fun CameraPreview(onRead: (String) -> Unit) {
                 runCatching {
                     cameras.unbindAll()
                     cameras.bindToLifecycle(owner, selector, preview, analysis)
+                }.onSuccess {
+                    bound = it
+                    hasLight(it.cameraInfo.hasFlashUnit())
                 }
             },
             ContextCompat.getMainExecutor(context),
@@ -280,6 +288,14 @@ internal fun readSquare(context: Context, uri: Uri): String? {
     }
 }
 
+/** How a scan ended. [Read] is empty for a picture that holds no square. */
+internal sealed interface CodeScan {
+    class Read(val text: String) : CodeScan
+    data object TypeInstead : CodeScan
+    data object Closed : CodeScan
+    data object Refused : CodeScan
+}
+
 /**
  * THE PERFORMER OF `ScanCode` (#1135): read one QR code. With a camera, the
  * scanner above (its "choose a photo" control labelled by Rust); with none, the
@@ -293,8 +309,8 @@ internal fun readSquare(context: Context, uri: Uri): String? {
  * the member answers.
  */
 internal class CodeScanDoor {
-    private class Ask(val photoLabel: String) {
-        val answer = CompletableDeferred<String?>()
+    private class Ask(val photoLabel: String, val setup: ShellScanCode? = null) {
+        val answer = CompletableDeferred<CodeScan>()
         var launched = false
         var scanning by mutableStateOf(false)
         var picked by mutableStateOf<Uri?>(null)
@@ -302,9 +318,12 @@ internal class CodeScanDoor {
 
     private var ask by mutableStateOf<Ask?>(null)
 
-    suspend fun scan(photoLabel: String): String? {
-        val next = Ask(photoLabel)
-        ask?.answer?.complete(null)
+    suspend fun scan(photoLabel: String): String? = (answered(Ask(photoLabel)) as? CodeScan.Read)?.text
+
+    suspend fun scanSetupCode(words: ShellScanCode): CodeScan = answered(Ask(words.picture_label, words))
+
+    private suspend fun answered(next: Ask): CodeScan {
+        ask?.answer?.complete(CodeScan.Closed)
         ask = next
         return try {
             next.answer.await()
@@ -323,37 +342,47 @@ internal class CodeScanDoor {
     private fun Scan(current: Ask) {
         val context = LocalContext.current
         val grant = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) current.scanning = true else current.answer.complete(null)
+            if (granted) current.scanning = true else current.answer.complete(CodeScan.Refused)
         }
         val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-            if (uri == null) current.answer.complete(null) else current.picked = uri
+            if (uri != null) current.picked = uri else if (!current.scanning) current.answer.complete(CodeScan.Closed)
         }
+        val hasCamera = context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
         val pickPhoto = { photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
         LaunchedEffect(current.picked) {
             val uri = current.picked
             if (uri != null) {
                 val code = withContext(Dispatchers.IO) { effectAttempt { readSquare(context, uri) }.getOrNull() }
-                current.answer.complete(code.orEmpty())
+                current.answer.complete(CodeScan.Read(code.orEmpty()))
             } else if (!current.launched) {
                 // A recreated host reconnects to an outstanding launcher without opening it twice.
                 current.launched = true
                 when {
-                    !context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) -> pickPhoto()
+                    !hasCamera -> if (current.setup == null) pickPhoto() else current.scanning = true
                     ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED ->
                         current.scanning = true
                     else -> grant.launch(Manifest.permission.CAMERA)
                 }
             }
         }
-        if (current.scanning) {
+        if (current.scanning && current.setup != null) {
+            SetupCodeScanner(
+                words = current.setup,
+                camera = hasCamera,
+                onRead = { current.answer.complete(CodeScan.Read(it)) },
+                onPicture = pickPhoto,
+                onType = { current.answer.complete(CodeScan.TypeInstead) },
+                onClose = { current.answer.complete(CodeScan.Closed) },
+            )
+        } else if (current.scanning) {
             PairScanner(
                 photoLabel = current.photoLabel,
-                onRead = { current.answer.complete(it) },
+                onRead = { current.answer.complete(CodeScan.Read(it)) },
                 onPhoto = {
                     current.scanning = false
                     pickPhoto()
                 },
-                onCancel = { current.answer.complete(null) },
+                onCancel = { current.answer.complete(CodeScan.Closed) },
             )
         }
     }

@@ -38,6 +38,7 @@ use std::io::{self, Read, Write};
 
 use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305};
+use zeroize::Zeroizing;
 
 use super::locker_key::LOCKER_KEY_BYTES;
 
@@ -204,7 +205,7 @@ pub struct SealReader<R> {
     nonces: NonceSource,
     index: u64,
     /// The next plaintext chunk, already read, so the chunk before it knows whether it is last.
-    pending: Option<Vec<u8>>,
+    pending: Option<Zeroizing<Vec<u8>>>,
     out: Vec<u8>,
     out_at: usize,
     started: bool,
@@ -277,7 +278,7 @@ impl<R: Read> SealReader<R> {
             self.started = true;
             self.out.clear();
             self.out.extend_from_slice(&self.header);
-            let mut first = Vec::new();
+            let mut first = Zeroizing::default();
             read_full(&mut self.plain, &mut first, self.chunk)?;
             self.pending = Some(first);
             self.out_at = 0;
@@ -286,7 +287,7 @@ impl<R: Read> SealReader<R> {
         let Some(current) = self.pending.take() else {
             return Ok(false);
         };
-        let mut next = Vec::new();
+        let mut next = Zeroizing::default();
         read_full(&mut self.plain, &mut next, self.chunk)?;
         let last = next.is_empty();
         let nonce = (self.nonces)();
@@ -340,7 +341,7 @@ pub struct OpenReader<R> {
     whole: usize,
     index: u64,
     pending: Option<Vec<u8>>,
-    out: Vec<u8>,
+    out: Zeroizing<Vec<u8>>,
     out_at: usize,
     started: bool,
     finished: bool,
@@ -366,7 +367,7 @@ impl<R: Read> OpenReader<R> {
             whole: 0,
             index: 0,
             pending: None,
-            out: Vec::new(),
+            out: Zeroizing::default(),
             out_at: 0,
             started: false,
             finished: false,
@@ -421,7 +422,7 @@ impl<R: Read> OpenReader<R> {
                 },
             )
             .map_err(|_| SealedFileError::DoesNotOpen)?;
-        self.out = plain;
+        self.out = Zeroizing::new(plain);
         self.out_at = 0;
         self.index += 1;
         if last {

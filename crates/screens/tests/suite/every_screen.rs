@@ -83,6 +83,13 @@ impl RoomHost for Flaky {
     fn changed(&self, ctx: &dyn RoomCtx, tables: &[String]) {
         self.inner.changed(&Ctx(ctx, &self.faults), tables);
     }
+    fn fill(
+        &self,
+        ctx: &dyn RoomCtx,
+        request: &wire::LockerFillRequest,
+    ) -> Result<wire::LockerFillResponse> {
+        self.inner.fill(&Ctx(ctx, &self.faults), request)
+    }
 }
 
 macro_rules! through {
@@ -120,6 +127,7 @@ impl RoomCtx for Ctx<'_> {
         read fn alerting(&self, ids: &[String]) -> Result<Vec<String>>;
         read fn place_turn(&self, task_id: &str) -> Result<centraid_vault::alerts::places::Turn>;
         free fn locker_unlocked(&self) -> bool;
+        free fn locker_fill(&self) -> Option<centraid_core::locker_fill::Desk>;
         read fn locker_shared_password_items(&self) -> Result<Vec<String>>;
         free fn locker_epoch(&self) -> u64;
         free fn locker_activity(&self);
@@ -133,6 +141,10 @@ impl RoomCtx for Ctx<'_> {
         free fn locker_import_preview(&self) -> Option<Arc<centraid_core::locker_import::ImportPreview>>;
         save fn locker_import_sealed(&self) -> Result<Value>;
         free fn locker_import_forget(&self);
+        save fn locker_file_sealed(&self, item: &str, path: &std::path::Path, name: &str, media_type: &str) -> Result<Value>;
+        read fn locker_file_note(&self, item: &str, field: &str) -> Result<centraid_core::locker_files::FileNote>;
+        save fn locker_file_renamed(&self, item: &str, field: &str, name: &str) -> Result<Value>;
+        read fn locker_file_opened(&self, item: &str, field: &str) -> Result<centraid_core::locker_files::OpenedFile>;
         read fn locker_reveal_field(&self, item: &str, field: &str) -> Result<zeroize::Zeroizing<String>>;
         read fn locker_otp_code(&self, item: &str, field: &str) -> Result<LockerCode>;
         read fn locker_reveal_earlier_field(&self, item: &str, seq: i64, field: &str) -> Result<zeroize::Zeroizing<String>>;

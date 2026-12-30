@@ -1217,6 +1217,14 @@ fn owner_bound_backup_link_opens_the_registered_room_and_rejects_a_foreign_owner
         }
 
         fn changed(&self, _ctx: &dyn centraid_core::rooms::RoomCtx, _tables: &[String]) {}
+
+        fn fill(
+            &self,
+            _ctx: &dyn centraid_core::rooms::RoomCtx,
+            _request: &wire::LockerFillRequest,
+        ) -> centraid_core::Result<wire::LockerFillResponse> {
+            panic!("test expects RoomOpen")
+        }
     }
 
     let world = World::new();

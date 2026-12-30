@@ -413,6 +413,7 @@ private fun RoomFieldBody(
             onTap,
             modifier,
         )
+        field.slider != null -> RoomSliderField(field, field.slider!!, onChange, modifier)
         field.secret != null -> RoomSecretField(
             field = field,
             secret = field.secret!!,
@@ -1253,7 +1254,7 @@ internal fun isCardable(field: RoomField): Boolean = when {
     field.text != null -> field.text!!.kind != RoomTextKind.ROOM_TEXT_KIND_SEARCH
     field.choice != null -> field.choice!!.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_MENU
     else -> field.money != null || field.moment != null || field.toggle != null ||
-        field.item != null || field.file_ != null || field.secret != null
+        field.item != null || field.file_ != null || field.secret != null || field.slider != null
 }
 
 /** The fields' cards: each one that starts a group opens the next. */

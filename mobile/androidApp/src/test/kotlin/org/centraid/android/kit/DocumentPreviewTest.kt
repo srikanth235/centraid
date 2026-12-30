@@ -42,4 +42,16 @@ class DocumentPreviewTest {
         assertEquals(50, text.length)
         assertFalse(text.contains('\uFFFD'))
     }
+
+    @Test
+    fun aFileKeptInLockerIsReadFromMemoryAtAnyPlace() {
+        val bytes = java.nio.ByteBuffer.wrap(byteArrayOf(1, 2, 3, 4, 5)).asReadOnlyBuffer()
+        val into = ByteArray(4)
+        assertEquals(4, bytes.readAt(0, 4, into))
+        assertEquals(listOf<Byte>(1, 2, 3, 4), into.toList())
+        assertEquals(1, bytes.readAt(4, 4, into))
+        assertEquals(5.toByte(), into[0])
+        assertEquals(0, bytes.readAt(5, 4, into))
+        assertEquals(0, bytes.readAt(-1, 4, into))
+    }
 }

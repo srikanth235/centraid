@@ -157,6 +157,7 @@ struct RoomView: View {
 
     @Environment(\.colorScheme) private var scheme
     @State private var typing = RoomTyping()
+    @State private var film = FilmPreview()
     @State private var avatars: [String: String] = [:]
     @State private var moreMenuPresented = false
     @State private var photoScroll = PhotoScrollState()
@@ -416,6 +417,7 @@ struct RoomView: View {
         .privacySensitive(room.secure)
         .appAccent(room.hueKey)
         .environment(\.roomTyping, typing)
+        .environment(film)
         .environment(\.roomPhotoPaths, callbacks.photoPaths)
         .environment(\.roomDocumentFile, callbacks.documentFile)
         .environment(\.roomAvatars, avatars)
@@ -429,6 +431,9 @@ struct RoomView: View {
         .fullScreenCover(item: documentPreview.binding(for: shown.instance)) { showing in
             DocumentViewer(showing: showing) { details in documentPreview.close(showing, details: details) }
                 .kitRootTint()
+        }
+        .onChange(of: room.ready.blocks.first?.isWall ?? false) { _, walled in
+            if walled { documentPreview.lock(shown.instance) }
         }
         .sheet(
             isPresented: Binding(
@@ -1039,7 +1044,7 @@ struct RoomReadyContent: View {
     }
 
     private var walled: Bool {
-        if case .wall? = blocks.first?.kind { true } else { false }
+        blocks.first?.isWall ?? false
     }
 
     private var canvasIndex: Int? {
@@ -2147,5 +2152,11 @@ struct PhotoLibraryHeader: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+private extension Centraid_Core_V1_RoomBlock {
+    var isWall: Bool {
+        if case .wall? = kind { true } else { false }
     }
 }

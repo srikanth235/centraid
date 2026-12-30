@@ -53,6 +53,8 @@ pub(super) struct Original {
     /// Set on a video; 0 until the length is known.
     pub video: Option<u64>,
     pub high_dynamic_range: bool,
+    /// The phone can write no high dynamic range.
+    pub standard_range_only: bool,
     pub silent: bool,
     /// A Live Photo, whose edited copy is a still.
     pub live: bool,
@@ -108,7 +110,17 @@ impl Plan {
 
     /// The colours of a high dynamic range video change, and a phone writes those in the standard range.
     pub fn leaves_range(&self, original: &Original) -> bool {
-        original.high_dynamic_range && !self.colours().unchanged
+        original.high_dynamic_range && !self.colours().unchanged || self.loses_range(original)
+    }
+
+    /// The phone would have to write frames in a range it cannot.
+    pub fn loses_range(&self, original: &Original) -> bool {
+        original.high_dynamic_range
+            && original.standard_range_only
+            && (self.redraws(original)
+                || original
+                    .video
+                    .is_some_and(|length| self.cut.now().shortens(length)))
     }
 
     /// A video's plan, for the phone to keep while it saves in case the app is closed.
@@ -174,6 +186,7 @@ mod tests {
         size: Some((4000, 3000)),
         video: None,
         high_dynamic_range: false,
+        standard_range_only: false,
         silent: false,
         live: false,
     };
@@ -181,6 +194,7 @@ mod tests {
         size: Some((1920, 1080)),
         video: Some(60_000),
         high_dynamic_range: true,
+        standard_range_only: false,
         silent: false,
         live: false,
     };

@@ -31,7 +31,7 @@ fn is_instant_column(table: &str, column: &str) -> bool {
                 "message" | "locker_item_passkey",
                 "created_at" | "updated_at"
             )
-            | ("locker_item", "last_used_at")
+            | ("locker_item" | "locker_item_passkey", "last_used_at")
             | (
                 "locker_item_field",
                 "value_set_at" | "created_at" | "updated_at"

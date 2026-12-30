@@ -99,6 +99,7 @@ pub const DEVICE_KEYS: &[KeyDecl] = &[
     family("cycle.alert.", "D7", Core, Device, Json(1)),
     family("gym.rest.", "D7", Core, Device, Json(1)),
     key("settings.locker-lock", "D8", Core, Device, Json(1)),
+    key("settings.locker-fill", "D8", Core, Device, Json(1)),
     key("settings.app-icon", "D8", Core, Device, Json(1)),
     key("widget.today", "D6", Core, Device, Json(1)),
     key("widget.health", "D6", Core, Device, Json(1)),

@@ -10,7 +10,7 @@ use wire::room_field::Input;
 
 use super::room_support::{
     add_login, change_flag, change_moment, change_option, change_text, command, first, key_of,
-    open, phone, reader, tap, text,
+    open, phone, reader, shown_at, tap, text,
 };
 
 const ITEM: &str = "019a1111-1111-7111-8111-111111111111";
@@ -39,7 +39,7 @@ pub(super) fn labels(shown: &wire::RoomShown) -> Vec<&str> {
         .collect()
 }
 
-fn field<'a>(shown: &'a wire::RoomShown, selector: &str) -> &'a wire::RoomField {
+pub(super) fn field<'a>(shown: &'a wire::RoomShown, selector: &str) -> &'a wire::RoomField {
     let form = form_of(shown);
     let rows = form.repeats.iter().flat_map(|repeat| &repeat.rows);
     form.fields
@@ -49,7 +49,7 @@ fn field<'a>(shown: &'a wire::RoomShown, selector: &str) -> &'a wire::RoomField 
         .unwrap_or_else(|| panic!("no {selector} in {}", text(shown)))
 }
 
-fn secret<'a>(shown: &'a wire::RoomShown, selector: &str) -> &'a wire::RoomSecret {
+pub(super) fn secret<'a>(shown: &'a wire::RoomShown, selector: &str) -> &'a wire::RoomSecret {
     match &field(shown, selector).input {
         Some(Input::Secret(secret)) => secret,
         other => panic!("not a secret: {other:?}"),
@@ -98,7 +98,7 @@ fn stored(handle: &Handle, item: &str) -> Vec<(String, String, Option<String>)> 
         .collect()
 }
 
-fn only_item(handle: &Handle) -> String {
+pub(super) fn only_item(handle: &Handle) -> String {
     let args = Args::new().text("item_type", "").int("codes_only", 0);
     let rows = reader(handle)
         .run(&reads::ITEMS, &args)
@@ -108,7 +108,7 @@ fn only_item(handle: &Handle) -> String {
     rows[0].id.clone()
 }
 
-fn unlocked(dir: &std::path::Path, name: &str) -> Handle {
+pub(super) fn unlocked(dir: &std::path::Path, name: &str) -> Handle {
     let handle = phone(dir, name);
     handle.locker_unlock().expect("unlock");
     handle
@@ -293,32 +293,16 @@ fn a_saved_secret_can_be_taken_away_and_typing_keeps_it() {
 }
 
 #[test]
-fn a_drawn_password_is_shown_in_its_field_until_the_member_types() {
+fn a_made_password_is_shown_in_its_field_until_the_member_types() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = unlocked(dir.path(), "locker-generate");
     let form = open(&handle, "locker/new", true);
     assert!(!labels(&form).contains(&"Length"));
-    let drawn = first(tap(&handle, form.instance, "gen/make"));
-    let value = secret(&drawn, "field/password").clone();
-    assert!(value.shown);
-    assert_eq!(value.value.chars().count(), 20);
-    let longer = first(change_option(
-        &handle,
-        form.instance,
-        "field/gen_length",
-        "32",
-    ));
-    let longer = secret(&longer, "field/password").clone();
-    assert_eq!(longer.value.chars().count(), 32);
-    assert!(longer.rev > value.rev);
-    let plain = first(change_flag(
-        &handle,
-        form.instance,
-        "field/gen_symbols",
-        false,
-    ));
-    let plain = secret(&plain, "field/password").value.clone();
-    assert!(plain.chars().all(char::is_alphanumeric), "{}", plain.len());
+    let sheet = first(tap(&handle, form.instance, "gen/make"));
+    let used = tap(&handle, sheet.instance, "form/save");
+    let made = secret(&shown_at(&used, "locker/new"), "field/password").clone();
+    assert!(made.shown);
+    assert_eq!(made.value.chars().count(), 20);
     change_text(&handle, form.instance, "field/password", SECRET);
     let typed = first(change_flag(&handle, form.instance, "field/more", true));
     assert!(secret(&typed, "field/password").value.is_empty());

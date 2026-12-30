@@ -42,7 +42,9 @@ internal class PhotoPreviewPixels private constructor(val own: Bitmap) {
         /** No longer than [edge]; null when the photo cannot be read. */
         suspend fun load(media: ContentResolver, path: String, edge: Int): PhotoPreviewPixels? = withContext(Dispatchers.IO) {
             try {
-                val read = if (path.startsWith("content:")) {
+                val read = if (isFilm(path)) {
+                    filmFrame(media, Uri.parse(path), edge) ?: return@withContext null
+                } else if (path.startsWith("content:")) {
                     renderOrientedPageBitmap(media, Uri.parse(path), READ_PIXELS)
                 } else {
                     renderOrientedPageBitmap(File(path), READ_PIXELS)

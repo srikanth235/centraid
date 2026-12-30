@@ -147,7 +147,7 @@ struct RoomFormBlock: View {
         switch field.input {
         case .text(let text)?: return text.kind != .search
         case .choice(let choice)?: return choice.style == .menu
-        case .money?, .moment?, .toggle?, .item?, .file?, .secret?: return true
+        case .money?, .moment?, .toggle?, .item?, .file?, .secret?, .slider?: return true
         case nil: return false
         }
     }
@@ -533,6 +533,13 @@ struct RoomFieldView: View {
                     },
                     onTap: callbacks.tap
                 )
+                .id(field.selectorID)
+                .padding(.horizontal, margin)
+
+            case .slider(let slider)?:
+                RoomSliderField(field: field, slider: slider) { nextSeq, value in
+                    callbacks.change(field.selectorID, nextSeq, .integer(value))
+                }
                 .id(field.selectorID)
                 .padding(.horizontal, margin)
 

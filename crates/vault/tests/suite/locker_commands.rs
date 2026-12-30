@@ -11,6 +11,9 @@ use centraid_vault::commands::locker::{self, reads};
 use common::locker::{add, id_of, item_id, key_id, plain, seal, secret, world};
 use serde_json::{Value, json};
 
+/// An Android app and the certificate it is signed by.
+const APP: &str = "androidapp://AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA@com.example.app";
+
 fn rev_count(w: &common::world::World, id: &str) -> i64 {
     w.one("SELECT COUNT(*) FROM revision WHERE entity_id = ?1", &[id])
 }
@@ -621,7 +624,6 @@ fn passkey_metadata_round_trips_and_duplicate_rp_credential_id_is_refused() {
             "display_name": "Ada Lovelace",
             "credential_id": "cred-123",
             "algorithm": "ES256",
-            "sign_count": 7,
             "private_key": seal(&w, &pk1, "KEY-1"),
             "key_id": live
         }),
@@ -633,9 +635,8 @@ fn passkey_metadata_round_trips_and_duplicate_rp_credential_id_is_refused() {
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].rp_name.as_deref(), Some("Example Bank"));
     assert_eq!(found[0].user_name.as_deref(), Some("ada@bank.example"));
-    assert_eq!(found[0].sign_count, 7);
 
-    // Updating display_name preserves omitted metadata including sign_count.
+    // Updating display_name preserves omitted metadata.
     w.ok(
         "locker.set_passkey",
         json!({
@@ -652,7 +653,6 @@ fn passkey_metadata_round_trips_and_duplicate_rp_credential_id_is_refused() {
     assert_eq!(updated[0].rp_name.as_deref(), Some("Example Bank"));
     assert_eq!(updated[0].user_name.as_deref(), Some("ada@bank.example"));
     assert_eq!(updated[0].display_name.as_deref(), Some("Ada L."));
-    assert_eq!(updated[0].sign_count, 7);
 
     // A second passkey with the same (rp_id, credential_id) is refused cleanly.
     let pk2 = w.mint();
@@ -888,42 +888,27 @@ fn autofill_finds_the_items_for_a_site_by_the_url_index_and_a_use_is_not_an_edit
     assert_eq!(found(&w, "example.com"), want);
     assert_eq!(found(&w, "HTTPS://EXAMPLE.COM/"), want);
     assert_eq!(found(&w, "https://other.example"), vec![one.clone()]);
-    // An app identifier normalises `androidapp://` and cross-matches bare package names.
     w.ok(
         "locker.edit_item",
-        json!({ "item_id": two, "fields": [plain("url", "androidapp://com.example.app")] }),
+        json!({ "item_id": two, "fields": [plain("url", APP)] }),
     );
-    assert_eq!(found(&w, "androidapp://com.example.app"), vec![two.clone()]);
-    assert_eq!(
-        found(&w, "ANDROIDAPP://COM.EXAMPLE.APP/"),
-        vec![two.clone()]
-    );
-    assert_eq!(found(&w, "com.example.app"), vec![two.clone()]);
-    assert_eq!(found(&w, "https://com.example.app"), Vec::<String>::new());
+    assert_eq!(found(&w, APP), vec![two.clone()]);
+    for other in [
+        "androidapp://com.example.app",
+        "androidapp://AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE@com.example.app",
+        "androidapp://COM.EXAMPLE.APP",
+        "com.example.app",
+        "https://com.example.app",
+        "https://com.example.app.evil.test",
+    ] {
+        assert_eq!(found(&w, other), Vec::<String>::new(), "{other}");
+    }
     // A trashed item is not offered.
     w.ok("entity.trash", json!({ "id": three }));
     assert!(!found(&w, "example.com").contains(&three));
-    // The plan: the url index and pattern index, no scan, no sort.
-    let candidates = reads::url_candidates("https://example.com");
-    let detail = explain_rows(
-        &w,
-        &reads::items_for_urls_sql(candidates.len()),
-        &candidates,
-    );
-    assert!(detail.contains("locker_item_field_by_url"), "{detail}");
-    assert!(
-        !detail.contains("SCAN") && !detail.contains("TEMP B-TREE"),
-        "{detail}"
-    );
-    let pattern_detail = explain_rows(&w, reads::ITEMS_FOR_URL_PATTERNS_SQL, &[]);
-    assert!(
-        pattern_detail.contains("locker_item_field_by_url_pattern"),
-        "{pattern_detail}"
-    );
-    assert!(
-        !pattern_detail.contains("SCAN") && !pattern_detail.contains("TEMP B-TREE"),
-        "{pattern_detail}"
-    );
+    let detail = explain_rows(&w, reads::ADDRESSES_SQL, &[]);
+    assert!(detail.contains("locker_item_field_urls"), "{detail}");
+    assert!(!detail.contains("TEMP B-TREE"), "{detail}");
 
     // A use stamps the item and nothing else: no version, no `updated_at`.
     let (versions, updated) = (rev_count(&w, &one), w.stamp(&one));
@@ -1144,7 +1129,7 @@ fn a_passkeys_private_key_is_held_to_the_budget_of_every_other_sealed_value() {
 }
 
 #[test]
-fn url_match_modes_and_androidapp_cross_matching_work_and_invalid_rules_are_refused() {
+fn url_match_modes_hold_and_invalid_rules_are_refused() {
     let w = world("locker_match_modes");
     let found = |ident: &str| {
         w.vault()
@@ -1160,7 +1145,6 @@ fn url_match_modes_and_androidapp_cross_matching_work_and_invalid_rules_are_refu
     let regex_item = item_id(&w);
     let never_item = item_id(&w);
     let app_item = item_id(&w);
-    let bare_app_item = item_id(&w);
 
     add(
         &w,
@@ -1223,21 +1207,7 @@ fn url_match_modes_and_androidapp_cross_matching_work_and_invalid_rules_are_refu
             json!({ "field_key": "url", "value": "https://never.example", "match_mode": "never" }),
         ],
     );
-    add(
-        &w,
-        &app_item,
-        "login",
-        "App",
-        vec![plain("url", "androidapp://org.centraid.app")],
-    );
-    add(
-        &w,
-        &bare_app_item,
-        "login",
-        "BareApp",
-        vec![plain("url", "org.centraid.bare")],
-    );
-
+    add(&w, &app_item, "login", "App", vec![plain("url", APP)]);
     // `domain` matches subdomains; `host` matches only exact host+port; `starts_with` matches prefix.
     let mut sub_hits = found("https://sub.example.com/other");
     let mut sub_want = vec![domain_item.clone(), host_item.clone()];
@@ -1291,20 +1261,11 @@ fn url_match_modes_and_androidapp_cross_matching_work_and_invalid_rules_are_refu
     assert_eq!(found("https://a.example.co.uk/home"), vec![uk_item]);
     assert_eq!(found("https://other.co.uk/home"), Vec::<String>::new());
 
-    // `androidapp://` normalization and bare package cross-matching.
     assert_eq!(
-        found("androidapp://org.centraid.app"),
+        found(&APP.replacen("androidapp", "ANDROIDAPP", 1)),
         vec![app_item.clone()]
     );
-    assert_eq!(
-        found("ANDROIDAPP://org.centraid.app/"),
-        vec![app_item.clone()]
-    );
-    assert_eq!(found("org.centraid.app"), vec![app_item.clone()]);
-    assert_eq!(
-        found("androidapp://org.centraid.bare"),
-        vec![bare_app_item.clone()]
-    );
+    assert_eq!(found("com.example.app"), Vec::<String>::new());
 
     // Readback via `reads::fields_of` and clearing `match_mode` via `locker.set_field`.
     let fields = w.vault().read(|c| reads::fields_of(c, &host_item)).unwrap();

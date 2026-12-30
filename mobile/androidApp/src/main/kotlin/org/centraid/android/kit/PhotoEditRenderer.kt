@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.exifinterface.media.ExifInterface
+import androidx.media3.transformer.ExportException
 import centraid.core.v1.ShellEffectResult
 import centraid.core.v1.ShellFailed
 import centraid.core.v1.ShellPicked
@@ -32,11 +33,20 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import org.centraid.android.session.LibraryRoll
+import org.centraid.android.session.ShareCopyCache
 import org.centraid.android.session.Stage
 import org.centraid.core.CentraidCore
 
@@ -44,6 +54,7 @@ private const val JPEG_QUALITY = 92
 private const val BAND_PIXELS = 4_000_000
 private const val BAND_MARGIN = 2
 private const val MOST_WHOLE_PIXELS = 24_000_000L
+private val MOVIE_ENDING = Regex("\\.mov$", RegexOption.IGNORE_CASE)
 
 /** Reads one part of a photo at a time. */
 internal interface PhotoRegions : AutoCloseable {
@@ -200,6 +211,28 @@ private fun blank(size: PhotoSize, space: ColorSpace?): Bitmap =
 /** The renders under way, by their job, so one can be stopped. */
 internal object PhotoEditJobs {
     private val jobs = ConcurrentHashMap<String, Deferred<ShellEffectResult>>()
+    private val done = MutableSharedFlow<Pair<String, Int>>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    private val films = MutableStateFlow(0)
+
+    /** Whether a video is being written, while the phone must not fall asleep. */
+    val writing: Flow<Boolean> = films.map { it > 0 }.distinctUntilChanged()
+
+    suspend fun <T> filming(work: suspend () -> T): T {
+        films.update { it + 1 }
+        try {
+            return work()
+        } finally {
+            films.update { it - 1 }
+        }
+    }
+
+    /** How far a render has come, in thousandths. */
+    fun progress(job: String): Flow<Int> = done.filter { it.first == job }.map { it.second }.distinctUntilChanged()
+
+    fun tell(job: String, permille: Int) {
+        done.tryEmit(job to permille)
+    }
 
     fun stop(job: String) {
         jobs.remove(job)?.cancel()
@@ -223,7 +256,12 @@ private fun failedEdit(reason: String) =
     ShellEffectResult(failed = ShellFailed(reason = reason, cancelled = reason == EffectReason.CANCELLED))
 
 /** Makes the edited copy beside the original, which it never writes to, and hands it to the core's staging. */
-internal suspend fun renderPhotoEdit(context: Context, core: CentraidCore, edit: ShellRenderEdit): ShellEffectResult {
+internal suspend fun renderPhotoEdit(context: Context, core: CentraidCore, edit: ShellRenderEdit): ShellEffectResult =
+    renderPhotoEdit(context, edit) { made, name, type -> staged(core, name, made, type) }
+
+internal suspend fun renderPhotoEdit(
+    context: Context, edit: ShellRenderEdit, keep: suspend (File, String, String) -> ShellEffectResult,
+): ShellEffectResult {
     if (edit.cancel) {
         PhotoEditJobs.stop(edit.job_id)
         return failedEdit(EffectReason.CANCELLED)
@@ -231,9 +269,15 @@ internal suspend fun renderPhotoEdit(context: Context, core: CentraidCore, edit:
     return PhotoEditJobs.run(edit.job_id) {
         withContext(Dispatchers.IO) {
             val original = EditOriginal.of(context, edit) ?: return@withContext failedEdit(EffectReason.UNREADABLE)
-            val folder = File(context.cacheDir, "shared-copies/edits").apply { mkdirs() }
+            val folder = ShareCopyCache.edits(context).apply { mkdirs() }
             var target: File? = null
             try {
+                if (edit.cut != null) {
+                    val made = File.createTempFile("edit-", ".mp4", folder).also { target = it }
+                    PhotoEditJobs.filming { renderFilm(context, original.uri, edit, made) { PhotoEditJobs.tell(edit.job_id, it) } }
+                    coroutineContext.ensureActive()
+                    return@withContext keep(made, edit.name.replace(MOVIE_ENDING, ".mp4"), "video/mp4")
+                }
                 val made = File.createTempFile("edit-", ".jpg", folder).also { target = it }
                 val drawn = drawEdit(original, edit)
                 try {
@@ -244,11 +288,15 @@ internal suspend fun renderPhotoEdit(context: Context, core: CentraidCore, edit:
                     drawn.recycle()
                 }
                 coroutineContext.ensureActive()
-                staged(core, edit, made, "image/jpeg")
+                keep(made, edit.name, "image/jpeg")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: FileNotFoundException) {
                 failedEdit(EffectReason.UNREADABLE)
+            } catch (_: FilmFull) {
+                failedEdit(EffectReason.STORAGE_FULL)
+            } catch (_: ExportException) {
+                failedEdit(EffectReason.FAILED)
             } catch (_: SecurityException) {
                 failedEdit(EffectReason.UNREADABLE)
             } catch (failure: IOException) {
@@ -265,9 +313,9 @@ internal suspend fun renderPhotoEdit(context: Context, core: CentraidCore, edit:
     }
 }
 
-private const val LEAST_ROOM = 64L * 1024 * 1024
+internal const val LEAST_ROOM = 64L * 1024 * 1024
 
-private suspend fun staged(core: CentraidCore, edit: ShellRenderEdit, made: File, type: String): ShellEffectResult {
+private suspend fun staged(core: CentraidCore, name: String, made: File, type: String): ShellEffectResult {
     val outcome = made.inputStream().use { Stage.stage(core, type, made.length(), read = Stage.slices(it)) }
     return when (outcome) {
         is Stage.Outcome.Staged -> ShellEffectResult(
@@ -275,7 +323,7 @@ private suspend fun staged(core: CentraidCore, edit: ShellRenderEdit, made: File
                 items = listOf(
                     ShellPickedItem(
                         stage_handle = outcome.handle,
-                        name = edit.name,
+                        name = name,
                         media_type = type,
                         size = outcome.handle.byte_size,
                     ),

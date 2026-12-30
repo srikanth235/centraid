@@ -14,6 +14,8 @@ struct PhotoEditBlock: View {
     var body: some View {
         if crop.hasSlider {
             PhotoSliderCard(slider: crop.slider, selectorID: crop.selectorID, callbacks: callbacks)
+        } else if crop.hasTrim {
+            FilmStrip(trim: crop.trim, selectorID: crop.selectorID, callbacks: callbacks)
         } else {
             PhotoEditStage(crop: crop, callbacks: callbacks)
         }
@@ -57,6 +59,7 @@ struct PhotoEditStage: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.displayScale) private var displayScale
+    @Environment(FilmPreview.self) private var film: FilmPreview?
     @State private var preview = PhotoEditPreview()
     @State private var room: CGFloat = 0
     @State private var holding = false
@@ -92,7 +95,13 @@ struct PhotoEditStage: View {
         .padding(.vertical, 8)
         .task(id: LoadKey(ref: crop.photo.ref, ready: room > 0)) { await load() }
         .task(id: CountKey(wanted: crop.histogramWanted, loaded: preview.pixels != nil || preview.failed)) { await count() }
-        .onChange(of: colours, initial: true) { _, now in preview.show(now) }
+        .onChange(of: colours, initial: true) { _, now in
+            preview.show(now)
+            film?.colour(now)
+        }
+        .onChange(of: crop.cut) { _, now in film?.keep(now) }
+        .onChange(of: crop.playLabel.isEmpty) { _, still in if still { film?.pause() } }
+        .onDisappear { film?.close() }
     }
 
     private func stage(_ place: PhotoEditPlace) -> some View {
@@ -118,6 +127,8 @@ struct PhotoEditStage: View {
             PhotoCropFrame(crop: crop, frame: place.frame, callbacks: callbacks)
         case .draw:
             PhotoDrawLayer(crop: crop, frame: place.frame, callbacks: callbacks)
+        case _ where crop.hasCut:
+            filmed(place.frame)
         default:
             Color.clear
                 .contentShape(Rectangle())
@@ -126,6 +137,21 @@ struct PhotoEditStage: View {
                 .accessibilityLabel(crop.photo.alt)
                 .accessibilityAddTraits(.isImage)
                 .accessibilityIdentifier(crop.selectorID)
+        }
+    }
+
+    @ViewBuilder private func filmed(_ frame: CGRect) -> some View {
+        let plays = !crop.playLabel.isEmpty && film?.player != nil
+        Color.clear
+            .contentShape(Rectangle())
+            .onTapGesture { if plays { film?.toggle() } }
+            .accessibilityElement()
+            .accessibilityLabel(crop.photo.alt)
+            .accessibilityAddTraits(.isImage)
+            .accessibilityIdentifier(crop.selectorID)
+        if plays, let film {
+            FilmPlayKey(label: crop.playLabel, selectorID: crop.selectorID, film: film)
+                .offset(x: frame.midX - 32, y: frame.midY - 32)
         }
     }
 
@@ -150,6 +176,9 @@ struct PhotoEditStage: View {
                 Rectangle().fill(KitHue.color(crop.photo.hueKey, scheme: .light) ?? Surface.fill)
             }
         }
+        .overlay {
+            if crop.hasCut, let player = film?.player { FilmSurface(player: player) }
+        }
         .frame(width: upright.width, height: upright.height)
         .transformEffect(plan.turning(upright).concatenating(shift))
     }
@@ -166,15 +195,35 @@ struct PhotoEditStage: View {
 
     private func load() async {
         guard room > 0, let resolve = callbacks.photoPaths, RoomStore.isOpaquePhotoReference(crop.photo.ref) else { return }
+        let edge = min(Int((room * displayScale).rounded(.up)), Self.mostEdge)
+        if crop.hasCut { return await loadFilm(edge: edge) }
         let place = await resolve([crop.photo.ref])[crop.photo.ref]
         guard !Task.isCancelled else { return }
-        let edge = min(Int((room * displayScale).rounded(.up)), Self.mostEdge)
         async let size = place?.measured()
         await preview.load(place, edge: edge)
         guard let size = await size, !Task.isCancelled else { return }
         send {
             $0.photoMeasured.width = UInt32(size.width)
             $0.photoMeasured.height = UInt32(size.height)
+        }
+    }
+
+    private func loadFilm(edge: Int) async {
+        let place = await callbacks.videoSource?(crop.photo.ref)
+        guard !Task.isCancelled else { return }
+        async let still: Void = preview.load(place, edge: edge)
+        let facts = await film?.open(place)
+        film?.colour(colours)
+        film?.keep(crop.cut)
+        await still
+        guard let facts, !Task.isCancelled else { return }
+        let upright = facts.upright
+        send {
+            $0.photoMeasured.width = UInt32(upright.width)
+            $0.photoMeasured.height = UInt32(upright.height)
+            $0.photoMeasured.lengthMs = facts.milliseconds
+            $0.photoMeasured.highDynamicRange = facts.highDynamicRange
+            $0.photoMeasured.silent = facts.silent
         }
     }
 

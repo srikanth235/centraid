@@ -9,6 +9,7 @@ import centraid.core.v1.FollowRequest
 import centraid.core.v1.FollowResponse
 import centraid.core.v1.FollowVerb
 import centraid.core.v1.ShellEffect
+import org.centraid.android.autofill.autofillGrant
 import org.centraid.android.screens.mediaPermissions
 
 /** Returns the permission state already held by Android, without depending on an Activity. */
@@ -18,6 +19,7 @@ internal fun existingStoreGrant(context: Context, system: String): FollowGrant {
         "contacts" -> Manifest.permission.READ_CONTACTS
         "calendar" -> Manifest.permission.READ_CALENDAR
         "location" -> return context.locationGrant()
+        "autofill" -> return autofillGrant(context)
         "camera" -> Manifest.permission.CAMERA
         "notifications" -> if (Build.VERSION.SDK_INT >= 33) Manifest.permission.POST_NOTIFICATIONS else null
         else -> null

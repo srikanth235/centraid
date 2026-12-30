@@ -56,6 +56,9 @@ pub const CENTRAID_VAULT_DAMAGED: i32 = -6;
 /// the phone's secrets and routes calls to the front vault. This form ignores `path`,
 /// `create` and `vault`. A debug build can receive a demo seed through `devSeed`.
 ///
+/// A process that only fills in other apps adds `fillOnly` to the single-vault form, and
+/// `storageKey` (64 hex characters) when the vault's file is sealed (`CONTRACT.md` §4a).
+///
 /// Both forms accept `uiThreadName`, `expectedIdentity` and `restoreDamaged`.
 /// Set `restoreDamaged` to true to get a recovery handle without opening the damaged
 /// vault. It defaults to false.

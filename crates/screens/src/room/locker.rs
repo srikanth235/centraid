@@ -17,9 +17,11 @@ use super::item_menu::{self, ItemMenu};
 use super::locker_import as import;
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::selector::{Act, Handler, Sel};
+use super::{locker_files as files, locker_make as make, locker_scan as scan};
 use crate::strings::{
     Locale, calendar, fill, home as home_words, locker as words, naming, people, shared,
 };
+use centraid_vault::commands::locker::addresses::Address;
 use centraid_vault::commands::locker::schema::{built_in, built_ins, is_month_key, normalise_date};
 use centraid_vault::commands::locker::{
     BuiltIn, ITEM_TYPES, PLAIN_VALUE_BUDGET_BYTES, URL_MATCH_MODES, expiry_display, field_id_of,
@@ -151,6 +153,7 @@ pub fn registry() -> Registry {
                 dirty: false,
             })
         })
+        .exact(make::MAKE, || Box::new(make::Make::new()))
         .exact(ALERTS, || Box::new(ExpiryAlertsRoom))
         .exact(EXPORT, || Box::new(LockerExport))
         .exact(import::CHOOSE, || Box::new(import::ChooseFile::default()))
@@ -158,6 +161,9 @@ pub fn registry() -> Registry {
         .exact(import::ALL, || Box::new(import::ImportList::items()))
         .exact(import::CHANGES, || Box::new(import::ImportList::changes()))
         .with(Box::new(|key| {
+            if let Some(id) = key.strip_prefix(files::ADD) {
+                return Some(Box::new(files::AddFile::to(id)));
+            }
             if let Some(code) = key.strip_prefix("locker/type/") {
                 return Some(Box::new(LockerKindRoom::of(code)?));
             }
@@ -187,6 +193,9 @@ pub fn registry() -> Registry {
                         item_id.to_owned(),
                         passkey_id.to_owned(),
                     )));
+                }
+                if let Some(rename) = files::RenameFile::of(rest) {
+                    return Some(Box::new(rename));
                 }
                 if let Some((id, seq)) = rest.rsplit_once("/versions/")
                     && let Ok(seq) = seq.parse::<i64>()
@@ -279,6 +288,16 @@ pub(super) fn website(address: &str) -> Option<String> {
         .rsplit_once('@')
         .map_or(authority, |(_, host)| host);
     (!host.is_empty()).then(|| format!("{scheme}://{host}{tail}"))
+}
+
+/// A field's words as they are read: an app's address is its name, without the certificate it is known by.
+fn address_shown(field: &reads::LockerFieldMeta) -> String {
+    let value = field.value_text.as_deref().unwrap_or_default();
+    (field.kind == "url")
+        .then(|| Address::parse(value))
+        .flatten()
+        .filter(Address::is_app)
+        .map_or_else(|| value.to_owned(), |address| address.shown())
 }
 
 fn opens(field: &reads::LockerFieldMeta) -> Option<String> {
@@ -397,13 +416,39 @@ fn ask_to_unlock() -> Outcome {
 }
 
 pub(super) fn ask_to_unlock_as(tag: &str) -> Outcome {
+    owner_check(tag, words::wall_reason(EN))
+}
+
+pub(super) fn owner_check(tag: &str, reason: String) -> Outcome {
     Outcome::effect(
         tag,
         wire::shell_effect::Kind::OwnerCheck(wire::ShellOwnerCheck {
-            reason: words::wall_reason(EN),
-            ..wire::ShellOwnerCheck::default()
+            reason,
+            cancel: false,
         }),
     )
+}
+
+/// To the phone's own page for a screen lock, and what is said when it does not open.
+pub(super) fn screen_lock_settings(tag: &str, input: &Input) -> Outcome {
+    match input {
+        Input::Tap => Outcome::effect(
+            tag,
+            wire::shell_effect::Kind::OpenSettings(wire::ShellOpenSettings {
+                system: "screen_lock".to_owned(),
+                choose: false,
+            }),
+        ),
+        Input::Effect(result)
+            if matches!(
+                result.outcome,
+                Some(wire::shell_effect_result::Outcome::Failed(_))
+            ) =>
+        {
+            Outcome::refuse(&words::wall_settings_unavailable(EN))
+        }
+        _ => Outcome::default(),
+    }
 }
 
 fn handle_band_nav(tag: &str) -> Option<Outcome> {
@@ -822,6 +867,44 @@ impl LockerItemsRoom {
     }
 }
 
+/// How often the phone did not know the member, and when last.
+pub(super) fn refused_line(
+    door: &dyn super::door::Door,
+    (count, at): (u32, Option<String>),
+) -> Option<String> {
+    let at = at
+        .map(|at| super::said::moment(EN, door, &at))
+        .unwrap_or_default();
+    (count > 0).then(|| {
+        fill(
+            &words::wall_failed(EN),
+            &[("count", &count.to_string()), ("at", &at)],
+        )
+    })
+}
+
+/// What a wall and its key say for the check this phone does, and the key's icon.
+pub(super) fn check_words(biometry: &str) -> (String, String, &'static str) {
+    match biometry {
+        "fingerprint" | "touch" => (
+            words::wall_body_fingerprint(EN),
+            words::wall_unlock_fingerprint(EN),
+            "Fingerprint",
+        ),
+        "optic" => (
+            words::wall_body_optic(EN),
+            words::wall_unlock_optic(EN),
+            "ScanFace",
+        ),
+        "passcode" => (
+            words::wall_body_passcode(EN),
+            words::wall_unlock_passcode(EN),
+            "Lock",
+        ),
+        _ => (words::wall_body(EN), words::wall_unlock(EN), "ScanFace"),
+    }
+}
+
 fn locked_page(b: &mut Build<'_>, wall: wire::RoomBlock) -> wire::Room {
     room(wire::RoomKind::AppPlace, LOCKER)
         .title(&words::title(EN))
@@ -846,16 +929,7 @@ impl RoomScreen for LockerItemsRoom {
                 .door
                 .locker_failed_unlocks()
                 .ok()
-                .filter(|(count, _)| *count > 0)
-                .map(|(count, at)| {
-                    let at = at
-                        .map(|at| super::said::moment(EN, b.door, &at))
-                        .unwrap_or_default();
-                    fill(
-                        &words::wall_failed(EN),
-                        &[("count", &count.to_string()), ("at", &at)],
-                    )
-                });
+                .and_then(|refused| refused_line(b.door, refused));
             let failure = match (persisted_failure, self.unlock_failure.as_str()) {
                 (Some(persisted), "") => persisted,
                 (Some(persisted), latest) => format!("{persisted}\n{latest}"),
@@ -879,24 +953,7 @@ impl RoomScreen for LockerItemsRoom {
                 );
                 return locked_page(b, wall);
             }
-            let (wall_body, wall_unlock, wall_icon) = match biometry.as_str() {
-                "fingerprint" | "touch" => (
-                    words::wall_body_fingerprint(EN),
-                    words::wall_unlock_fingerprint(EN),
-                    "Fingerprint",
-                ),
-                "optic" => (
-                    words::wall_body_optic(EN),
-                    words::wall_unlock_optic(EN),
-                    "ScanFace",
-                ),
-                "passcode" => (
-                    words::wall_body_passcode(EN),
-                    words::wall_unlock_passcode(EN),
-                    "Lock",
-                ),
-                _ => (words::wall_body(EN), words::wall_unlock(EN), "ScanFace"),
-            };
+            let (wall_body, wall_unlock, wall_icon) = check_words(&biometry);
             let unlock = blocks::action(
                 &mut b.sel,
                 "wall/unlock",
@@ -1055,24 +1112,7 @@ impl RoomScreen for LockerItemsRoom {
             return lock_outcome(e);
         }
         if tag == "locker:screen-lock" {
-            return match input {
-                Input::Tap => Outcome::effect(
-                    tag,
-                    wire::shell_effect::Kind::OpenSettings(wire::ShellOpenSettings {
-                        system: "screen_lock".to_owned(),
-                        choose: false,
-                    }),
-                ),
-                Input::Effect(result)
-                    if matches!(
-                        result.outcome,
-                        Some(wire::shell_effect_result::Outcome::Failed(_))
-                    ) =>
-                {
-                    Outcome::refuse(&words::wall_settings_unavailable(EN))
-                }
-                _ => Outcome::default(),
-            };
+            return screen_lock_settings(tag, input);
         }
         if tag == "locker:unlock" {
             if let Input::Effect(result) = input {
@@ -1245,6 +1285,11 @@ impl LockerDetailRoom {
     }
 }
 
+/// Asks who holds the phone before `tag` is done, for an item that asks each time.
+fn ask_again(tag: &str) -> Outcome {
+    owner_check(&format!("reprompt:{tag}"), words::reprompt_reason(EN))
+}
+
 impl RoomScreen for LockerDetailRoom {
     fn clear_ephemeral(&mut self) {
         self.revealed.clear();
@@ -1366,7 +1411,7 @@ impl RoomScreen for LockerDetailRoom {
         let mut own_facts = Vec::new();
         let mut added_facts = Vec::new();
         let mut notes_facts = Vec::new();
-        let mut file_facts = Vec::new();
+        let mut held_files = Vec::new();
         let mut holds_secret = false;
         for f in &fields {
             let base_label = if f.field_key.as_deref() == Some("url") {
@@ -1394,11 +1439,7 @@ impl RoomScreen for LockerDetailRoom {
                     self.secret_fact(&mut b.sel, f, &label)
                 }
                 "file" => {
-                    // A sealed capture file has no plaintext name or bytes to show.
-                    let mut fact =
-                        blocks::fact(&words::item_file_hidden(EN), "", wire::RoomFactKind::Secret);
-                    fact.sealed = true;
-                    file_facts.push(fact);
+                    held_files.push(f);
                     continue;
                 }
                 kind => blocks::fact_actions(
@@ -1411,7 +1452,7 @@ impl RoomScreen for LockerDetailRoom {
                         ),
                         _ => blocks::fact(
                             &label,
-                            f.value_text.as_deref().unwrap_or_default(),
+                            &address_shown(f),
                             if kind == "url" {
                                 wire::RoomFactKind::Link
                             } else {
@@ -1542,12 +1583,8 @@ impl RoomScreen for LockerDetailRoom {
             blocks_out.push(blocks::inline_facts(carried));
         }
 
-        if !file_facts.is_empty() {
-            blocks_out.push(
-                blocks::section(&mut b.sel, "section/files", &words::item_files_heading(EN))
-                    .block(blocks::facts(file_facts))
-                    .into_block(),
-            );
+        if !held_files.is_empty() {
+            blocks_out.extend(files::section(b, &self.id, &held_files));
         }
 
         if let Ok(atts) = b.all(
@@ -1601,8 +1638,20 @@ impl RoomScreen for LockerDetailRoom {
         }
         blocks_out.push(blocks::inline_facts(dates));
 
+        let add_file = held_files.is_empty().then(|| {
+            blocks::iconed_item(
+                blocks::menu_item(
+                    &mut b.sel,
+                    "file/add",
+                    &words::file_add(EN),
+                    Handler::Open(format!("{}{}", files::ADD, self.id)),
+                ),
+                "Paperclip",
+            )
+        });
         let menu = locker_menu(&mut b.sel, "menu", &self.id, item.starred_at.is_some())
             .own_items(passkey_menus)
+            .own_items(add_file)
             .own(
                 "lock",
                 &words::lock_action(EN),
@@ -1695,6 +1744,8 @@ impl RoomScreen for LockerDetailRoom {
                             self.perform_reveal(e, id)
                         } else if let Some(id) = rest.strip_prefix("copy:") {
                             self.perform_copy(e, id)
+                        } else if let Some(id) = rest.strip_prefix(files::OPEN) {
+                            files::show(e, &self.id, id)
                         } else {
                             Outcome::default()
                         }
@@ -1706,15 +1757,18 @@ impl RoomScreen for LockerDetailRoom {
         }
         if let Some(id) = tag.strip_prefix("reveal:") {
             if self.reprompt {
-                return Outcome::effect(
-                    &format!("reprompt:{tag}"),
-                    wire::shell_effect::Kind::OwnerCheck(wire::ShellOwnerCheck {
-                        reason: words::reprompt_reason(EN),
-                        ..wire::ShellOwnerCheck::default()
-                    }),
-                );
+                return ask_again(tag);
             }
             return self.perform_reveal(e, id);
+        }
+        if tag == files::SHOWN {
+            return files::shown(input);
+        }
+        if let Some(id) = tag.strip_prefix(files::OPEN) {
+            if self.reprompt {
+                return ask_again(tag);
+            }
+            return files::show(e, &self.id, id);
         }
         if let Some(id) = tag.strip_prefix("hide:") {
             self.revealed.remove(id);
@@ -1722,13 +1776,7 @@ impl RoomScreen for LockerDetailRoom {
         }
         if let Some(id) = tag.strip_prefix("copy:") {
             if self.reprompt {
-                return Outcome::effect(
-                    &format!("reprompt:{tag}"),
-                    wire::shell_effect::Kind::OwnerCheck(wire::ShellOwnerCheck {
-                        reason: words::reprompt_reason(EN),
-                        ..wire::ShellOwnerCheck::default()
-                    }),
-                );
+                return ask_again(tag);
             }
             return self.perform_copy(e, id);
         }
@@ -1812,9 +1860,8 @@ struct LockerItemForm {
     was_url_match_mode: Option<String>,
     tags: Vec<String>,
     tag_limit: usize,
-    drawing: bool,
-    gen_length: u32,
-    gen_symbols: bool,
+    /// What the Generate sheet answered, until the form is drawn next.
+    made: Option<Zeroizing<String>>,
     /// Secret fields whose text Rust put there, and whether it is shown as it arrives.
     given: BTreeMap<String, bool>,
 }
@@ -2028,19 +2075,9 @@ impl LockerItemForm {
             was_url_match_mode: None,
             tags: Vec::new(),
             tag_limit: MAX_TEXT,
-            drawing: false,
-            gen_length: crate::kit::password::DEFAULT_LENGTH,
-            gen_symbols: true,
+            made: None,
             given: BTreeMap::new(),
         }
-    }
-
-    fn draw(&mut self, e: &mut Event<'_>) {
-        let value = crate::kit::password::generate_secure(self.gen_length, self.gen_symbols);
-        e.ui.fields.reset("password", value.as_str());
-        self.given.insert("password".to_owned(), true);
-        self.drawing = true;
-        self.dirty = true;
     }
 
     /// The fields the new type lacks become added fields, so nothing typed is lost; one that came
@@ -2259,19 +2296,21 @@ impl LockerItemForm {
 
     fn own_entries(&self, b: &mut Build<'_>, field: &BuiltIn) -> Vec<wire::RoomField> {
         let mut entries = vec![self.own_entry(b, field)];
-        if field.key == "password" {
-            if let Some(password) = entries.first_mut() {
-                password.accessory = Some(blocks::action(
-                    &mut b.sel,
-                    "gen/make",
-                    &words::gen_make(EN),
-                    "",
-                    Handler::Tag("gen:make".to_owned()),
-                ));
-            }
-            if self.drawing {
-                entries.extend(self.generator(b));
-            }
+        if field.key == "password"
+            && let Some(password) = entries.first_mut()
+        {
+            password.accessory = Some(blocks::action(
+                &mut b.sel,
+                "gen/make",
+                &words::gen_make(EN),
+                "",
+                Handler::Tag("gen:make".to_owned()),
+            ));
+        }
+        if field.kind == "otp"
+            && let Some(code) = entries.first_mut()
+        {
+            code.accessory = scan::key(b, field.key);
         }
         let holds_day =
             b.ui.fields
@@ -2282,34 +2321,6 @@ impl LockerItemForm {
             entries.push(remind_toggle(b, &format!("remind:{}", field.key), on));
         }
         entries
-    }
-
-    fn generator(&self, b: &mut Build<'_>) -> [wire::RoomField; 2] {
-        let lengths = crate::kit::password::LENGTHS
-            .iter()
-            .map(|length| {
-                let length = length.to_string();
-                let chosen = length == self.gen_length.to_string();
-                blocks::option(&length, &length, chosen)
-            })
-            .collect();
-        [
-            form::choice(
-                &mut b.sel,
-                "gen_length",
-                &words::gen_length(EN),
-                wire::RoomChoiceStyle::Menu,
-                lengths,
-            )
-            .build(),
-            form::toggle(
-                &mut b.sel,
-                "gen_symbols",
-                &words::gen_symbols(EN),
-                self.gen_symbols,
-            )
-            .build(),
-        ]
     }
 
     fn added_group(&self, b: &mut Build<'_>, added: &AddedField) -> wire::RoomFieldGroup {
@@ -2346,7 +2357,11 @@ impl LockerItemForm {
                 if added.from.is_some_and(has_several_lines) {
                     secret = secret.several_lines();
                 }
-                entries.push(secret.build());
+                let mut secret = secret.build();
+                if added.kind == "otp" {
+                    secret.accessory = scan::key(b, &value_field);
+                }
+                entries.push(secret);
             }
             "date" => {
                 let day = b.ui.fields.get_or(&value_field, "").value().to_owned();
@@ -2456,7 +2471,7 @@ impl LockerItemForm {
         }
         if !new || self.more {
             for field in folded {
-                entries.push(self.own_entry(b, field));
+                entries.extend(self.own_entries(b, field));
             }
             if addressed && (matches_websites(&self.item_type) || self.url_match_mode.is_some()) {
                 entries.push(match_choice(
@@ -2854,6 +2869,11 @@ impl RoomScreen for LockerItemForm {
             let now_ms = b.door.now_ms();
             self.retype(&mut b.ui.fields, now_ms, &next);
         }
+        if let Some(made) = self.made.take() {
+            b.ui.fields.reset("password", made.as_str());
+            self.given.insert("password".to_owned(), true);
+            self.dirty = true;
+        }
         let new = self.id.is_none();
         let (entries, lead) = self.entries(b);
         let rows = self
@@ -2905,6 +2925,8 @@ impl RoomScreen for LockerItemForm {
             let id = mint_uuid_v7(door.now_ms());
             self.added.push(AddedField::new(id, kind, name));
             self.dirty = true;
+        } else if let Some(made) = answer.strip_prefix(make::MADE) {
+            self.made = Some(Zeroizing::new(made.to_owned()));
         }
     }
 
@@ -2912,29 +2934,34 @@ impl RoomScreen for LockerItemForm {
         match (tag, input) {
             ("type", _) => return Outcome::push(&format!("{PICK_TYPE}{}", self.item_type)),
             ("item:save", _) => return self.save(e),
-            ("gen:make", _) => {
-                self.draw(e);
-                return Outcome::default();
+            ("gen:make", _) => return Outcome::push(make::MAKE),
+            (_, Input::Tap) if tag.starts_with(scan::SCAN) => {
+                let title = e.ui.fields.value("title").unwrap_or_default();
+                return scan::ask(&tag[scan::SCAN.len()..], title, e.door);
+            }
+            (_, Input::Effect(_)) => {
+                let Some(name) = tag.strip_prefix(scan::SCANNED) else {
+                    return Outcome::default();
+                };
+                return match scan::heard(input) {
+                    Ok(None) => Outcome::default(),
+                    Ok(Some(seed)) => {
+                        e.ui.fields.reset(name, seed.as_str());
+                        self.given.insert(name.to_owned(), false);
+                        self.dirty = true;
+                        Outcome::say(&words::scan_taken(EN))
+                    }
+                    Err(why) => {
+                        e.ui.fields.refuse(name, &why);
+                        Outcome::default()
+                    }
+                };
             }
             ("more", Input::Flag(on)) => {
                 self.more = *on;
                 for key in ["otp_seed", "recovery_codes"] {
                     self.given.insert(key.to_owned(), false);
                 }
-                return Outcome::default();
-            }
-            ("gen_length", Input::Option(choice)) => {
-                if let Ok(length) = choice.parse::<u32>()
-                    && crate::kit::password::LENGTHS.contains(&length)
-                {
-                    self.gen_length = length;
-                    self.draw(e);
-                }
-                return Outcome::default();
-            }
-            ("gen_symbols", Input::Flag(on)) => {
-                self.gen_symbols = *on;
-                self.draw(e);
                 return Outcome::default();
             }
             ("url_match_mode", Input::Option(mode)) => {

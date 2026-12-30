@@ -997,6 +997,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ("body", q(&wall.body)),
                     ("note", q(&wall.note)),
                     ("failure", q(&wall.failure)),
+                    ("asks-now", flag(wall.ask_now)),
                 ],
             );
             if let Some(unlock) = &wall.unlock {
@@ -1865,6 +1866,16 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 action_of(out, depth + 1, "add", add);
             }
         }
+        B::Made(made) => {
+            out.line(
+                depth,
+                "made",
+                &[("", q(&made.text)), ("large", flag(made.large))],
+            );
+            if let Some(again) = &made.again {
+                action_of(out, depth + 1, "again", again);
+            }
+        }
         B::Signature(signature) => {
             out.line(
                 depth,
@@ -2479,6 +2490,7 @@ fn field_of(out: &mut Out, depth: usize, field: &wire::RoomField) {
         Some(I::Item(_)) => "item",
         Some(I::File(_)) => "file",
         Some(I::Secret(_)) => "secret",
+        Some(I::Slider(_)) => "slider",
         None => "field",
     };
     let value = match &field.input {
@@ -2505,6 +2517,9 @@ fn field_of(out: &mut Out, depth: usize, field: &wire::RoomField) {
         Some(I::Toggle(toggle)) => if toggle.on { "on" } else { "off" }.to_owned(),
         Some(I::Item(pick)) => q(&pick.display),
         Some(I::File(pick)) => q(&pick.display),
+        Some(I::Slider(slider)) => {
+            format!("{} of {}..{}", slider.value, slider.least, slider.most)
+        }
         Some(I::Secret(secret)) => match (secret.value.is_empty(), secret.shown) {
             (true, _) => "secret".to_owned(),
             (false, true) => "secret given shown".to_owned(),

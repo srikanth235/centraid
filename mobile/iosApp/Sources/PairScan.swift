@@ -61,6 +61,42 @@ enum PairScan {
         }
     }
 
+    /// A one-time code's key, over the same camera, with a picture and typing beside it.
+    static func run(
+        setup: Centraid_Core_V1_ShellScanCode,
+        done: @escaping (Centraid_Core_V1_ShellEffectResult.OneOf_Outcome) -> Void
+    ) {
+        let controller = PairScannerController()
+        controller.modalPresentationStyle = .fullScreen
+        controller.setup = setup
+        let leave: (Centraid_Core_V1_ShellEffectResult.OneOf_Outcome) -> Void = { [weak controller] outcome in
+            guard let controller else { return done(outcome) }
+            controller.dismiss(animated: true) { done(outcome) }
+        }
+        controller.onRead = { leave(.scanned(Self.shellScanned(text: $0))) }
+        controller.onUnread = { leave(.scanned(Self.shellScanned(text: ""))) }
+        controller.onType = { leave(.scanned(Self.shellScanned(typeInstead: true))) }
+        controller.onCancel = { leave(.failed(Self.shellFailed(EffectReason.cancelled))) }
+        controller.onRefused = { leave(.failed(Self.shellFailed(EffectReason.denied))) }
+        FrontPage.present(controller) { shown in
+            if !shown { done(.failed(Self.shellFailed(EffectReason.noWindow))) }
+        }
+    }
+
+    private static func shellScanned(text: String = "", typeInstead: Bool = false) -> Centraid_Core_V1_ShellScanned {
+        var scanned = Centraid_Core_V1_ShellScanned()
+        scanned.text = text
+        scanned.typeInstead = typeInstead
+        return scanned
+    }
+
+    private static func shellFailed(_ reason: String) -> Centraid_Core_V1_ShellFailed {
+        var failed = Centraid_Core_V1_ShellFailed()
+        failed.reason = reason
+        failed.cancelled = reason == EffectReason.cancelled
+        return failed
+    }
+
     private static func show(
         _ page: UIViewController,
         _ done: @escaping (Centraid_Core_V1_EffectResult.OneOf_Outcome) -> Void
@@ -169,8 +205,12 @@ final class PairScannerController: UIViewController, AVCaptureMetadataOutputObje
     var onPhoto: (() -> Void)?
     var onUnread: (() -> Void)?
     var onCancel: (() -> Void)?
+    var setup: Centraid_Core_V1_ShellScanCode?
+    var onType: (() -> Void)?
+    var onRefused: (() -> Void)?
 
     private let camera = PairCameraSession()
+    private let setupCamera = SetupCodeCamera()
     private var preview: AVCaptureVideoPreviewLayer?
     private var answered = false
     private var mayCapture = false
@@ -178,6 +218,61 @@ final class PairScannerController: UIViewController, AVCaptureMetadataOutputObje
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
+        if let setup { addSetupPage(setup) } else { addPairPage() }
+        guard setup == nil || PairScanner.available else { return }
+        // THE GRANT IS ASKED FOR HERE, when the member tapped Scan — never at
+        // launch. A refusal closes the camera; the paste field is still there.
+        AVCaptureDevice.requestAccess(for: .video) { granted in
+            DispatchQueue.main.async {
+                self.mayCapture = granted
+                granted ? self.start() : self.refuse()
+            }
+        }
+    }
+
+    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+
+    private func addSetupPage(_ words: Centraid_Core_V1_ShellScanCode) {
+        let page = SetupCodePage(
+            words: words,
+            camera: setupCamera,
+            onClose: { [weak self] in self?.cancel() },
+            onLight: { [weak self] in self?.turnLight() },
+            onPicture: { [weak self] in self?.choosePhoto() },
+            onType: { [weak self] in self?.typeInstead() }
+        )
+        let host = UIHostingController(rootView: page)
+        host.view.backgroundColor = .clear
+        host.view.translatesAutoresizingMaskIntoConstraints = false
+        addChild(host)
+        view.addSubview(host.view)
+        NSLayoutConstraint.activate([
+            host.view.topAnchor.constraint(equalTo: view.topAnchor),
+            host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            host.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            host.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
+        host.didMove(toParent: self)
+    }
+
+    private func turnLight() {
+        setupCamera.lit = camera.setLight(!setupCamera.lit)
+    }
+
+    private func typeInstead() {
+        guard !answered else { return }
+        answered = true
+        onType?()
+    }
+
+    private func refuse() {
+        guard let onRefused else { return cancel() }
+        guard !answered else { return }
+        answered = true
+        onRefused()
+    }
+
+    private func addPairPage() {
         let finder = PairViewfinderView()
         finder.translatesAutoresizingMaskIntoConstraints = false
         finder.isUserInteractionEnabled = false
@@ -213,14 +308,6 @@ final class PairScannerController: UIViewController, AVCaptureMetadataOutputObje
         let close = Self.key(KitWords.CANCEL, background: .white, foreground: .black, identifier: "pair-scan-close")
         close.addAction(UIAction { [weak self] _ in self?.cancel() }, for: .touchUpInside)
         keys.addArrangedSubview(close)
-        // THE GRANT IS ASKED FOR HERE, when the member tapped Scan — never at
-        // launch. A refusal closes the camera; the paste field is still there.
-        AVCaptureDevice.requestAccess(for: .video) { granted in
-            DispatchQueue.main.async {
-                self.mayCapture = granted
-                granted ? self.start() : self.cancel()
-            }
-        }
     }
 
     private static func key(_ title: String, background: UIColor, foreground: UIColor, identifier: String) -> UIButton {
@@ -252,15 +339,21 @@ final class PairScannerController: UIViewController, AVCaptureMetadataOutputObje
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         camera.setRunning(false)
+        setupCamera.lit = false
     }
 
     private func start() {
         guard view.window != nil, !answered else { return }
-        guard let layer = camera.configure(delegate: self) else { return cancel() }
+        guard let layer = camera.configure(delegate: self) else {
+            if setup == nil { cancel() }
+            return
+        }
         layer.videoGravity = .resizeAspectFill
         layer.frame = view.bounds
         view.layer.insertSublayer(layer, at: 0)
         preview = layer
+        setupCamera.sees = true
+        setupCamera.hasLight = camera.hasLight
         camera.setRunning(true)
     }
 
@@ -367,6 +460,18 @@ private final class PairCameraSession: @unchecked Sendable {
         output.setMetadataObjectsDelegate(delegate, queue: .main)
         output.metadataObjectTypes = [.qr]
         return AVCaptureVideoPreviewLayer(session: session)
+    }
+
+    var hasLight: Bool { AVCaptureDevice.default(for: .video)?.hasTorch ?? false }
+
+    /// Whether the light is on afterwards.
+    func setLight(_ on: Bool) -> Bool {
+        guard let device = AVCaptureDevice.default(for: .video), device.hasTorch,
+              (try? device.lockForConfiguration()) != nil
+        else { return false }
+        defer { device.unlockForConfiguration() }
+        device.torchMode = on ? .on : .off
+        return on
     }
 
     func setRunning(_ running: Bool) {

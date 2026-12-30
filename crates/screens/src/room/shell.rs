@@ -70,6 +70,7 @@ pub fn registry_with(secrets: &VaultSecrets) -> Registry {
         .merge(super::photos::registry())
         .merge(super::health::registry())
         .merge(super::locker::registry())
+        .merge(super::fill::registry())
         .merge(super::organize::registry())
         .merge(super::naming::registry())
         .merge(super::person_links::registry())
@@ -103,7 +104,9 @@ fn stored_door(door: &dyn super::door::Door, key: &str, default: &str) -> String
         .unwrap_or_else(|| default.to_owned())
 }
 
-fn status_of(door: &dyn super::door::Door) -> Result<wire::BackupStatusResponse, String> {
+pub(super) fn status_of(
+    door: &dyn super::door::Door,
+) -> Result<wire::BackupStatusResponse, String> {
     let response = door
         .call(&wire::Request {
             kind: Some(wire::request::Kind::BackupStatus(
@@ -326,6 +329,15 @@ impl RoomScreen for Settings {
         .mark(blocks::glyph_mark("Backup", "graphite"))
         .chevron()
         .into_block();
+        let fill_row = blocks::row(
+            &mut b.sel,
+            "row/locker-fill",
+            &crate::strings::locker::fill_on_title(EN),
+            Handler::Open(super::fill::TURN_ON.to_owned()),
+        )
+        .mark(blocks::glyph_mark("Key", "app.locker"))
+        .chevron()
+        .into_block();
         let restore_row = blocks::row(
             &mut b.sel,
             "row/restore",
@@ -426,6 +438,7 @@ impl RoomScreen for Settings {
                 &settings_words::settings_locker(EN),
             )
             .style(wire::RoomSectionStyle::Eyebrow)
+            .block(fill_row)
             .block(locker_lock_block)
             .block(blocks::footnote(&if locker_lock == "minute" {
                 settings_words::settings_locker_lock_note_minute(EN)

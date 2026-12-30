@@ -21,6 +21,7 @@ import centraid.core.v1.RoomMinute
 import centraid.core.v1.RoomLoading
 import centraid.core.v1.Room
 import centraid.core.v1.RoomRequest
+import centraid.core.v1.RoomPhotoRendering
 import centraid.core.v1.RoomScrolled
 import centraid.core.v1.RoomSend
 import centraid.core.v1.RoomShown
@@ -30,6 +31,7 @@ import centraid.core.v1.RoomTransition
 import centraid.core.v1.ShellEffect
 import centraid.core.v1.ShellEffectResult
 import centraid.core.v1.ShellFailed
+import centraid.core.v1.ShellRenderEdit
 import centraid.core.v1.FollowRequest
 import centraid.core.v1.ShareInRequest
 import centraid.core.v1.ShareInResponse
@@ -113,9 +115,20 @@ internal class RoomClient internal constructor(
     @Volatile var followPassAccepted: ((FollowRequest) -> Unit)? = null
     private val roomEffectDispatcher = RoomShellEffectPerformer(::performShellEffect)
 
+    /** A second client of the same core, drawing one tab: what the core says of the rest goes to the app's own. */
+    private var only: Pair<String, (RoomShown) -> Unit>? = null
+
+    fun showsOnly(tab: String, others: (RoomShown) -> Unit) {
+        only = tab to others
+    }
+
+    fun hear(shown: RoomShown) = applyShown(shown)
+
     val tabs: StateFlow<Map<String, RoomShown>> = byTab.asStateFlow()
     val underSheets: StateFlow<Map<String, RoomShown>> = underByTab.asStateFlow()
     val activeTab: StateFlow<String> = selectedTab.asStateFlow()
+
+    fun showsWall(): Boolean = byTab.value[selectedTab.value]?.room?.isWall == true
     val appearance: StateFlow<String> = appearanceState.asStateFlow()
     /** The room whose photo picker is up, until the core has its answer. */
     val picking: StateFlow<Long?> = pickingState.asStateFlow()
@@ -170,6 +183,7 @@ internal class RoomClient internal constructor(
                                 currency = regionCurrency(),
                                 no_camera = noCamera,
                                 no_pdf_search = !searchesPdfPages(),
+                                pickers_leave = true,
                                 cannot_open = cannotOpen,
                             ),
                         ),
@@ -506,6 +520,7 @@ internal class RoomClient internal constructor(
                 currency = regionCurrency(),
                 no_camera = noCamera,
                 no_pdf_search = !searchesPdfPages(),
+                pickers_leave = true,
                 cannot_open = cannotOpen,
                 owner_vault_id = ownerVaultId,
             ),
@@ -586,14 +601,17 @@ internal class RoomClient internal constructor(
                 val shownEpoch = it.shown.filter { shown -> shown.room?.secure == true }.maxOfOrNull { shown -> shown.secure_epoch } ?: 0L
                 minimumSecureEpoch = maxOf(minimumSecureEpoch, it.secure_epoch, shownEpoch)
             }
-            room?.shown.orEmpty().forEach(::applyShown)
+            room?.shown.orEmpty().forEach { shown ->
+                only?.takeIf { it.first != shown.tab }?.second?.invoke(shown) ?: applyShown(shown)
+            }
             val effects = room?.effects.orEmpty().filterNot { effect ->
                 staleRoomResponse && isSecureEffect(effect)
             }.filterNot { effect ->
                 val ownerCancel = effect.owner_check?.cancel == true
                 val inactiveRoomEffect = asker ?: room?.shown?.lastOrNull()?.instance
                 inactiveRoomEffect in inactiveSecureInstances && !ownerCancel &&
-                    (effect.owner_check != null || effect.clipboard_copy?.sealed_ == true || effect.preview_file != null)
+                    (effect.owner_check != null || effect.clipboard_copy?.sealed_ == true || effect.preview_file != null ||
+                        effect.show_sealed_file != null)
             }
             if (effects.any { it.owner_check?.cancel == true }) {
                 ownerPromptCancellationRevision.incrementAndGet()
@@ -678,15 +696,30 @@ internal class RoomClient internal constructor(
             null
         }
         if (ownerRevision != null && ownerPromptCancellationRevision.get() != ownerRevision) return
-        val result = roomEffectDispatcher.perform(effect)
+        val telling = edit?.takeIf { it.progress_selector_id.isNotEmpty() }?.let { scope.launch { tellProgress(instance, it) } }
+        val result = try {
+            roomEffectDispatcher.perform(effect)
+        } finally {
+            telling?.cancel()
+        }
         // A vault switch or relock can cancel a native prompt while this performer is suspended.
         // Its callback belongs to the evicted room and must not be sent into the new foreground.
         if (ownerRevision != null && ownerPromptCancellationRevision.get() != ownerRevision) return
         send(instance, ShellEffectAnswers.roomResult(effect, result))
     }
 
+    private suspend fun tellProgress(instance: Long, edit: ShellRenderEdit) = PhotoEditJobs.progress(edit.job_id).collect {
+        canvas(
+            instance,
+            RoomCanvasEvent(
+                selector_id = edit.progress_selector_id,
+                photo_rendering = RoomPhotoRendering(job_id = edit.job_id, done_permille = it),
+            ),
+        )
+    }
+
     private fun isSecureEffect(effect: ShellEffect): Boolean =
-        effect.owner_check != null || effect.preview_file != null ||
+        effect.owner_check != null || effect.preview_file != null || effect.show_sealed_file != null ||
             effect.clipboard_copy?.clear_owned == true || effect.clipboard_copy?.sealed_ == true
 
     /** Room responses can be replayed while the caller is reloading; every effect runs once. */
@@ -938,3 +971,5 @@ internal fun drawsPoster(mediaType: String): Boolean = drawsWhole(mediaType) || 
 
 internal fun libraryVideoUri(osRef: String): String? =
     org.centraid.android.session.LibraryRoll.uriOf(osRef)?.takeIf { org.centraid.android.backup.LibraryRefs.row(osRef)?.video == true }?.toString()
+
+internal val centraid.core.v1.Room.isWall: Boolean get() = ready?.blocks?.firstOrNull()?.wall != null

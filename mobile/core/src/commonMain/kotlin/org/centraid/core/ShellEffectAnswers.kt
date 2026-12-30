@@ -8,12 +8,17 @@ import centraid.core.v1.ShellEffectResult
 object ShellEffectAnswers {
     fun roomResult(effect: ShellEffect, result: ShellEffectResult): RoomEvent {
         require(result.effect_id == effect.effect_id)
-        require(result.preview_closed == null || effect.preview_file?.play_on_open == true)
+        require(
+            result.preview_closed == null || effect.preview_file?.play_on_open == true ||
+                (effect.show_sealed_file != null && result.preview_closed?.open_details == false),
+        )
         require(result.position == null || effect.current_location?.ask_permission == false)
+        require(result.scanned == null || effect.scan_code != null)
         require(
             listOf(
                 result.done, result.failed, result.picked, result.grant,
                 result.owner, result.photo_deleted, result.preview_closed, result.position,
+                result.scanned,
             ).count { it != null } == 1,
         )
         return RoomEvent(effect_result = result)

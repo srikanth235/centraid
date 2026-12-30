@@ -183,6 +183,13 @@ fn an_items_contents_leave_only_through_lockers_own_export_which_needs_a_passcod
             secret(&w, &item, "password", locker_secret),
         ],
     );
+    let passkey = w.mint();
+    let sealed_passkey = common::locker::seal(&w, &passkey, "synthetic-passkey-key");
+    w.ok(
+        "locker.set_passkey",
+        json!({ "item_id": item, "passkey_id": passkey, "rp_id": "wall.example",
+                "private_key": sealed_passkey, "key_id": common::locker::key_id(&w) }),
+    );
     // Confirmed, and refused on a phone with no passcode, in a sentence.
     let sentence = w.refused(
         "locker.export",
@@ -200,6 +207,13 @@ fn an_items_contents_leave_only_through_lockers_own_export_which_needs_a_passcod
         "a secret leaves as ciphertext for the core to open"
     );
     assert!(!out.to_string().contains(locker_secret));
+    assert_eq!(out["items"][0]["passkeys"][0]["rp_id"], "wall.example");
+    for hidden in ["private_key", sealed_passkey.as_str()] {
+        assert!(
+            !out.to_string().contains(hidden),
+            "an export carries {hidden}"
+        );
+    }
     // It stamps no item: a file is not a use.
     assert!(
         w.one::<Option<String>>(

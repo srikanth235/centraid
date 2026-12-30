@@ -54,6 +54,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
@@ -248,6 +249,7 @@ internal fun RoomBlockView(
         block.photo_grid != null -> PhotoGridCanvas(block.photo_grid!!, onTap, onChange, onCanvas, modifier, bringIntoViewBottomInset)
         block.note_editor != null -> NoteEditorCanvas(block.note_editor!!, onTap, onChange, onCanvas, modifier)
         block.chart != null -> ChartCanvas(block.chart!!, onCanvas, modifier)
+        block.made != null -> RoomMadeBlock(block.made!!, onTap, modifier)
         block.locker_code != null -> RoomLockerCodeBlock(block.locker_code!!, onTap, modifier)
         block.actions != null -> RoomActionsBlock(block.actions!!, onTap, modifier)
         block.tags != null -> RoomTagsBlock(block.tags!!, onTap, onChange, modifier)
@@ -2562,6 +2564,9 @@ internal fun RoomWallBlock(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    LaunchedEffect(wall.ask_now) {
+        if (wall.ask_now) wall.unlock?.let { onTap(it.selector_id) }
+    }
     Column(
         modifier
             .fillMaxWidth()

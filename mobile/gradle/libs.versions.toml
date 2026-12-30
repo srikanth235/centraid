@@ -33,6 +33,11 @@ androidx-fragment = "1.8.9"
 # THE LIGHTBOX'S VIDEO PLAYER (#1029 photos port): ExoPlayer for decode and
 # the `PlayerView` surface only — the transport is the app's own controls, so
 # `media3-ui`'s controller is never shown.
+#
+# `media3-transformer` WRITES AN EDITED VIDEO (approved 2026-12-29, #1301). Android itself has no
+# exporter; the alternatives were a decoder, shader, encoder and muxer pipeline of our own, or FFmpeg,
+# which brings its own codecs and licence terms. Apache-2.0, like the player. It adds `media3-effect`
+# to the app, `media3-muxer` to what we compile against, and moves `concurrent-futures` to 1.2.0.
 androidx-media3 = "1.11.1"
 # BLOCK STORE, AND THE ADAPTER THAT MAKES ITS `Task` AWAITABLE (#1029 §5, W5B-3).
 #
@@ -58,6 +63,9 @@ androidx-camera = "1.6.2"
 # availability (`kit/HealthConnectReader.kt`).
 androidx-health-connect = "1.1.0"
 zxing = "3.5.4"
+# LOCKER'S PASSKEYS (#1301): Android's own credential manager calls a provider through this library alone.
+# Approved by the owner on 2026-12-29; what was weighed is in `.agents/skills/product/rulings/locker.md`.
+androidx-credentials = "1.6.0"
 roborazzi = "1.53.0"
 robolectric = "4.16"
 
@@ -95,6 +103,7 @@ androidx-compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidx-core" }
 androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "androidx-lifecycle" }
 androidx-biometric = { module = "androidx.biometric:biometric", version.ref = "androidx-biometric" }
+androidx-credentials = { module = "androidx.credentials:credentials", version.ref = "androidx-credentials" }
 androidx-fragment = { module = "androidx.fragment:fragment-ktx", version.ref = "androidx-fragment" }
 androidx-work-runtime = { module = "androidx.work:work-runtime-ktx", version.ref = "androidx-work" }
 androidx-camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "androidx-camera" }
@@ -103,6 +112,7 @@ androidx-camera-view = { module = "androidx.camera:camera-view", version.ref = "
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 androidx-health-connect = { module = "androidx.health.connect:connect-client", version.ref = "androidx-health-connect" }
 androidx-media3-exoplayer = { module = "androidx.media3:media3-exoplayer", version.ref = "androidx-media3" }
+androidx-media3-transformer = { module = "androidx.media3:media3-transformer", version.ref = "androidx-media3" }
 androidx-media3-ui = { module = "androidx.media3:media3-ui", version.ref = "androidx-media3" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 roborazzi = { module = "io.github.takahirom.roborazzi:roborazzi", version.ref = "roborazzi" }

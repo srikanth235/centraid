@@ -157,6 +157,7 @@ dependencies {
     // Locker's unlock (#1047, D-5): `BiometricPrompt` needs a FragmentActivity,
     // which `MainActivity` is for this reason alone.
     implementation(libs.androidx.biometric)
+    implementation(libs.androidx.credentials)
     // The secret stores' Block Store half (`kit/SecretStores.kt`) and the `Task.await` it uses.
     implementation(libs.gms.blockstore)
     implementation(libs.mlkit.text)
@@ -173,6 +174,7 @@ dependencies {
     // Health (#1129): Health Connect's client, read only (R-1129-7).
     implementation(libs.androidx.health.connect)
     implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.transformer)
     implementation(libs.androidx.media3.ui)
     // `debugImplementation`, NOT `androidRuntimeClasspath` (#1020, wave A).
     //

@@ -23,6 +23,20 @@ fn clock(ms: u64) -> String {
     format_duration(Some(ms as f64 / 1000.0))
 }
 
+/// "11 seconds", "1 minute 5 seconds": the clock's time as a screen reader says it.
+fn spoken(ms: u64) -> String {
+    let seconds = (ms + 500) / 1000;
+    match (seconds / 60, seconds % 60) {
+        (0, seconds) => words::trim_seconds(EN, seconds),
+        (minutes, 0) => words::trim_minutes(EN, minutes),
+        (minutes, seconds) => format!(
+            "{} {}",
+            words::trim_minutes(EN, minutes),
+            words::trim_seconds(EN, seconds)
+        ),
+    }
+}
+
 fn step_name(id: &str) -> String {
     match id {
         "start-earlier" => words::trim_start_earlier(EN),
@@ -87,6 +101,8 @@ pub(super) fn blocks(sel: &mut Sel, cut: Cut, original: &Original) -> Vec<wire::
             start_later,
             end_earlier,
             end_later,
+            start_spoken: spoken(start_ms),
+            end_spoken: spoken(end_ms),
         }),
         ..Default::default()
     });
@@ -156,4 +172,22 @@ pub(super) fn saving(sel: &mut Sel, permille: u32) -> Vec<wire::RoomBlock> {
         ),
         blocks::footer(&words::edit_saving_open(EN)),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_time_is_said_as_it_is_shown() {
+        for (ms, shown, said) in [
+            (0, "0:00", "0 seconds"),
+            (1_000, "0:01", "1 second"),
+            (59_499, "0:59", "59 seconds"),
+            (59_500, "1:00", "1 minute"),
+            (125_000, "2:05", "2 minutes 5 seconds"),
+        ] {
+            assert_eq!((clock(ms).as_str(), spoken(ms).as_str()), (shown, said));
+        }
+    }
 }

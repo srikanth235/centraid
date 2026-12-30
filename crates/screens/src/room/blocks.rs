@@ -1027,6 +1027,16 @@ pub fn prose(text: &str) -> wire::RoomBlock {
     }))
 }
 
+/// What Locker just made, large in a card of its own.
+#[must_use]
+pub fn made(text: &str, large: bool, again: wire::RoomAction) -> wire::RoomBlock {
+    block(B::Made(wire::RoomMade {
+        text: text.to_owned(),
+        large,
+        again: Some(again),
+    }))
+}
+
 #[must_use]
 pub fn placeholder_card(text: &str) -> wire::RoomBlock {
     block(B::Prose(wire::RoomProse {
@@ -1267,6 +1277,7 @@ pub fn wall(
         note: note.to_owned(),
         unlock: Some(unlock),
         failure: failure.to_owned(),
+        ask_now: false,
     }))
 }
 

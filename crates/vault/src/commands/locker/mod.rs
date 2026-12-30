@@ -32,6 +32,7 @@
 //! no `updated_at`), and the two outcomes of an unlock on `locker_key`. `locker.totp_code` is the
 //! stamp of a code the core computes. [`reads`] holds what the autofill and passkey sign-in ask.
 
+pub mod addresses;
 mod custody;
 mod fields;
 mod items;

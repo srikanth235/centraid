@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -64,6 +66,9 @@ import centraid.core.v1.ShellFailed
 import centraid.core.v1.ShellPreviewClosed
 import centraid.core.v1.ShellPreviewFile
 import centraid.core.v1.ShellPreviewKind
+import centraid.core.v1.ShellShowSealedFile
+import android.content.Context
+import android.os.Build
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -96,11 +101,14 @@ internal fun pdfPageScale(pageWidth: Int, pageHeight: Int, targetWidth: Int, max
 
 private const val WRITTEN_LIMIT_BYTES = 256 * 1024
 
-internal fun readWrittenText(file: File, limit: Int): Pair<String, Boolean> {
+internal fun readWrittenText(file: File, limit: Int): Pair<String, Boolean> =
+    readWrittenText(PreviewSource.OnDisk(file), limit)
+
+internal fun readWrittenText(source: PreviewSource, limit: Int): Pair<String, Boolean> {
     val bytes = ByteArray(limit)
     var filled = 0
     var cut = false
-    file.inputStream().use { input ->
+    source.stream().use { input ->
         while (filled < limit) {
             val read = input.read(bytes, filled, limit - filled)
             if (read < 0) break
@@ -118,11 +126,11 @@ internal fun readWrittenText(file: File, limit: Int): Pair<String, Boolean> {
 
 private fun previewView(file: File, kind: ShellPreviewKind, type: String): PreviewView? {
     if (!file.isFile || !file.canRead()) return null
+    val source = PreviewSource.OnDisk(file)
     return when (kind) {
-        ShellPreviewKind.SHELL_PREVIEW_KIND_PDF -> pdfPageCount(file).takeIf { it > 0 }?.let(PreviewView::Pages) ?: PreviewView.Message(KitWords.VIEWER_UNREADABLE)
-        ShellPreviewKind.SHELL_PREVIEW_KIND_IMAGE -> imageBounds(file)?.let { (width, height) -> PreviewView.Picture(width, height) } ?: PreviewView.Message(KitWords.VIEWER_UNREADABLE)
-        ShellPreviewKind.SHELL_PREVIEW_KIND_TEXT -> runCatching { readWrittenText(file, WRITTEN_LIMIT_BYTES) }.getOrNull()
-            ?.let { (text, cut) -> PreviewView.Written(text, cut) } ?: PreviewView.Message(KitWords.VIEWER_UNREADABLE)
+        ShellPreviewKind.SHELL_PREVIEW_KIND_PDF -> pagesView(source)
+        ShellPreviewKind.SHELL_PREVIEW_KIND_IMAGE -> pictureView(source)
+        ShellPreviewKind.SHELL_PREVIEW_KIND_TEXT -> writtenView(source, WRITTEN_LIMIT_BYTES)
         ShellPreviewKind.SHELL_PREVIEW_KIND_AUDIO -> PreviewView.Media(audioOnly = true)
         ShellPreviewKind.SHELL_PREVIEW_KIND_VIDEO -> PreviewView.Media(audioOnly = false)
         ShellPreviewKind.SHELL_PREVIEW_KIND_OFFICE -> PreviewView.Office(readOfficeText(file, type))
@@ -131,8 +139,34 @@ private fun previewView(file: File, kind: ShellPreviewKind, type: String): Previ
     }
 }
 
+private fun pagesView(source: PreviewSource): PreviewView =
+    pdfPageCount(source).takeIf { it > 0 }?.let(PreviewView::Pages) ?: PreviewView.Message(KitWords.VIEWER_UNREADABLE)
+
+private fun pictureView(source: PreviewSource): PreviewView =
+    imageBounds(source)?.let { (width, height) -> PreviewView.Picture(width, height) }
+        ?: PreviewView.Message(KitWords.VIEWER_UNREADABLE)
+
+private fun writtenView(source: PreviewSource, limit: Int): PreviewView =
+    runCatching { readWrittenText(source, limit) }.getOrNull()
+        ?.let { (text, cut) -> PreviewView.Written(text, cut) } ?: PreviewView.Message(KitWords.VIEWER_UNREADABLE)
+
+private fun sealedView(source: PreviewSource, kind: ShellPreviewKind, bytes: Int): PreviewView = when (kind) {
+    ShellPreviewKind.SHELL_PREVIEW_KIND_PDF ->
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) PreviewView.Message(KitWords.VIEWER_CANT_DRAW) else pagesView(source)
+    ShellPreviewKind.SHELL_PREVIEW_KIND_IMAGE -> pictureView(source)
+    ShellPreviewKind.SHELL_PREVIEW_KIND_TEXT -> writtenView(source, bytes.coerceAtLeast(1))
+    else -> PreviewView.Message(KitWords.VIEWER_CANT_DRAW)
+}
+
 internal class DocumentPreviewDoor {
-    private class Showing(val file: ShellPreviewFile, val view: PreviewView, val closed: CompletableDeferred<Boolean>)
+    private class Showing(
+        val file: ShellPreviewFile,
+        val source: PreviewSource,
+        val view: PreviewView,
+        val closed: CompletableDeferred<Boolean>,
+    ) {
+        val sealed get() = source is PreviewSource.Sealed
+    }
 
     private var showing by mutableStateOf<Showing?>(null)
 
@@ -145,9 +179,38 @@ internal class DocumentPreviewDoor {
         if (!value) return
         generation += 1
         val current = showing ?: return
-        if (current.view is PreviewView.Media) {
+        if (current.view is PreviewView.Media || current.sealed) {
             showing = null
             current.closed.complete(false)
+        }
+    }
+
+    /** Locker's wall is up: nothing from Locker stays open. */
+    fun lock() {
+        val current = showing?.takeIf { it.sealed } ?: return
+        showing = null
+        current.closed.complete(false)
+    }
+
+    suspend fun show(context: Context, file: ShellShowSealedFile): ShellEffectResult {
+        val request = ++generation
+        val source = PreviewSource.Sealed(context, file.data_)
+        val view = withContext(Dispatchers.IO) { sealedView(source, file.kind, file.data_.size) }
+        if (background || request != generation) {
+            return ShellEffectResult(failed = ShellFailed(reason = EffectReason.CANCELLED, cancelled = true))
+        }
+        val named = ShellPreviewFile(name = file.name, media_type = file.media_type, kind = file.kind)
+        shown(Showing(named, source, view, CompletableDeferred()))
+        return ShellEffectResult(preview_closed = ShellPreviewClosed())
+    }
+
+    private suspend fun shown(next: Showing): Boolean {
+        showing?.closed?.complete(false)
+        showing = next
+        return try {
+            next.closed.await()
+        } finally {
+            if (showing === next) showing = null
         }
     }
 
@@ -159,14 +222,7 @@ internal class DocumentPreviewDoor {
         if (view is PreviewView.Media && (behind || background || request != generation)) {
             return ShellEffectResult(done = ShellDone())
         }
-        val next = Showing(file, view, CompletableDeferred())
-        showing?.closed?.complete(false)
-        showing = next
-        val details = try {
-            next.closed.await()
-        } finally {
-            if (showing === next) showing = null
-        }
+        val details = shown(Showing(file, PreviewSource.OnDisk(File(file.path)), view, CompletableDeferred()))
         return if (file.play_on_open) {
             ShellEffectResult(preview_closed = ShellPreviewClosed(open_details = details))
         } else {
@@ -180,7 +236,11 @@ internal class DocumentPreviewDoor {
         val close = { current.closed.complete(false); Unit }
         Dialog(
             onDismissRequest = close,
-            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
+                securePolicy = sheetPolicy(current.sealed),
+            ),
         ) {
             val view = LocalView.current
             val dark = centraidDark()
@@ -230,12 +290,16 @@ internal class DocumentPreviewDoor {
                             dense = true,
                         )
                     }
-                    IconKey(
-                        iconKey = "Share",
-                        label = KitWords.SHARE,
-                        testTag = "doc-preview-share",
-                        onPress = { onShare(current.file) },
-                    )
+                    if (current.sealed) {
+                        Spacer(Modifier.size(KitGeometry.ROW_MIN))
+                    } else {
+                        IconKey(
+                            iconKey = "Share",
+                            label = KitWords.SHARE,
+                            testTag = "doc-preview-share",
+                            onPress = { onShare(current.file) },
+                        )
+                    }
                 }
                 val file = File(current.file.path)
                 val body = Modifier.weight(1f).fillMaxWidth()
@@ -251,8 +315,8 @@ internal class DocumentPreviewDoor {
                             }
                         }
                     }
-                    is PreviewView.Pages -> DocumentPages(file, view.count, listState, body)
-                    is PreviewView.Picture -> DocumentPicture(file, view, body.navigationBarsPadding())
+                    is PreviewView.Pages -> DocumentPages(current.source, view.count, listState, body)
+                    is PreviewView.Picture -> DocumentPicture(current.source, view, body.navigationBarsPadding())
                     is PreviewView.Written -> DocumentWritten(view.text, view.cut, body)
                     is PreviewView.Message -> DocumentMessage(view.words, body.navigationBarsPadding())
                 }
@@ -280,7 +344,7 @@ private fun DocumentMedia(file: File, audioOnly: Boolean, playOnOpen: Boolean, m
 }
 
 @Composable
-private fun DocumentPages(file: File, count: Int, listState: LazyListState, modifier: Modifier) {
+private fun DocumentPages(source: PreviewSource, count: Int, listState: LazyListState, modifier: Modifier) {
     BoxWithConstraints(modifier) {
         val gutter = KitGeometry.GUTTER
         val foot = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -291,16 +355,16 @@ private fun DocumentPages(file: File, count: Int, listState: LazyListState, modi
             verticalArrangement = Arrangement.spacedBy(14.dp),
             contentPadding = PaddingValues(start = gutter, top = gutter, end = gutter, bottom = gutter + foot),
         ) {
-            items(count, key = { it }) { index -> DocumentPage(file, index, width) }
+            items(count, key = { it }) { index -> DocumentPage(source, index, width) }
         }
     }
 }
 
 @Composable
-private fun DocumentPage(file: File, index: Int, width: Int) {
-    val page by produceState<ImageBitmap?>(initialValue = null, file, index, width) {
+private fun DocumentPage(source: PreviewSource, index: Int, width: Int) {
+    val page by produceState<ImageBitmap?>(initialValue = null, source, index, width) {
         value = withContext(Dispatchers.IO) {
-            renderPdfPage(file, index) { pageWidth, pageHeight -> pdfPageScale(pageWidth, pageHeight, width) }?.asImageBitmap()
+            renderPdfPage(source, index) { pageWidth, pageHeight -> pdfPageScale(pageWidth, pageHeight, width) }?.asImageBitmap()
         }
     }
     val drawn = page
@@ -317,25 +381,25 @@ private fun DocumentPage(file: File, index: Int, width: Int) {
 }
 
 @Composable
-private fun DocumentPicture(file: File, picture: PreviewView.Picture, modifier: Modifier) {
+private fun DocumentPicture(source: PreviewSource, picture: PreviewView.Picture, modifier: Modifier) {
     BoxWithConstraints(modifier.padding(KitGeometry.GUTTER), contentAlignment = Alignment.Center) {
         val density = LocalDensity.current
         val boxWidth = with(density) { maxWidth.roundToPx() }
         val boxHeight = with(density) { maxHeight.roundToPx() }
-        val image by produceState<ImageBitmap?>(initialValue = null, file, boxWidth, boxHeight) {
+        val image by produceState<ImageBitmap?>(initialValue = null, source, boxWidth, boxHeight) {
             value = withContext(Dispatchers.IO) {
-                decodeSampled(file, fitSampleSize(picture.width, picture.height, boxWidth, boxHeight))?.asImageBitmap()
+                uprightPicture(source, fitSampleSize(picture.width, picture.height, boxWidth, boxHeight))?.asImageBitmap()
             }
         }
-        var zoom by remember(file) { mutableFloatStateOf(1f) }
-        var pan by remember(file) { mutableStateOf(Offset.Zero) }
+        var zoom by remember(source) { mutableFloatStateOf(1f) }
+        var pan by remember(source) { mutableStateOf(Offset.Zero) }
         image?.let {
             Image(
                 bitmap = it,
                 contentDescription = null, // decorative
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(file) {
+                    .pointerInput(source) {
                         detectTransformGestures { _, drag, change, _ ->
                             zoom = (zoom * change).coerceIn(1f, 6f)
                             pan = if (zoom == 1f) Offset.Zero else pan + drag

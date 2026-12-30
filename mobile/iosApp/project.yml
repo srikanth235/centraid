@@ -341,7 +341,7 @@ targets:
         # document camera, and pairing reads the QR `centraid-gateway serve`
         # or `centraid-gateway pair` prints (#1080). One key, so the sentence
         # names both; Upload runs out of process and needs none.
-        NSCameraUsageDescription: Centraid uses the camera to take a photo into Photos, to scan paper into Docs, and to read the QR code when you pair a backup device.
+        NSCameraUsageDescription: Centraid uses the camera to take a photo into Photos, to scan paper into Docs, and to read QR codes when you pair a backup device or add a one-time code to Locker.
         # WHY PEOPLE ASKS FOR CONTACTS: asked when the member taps "Connect your contacts" on
         # People's day-one empty state, never at launch, and read once into
         # their own vault on this phone.

@@ -1938,8 +1938,7 @@ CREATE INDEX field_code_items ON locker_item_field(kind, item_id) WHERE kind = '
 CREATE INDEX locker_item_field_by_type_key ON locker_item_field(item_type, field_key);
 CREATE UNIQUE INDEX locker_item_field_single ON locker_item_field(item_id, field_key) WHERE single = 1;
 CREATE UNIQUE INDEX locker_item_field_claimed ON locker_item_field(value_text COLLATE NOCASE) WHERE claimed = 1;
-CREATE INDEX locker_item_field_by_url ON locker_item_field(value_text COLLATE NOCASE) WHERE kind = 'url';
-CREATE INDEX locker_item_field_by_url_pattern ON locker_item_field(match_mode, item_id) WHERE kind = 'url' AND match_mode IN ('starts_with', 'regex');
+CREATE INDEX locker_item_field_urls ON locker_item_field(kind, item_id) WHERE kind = 'url';
 CREATE INDEX locker_item_field_by_key  ON locker_item_field(key_id) WHERE key_id IS NOT NULL;
 CREATE INDEX locker_item_field_by_blob ON locker_item_field(value_blob) WHERE value_blob IS NOT NULL;
 CREATE TRIGGER locker_item_field_matches_builtin_on_insert BEFORE INSERT ON locker_item_field
@@ -1974,8 +1973,8 @@ CREATE TABLE locker_item_passkey (
   display_name  TEXT,
   credential_id TEXT,
   algorithm     TEXT,
-  sign_count    INTEGER NOT NULL DEFAULT 0 CHECK (sign_count >= 0),
   private_key   TEXT,
+  last_used_at  INTEGER CHECK (last_used_at IS NULL OR last_used_at >= 0),
   created_at    INTEGER NOT NULL CHECK (created_at >= 0),
   updated_at    INTEGER NOT NULL CHECK (updated_at >= 0),
   key_id        TEXT REFERENCES locker_key(key_id) ON DELETE NO ACTION DEFERRABLE INITIALLY DEFERRED,

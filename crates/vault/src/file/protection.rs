@@ -137,6 +137,12 @@ pub(crate) fn key_for(path: &Path) -> Result<Option<DbKey>> {
     derive(&key, home, name.ends_with(".state.db")).map(Some)
 }
 
+/// The key of the changes left beside the vault at `path`, [`super::handoff`].
+pub(super) fn handoff_key(path: &Path) -> Result<Option<DbKey>> {
+    Ok(key_for(path)?
+        .map(|key| DbKey(*blake3::keyed_hash(&key.0, b"centraid/local/handoff/v1").as_bytes())))
+}
+
 fn derive(key: &DbKey, home: &Path, state: bool) -> Result<DbKey> {
     let mut hash = blake3::Hasher::new_keyed(&key.0);
     hash.update(b"centraid/local/sqlcipher/v1/");
