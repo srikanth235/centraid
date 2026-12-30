@@ -153,7 +153,7 @@ internal fun PhotoLooksRow(choice: RoomChoice, pick: (String) -> Unit, modifier:
     var looks by remember(resolver.scopeKey, ref) { mutableStateOf(emptyList<ImageBitmap>()) }
     LaunchedEffect(resolver.scopeKey, ref) {
         if (resolver.scopeKey.isEmpty() || !shouldResolvePhotoReference(ref)) return@LaunchedEffect
-        pixels = resolver.resolve(listOf(ref))[ref]?.let { PhotoPreviewPixels.load(media, it, edge) }
+        pixels = resolver.resolveCovers(listOf(ref))[ref]?.let { PhotoPreviewPixels.load(media, it, edge) }
     }
     val colours = choice.options.map { it.colours }
     LaunchedEffect(pixels, colours) {

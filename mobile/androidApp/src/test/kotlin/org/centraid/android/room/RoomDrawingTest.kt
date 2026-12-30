@@ -31,6 +31,8 @@ import centraid.core.v1.Room
 import centraid.core.v1.RoomAction
 import centraid.core.v1.RoomActions
 import centraid.core.v1.RoomBlock
+import centraid.core.v1.RoomChoice
+import centraid.core.v1.RoomChoiceStyle
 import centraid.core.v1.RoomDocCard
 import centraid.core.v1.RoomDocCards
 import centraid.core.v1.RoomFact
@@ -40,7 +42,10 @@ import centraid.core.v1.RoomFieldGroup
 import centraid.core.v1.RoomForm
 import centraid.core.v1.RoomHero
 import centraid.core.v1.RoomKind
+import centraid.core.v1.RoomMark
 import centraid.core.v1.RoomMoney
+import centraid.core.v1.RoomOption
+import centraid.core.v1.RoomPhotoColours
 import centraid.core.v1.RoomPhotoGrid
 import centraid.core.v1.RoomPhotoSection
 import centraid.core.v1.RoomPhotoTile
@@ -56,6 +61,7 @@ import centraid.core.v1.RoomWall
 import org.centraid.android.kit.Surface
 import org.centraid.android.theme.CentraidTheme
 import java.io.File
+import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -152,6 +158,20 @@ class RoomDrawingTest {
         rule.waitUntil(10_000) { Color.Red in drawn("page") && Color.Red in drawn("picture") }
         assertTrue("the page's first lines are there", Color.Blue in drawn("page"))
         assertTrue("a picture is cropped to fill", Color.Blue !in drawn("picture"))
+    }
+
+    @Test
+    fun aFilterShowsThePhotoWhileTheBigOneIsStillAskedFor() {
+        val picture = File(rule.activity.cacheDir, "look.png")
+        val red = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.Red.toArgb()) }
+        picture.outputStream().use { red.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val filters = RoomChoice(
+            selector_id = "filters", label = "Filters", style = RoomChoiceStyle.ROOM_CHOICE_STYLE_LOOKS, mark = RoomMark(thumb = RoomThumb(ref = "photo", hue_key = "photos")),
+            options = listOf(RoomOption(id = "none", label = "Original", selected = true, colours = RoomPhotoColours(unchanged = true))),
+        )
+        val photos = RoomPhotoContentResolver("photos", coversResolver = { refs -> refs.associateWith { picture.path } }) { awaitCancellation() }
+        show(photos) { page(RoomBlock(choice = filters)) }
+        rule.waitUntil(10_000) { Color.Red in pixels(rule.onNodeWithTag("filters-none").fetchSemanticsNode().boundsInRoot) }
     }
 
     @Test

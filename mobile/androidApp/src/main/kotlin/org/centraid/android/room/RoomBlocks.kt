@@ -62,6 +62,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.Color
@@ -133,6 +134,7 @@ import org.centraid.android.kit.PosterImage
 import org.centraid.android.kit.rememberStoredPoster
 import org.centraid.android.kit.CourtyardLoader
 import org.centraid.android.kit.CourtyardMarkView
+import org.centraid.android.kit.DISABLED_KEY_ALPHA
 import org.centraid.android.kit.IconKey
 import org.centraid.android.kit.InkButton
 import org.centraid.android.kit.HoldGridText
@@ -1312,8 +1314,9 @@ internal fun RoomActionsBlock(
                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (action.icon.isNotEmpty()) CentraidIcon(action.icon, tint = accent.text, size = 18.dp)
-                KitText(action.label, KitType.Row, Surface.ink)
+                val off = Modifier.alpha(if (action.enabled) 1f else DISABLED_KEY_ALPHA)
+                if (action.icon.isNotEmpty()) CentraidIcon(action.icon, tint = accent.text, size = 18.dp, modifier = off)
+                KitText(action.label, KitType.Row, Surface.ink, off)
             }
         }
         if (stacked) {

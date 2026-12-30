@@ -74,6 +74,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomAction
 import centraid.core.v1.RoomBlock
@@ -231,7 +232,7 @@ private fun PhotoEditStage(
         }
         if (crop.hint.isNotEmpty()) {
             Box(Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
-                KitText(crop.hint, KitType.Meta, Surface.meta)
+                KitText(crop.hint, KitType.Meta, Surface.meta, textAlign = TextAlign.Center)
             }
         }
     }

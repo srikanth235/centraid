@@ -1342,6 +1342,7 @@ private fun PhotoViewerCanvas(
                                 .bandGround(CircleShape)
                                 .padding(horizontal = 14.dp, vertical = 6.dp)
                                 .semantics { hideFromAccessibility() },
+                            textAlign = TextAlign.Center,
                         )
                     }
                     PhotoViewerNotes(viewer, detailsOpen, onTap)
