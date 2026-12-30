@@ -820,9 +820,34 @@ fn drawn(
         .iter()
         .enumerate()
         .filter_map(|(at, button)| key_of(&mut pen, b.door, held, at, button))
-        .take(reply::BUTTONS)
         .collect();
+    if let Some(page) = widget(&told.body) {
+        let mut add = pen.action(
+            "widget",
+            &crate::strings::widgets::place(EN),
+            Handler::Open(page),
+        );
+        add.icon = "Grid".to_owned();
+        out.buttons.push(add);
+    }
+    out.buttons.truncate(reply::BUTTONS);
     out
+}
+
+/// The page that puts what the answer shows on the Home Screen, where a widget draws it.
+fn widget(body: &Body) -> Option<String> {
+    let widgets = super::member_widgets::ROOT;
+    Some(match body {
+        Body::Graph(graph) => match graph.ground {
+            Ground::Night => format!("{widgets}/start/sleep"),
+            Ground::Navy => format!("{widgets}/start/spending"),
+            Ground::Rose => return None,
+        },
+        Body::Photos { photos, album, .. } => {
+            format!("{widgets}/new/{}", album.as_ref().or(photos.first())?)
+        }
+        _ => return None,
+    })
 }
 
 fn pick(name: &str, at: usize) -> Press {

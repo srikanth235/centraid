@@ -105,6 +105,16 @@ fn opened(handle: &Handle, shown: &mut wire::RoomShown, selector_id: &str) -> St
     page.room.expect("a page").key
 }
 
+/// The page the button that puts the answer on the Home Screen opens.
+fn widget(handle: &Handle, shown: &mut wire::RoomShown) -> String {
+    let button = reply(shown)
+        .buttons
+        .into_iter()
+        .find(|button| button.label == "Add to Home Screen")
+        .expect("the widget button");
+    opened(handle, shown, &button.selector_id)
+}
+
 fn figure(handle: &Handle, metric: &str, day: &str, value: f64) {
     command(
         handle,
@@ -153,6 +163,7 @@ fn sleep_is_a_graph_that_steps_and_widens_in_place_and_opens_health_on_the_same_
         opened(&handle, &mut shown, &source.selector_id),
         "health/metric/sleep_min/2026-11-20/2026-11-26"
     );
+    assert_eq!(widget(&handle, &mut shown), "settings/widgets/start/sleep");
 
     let earlier = change(&handle, &shown, &graph.earlier.unwrap().selector_id);
     assert_eq!(
@@ -215,7 +226,11 @@ fn spending_is_a_graph_and_one_button_narrows_it_and_takes_that_back() {
     let source = drawn.source.unwrap();
     assert_eq!(source.text, "3 payments, 1 to 26 November");
     let page = text(&first(tap(&handle, shown.instance, &source.selector_id)));
-    let shown = open(&handle, &shown.room.as_ref().unwrap().key, true);
+    let mut shown = open(&handle, &shown.room.as_ref().unwrap().key, true);
+    assert_eq!(
+        widget(&handle, &mut shown),
+        "settings/widgets/start/spending"
+    );
     assert!(
         page.contains("Noma Bar") && !page.contains("Payroll"),
         "{page}"
@@ -314,6 +329,10 @@ fn photos_are_a_grid_whose_last_tile_opens_the_rest() {
     assert_eq!(more.label, format!("{} more", 9 - grid.tiles.len()));
     assert!(opened(&handle, &mut shown, &more.selector_id).starts_with("photos"));
     assert!(opened(&handle, &mut shown, &grid.tiles[0].selector_id).contains(&photos[0]));
+    assert_eq!(
+        widget(&handle, &mut shown),
+        format!("settings/widgets/new/{}", photos[0])
+    );
 }
 
 #[test]
