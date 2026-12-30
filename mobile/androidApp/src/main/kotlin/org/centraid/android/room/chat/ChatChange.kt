@@ -45,7 +45,6 @@ import centraid.core.v1.RoomChatChangeRow
 import centraid.core.v1.RoomMark
 import org.centraid.android.kit.CentraidIcon
 import org.centraid.android.kit.InkButton
-import org.centraid.android.kit.KitText
 import org.centraid.android.kit.KitType
 import org.centraid.android.kit.Surface
 import org.centraid.android.kit.grown
@@ -75,9 +74,9 @@ private fun ChatChangeOne(row: RoomChatChangeRow, change: RoomChatChange, onTap:
             ) {
                 ChatChangeMark(row.mark, Modifier.padding(top = 1.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(row.title, style = kitTextStyle(KitType.SheetTitle).copy(fontSize = 19.sp, lineHeight = 24.7.sp), color = Surface.ink)
+                    Text(row.title, style = kitTextStyle(KitType.SheetTitle).copy(fontSize = 19.sp, lineHeight = 24.7.sp).asWritten(), color = Surface.ink)
                     ChatMove(row)
-                    row.details.forEach { KitText(it, KitType.Subtitle, Surface.meta) }
+                    row.details.forEach { ChatText(it, KitType.Subtitle, Surface.meta) }
                 }
             }
             change.dismiss?.let { ChatDismiss(it, onTap) }
@@ -96,7 +95,7 @@ private fun ChatChangeList(change: RoomChatChange, onTap: (String) -> Unit) {
         }
         if (change.remaining.isNotEmpty()) {
             RoomHairline()
-            KitText(change.remaining, KitType.Subtitle, Surface.meta, Modifier.padding(horizontal = 14.dp, vertical = 12.dp))
+            ChatText(change.remaining, KitType.Subtitle, Surface.meta, Modifier.padding(horizontal = 14.dp, vertical = 12.dp))
         }
         if (change.fields.isNotEmpty()) {
             RoomHairline()
@@ -135,10 +134,10 @@ private fun ChatChangeRow(row: RoomChatChangeRow, onTap: (String) -> Unit) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
-                    KitText(row.title, KitType.Row, if (row.left_out) Surface.meta else Surface.ink, Modifier.padding(end = 12.dp))
+                    ChatText(row.title, KitType.Row, if (row.left_out) Surface.meta else Surface.ink, Modifier.padding(end = 12.dp))
                     ChatMove(row)
                 }
-                row.details.forEach { KitText(it, KitType.Subtitle, Surface.meta) }
+                row.details.forEach { ChatText(it, KitType.Subtitle, Surface.meta) }
             }
         }
     }
@@ -168,12 +167,12 @@ private fun ChatMove(row: RoomChatChangeRow) {
     if (row.before.isEmpty() && row.after.isEmpty()) return
     val arrow = if (LocalLayoutDirection.current == LayoutDirection.Rtl) "ArrowLeft" else "ArrowRight"
     FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-        if (row.before.isNotEmpty()) KitText(row.before, KitType.Subtitle, Surface.meta)
+        if (row.before.isNotEmpty()) ChatText(row.before, KitType.Subtitle, Surface.meta)
         if (row.before.isNotEmpty() && row.after.isNotEmpty()) CentraidIcon(arrow, tint = Surface.meta, size = 13.dp.grown())
         if (row.after.isNotEmpty()) {
             Text(
                 row.after,
-                style = kitTextStyle(KitType.Subtitle).copy(fontWeight = FontWeight.SemiBold),
+                style = kitTextStyle(KitType.Subtitle).copy(fontWeight = FontWeight.SemiBold).asWritten(),
                 color = if (row.left_out) Surface.meta else Surface.ink,
             )
         }
@@ -231,7 +230,7 @@ private fun ChatField(field: RoomChatChangeField, hue: String?, onTap: (String) 
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (field.icon.isNotEmpty()) CentraidIcon(field.icon, tint = hue?.let { hueColor(it) } ?: Surface.meta, size = 16.dp.grown())
-            KitText(field.label, KitType.Action, if (field.missing) Surface.body else Surface.ink, Modifier.weight(1f, fill = false))
+            ChatText(field.label, KitType.Action, if (field.missing) Surface.body else Surface.ink, Modifier.weight(1f, fill = false))
             if (opens) CentraidIcon("ChevronDown", tint = Surface.meta, size = 13.dp.grown())
         }
         if (menu != null) {

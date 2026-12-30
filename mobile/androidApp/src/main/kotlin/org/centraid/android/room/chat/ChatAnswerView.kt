@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -37,6 +38,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -49,7 +51,6 @@ import centraid.core.v1.RoomFacts
 import centraid.core.v1.RoomTone
 import org.centraid.android.kit.AppMark
 import org.centraid.android.kit.CentraidIcon
-import org.centraid.android.kit.KitText
 import org.centraid.android.kit.KitType
 import org.centraid.android.kit.StateColor
 import org.centraid.android.kit.StatusChipView
@@ -76,13 +77,13 @@ internal fun ChatLooking(looking: String) {
             trackColor = Surface.border,
             strokeWidth = 2.dp,
         )
-        KitText(looking, KitType.Meta, Surface.meta)
+        ChatText(looking, KitType.Meta, Surface.meta)
     }
 }
 
 @Composable
 internal fun ChatTalk(message: RoomChatMessage, onTap: (String) -> Unit, modifier: Modifier = Modifier) {
-    val words = kitTextStyle(KitType.Row).copy(fontSize = 18.sp, lineHeight = 26.sp)
+    val words = kitTextStyle(KitType.Row).copy(fontSize = 18.sp, lineHeight = 26.sp).asWritten()
     val last = message.parts.lastOrNull()
     Column(
         modifier
@@ -117,14 +118,16 @@ private fun ChatCode(code: String, copy: RoomAction, onTap: (String) -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CentraidIcon(iconKey = copy.icon, tint = Surface.meta, size = 14.dp.grown())
-            KitText(copy.label, KitType.Meta, Surface.meta)
+            ChatText(copy.label, KitType.Meta, Surface.meta)
         }
-        Text(
-            code,
-            style = kitTextStyle(KitType.Meta).copy(fontFamily = FontFamily.Monospace, lineHeight = 19.5.sp),
-            color = Surface.ink,
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-        )
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Text(
+                code,
+                style = kitTextStyle(KitType.Meta).copy(fontFamily = FontFamily.Monospace, lineHeight = 19.5.sp),
+                color = Surface.ink,
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            )
+        }
     }
 }
 
@@ -190,10 +193,10 @@ private fun ChatItemRow(item: RoomChatItem, onTap: (String) -> Unit) {
 
 @Composable
 internal fun ChatEnded(ended: RoomChatEnded, onTap: (String) -> Unit, modifier: Modifier = Modifier) {
-    if (!ended.failed) return KitText(ended.label, KitType.Meta, Surface.meta, modifier.testTag("chat-ended"))
+    if (!ended.failed) return ChatText(ended.label, KitType.Meta, Surface.meta, modifier.testTag("chat-ended"))
     Row(Modifier.fillMaxWidth().testTag("chat-ended"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         CentraidIcon(iconKey = "AlertCircle", tint = StateColor.Red.text, size = 16.dp.grown())
-        KitText(ended.label, KitType.Subtitle, StateColor.Red.text, modifier.weight(1f, fill = false))
+        ChatText(ended.label, KitType.Subtitle, StateColor.Red.text, modifier.weight(1f, fill = false))
         ended.retry?.let { ChatPill(it, onTap) }
     }
 }

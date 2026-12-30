@@ -37,7 +37,6 @@ import centraid.core.v1.RoomChatSource
 import centraid.core.v1.RoomMark
 import centraid.core.v1.RoomRichSpan
 import org.centraid.android.kit.CentraidIcon
-import org.centraid.android.kit.KitText
 import org.centraid.android.kit.KitType
 import org.centraid.android.kit.Surface
 import org.centraid.android.kit.appAccent
@@ -88,7 +87,7 @@ private fun ChatSentence(spans: List<RoomRichSpan>, onTap: (String) -> Unit, mod
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     Text(
         words,
-        style = kitTextStyle(KitType.Section).copy(lineHeight = 27.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.1).sp),
+        style = kitTextStyle(KitType.Section).copy(lineHeight = 27.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.1).sp).asWritten(),
         color = Surface.ink,
         onTextLayout = { layout = it },
         modifier = modifier.testTag("chat-lead").drawBehind {
@@ -105,7 +104,7 @@ private fun ChatSentence(spans: List<RoomRichSpan>, onTap: (String) -> Unit, mod
 
 @Composable
 internal fun ChatSource(source: RoomChatSource, onTap: (String) -> Unit) {
-    val style = kitTextStyle(KitType.Subtitle).copy(lineHeight = 20.sp)
+    val style = kitTextStyle(KitType.Subtitle).copy(lineHeight = 20.sp).asWritten()
     if (source.selector_id.isEmpty()) {
         Text(source.text, style = style, color = Surface.meta, modifier = Modifier.testTag("chat-source"))
         return
@@ -130,6 +129,6 @@ internal fun ChatSource(source: RoomChatSource, onTap: (String) -> Unit) {
 internal fun ChatNote(note: String) {
     Row(Modifier.fillMaxWidth().testTag("chat-note"), horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.Top) {
         CentraidIcon("Sparkle", tint = Surface.meta, size = 16.dp.grown(), modifier = Modifier.padding(top = 2.dp))
-        KitText(note, KitType.Subtitle, Surface.meta, Modifier.weight(1f))
+        ChatText(note, KitType.Subtitle, Surface.meta, Modifier.weight(1f))
     }
 }
