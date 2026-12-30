@@ -69,14 +69,12 @@ struct PdfPagePaper: View {
     }
 
     private func drawFound(_ context: inout GraphicsContext) {
-        guard !found.isEmpty else { return }
-        context.drawLayer { layer in
-            layer.blendMode = .multiply
-            for (index, washes) in found.enumerated() {
-                let color = index + 1 == Int(page.findCurrent) ? Self.current : Self.match
-                for wash in washes {
-                    layer.fill(Path(roundedRect: place.screen(wash).insetBy(dx: -1, dy: -1), cornerRadius: 2), with: .color(color))
-                }
+        var washing = context
+        washing.blendMode = .multiply
+        for (index, washes) in found.enumerated() {
+            let color = index + 1 == Int(page.findCurrent) ? Self.current : Self.match
+            for wash in washes {
+                washing.fill(Path(roundedRect: place.screen(wash).insetBy(dx: -1, dy: -1), cornerRadius: 2), with: .color(color))
             }
         }
     }

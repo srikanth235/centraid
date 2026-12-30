@@ -94,7 +94,7 @@ struct RoomSignatureBlock: View {
         HStack(spacing: 8) {
             Button { callbacks.tap(signature.selectorID) } label: {
                 drawing(live: [])
-                    .frame(maxWidth: 88 * shape, maxHeight: 34)
+                    .frame(height: 34)
                     .padding(8)
                     .background(.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)

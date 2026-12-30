@@ -104,6 +104,7 @@ struct PdfPageCanvasView: View {
                 found: found,
                 accent: accent.fill
             )
+            .allowsHitTesting(false)
             .accessibilityHidden(true)
             live
             touches
