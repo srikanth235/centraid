@@ -25,6 +25,7 @@ pub fn app_of(kind: Kind) -> &'static str {
         Kind::Person | Kind::Touch | Kind::List => "people",
         Kind::Account | Kind::Txn => "money",
         Kind::Workout => "health",
+        Kind::Widget => "shared",
         Kind::Thread => "chat",
         Kind::LockerItem => "locker",
         _ => "photos",

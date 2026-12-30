@@ -1020,6 +1020,15 @@ CREATE TABLE task_filter (
 ) STRICT;
 CREATE INDEX task_filter_by_due ON task_filter(due);
 CREATE INDEX task_filter_by_sort ON task_filter(sort);
+CREATE TABLE widget (
+  id     BLOB PRIMARY KEY CHECK (length(id) = 16),
+  kind   TEXT GENERATED ALWAYS AS ('widget') VIRTUAL,
+  recipe TEXT NOT NULL CHECK (length(recipe) <= 4096 AND json_valid(recipe)
+      AND json_extract(recipe,'$.size') IS NOT NULL AND json_extract(recipe,'$.size') IN ('small','medium','large')
+      AND json_type(recipe,'$.parts') IS 'array' AND json_array_length(recipe,'$.parts') BETWEEN 1 AND 6),
+  FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
+) STRICT;
+
 CREATE TABLE task_filter_pick (
   filter_id BLOB NOT NULL REFERENCES task_filter(id) ON DELETE CASCADE CHECK (length(filter_id) = 16),
   pick_id   BLOB NOT NULL CHECK (length(pick_id) = 16),
@@ -1985,7 +1994,7 @@ INSERT INTO entity_kind (code, linkable, may_be_top, may_be_named, may_be_unname
   ('medicine',0,1,1,0),
   ('cycle_day',0,1,0,1),
   ('food_entry',0,1,1,0),
-  ('calendar',0,1,1,1), ('task_filter',0,1,1,0);
+  ('calendar',0,1,1,1), ('task_filter',0,1,1,0), ('widget',0,1,1,0);
 
 -- Where each kind may sit. A concept's parent is of its own kind.
 INSERT INTO home_shape (kind, home_kind, shallow) VALUES

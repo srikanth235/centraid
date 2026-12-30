@@ -113,6 +113,7 @@ pub mod txn_portable;
 pub mod vault;
 pub mod vault_export;
 pub mod water;
+pub mod widget;
 pub mod workout;
 
 use std::collections::BTreeMap;
@@ -598,6 +599,7 @@ impl Registry {
             thread::definitions,
             task::definitions,
             task_filter::definitions,
+            widget::definitions,
             task_portable::definitions,
             task_section::definitions,
             touch::definitions,
@@ -708,6 +710,7 @@ const CALLER_MINTED_ID_COMMANDS: &[&str] = &[
     "document.create_pdf",
     "event.propose",
     "goal.add",
+    "vault.widget_create",
     "food_entry.add",
     "workout.add",
     "medicine.add",

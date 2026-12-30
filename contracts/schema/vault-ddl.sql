@@ -1798,6 +1798,16 @@ CREATE TABLE vocab (
   PRIMARY KEY (domain, code)
 ) STRICT, WITHOUT ROWID;
 
+-- table widget on widget
+CREATE TABLE widget (
+  id     BLOB PRIMARY KEY CHECK (length(id) = 16),
+  kind   TEXT GENERATED ALWAYS AS ('widget') VIRTUAL,
+  recipe TEXT NOT NULL CHECK (length(recipe) <= 4096 AND json_valid(recipe)
+      AND json_extract(recipe,'$.size') IS NOT NULL AND json_extract(recipe,'$.size') IN ('small','medium','large')
+      AND json_type(recipe,'$.parts') IS 'array' AND json_array_length(recipe,'$.parts') BETWEEN 1 AND 6),
+  FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
+) STRICT;
+
 -- table workout_exercise on workout_exercise
 CREATE TABLE workout_exercise (
   workout_id BLOB NOT NULL CHECK (length(workout_id) = 16),
