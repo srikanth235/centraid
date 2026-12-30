@@ -2,7 +2,7 @@
 //! `tests/suite/marshal_miri.rs` without requiring SQLite.
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_core::config::StorageKey;
+use centraid_core::locker_fill::keeper::Keeper;
 use centraid_core::{CoreConfig, CoreError, Handle, Seed};
 use prost::Message as _;
 
@@ -188,7 +188,17 @@ pub fn config_from_json(bytes: &[u8]) -> Result<CoreConfig, CoreError> {
             .unwrap_or(false),
         pkarr_relays: None,
         fast_test: false,
-        fill_only: fill_only(&parsed)?,
+        // THE IPHONE'S FILL COPY (#1301, `CONTRACT.md` §4a). A phone that names no folder keeps none.
+        filling: match parsed.get("fillFolder") {
+            None => Keeper::default(),
+            Some(folder) => folder
+                .as_str()
+                .filter(|folder| std::path::Path::new(folder).is_absolute())
+                .map(Keeper::at)
+                .ok_or_else(|| CoreError::InvalidRequest {
+                    detail: "`fillFolder` is not an absolute path".to_owned(),
+                })?,
+        },
     };
     // DEFAULTS TO CREATING, because a shell that named a path and said nothing
     // else is founding a vault there — which is what the phone does now
@@ -200,28 +210,6 @@ pub fn config_from_json(bytes: &[u8]) -> Result<CoreConfig, CoreError> {
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(true);
     Ok(config)
-}
-
-fn fill_only(parsed: &serde_json::Value) -> Result<Option<StorageKey>, CoreError> {
-    let refuse = |detail: &str| CoreError::InvalidRequest {
-        detail: detail.to_owned(),
-    };
-    let only = match parsed.get("fillOnly") {
-        None => false,
-        Some(value) => value
-            .as_bool()
-            .ok_or_else(|| refuse("`fillOnly` is not true or false"))?,
-    };
-    let Some(key) = parsed.get("storageKey") else {
-        return Ok(only.then(StorageKey::default));
-    };
-    if !only {
-        return Err(refuse("`storageKey` belongs to a `fillOnly` open"));
-    }
-    key.as_str()
-        .and_then(StorageKey::from_hex)
-        .map(Some)
-        .ok_or_else(|| refuse("`storageKey` is not 64 hex characters"))
 }
 
 /// `{"vault": {"seed": "<128 lowercase hex>", "index": 0}}`.
@@ -385,35 +373,21 @@ mod tests {
     }
 
     #[test]
-    fn a_fill_only_open_takes_the_storage_key_and_quotes_none_it_cannot_read() {
-        let key = "5a".repeat(32);
-        let plain = config_from_json(br#"{"path":"/data/vault.db"}"#).expect("parses");
-        assert!(plain.fill_only.is_none());
-        let bare = config_from_json(br#"{"path":"/data/vault.db","fillOnly":true}"#)
-            .expect("parses")
-            .fill_only
-            .expect("fills only");
-        assert!(bare.0.is_none());
-        let sealed = config_from_json(
-            format!(r#"{{"path":"/data/vault.db","fillOnly":true,"storageKey":"{key}"}}"#)
-                .as_bytes(),
-        )
-        .expect("parses")
-        .fill_only
-        .expect("fills only");
-        assert_eq!(**sealed.0.as_ref().expect("a key"), [0x5a; 32]);
-        for wrong in [
-            format!(r#"{{"path":"/v.db","storageKey":"{key}"}}"#),
-            format!(r#"{{"path":"/v.db","fillOnly":false,"storageKey":"{key}"}}"#),
-            format!(r#"{{"path":"/v.db","fillOnly":"yes","storageKey":"{key}"}}"#),
-            format!(r#"{{"path":"/v.db","fillOnly":true,"storageKey":"{key}5a"}}"#),
-            r#"{"path":"/v.db","fillOnly":true,"storageKey":7}"#.to_owned(),
+    fn the_folder_of_the_fill_copy_is_a_whole_path_or_refused() {
+        for (config, taken) in [
+            (r#"{"path":"/v.db"}"#, true),
+            (
+                r#"{"path":"/v.db","fillFolder":"/group/locker-fill"}"#,
+                true,
+            ),
+            (r#"{"path":"/v.db","fillFolder":"locker-fill"}"#, false),
+            (r#"{"path":"/v.db","fillFolder":7}"#, false),
         ] {
-            let error = config_from_json(wrong.as_bytes())
-                .err()
-                .expect("refused")
-                .to_string();
-            assert!(!error.contains("5a5a"), "{error}");
+            assert_eq!(
+                config_from_json(config.as_bytes()).is_ok(),
+                taken,
+                "{config}"
+            );
         }
     }
 

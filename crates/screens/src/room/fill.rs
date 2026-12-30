@@ -23,6 +23,10 @@ use crate::strings::{Locale, fill, home as home_words, locker as words, shared};
 
 const EN: Locale = Locale::En;
 pub(super) const UNLOCK: &str = "fill:unlock";
+/// Pages of the iPhone's extension with no ask behind them: the app has to write its copy, or the member
+/// turned this kind of filling off.
+pub(super) const NOT_READY: &str = "not-ready";
+pub(super) const OFF: &str = "off";
 const SCREEN_LOCK: &str = "fill:screen-lock";
 /// More would be a list nobody reads: past it the search finds the rest.
 const MOST_ROWS: usize = 100;
@@ -808,7 +812,12 @@ impl RoomScreen for FillRoom {
             },
         )) = held
         else {
-            return self.said(b, &words::fill_closed(EN));
+            let sentence = match self.id.as_str() {
+                NOT_READY => words::fill_not_ready(EN),
+                OFF => words::fill_off(EN),
+                _ => words::fill_closed(EN),
+            };
+            return self.said(b, &sentence);
         };
         match (&self.stage, &about) {
             (Stage::Choose(logins), About::Save { .. }) => self.choose(b, logins),
@@ -947,7 +956,7 @@ fn backs_up(door: &dyn Door) -> bool {
 fn sentence(refusal: &Refusal, otherwise: &str) -> String {
     match refusal {
         Refusal::Ended | Refusal::Closed => words::fill_closed(EN),
-        Refusal::NeverOpened => words::fill_never_opened(EN),
+        Refusal::NotReady => words::fill_not_ready(EN),
         Refusal::Gone => words::fill_gone(EN),
         Refusal::Damaged => words::fill_damaged(EN),
         Refusal::Nothing => words::fill_nothing(EN),

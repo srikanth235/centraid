@@ -5,28 +5,29 @@
 //! does not open this, and this does not open Locker. The key is held from there to the answer, and
 //! goes with the ask when the page closes, the app leaves the screen or another ask starts.
 //!
-//! A process that holds no writer on the vault (the iPhone's fill extension, `CoreConfig::fill_only`)
-//! runs the same code: it reads through a read-only connection and leaves what it keeps beside the
-//! vault, as [`change`] says.
+//! The iPhone's fill extension runs the same desk over a sealed copy and never opens the vault: [`copy`]
+//! is what it holds, and [`keeper`] is how the app keeps it true.
 
 pub mod browsers;
-pub(crate) mod change;
+mod change;
+pub mod copy;
+pub mod keeper;
 pub(crate) mod passkey;
+mod source;
 
 use std::collections::BTreeSet;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_vault::commands::locker::addresses::{self, Address};
-use centraid_vault::commands::locker::field_id_of;
-use centraid_vault::commands::locker::reads::{self, LoginRef, PasskeyRef};
+use centraid_vault::commands::locker::reads::{LoginRef, PasskeyRef};
 use centraid_vault::custody::locker_key;
-use centraid_vault::rusqlite::Connection;
 use zeroize::Zeroizing;
 
 use crate::error::{CoreError, Result};
 use crate::handle::{Handle, LOCKER_IDLE_MS};
-use change::{Change, NewItem, NewPasskey, Pending, Sealed};
+use change::{Change, NewItem, NewPasskey, Secret};
+use source::{Opened, Source};
 
 /// The key of every room the desk names, before its id.
 pub const ROOM: &str = "fill/";
@@ -154,14 +155,29 @@ impl Default for Allowed {
 }
 
 impl Allowed {
+    pub(crate) const NOTHING: Self = Self {
+        logins: false,
+        codes: false,
+        passkeys: false,
+    };
+
     fn of(kept: Option<&str>) -> Self {
         kept.map_or_else(Self::default, |kept| {
-            serde_json::from_str(kept).unwrap_or(Self {
-                logins: false,
-                codes: false,
-                passkeys: false,
-            })
+            serde_json::from_str(kept).unwrap_or(Self::NOTHING)
         })
+    }
+
+    /// The three answers as the copy says them outside its seal.
+    fn said(self) -> u8 {
+        u8::from(self.logins) | u8::from(self.codes) << 1 | u8::from(self.passkeys) << 2
+    }
+
+    const fn heard(said: u8) -> Self {
+        Self {
+            logins: said & 1 != 0,
+            codes: said & 2 != 0,
+            passkeys: said & 4 != 0,
+        }
     }
 
     #[must_use]
@@ -232,17 +248,11 @@ enum Ask {
     PasskeyUse(PasskeyUse),
 }
 
-struct Opened {
-    key: centraid_identity::LockerKey,
-    /// `None` before Locker holds its first secret on this phone.
-    key_id: Option<String>,
-}
-
 struct Session {
     id: String,
     place: Place,
     ask: Ask,
-    opened: Option<Opened>,
+    opened: Option<Arc<dyn Opened>>,
     touched_ms: i64,
 }
 
@@ -265,9 +275,9 @@ pub enum Refusal {
     /// The owner has not been checked for this ask.
     #[error("the owner was not checked for this fill")]
     Closed,
-    /// Locker holds no secret yet, so it has no key generation to seal the first one under here.
-    #[error("Locker was never opened on this phone")]
-    NeverOpened,
+    /// There is no copy to fill from that can be read: the app has to write one.
+    #[error("what is filled from is not ready")]
+    NotReady,
     /// The item or passkey is gone.
     #[error("the item is no longer in Locker")]
     Gone,
@@ -398,24 +408,36 @@ pub enum Made {
     Already,
 }
 
-/// The fill desk of the vault in front.
+/// Whether there is anything to fill from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    Ready,
+    /// The app has to write the copy first.
+    NotReady,
+}
+
+/// The fill desk of the vault in front, or of its copy.
 #[derive(Clone)]
-pub struct Desk(Handle);
+pub struct Desk(Arc<dyn Source>);
 
 impl Desk {
-    pub(crate) const fn of(front: Handle) -> Self {
-        Self(front)
+    pub(crate) fn of(front: Handle) -> Self {
+        Self(Arc::new(source::InVault(front)))
+    }
+
+    #[must_use]
+    pub fn over(copy: Arc<copy::InCopy>) -> Self {
+        Self(copy)
     }
 
     #[must_use]
     pub fn allowed(&self) -> Allowed {
-        self.0
-            .device()
-            .and_then(|store| Ok(store.get(ALLOWED_KEY)?))
-            .map_or_else(
-                |_| Allowed::of(Some("")),
-                |kept| Allowed::of(kept.as_deref()),
-            )
+        self.0.allowed()
+    }
+
+    #[must_use]
+    pub fn standing(&self) -> Standing {
+        self.0.standing()
     }
 
     /// Take an ask, ending the one in hand, and answer its id. `None` when the member turned this
@@ -466,16 +488,13 @@ impl Desk {
                 return Err(incomplete("this request starts no fill"));
             }
         };
-        if let Err(error) = change::drain(&self.0) {
-            tracing::warn!(%error, "what was left for Locker waits");
-        }
         let id = new_id();
         *self.slot() = Some(Session {
             id: id.clone(),
             place,
             ask,
             opened: None,
-            touched_ms: self.0.room_now_ms(),
+            touched_ms: self.0.now_ms(),
         });
         Ok(Some(id))
     }
@@ -489,17 +508,14 @@ impl Desk {
     }
 
     pub fn end_any(&self) {
-        self.0.fill.clear();
+        self.0.slot().clear();
     }
 
     /// How long the ask in hand may still sit untouched, 0 when there is none.
     #[must_use]
     pub fn closes_in_ms(&self) -> u64 {
         self.slot().as_ref().map_or(0, |session| {
-            session
-                .left_ms(self.0.room_now_ms())
-                .try_into()
-                .unwrap_or(0)
+            session.left_ms(self.0.now_ms()).try_into().unwrap_or(0)
         })
     }
 
@@ -507,7 +523,7 @@ impl Desk {
     /// does.
     pub fn touch(&self) {
         if let Some(session) = self.slot().as_mut() {
-            session.touched_ms = self.0.room_now_ms();
+            session.touched_ms = self.0.now_ms();
         }
     }
 
@@ -554,30 +570,17 @@ impl Desk {
     /// The phone's owner check passed for this ask.
     ///
     /// # Errors
-    /// The ask ended, or this vault's keys are not here.
+    /// The ask ended, this vault's keys are not here, or the copy cannot be read.
     pub fn open(&self, id: &str) -> Answer<()> {
         self.with(id, |_| Ok(()))?;
-        let missing = || CoreError::Unavailable {
-            reason: "this vault's keys are not on this phone".to_owned(),
-        };
-        let keys = self.0.keys.as_ref().ok_or_else(missing)?;
-        let seed = keys.locker_seed.as_ref().ok_or_else(missing)?;
-        let key = centraid_identity::derive::derive_locker_key(seed, keys.vault.index)
-            .map_err(|_| missing())?;
-        let key_id = if self.0.fills_only() {
-            self.reading(|connection| Ok(locker_key::live_locker_key_id(connection)?))?
-        } else {
-            let mut vault = self.0.vault.lock().unwrap_or_else(PoisonError::into_inner);
-            let vault = vault.as_mut().ok_or(CoreError::Unpaired)?;
-            Some(vault.locker_generation()?)
-        };
+        let opened = self.0.open()?;
         let mut slot = self.slot();
         let session = slot
             .as_mut()
             .filter(|session| session.id == id)
             .ok_or(Refusal::Ended)?;
-        session.opened = Some(Opened { key, key_id });
-        session.touched_ms = self.0.room_now_ms();
+        session.opened = Some(opened);
+        session.touched_ms = self.0.now_ms();
         Ok(())
     }
 
@@ -587,8 +590,8 @@ impl Desk {
     /// The ask ended, or the count could not be written.
     pub fn refused(&self, id: &str) -> Answer<u32> {
         self.with(id, |_| Ok(()))?;
-        let at = centraid_vault::clock::format_iso_ms(self.0.room_now_ms());
-        Ok(locker_key::count_failed_unlock(self.0.path(), &at)?)
+        let at = centraid_vault::clock::format_iso_ms(self.0.now_ms());
+        self.0.refused(&at)
     }
 
     /// How often the phone did not know the member since Locker was last opened, and when last.
@@ -596,7 +599,7 @@ impl Desk {
     /// # Errors
     /// The count cannot be read.
     pub fn refusals(&self) -> Result<(u32, Option<String>)> {
-        Ok(locker_key::read_failed_unlocks(self.0.path())?)
+        self.0.refusals()
     }
 
     /// The logins with something for the boxes the page has, those kept for its address apart.
@@ -604,14 +607,12 @@ impl Desk {
     /// # Errors
     /// The ask ended or is not open.
     pub fn logins(&self, id: &str) -> Answer<Logins> {
-        let (place, boxes) = self.with(id, |session| {
-            session.opened()?;
-            Ok((session.place.clone(), session.boxes()?))
+        let (opened, place, boxes) = self.with(id, |session| {
+            Ok((session.opened()?, session.place.clone(), session.boxes()?))
         })?;
-        let pending = Pending::of(&self.0)?;
         let mut found = Logins::default();
-        let here = self.here(&place, &pending)?;
-        for login in self.all(&pending)? {
+        let here = here(&*opened, &place)?;
+        for login in opened.logins()? {
             if boxes.suits(&login) {
                 let list = if here.contains(&login.item_id) {
                     &mut found.here
@@ -649,25 +650,27 @@ impl Desk {
             }
             login
         };
-        let boxes = self.with(id, Session::boxes)?;
+        let (opened, boxes) = self.with(id, |session| Ok((session.opened()?, session.boxes()?)))?;
         let mut answer = wire::ShellFillLogin::default();
         if boxes.username {
             answer.username = login.account;
         }
         if boxes.password
-            && let Some(password) = self.password_of(id, item_id)?
+            && let Some(password) = opened.password(item_id)?
         {
             answer.password = password.to_string();
         }
         if boxes.code
-            && let Some(code) = self.code_of(id, item_id)?
+            && let Some(seed) = opened.code_seed(item_id)?
         {
-            answer.code = code;
+            answer.code = crate::locker_totp::code_at(&seed, self.0.now_ms())
+                .ok_or(Refusal::Damaged)?
+                .code;
         }
         if answer == wire::ShellFillLogin::default() {
             return Err(Refusal::Nothing);
         }
-        self.used(item_id, None);
+        self.used(&*opened, item_id, None);
         self.end(id);
         Ok(Filled::Ready(answer))
     }
@@ -677,18 +680,17 @@ impl Desk {
     /// # Errors
     /// The ask ended or is not open, or it could not be kept. Nothing is changed then.
     pub fn save(&self, id: &str, how: &Keep) -> Answer<Kept> {
-        let (place, username, password) = self.with(id, |session| {
-            session.opened()?;
-            match &session.ask {
-                Ask::Save { username, password } => {
-                    Ok((session.place.clone(), username.clone(), password.clone()))
-                }
-                _ => Err(Refusal::Ended),
-            }
+        let (opened, place, username, password) = self.with(id, |session| match &session.ask {
+            Ask::Save { username, password } => Ok((
+                session.opened()?,
+                session.place.clone(),
+                username.clone(),
+                password.clone(),
+            )),
+            _ => Err(Refusal::Ended),
         })?;
-        let pending = Pending::of(&self.0)?;
-        let here = self.here(&place, &pending)?;
-        let mut logins = self.all(&pending)?;
+        let here = here(&*opened, &place)?;
+        let mut logins = opened.logins()?;
         logins.retain(|login| here.contains(&login.item_id));
         let same_account = |login: &LoginRef| {
             username.is_empty()
@@ -701,11 +703,11 @@ impl Desk {
         let change = match how {
             Keep::Decide => {
                 for login in &logins {
-                    if self
-                        .password_of(id, &login.item_id)?
+                    if opened
+                        .password(&login.item_id)?
                         .is_some_and(|kept| *kept == *password)
                     {
-                        self.used(&login.item_id, None);
+                        self.used(&*opened, &login.item_id, None);
                         self.end(id);
                         return Ok(Kept::Already);
                     }
@@ -714,34 +716,30 @@ impl Desk {
                     return Ok(Kept::Choose(logins.iter().map(Login::of).collect()));
                 }
                 Change::Login {
-                    item: self.new_item(id, &place, &username, Some(&password))?,
+                    item: new_item(&place, &username, Some(&password)),
                 }
             }
             Keep::AsNew => Change::Login {
-                item: self.new_item(id, &place, &username, Some(&password))?,
+                item: new_item(&place, &username, Some(&password)),
             },
             Keep::Over(item_id) => {
                 let login = logins
                     .iter()
                     .find(|login| login.item_id == *item_id)
                     .ok_or(Refusal::Gone)?;
-                let rev = self.reading(|connection| {
-                    Ok(centraid_vault::history::edit_version(connection, item_id)?)
-                })?;
                 Change::Password {
                     item_id: item_id.clone(),
-                    rev,
-                    password: self.sealed(id, &field_id_of(item_id, "password"), &password)?,
-                    otherwise: self.new_item(
-                        id,
+                    rev: opened.version(item_id)?,
+                    password: Secret::of(&password),
+                    otherwise: new_item(
                         &place,
                         login.username.as_deref().unwrap_or(&username),
                         Some(&password),
-                    )?,
+                    ),
                 }
             }
         };
-        change::keep(&self.0, change)?;
+        opened.keep(change)?;
         self.end(id);
         Ok(Kept::Saved)
     }
@@ -753,6 +751,7 @@ impl Desk {
     pub fn passkeys(&self, id: &str) -> Answer<Vec<Passkey>> {
         Ok(self
             .usable(id)?
+            .1
             .into_iter()
             .map(|passkey| Passkey {
                 account: account_of(&passkey),
@@ -767,15 +766,13 @@ impl Desk {
     /// # Errors
     /// The ask ended or is not open, or it could not be kept: the site is told nothing then.
     pub fn make_passkey(&self, id: &str) -> Answer<Made> {
-        let pending = Pending::of(&self.0)?;
-        let (place, site) = self.with(id, |session| {
-            session.opened()?;
-            match &session.ask {
-                Ask::PasskeyNew(ask) => Ok((session.place.clone(), ask.site.clone())),
-                _ => Err(Refusal::Ended),
+        let (opened, place, site) = self.with(id, |session| match &session.ask {
+            Ask::PasskeyNew(ask) => {
+                Ok((session.opened()?, session.place.clone(), ask.site.clone()))
             }
+            _ => Err(Refusal::Ended),
         })?;
-        let held = self.held(&site, &pending)?;
+        let held = opened.passkeys(&site)?;
         let excluded = self.with_new(id, |ask| {
             Ok(held.iter().any(|passkey| {
                 passkey
@@ -789,8 +786,8 @@ impl Desk {
             return Ok(Made::Already);
         }
         let account = self.with_new(id, |ask| Ok(ask.user_name.clone()))?;
-        let here = self.here(&place, &pending)?;
-        let mut onto = self.all(&pending)?;
+        let here = here(&*opened, &place)?;
+        let mut onto = opened.logins()?;
         onto.retain(|login| {
             here.contains(&login.item_id)
                 && !account.is_empty()
@@ -800,16 +797,14 @@ impl Desk {
                     .is_some_and(|kept| kept.trim().to_lowercase() == account.to_lowercase())
         });
         let made = passkey::make(&site).map_err(|_| Refusal::Damaged)?;
-        let passkey_id = new_id();
-        let key = self.sealed(id, &passkey_id, &made.secret)?;
-        let mut otherwise = self.new_item(id, &place, &account, None)?;
+        let mut otherwise = new_item(&place, &account, None);
         let (passkey, client_data_json) = self.with_new(id, |ask| {
             if !ask.site_name.is_empty() {
                 otherwise.title.clone_from(&ask.site_name);
             }
             Ok((
                 NewPasskey {
-                    passkey_id,
+                    passkey_id: new_id(),
                     site: ask.site.clone(),
                     site_name: ask.site_name.clone(),
                     user_handle: passkey::encode(&ask.user_handle),
@@ -817,22 +812,19 @@ impl Desk {
                     display_name: ask.display_name.clone(),
                     credential_id: passkey::encode(&made.credential_id),
                     algorithm: passkey::ALGORITHM.to_owned(),
-                    key,
+                    key: Secret::of(&made.secret),
                 },
                 ask.client.settle(passkey::Ceremony::Create).1,
             ))
         })?;
-        change::keep(
-            &self.0,
-            Change::Passkey {
-                onto: match onto.as_slice() {
-                    [one] => Some(one.item_id.clone()),
-                    _ => None,
-                },
-                otherwise,
-                passkey,
+        opened.keep(Change::Passkey {
+            onto: match onto.as_slice() {
+                [one] => Some(one.item_id.clone()),
+                _ => None,
             },
-        )?;
+            otherwise,
+            passkey,
+        })?;
         self.end(id);
         Ok(Made::Ready(wire::ShellPasskeyMade {
             credential_id: made.credential_id,
@@ -849,24 +841,13 @@ impl Desk {
     /// # Errors
     /// The ask ended or is not open, or the passkey is gone or damaged.
     pub fn sign_in(&self, id: &str, passkey_id: &str) -> Answer<wire::ShellPasskeySigned> {
-        let chosen = self
-            .usable(id)?
+        let (opened, usable) = self.usable(id)?;
+        let chosen = usable
             .into_iter()
             .find(|passkey| passkey.passkey_id == passkey_id)
             .ok_or(Refusal::Gone)?;
-        let cell = match Pending::of(&self.0)?.passkey_key(passkey_id) {
-            Some(key) => key,
-            None => sealed_of(self.reading(|connection| {
-                Ok(locker_key::sealed_passkey_cell(
-                    connection,
-                    &chosen.item_id,
-                    passkey_id,
-                )?)
-            })?)
-            .ok_or(Refusal::Damaged)?,
-        };
-        let secret = self.opened(id, passkey_id, &cell)?;
-        let backed_up = self.backed_up(&chosen);
+        let secret = opened.passkey_key(&chosen)?;
+        let backed_up = opened.backed_up(&chosen);
         let signed = self.with(id, |session| {
             let Ask::PasskeyUse(ask) = &session.ask else {
                 return Err(Refusal::Ended);
@@ -890,7 +871,7 @@ impl Desk {
                 client_data_json,
             })
         })?;
-        self.used(&chosen.item_id, Some(passkey_id));
+        self.used(&*opened, &chosen.item_id, Some(passkey_id));
         self.end(id);
         Ok(signed)
     }
@@ -920,8 +901,13 @@ impl Desk {
     }
 
     fn slot(&self) -> std::sync::MutexGuard<'_, Option<Session>> {
-        let now_ms = self.0.room_now_ms();
-        let mut slot = self.0.fill.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let now_ms = self.0.now_ms();
+        let mut slot = self
+            .0
+            .slot()
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         if slot
             .as_ref()
             .is_some_and(|session| session.left_ms(now_ms) <= 0)
@@ -947,54 +933,12 @@ impl Desk {
         })
     }
 
-    fn reading<T>(&self, read: impl FnOnce(&Connection) -> Answer<T>) -> Answer<T> {
-        if self.0.fills_only() {
-            return read(&centraid_vault::Vault::read_only(self.0.path())?);
-        }
-        let mut answer = None;
-        self.0.with_vault(|vault| {
-            Ok(vault.read(|connection| {
-                answer = Some(read(connection));
-                Ok(())
-            })?)
+    fn usable(&self, id: &str) -> Answer<(Arc<dyn Opened>, Vec<PasskeyRef>)> {
+        let (opened, site, allow) = self.with(id, |session| match &session.ask {
+            Ask::PasskeyUse(ask) => Ok((session.opened()?, ask.site.clone(), ask.allow.clone())),
+            _ => Err(Refusal::Ended),
         })?;
-        answer.unwrap_or(Err(Refusal::Ended))
-    }
-
-    fn all(&self, pending: &Pending) -> Answer<Vec<LoginRef>> {
-        let mut found = self.reading(|connection| Ok(reads::logins(connection)?))?;
-        pending.logins(&mut found);
-        Ok(found)
-    }
-
-    /// The ids of the items kept for `place`.
-    fn here(&self, place: &Place, pending: &Pending) -> Answer<BTreeSet<String>> {
-        let Some(address) = &place.address else {
-            return Ok(BTreeSet::new());
-        };
-        let mut found: BTreeSet<String> = self
-            .reading(|connection| Ok(reads::items_at(connection, address)?))?
-            .into_iter()
-            .collect();
-        found.extend(pending.matches(address));
-        Ok(found)
-    }
-
-    fn held(&self, site: &str, pending: &Pending) -> Answer<Vec<PasskeyRef>> {
-        let mut found = self.reading(|connection| Ok(reads::passkeys_for_rp(connection, site)?))?;
-        pending.passkeys(site, &mut found);
-        Ok(found)
-    }
-
-    fn usable(&self, id: &str) -> Answer<Vec<PasskeyRef>> {
-        let (site, allow) = self.with(id, |session| {
-            session.opened()?;
-            match &session.ask {
-                Ask::PasskeyUse(ask) => Ok((ask.site.clone(), ask.allow.clone())),
-                _ => Err(Refusal::Ended),
-            }
-        })?;
-        let mut found = self.held(&site, &Pending::of(&self.0)?)?;
+        let mut found = opened.passkeys(&site)?;
         found.retain(|passkey| {
             passkey
                 .credential_id
@@ -1008,117 +952,42 @@ impl Desk {
                 &b.passkey_id,
             ))
         });
-        Ok(found)
-    }
-
-    fn password_of(&self, id: &str, item_id: &str) -> Answer<Option<Zeroizing<String>>> {
-        let cell = match Pending::of(&self.0)?.password(item_id) {
-            Some(cell) => Some(cell),
-            None => sealed_of(self.reading(|connection| {
-                Ok(locker_key::sealed_item_cell(
-                    connection, item_id, "password",
-                )?)
-            })?),
-        };
-        cell.map(|cell| self.opened(id, &field_id_of(item_id, "password"), &cell))
-            .transpose()
-    }
-
-    fn code_of(&self, id: &str, item_id: &str) -> Answer<Option<String>> {
-        let held =
-            self.reading(|connection| Ok(locker_key::sealed_code_cell(connection, item_id)?))?;
-        let Some((field_id, cell)) = held else {
-            return Ok(None);
-        };
-        let Some(cell) = sealed_of(Some(cell)) else {
-            return Ok(None);
-        };
-        let seed = self.opened(id, &field_id, &cell)?;
-        crate::locker_totp::code_at(&seed, self.0.room_now_ms())
-            .map(|code| Some(code.code))
-            .ok_or(Refusal::Damaged)
-    }
-
-    fn opened(&self, id: &str, row_id: &str, cell: &Sealed) -> Answer<Zeroizing<String>> {
-        self.with(id, |session| {
-            let opened = session.opened()?;
-            if opened.key_id.as_deref() != Some(cell.key_id.as_str()) {
-                return Err(Refusal::Damaged);
-            }
-            locker_key::decrypt_under_locker_key(
-                opened.key.as_bytes(),
-                &cell.key_id,
-                row_id,
-                &cell.value,
-            )
-            .map(Zeroizing::new)
-            .map_err(|_| Refusal::Damaged)
-        })
-    }
-
-    fn sealed(&self, id: &str, row_id: &str, plain: &str) -> Answer<Sealed> {
-        self.with(id, |session| {
-            let opened = session.opened()?;
-            let key_id = opened.key_id.clone().ok_or(Refusal::NeverOpened)?;
-            let value =
-                locker_key::encrypt_under_locker_key(opened.key.as_bytes(), &key_id, row_id, plain)
-                    .map_err(|_| Refusal::Damaged)?;
-            Ok(Sealed { value, key_id })
-        })
-    }
-
-    fn new_item(
-        &self,
-        id: &str,
-        place: &Place,
-        username: &str,
-        password: Option<&Zeroizing<String>>,
-    ) -> Answer<NewItem> {
-        let item_id = new_id();
-        Ok(NewItem {
-            password: password
-                .map(|plain| self.sealed(id, &field_id_of(&item_id, "password"), plain))
-                .transpose()?,
-            title: place.name(),
-            address: place
-                .address
-                .as_ref()
-                .map(Address::kept)
-                .unwrap_or_default(),
-            username: username.to_owned(),
-            item_id,
-        })
+        Ok((opened, found))
     }
 
     /// Note the use. The page has its answer either way: a note that could not be kept is only a
     /// date that is too old.
-    fn used(&self, item_id: &str, passkey_id: Option<&str>) {
+    fn used(&self, opened: &dyn Opened, item_id: &str, passkey_id: Option<&str>) {
         let change = Change::Used {
             item_id: item_id.to_owned(),
             passkey_id: passkey_id.map(str::to_owned),
-            at: centraid_vault::clock::format_iso_ms(self.0.room_now_ms()),
+            at: centraid_vault::clock::format_iso_ms(self.0.now_ms()),
         };
-        if let Err(error) = change::keep(&self.0, change) {
+        if let Err(error) = opened.keep(change) {
             tracing::warn!(%error, "a use of a login was not noted");
         }
     }
+}
 
-    /// Whether a gateway holds a snapshot taken after the passkey was made. A process that cannot ask
-    /// the backup's record says no.
-    fn backed_up(&self, passkey: &PasskeyRef) -> bool {
-        let taken = self
-            .0
-            .call(&wire::Request {
-                kind: Some(wire::request::Kind::BackupStatus(
-                    wire::BackupStatusRequest::default(),
-                )),
-            })
-            .ok()
-            .and_then(|response| match response.kind {
-                Some(wire::response::Kind::BackupStatus(status)) => status.last_snapshot_ms,
-                _ => None,
-            });
-        taken.is_some_and(|taken| passkey.changed_ms < taken)
+/// The ids of the items kept for `place`.
+fn here(opened: &dyn Opened, place: &Place) -> Answer<BTreeSet<String>> {
+    place
+        .address
+        .as_ref()
+        .map_or_else(|| Ok(BTreeSet::new()), |address| opened.at(address))
+}
+
+fn new_item(place: &Place, username: &str, password: Option<&Zeroizing<String>>) -> NewItem {
+    NewItem {
+        item_id: new_id(),
+        title: place.name(),
+        address: place
+            .address
+            .as_ref()
+            .map(Address::kept)
+            .unwrap_or_default(),
+        username: username.to_owned(),
+        password: password.map(|plain| Secret::of(plain)),
     }
 }
 
@@ -1129,8 +998,8 @@ impl Session {
             .saturating_sub(now_ms)
     }
 
-    fn opened(&self) -> Answer<&Opened> {
-        self.opened.as_ref().ok_or(Refusal::Closed)
+    fn opened(&self) -> Answer<Arc<dyn Opened>> {
+        self.opened.clone().ok_or(Refusal::Closed)
     }
 
     fn boxes(&self) -> Answer<Boxes> {
@@ -1143,14 +1012,6 @@ impl Session {
 
 fn new_id() -> String {
     centraid_vault::Ids::next(&centraid_vault::clock::ClockIds::system())
-}
-
-fn sealed_of(cell: Option<locker_key::SealedItemCell>) -> Option<Sealed> {
-    let cell = cell?;
-    Some(Sealed {
-        value: cell.ciphertext?,
-        key_id: cell.key_id?,
-    })
 }
 
 fn account_of(passkey: &PasskeyRef) -> String {

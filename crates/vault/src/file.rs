@@ -22,7 +22,7 @@
 //! `tests/log_plane.rs` asserts both halves, and the receipt carries the grep
 //! that shows no other public function returns a `Connection`.
 
-pub mod handoff;
+pub mod fill_copy;
 pub mod protection;
 
 use std::cell::{Cell, Ref, RefCell};
@@ -490,6 +490,7 @@ pub struct Vault {
     /// a photograph in a row is a photograph in the file. See
     /// [`Vault::with_blobs`].
     blobs: Option<Box<dyn crate::bytes::BlobStore + Send + Sync>>,
+    pub(crate) fill_watch: Option<Box<dyn fill_copy::FillWatch>>,
     /// The content store's directory, listed once for the whole of a sweep of unclaimed files
     /// ([`Vault::sweep_unclaimed_files`]): the batches of a pass resume from it by name, and it
     /// is dropped when the pass ends, so no batch lists the library again.
@@ -813,22 +814,6 @@ impl Vault {
         Ok(vault)
     }
 
-    /// A connection that can only read the vault at `path`, for a process of this phone that is not
-    /// its writer.
-    ///
-    /// # Errors
-    /// SQLite's refusal, or storage that is not open.
-    pub fn read_only(path: impl AsRef<Path>) -> Result<Connection> {
-        let path = path.as_ref();
-        let connection = Connection::open_with_flags(
-            path,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
-        protection::unlock_reader(&connection, path)?;
-        connection.pragma_update(None, "query_only", "ON")?;
-        Ok(connection)
-    }
-
     /// Lightweight read-only shelf probe: verifies the SQLite header, Centraid `application_id`,
     /// schema `user_version`, and `vault.self_id` without running `quick_check`, migrations,
     /// index attachment, or `PRAGMA optimize`.
@@ -1050,6 +1035,7 @@ impl Vault {
             read_depth: Cell::new(0),
             words: crate::words::Words::default(),
             blobs: None,
+            fill_watch: None,
             sweep_listing: RefCell::new(None),
             db_key: db_key.map(DbKey),
             _snapshot_key: snapshot_key,
@@ -1079,6 +1065,13 @@ impl Vault {
     #[must_use]
     pub fn with_blobs(mut self, blobs: Box<dyn crate::bytes::BlobStore + Send + Sync>) -> Self {
         self.blobs = Some(blobs);
+        self
+    }
+
+    /// Tell `watch` around every commit that changes what Locker can fill.
+    #[must_use]
+    pub fn with_fill_watch(mut self, watch: Box<dyn fill_copy::FillWatch>) -> Self {
+        self.fill_watch = Some(watch);
         self
     }
 

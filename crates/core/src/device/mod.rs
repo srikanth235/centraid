@@ -141,6 +141,10 @@ impl crate::handle::HandleState {
             key if crate::notify::owns(key) => self.notify_push(),
             HIDDEN_CALENDARS_KEY => self.refresh_visible_widgets(),
             "settings.appearance" => self.events().invalidate("appearance"),
+            crate::locker_fill::ALLOWED_KEY if self.filling.watches() => {
+                self.settle_filling();
+                self.events().invalidate("locker.fill");
+            }
             "widget.today" => self.events().invalidate("widget.today"),
             "widget.health" => self.events().invalidate("widget.health"),
             _ => {}

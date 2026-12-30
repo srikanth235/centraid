@@ -7,12 +7,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_core::{Core, CoreConfig};
+use centraid_core::rooms::RoomCtx as _;
+use centraid_core::{Core, CoreConfig, Handle};
 use centraid_screens::custody::secrets::VaultSecrets;
 use centraid_screens::shell;
 use centraid_screens::testing::{Driver, FakeShell};
 use centraid_screens::vault::{self, Shelf};
 use centraid_screens::{Registry, Runtime};
+use centraid_vault::file::fill_copy::{FillFolder, FillKey};
 
 /// The public BIP-39 all-`abandon` seed, the demo's. Never anybody's.
 pub const SEED: &str = "408b285c123836004f4b8842c89324c1f01382450c0d439af345ba7fc49acf70\
@@ -295,10 +297,60 @@ impl Phone {
             .collect()
     }
 
+    /// Say the key of the fill copy as the iPhone's app does, and hear what becomes of it.
+    pub fn say_fill_key(&self, key: [u8; 32]) -> wire::LockerFillCopied {
+        let answered = self
+            .driver
+            .handle
+            .call(&wire::Request {
+                kind: Some(wire::request::Kind::LockerFill(wire::LockerFillRequest {
+                    kind: Some(wire::locker_fill_request::Kind::Copy(
+                        wire::LockerFillCopy {
+                            key: key.to_vec(),
+                            off: false,
+                        },
+                    )),
+                })),
+            })
+            .expect("the key is heard");
+        match answered.kind {
+            Some(wire::response::Kind::LockerFill(answer)) => answer.copied(),
+            other => panic!("not a fill answer: {other:?}"),
+        }
+    }
+
+    /// What the fill copy says under `key`, when there is one.
+    pub fn fill_copy(&self, key: [u8; 32]) -> Option<String> {
+        let folder = FillFolder::at(self.dir.join(centraid_screens::testing::FILL_FOLDER));
+        let copy = folder.read_copy(&FillKey::of(&key).expect("a key"))?;
+        Some(String::from_utf8(copy.to_vec()).expect("text"))
+    }
+
     /// The `vault-*` directories on disk.
     pub fn homes(&self) -> Vec<PathBuf> {
         vault::files::homes(&self.dir)
     }
+}
+
+/// A login called `title` in the vault `core` holds.
+pub fn keep_login(core: &Handle, title: &str) {
+    let id = "019a1111-1111-7111-8111-000000000001";
+    core.locker_unlock().expect("Locker opens");
+    let field = centraid_vault::commands::locker::field_id_of(id, "password");
+    let (value, key_id) = core
+        .locker_seal_field(&field, "a made-up password")
+        .expect("sealed");
+    core.command(
+        "locker.add_item",
+        &serde_json::json!({ "item_id": id, "type": "login", "title": title, "fields": [
+            { "field_key": "url", "value": "https://harbour-rail.example" },
+            { "field_key": "username", "value": "alex" },
+            { "field_key": "password", "value": value, "key_id": key_id },
+        ] }),
+        title,
+    )
+    .expect("the login is kept");
+    core.locker_lock().expect("Locker locks");
 }
 
 /// Registry for tests that need none of the apps.

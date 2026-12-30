@@ -231,7 +231,8 @@ catalog! {
     plain fill_not_now = ("Not now", "Not now");
     plain fill_back = ("Choose another", "Choose another");
     plain fill_closed = ("This page has closed. Start again in the other app.", "This page has closed. Start again in the other app.");
-    plain fill_never_opened = ("Open Locker in Centraid once, then try again.", "Open Locker in Centraid once, then try again.");
+    plain fill_not_ready = ("Locker isn’t ready to fill. Open Centraid, check that filling is on, then try again.", "Locker isn’t ready to fill. Open Centraid, check that filling is on, then try again.");
+    plain fill_off = ("Locker doesn’t fill this. You can turn it on in Centraid’s settings.", "Locker doesn’t fill this. You can turn it on in Centraid’s settings.");
     plain fill_gone = ("That login is no longer in Locker.", "That login is no longer in Locker.");
     plain fill_damaged = ("Couldn’t open that login. Nothing was filled.", "Couldn’t open that login. Nothing was filled.");
     plain fill_nothing = ("That login has nothing for this page.", "That login has nothing for this page.");

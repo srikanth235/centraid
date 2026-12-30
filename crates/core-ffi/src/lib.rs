@@ -13,7 +13,8 @@ use std::panic::AssertUnwindSafe;
 
 use centraid_core::{Core, CoreError, Handle};
 
-fn guarded<T>(operation: impl FnOnce() -> T) -> Option<T> {
+/// Run `operation`, and answer `None` when it panicked: no panic crosses the C ABI.
+pub fn guarded<T>(operation: impl FnOnce() -> T) -> Option<T> {
     match std::panic::catch_unwind(AssertUnwindSafe(operation)) {
         Ok(value) => Some(value),
         Err(payload) => {

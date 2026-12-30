@@ -382,9 +382,8 @@ pub struct HandleState {
     pub(crate) keys: Option<crate::phone::Keyring>,
     pub(crate) locker_session: Arc<Mutex<Option<LockerSession>>>,
     pub(crate) fill: crate::locker_fill::Slot,
-    /// This process only fills in other apps: it holds no writer, reads through
-    /// [`Vault::read_only`] and answers nothing else ([`answers_a_filler`]).
-    fill_only: Option<FillOnly>,
+    /// The copy the iPhone's fill extension fills from.
+    pub(crate) filling: crate::locker_fill::keeper::Keeper,
     pub(crate) locker_epoch: AtomicU64,
     /// THE LAST REUSE COMPARISON, held in memory only: the sealed password cells it was made from
     /// (ciphertext, so a changed, added, trashed or purged password changes them) and the item ids
@@ -441,11 +440,6 @@ impl Drop for HandleState {
     }
 }
 
-/// The phone's storage stays open to a core that only fills for as long as the core does.
-struct FillOnly {
-    _storage: Option<centraid_vault::file::protection::Protection>,
-}
-
 pub(crate) struct LockerSession {
     pub(crate) key: centraid_identity::LockerKey,
     pub(crate) key_id: String,
@@ -495,7 +489,7 @@ impl Core {
             without_vault,
             pkarr_relays,
             fast_test,
-            fill_only,
+            filling,
         } = config;
         // BEFORE THE FILE IS TOUCHED. A stale core that opened the vault and
         // then refused would have already run whatever migration its own
@@ -539,12 +533,7 @@ impl Core {
         if !without_vault && let Some(shelf) = shelf_config.as_ref() {
             recover_shelf(&shelf.dir);
         }
-        let fill_only = fill_only
-            .map(|storage| Self::open_to_fill(&path, storage))
-            .transpose()?;
-        if fill_only.is_none() {
-            Self::recover_replacement(&path)?;
-        }
+        Self::recover_replacement(&path)?;
         if !without_vault
             && let Some(shelf) = shelf_config.as_ref()
             && !cfg!(any(target_os = "ios", target_os = "android"))
@@ -558,7 +547,13 @@ impl Core {
         // of a restore that has not landed — and it draws that rather than
         // being handed a failure. Founding an empty one instead would be a
         // silently empty product over the member's own data.
-        let vault = if fill_only.is_some() || without_vault || (!founded && !create) {
+        // THE VAULT KEYS, IF THE SHELL HAD THEM (#1029 W15). Derived here and
+        // never written down: see `crate::phone`'s header.
+        let keys = match seed {
+            None => None,
+            Some((seed, index)) => Some(crate::phone::Keyring::derive(&seed, index)?),
+        };
+        let vault = if without_vault || (!founded && !create) {
             None
         } else {
             Some(Self::open_vault_with_mode(
@@ -567,23 +562,16 @@ impl Core {
                 create,
                 stamp.as_ref(),
                 None,
+                keys.as_ref().and_then(|keys| keys.fill_watch(&filling)),
                 fast_test,
             )?)
-        };
-        // THE VAULT KEYS, IF THE SHELL HAD THEM (#1029 W15). Derived here and
-        // never written down: see `crate::phone`'s header.
-        let keys = match seed {
-            None => None,
-            Some((seed, index)) => Some(crate::phone::Keyring::derive(&seed, index)?),
         };
         let registry = Arc::new(Registry::with_system_commands()?);
         let launched = std::time::SystemTime::now();
         let plane = crate::phone::Plane::of(&path)
             .with_export_ceiling(export_ceiling)
             .with_pkarr_relays(pkarr_relays);
-        if fill_only.is_none() {
-            plane.sweep_scratch();
-        }
+        plane.sweep_scratch();
         let handle = Handle::new(|me| HandleState {
             me,
             plane,
@@ -591,7 +579,7 @@ impl Core {
             keys,
             locker_session: Arc::new(Mutex::new(None)),
             fill: crate::locker_fill::Slot::default(),
-            fill_only,
+            filling,
             locker_epoch: AtomicU64::new(next_locker_epoch()),
             locker_shared_cache: Mutex::new(None),
             locker_password_opens: AtomicU64::new(0),
@@ -644,35 +632,11 @@ impl Core {
             #[cfg(test)]
             progress: tests::Progress::default(),
         });
-        if handle.fills_only() {
-            return Ok(handle);
-        }
-        handle.write_what_filling_left();
         handle.tidy_in_background("centraid-money-repeats", Tidy::Repeats);
         handle.start_trash_tidy();
         handle.start_index_drain();
         handle.start_revision_tidy();
         Ok(handle)
-    }
-
-    /// Check that there is a vault of this build at `path` that this process can read. It writes
-    /// nothing: the app put the storage key's marker there.
-    fn open_to_fill(
-        path: &std::path::Path,
-        storage: crate::config::StorageKey,
-    ) -> Result<FillOnly> {
-        use centraid_vault::file::protection::Protection;
-        let root = path.parent().and_then(std::path::Path::parent);
-        let storage = match (root, storage.0) {
-            (Some(root), Some(key)) if !Protection::can_initialize(root) => {
-                Some(Protection::mount(root, *key)?)
-            }
-            _ => None,
-        };
-        if Vault::probe_shelf_entry(path)?.is_none() {
-            return Err(CoreError::Unpaired);
-        }
-        Ok(FillOnly { _storage: storage })
     }
 
     /// Put right a replacement of the vault at `vault_file` that a crash cut short: the old copy
@@ -697,8 +661,9 @@ impl Core {
         create: bool,
         stamp: Option<&Stamp>,
         bytes: Option<&centraid_blobs::ContentBytes>,
+        filling: Option<crate::locker_fill::keeper::Watch>,
     ) -> Result<Vault> {
-        Self::open_vault_with_mode(path, founded, create, stamp, bytes, false)
+        Self::open_vault_with_mode(path, founded, create, stamp, bytes, filling, false)
     }
 
     pub(crate) fn open_vault_with_mode(
@@ -707,6 +672,7 @@ impl Core {
         create: bool,
         stamp: Option<&Stamp>,
         bytes: Option<&centraid_blobs::ContentBytes>,
+        filling: Option<crate::locker_fill::keeper::Watch>,
         fast_test: bool,
     ) -> Result<Vault> {
         let path = path.to_path_buf();
@@ -762,6 +728,10 @@ impl Core {
         // with the sentence `pre_inline_bytes_are_storable` gives them, which
         // names the cause.
         let _ = path;
+        let vault = match filling {
+            Some(watch) => vault.with_fill_watch(Box::new(watch)),
+            None => vault,
+        };
         Ok(match bytes {
             Some(store) => vault.with_blobs(Box::new(store.clone())),
             None => vault,
@@ -1325,11 +1295,6 @@ impl HandleState {
         request_id: u64,
         kind: RequestKind,
     ) -> Result<wire::Response> {
-        if self.fills_only() && !answers_a_filler(request) {
-            return Err(CoreError::Unavailable {
-                reason: "this process only fills in other apps".to_owned(),
-            });
-        }
         match self.dispatch(request, request_id, kind) {
             Err(error @ CoreError::VaultMoved { .. }) => {
                 self.follow_vault_moved();
@@ -1355,19 +1320,32 @@ impl HandleState {
         }
     }
 
-    pub(crate) const fn fills_only(&self) -> bool {
-        self.fill_only.is_some()
+    pub(crate) fn fill_watch(&self) -> Option<crate::locker_fill::keeper::Watch> {
+        self.keys.as_ref()?.fill_watch(&self.filling)
     }
 
-    /// Write the logins and passkeys the phone's fill extension left. What cannot be written waits.
-    pub(crate) fn write_what_filling_left(&self) {
-        if self
-            .with_vault_if_any(|vault| Ok(vault.is_some()))
-            .unwrap_or(false)
-            && let Err(error) = crate::locker_fill::change::drain(self)
-        {
-            tracing::warn!(%error, "what filling left for Locker waits");
+    pub fn filling(&self) -> crate::locker_fill::keeper::Keeper {
+        self.filling.clone()
+    }
+
+    /// Make the copy the phone's fill extension reads true of this vault, when it is in front.
+    pub fn settle_filling(&self) {
+        if let Err(error) = self.filling.settle(self) {
+            tracing::warn!(%error, "what Locker fills could not be copied");
         }
+    }
+
+    fn say_filling(&self, said: &wire::LockerFillCopy) -> Result<wire::LockerFillResponse> {
+        let front = self.foreground_if_shelved();
+        let state = match &front {
+            Some(front) => Some(&**front),
+            None if self.vaults().is_none() => Some(self),
+            None => None,
+        };
+        Ok(wire::LockerFillResponse {
+            copied: self.filling.say(state, said)?.into(),
+            ..Default::default()
+        })
     }
 
     pub(crate) fn backup_moved(&self) {
@@ -1939,6 +1917,24 @@ impl HandleState {
         install: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
         let target = self.core_over(path);
+        if let Some(target) = &target {
+            target.filling.changing(target.vault_hex().as_deref())?;
+        }
+        let answer = self.install_over(target.as_ref(), path, paired, cancellation, install);
+        if let Some(target) = &target {
+            target.settle_filling();
+        }
+        answer
+    }
+
+    fn install_over<T>(
+        &self,
+        target: Option<&Handle>,
+        path: &std::path::Path,
+        paired: &crate::phone::pair::GrantedToken,
+        cancellation: Option<&Cancellation>,
+        install: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
         let Some(target) = target else {
             if let Some(stop) = cancellation {
                 stop.check()?;
@@ -1978,13 +1974,23 @@ impl HandleState {
                 false,
                 target.stamp.as_ref(),
                 bytes.as_ref(),
+                target.fill_watch(),
             )?);
             return Err(error.into());
         }
         let ledgers = target.plane.ledgers();
         let retired = ledgers.retire();
         let answer = install();
-        let open = || Core::open_vault(path, true, false, target.stamp.as_ref(), bytes.as_ref());
+        let open = || {
+            Core::open_vault(
+                path,
+                true,
+                false,
+                target.stamp.as_ref(),
+                bytes.as_ref(),
+                target.fill_watch(),
+            )
+        };
         // The journal goes first: a file opened while it stands is undone by the next launch,
         // with whatever the member wrote to it.
         let reopen_old = || crate::phone::swap::recover(path).and_then(|()| open());
@@ -2612,10 +2618,11 @@ impl HandleState {
                 if let Some(wire::room_request::Kind::Lifecycle(lifecycle)) = &request.kind {
                     if lifecycle.phase() == wire::room_lifecycle::Phase::Foreground {
                         let front = self.foreground_if_shelved();
-                        if (front.is_some() || self.vaults().is_none()) && !self.fills_only() {
-                            let front = front.as_deref().unwrap_or(self);
-                            front.write_what_filling_left();
-                            front.tidy_in_background("centraid-money-repeats", Tidy::Repeats);
+                        if front.is_some() || self.vaults().is_none() {
+                            front
+                                .as_deref()
+                                .unwrap_or(self)
+                                .tidy_in_background("centraid-money-repeats", Tidy::Repeats);
                         }
                     }
                     self.follow_lifecycle(lifecycle);
@@ -2623,6 +2630,11 @@ impl HandleState {
                 Ok(response(wire::response::Kind::Room(answer)))
             }
             K::LockerFill(request) => {
+                if let Some(wire::locker_fill_request::Kind::Copy(said)) = &request.kind {
+                    return Ok(response(wire::response::Kind::LockerFill(
+                        self.say_filling(said)?,
+                    )));
+                }
                 let host = self.rooms.get().ok_or_else(|| CoreError::Unsupported {
                     type_url: "centraid.core.v1.LockerFillRequest".to_owned(),
                 })?;
@@ -4384,22 +4396,6 @@ fn response(kind: wire::response::Kind) -> wire::Response {
     wire::Response { kind: Some(kind) }
 }
 
-/// What a core that only fills answers: the handshake, the fill desk, and the rooms the desk names.
-fn answers_a_filler(request: &wire::Request) -> bool {
-    use wire::request::Kind as K;
-    match &request.kind {
-        Some(K::Hello(_) | K::LockerFill(_)) => true,
-        Some(K::Room(room)) => match &room.kind {
-            Some(wire::room_request::Kind::Open(open)) => {
-                open.deep_link.is_empty() && open.key.starts_with(crate::locker_fill::ROOM)
-            }
-            Some(_) => true,
-            None => false,
-        },
-        _ => false,
-    }
-}
-
 /// Whether a request is cancellable.
 ///
 /// A paged read, a command and a handshake are **bounded**: they finish on
@@ -4463,7 +4459,7 @@ fn request_kind(request: &wire::Request) -> RequestKind {
             // DOORS READ THE ALERT INDEX AND RUN IDEMPOTENT COMMANDS, EACH BOUNDED.
             | K::Room(_)
             // A FILL ASK KEEPS WHAT THE PHONE SENT AND NAMES A ROOM; what was left for the app before
-            // it is at most `handoff::MOST_WAITING` commands.
+            // it is at most `fill_copy::MOST_WAITING` commands.
             | K::LockerFill(_)
             | K::Device(_)
             | K::Follow(_)

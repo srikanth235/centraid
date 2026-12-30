@@ -11,6 +11,8 @@ message LockerFillCall {
     LockerFillRequest fill = 1;
     RoomRequest room = 2;
   }
+  // The phone shows a 12-hour clock.
+  bool hour_12 = 3;
 }
 
 message LockerFillAnswered {

@@ -94,25 +94,9 @@ pub struct CoreConfig {
     /// Test-only fast path: clone a cached schema image with `synchronous = OFF` instead of
     /// executing baseline DDL and `fsync` on every scratch vault.
     pub fast_test: bool,
-    /// THIS PROCESS ONLY FILLS IN OTHER APPS (#1301): the iPhone's fill extension. The core opens no
-    /// writer and changes no file of the vault's, answers only the fill desk and its rooms, and
-    /// leaves what the member keeps for the app to write.
-    pub fill_only: Option<StorageKey>,
-}
-
-/// The secret the phone keeps its storage under, or `None` where the storage is not sealed (a sample
-/// vault). Wiped when dropped.
-#[derive(Default)]
-pub struct StorageKey(pub Option<zeroize::Zeroizing<[u8; 32]>>);
-
-impl StorageKey {
-    /// The secret written as 64 hex characters, or `None` for anything else.
-    #[must_use]
-    pub fn from_hex(text: &str) -> Option<Self> {
-        let mut key = zeroize::Zeroizing::new([0; 32]);
-        hex::decode_to_slice(text, key.as_mut_slice()).ok()?;
-        Some(Self(Some(key)))
-    }
+    /// The sealed copy the iPhone's fill extension fills from (#1301), shared with every vault this core
+    /// opens. The default keeps none.
+    pub filling: crate::locker_fill::keeper::Keeper,
 }
 
 /// The directory a shelf holds its vaults in, and the one debug hook it takes.
@@ -167,7 +151,7 @@ impl CoreConfig {
             without_vault: false,
             pkarr_relays: None,
             fast_test: false,
-            fill_only: None,
+            filling: crate::locker_fill::keeper::Keeper::default(),
         }
     }
 

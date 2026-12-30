@@ -99,7 +99,7 @@ pub fn logins(connection: &Connection) -> Result<Vec<LoginRef>> {
 }
 
 /// One passkey as sign-in finds it: which one, on which item. Never its key.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PasskeyRef {
     pub passkey_id: String,
     pub item_id: String,
@@ -128,24 +128,165 @@ pub fn passkeys_for_rp(connection: &Connection, rp_id: &str) -> Result<Vec<Passk
           WHERE p.rp_id = ?1 AND e.deleted_at IS NULL",
     )?;
     let mut found: Vec<PasskeyRef> = statement
-        .query_map([site], |row| {
-            Ok(PasskeyRef {
-                passkey_id: crate::id::get_id(row, 0)?,
-                item_id: crate::id::get_id(row, 1)?,
-                rp_name: row.get(2)?,
-                credential_id: row.get(3)?,
-                user_handle: row.get(4)?,
-                user_name: row.get(5)?,
-                display_name: row.get(6)?,
-                last_used_at: row
-                    .get::<_, Option<i64>>(7)?
-                    .map(crate::clock::format_iso_ms),
-                changed_ms: row.get(8)?,
-            })
-        })?
+        .query_map([site], passkey_ref)?
         .collect::<rusqlite::Result<_>>()?;
     found.sort_by(|a, b| a.passkey_id.cmp(&b.passkey_id));
     Ok(found)
+}
+
+/// A sealed value of an item: the row its ciphertext is bound to, and the key generation it names.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SealedValue {
+    pub row_id: String,
+    pub value: String,
+    pub key_id: String,
+}
+
+/// A login with everything filling needs of it, its secrets still sealed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct FillableLogin {
+    pub item_id: String,
+    pub title: String,
+    pub version: i64,
+    pub username: Option<String>,
+    /// Each address and how it is matched, in order.
+    pub addresses: Vec<(String, Option<String>)>,
+    pub password: Option<SealedValue>,
+    pub code: Option<SealedValue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct FillablePasskey {
+    pub site: String,
+    pub passkey: PasskeyRef,
+    pub key: SealedValue,
+}
+
+/// All that filling in other apps needs of Locker, and nothing else it holds.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Fillable {
+    pub logins: Vec<FillableLogin>,
+    pub passkeys: Vec<FillablePasskey>,
+}
+
+/// The fields filling reads, one walk of `locker_item_field` for all items.
+pub const FILLABLE_FIELDS_SQL: &str = "SELECT f.item_id, f.id, f.kind, f.field_key, f.value_text,
+            f.match_mode, f.value_sealed, f.key_id
+       FROM locker_item_field f JOIN entity e ON e.id = f.item_id
+      WHERE e.deleted_at IS NULL
+        AND (f.kind IN ('url', 'otp') OR (f.single = 1 AND f.field_key IN ('username', 'password')))
+      ORDER BY f.item_id, f.position, f.id";
+
+/// Every live login and passkey that can be offered, in the order of their ids, in three statements
+/// however many there are.
+///
+/// # Errors
+/// SQLite's refusal.
+pub fn fillable(connection: &Connection) -> Result<Fillable> {
+    let mut items = connection.prepare_cached(
+        "SELECT i.id, e.title, e.edit_version FROM locker_item i JOIN entity e ON e.id = i.id
+          WHERE e.deleted_at IS NULL ORDER BY i.id",
+    )?;
+    let mut logins = items
+        .query_map([], |row| {
+            Ok(FillableLogin {
+                item_id: crate::id::get_id(row, 0)?,
+                title: row.get(1)?,
+                version: row.get(2)?,
+                ..Default::default()
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut fields = connection.prepare_cached(FILLABLE_FIELDS_SQL)?;
+    let mut rows = fields.query([])?;
+    while let Some(row) = rows.next()? {
+        let item_id = crate::id::get_id(row, 0)?;
+        let Ok(at) = logins.binary_search_by(|login| login.item_id.cmp(&item_id)) else {
+            continue;
+        };
+        let login = &mut logins[at];
+        let kind: String = row.get(2)?;
+        let key: Option<String> = row.get(3)?;
+        let sealed = || sealed_value(row, 1, 6, 7);
+        match (kind.as_str(), key.as_deref()) {
+            ("url", _) => {
+                if let Some(address) = row.get::<_, Option<String>>(4)? {
+                    login.addresses.push((address, row.get(5)?));
+                }
+            }
+            ("otp", _) => {
+                if login.code.is_none() {
+                    login.code = sealed()?;
+                }
+            }
+            (_, Some("username")) => login.username = row.get(4)?,
+            (_, Some("password")) => login.password = sealed()?,
+            _ => {}
+        }
+    }
+    logins.retain(|login| {
+        login.password.is_some()
+            || login.code.is_some()
+            || login
+                .username
+                .as_deref()
+                .is_some_and(|name| !name.is_empty())
+    });
+    let mut held = connection.prepare_cached(
+        "SELECT p.id, p.item_id, p.rp_name, p.credential_id, p.user_handle, p.user_name,
+                p.display_name, p.last_used_at, p.updated_at, p.rp_id, p.private_key, p.key_id
+           FROM locker_item_passkey p JOIN entity e ON e.id = p.item_id
+          WHERE e.deleted_at IS NULL ORDER BY p.id",
+    )?;
+    let mut rows = held.query([])?;
+    let mut passkeys = Vec::new();
+    while let Some(row) = rows.next()? {
+        let site: Option<String> = row.get(9)?;
+        if let (Some(site), Some(key)) = (site, sealed_value(row, 0, 10, 11)?) {
+            passkeys.push(FillablePasskey {
+                site,
+                passkey: passkey_ref(row)?,
+                key,
+            });
+        }
+    }
+    Ok(Fillable { logins, passkeys })
+}
+
+fn sealed_value(
+    row: &rusqlite::Row<'_>,
+    id: usize,
+    value: usize,
+    key: usize,
+) -> rusqlite::Result<Option<SealedValue>> {
+    let value = row
+        .get::<_, Option<String>>(value)?
+        .filter(|value| !value.is_empty());
+    let key_id: Option<String> = row.get(key)?;
+    Ok(match (value, key_id) {
+        (Some(value), Some(key_id)) => Some(SealedValue {
+            row_id: crate::id::get_id(row, id)?,
+            value,
+            key_id,
+        }),
+        _ => None,
+    })
+}
+
+fn passkey_ref(row: &rusqlite::Row<'_>) -> rusqlite::Result<PasskeyRef> {
+    Ok(PasskeyRef {
+        passkey_id: crate::id::get_id(row, 0)?,
+        item_id: crate::id::get_id(row, 1)?,
+        rp_name: row.get(2)?,
+        credential_id: row.get(3)?,
+        user_handle: row.get(4)?,
+        user_name: row.get(5)?,
+        display_name: row.get(6)?,
+        last_used_at: row
+            .get::<_, Option<i64>>(7)?
+            .map(crate::clock::format_iso_ms),
+        changed_ms: row.get(8)?,
+    })
 }
 
 /// How many files an item holds.
