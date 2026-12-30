@@ -135,6 +135,31 @@ struct OpenMemberWidget: AppIntent {
     }
 }
 
+struct LoadMemberWidget: AppIntent {
+    static let title: LocalizedStringResource = "Refresh your widget"
+    static let isDiscoverable = false
+    @available(iOS 26.0, *)
+    static var supportedModes: IntentModes { [.background, .foreground(.dynamic)] }
+    @Parameter(title: "Widget") var selection: String
+
+    init() {}
+    init(_ selection: String) { self.selection = selection }
+
+    @MainActor func perform() async throws -> some IntentResult {
+        #if !CENTRAID_WIDGET
+        if !(await WidgetSession.load(selection)) {
+            if #available(iOS 26.0, *) {
+                try await continueInForeground(alwaysConfirm: false)
+            } else {
+                try await requestToContinueInForeground()
+            }
+            WidgetSession.changed()
+        }
+        #endif
+        return .result()
+    }
+}
+
 struct MemberButton: AppIntent {
     static let title: LocalizedStringResource = "Update your widget"
     static let isDiscoverable = false
@@ -167,5 +192,6 @@ struct MemberButton: AppIntent {
 }
 
 #if !CENTRAID_WIDGET
+extension LoadMemberWidget: ForegroundContinuableIntent {}
 extension MemberButton: ForegroundContinuableIntent {}
 #endif

@@ -103,7 +103,7 @@ public enum KitWords {
     public static let WIDGET_MEMBER = "Your widget"
     public static let WIDGET_MEMBER_DESCRIPTION = "Choose a widget you made in Centraid."
     public static let WIDGET_CHOOSE = "Choose a widget"
-    public static let WIDGET_OPEN = "Open Centraid"
+    public static let WIDGET_REFRESH = "Refresh"
     public static let WIDGET_SMALL = "Small"
     public static let WIDGET_MEDIUM = "Medium"
     public static let WIDGET_LARGE = "Large"

@@ -158,7 +158,7 @@ const CONSTANTS: [(&str, &str); 121] = [
         "room::widget_member_description",
     ),
     ("WIDGET_CHOOSE", "room::widget_choose"),
-    ("WIDGET_OPEN", "room::widget_open_centraid"),
+    ("WIDGET_REFRESH", "kit_refresh"),
     ("WIDGET_SMALL", "widgets::small"),
     ("WIDGET_MEDIUM", "widgets::medium"),
     ("WIDGET_LARGE", "widgets::large"),
@@ -824,6 +824,10 @@ mod tests {
             (
                 "room".to_owned(),
                 include_str!("../../screens/src/strings/room.rs").to_owned(),
+            ),
+            (
+                "widgets".to_owned(),
+                include_str!("../../screens/src/strings/widgets.rs").to_owned(),
             ),
         ])
     }

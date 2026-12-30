@@ -5,7 +5,7 @@ import WidgetKit
 enum WidgetSession {
     private static var watching = false
     private static var pending: Set<String> = []
-    private static var updating = false
+    private static var updating: Task<Void, Never>?
     private static var dirty = false
     private static var generation: UInt64 = 0
 
@@ -27,11 +27,11 @@ enum WidgetSession {
         WidgetCenter.shared.reloadTimelines(ofKind: WidgetBook.kind)
     }
 
-    static func changed() {
+    @discardableResult
+    static func changed() -> Task<Void, Never> {
         dirty = true
-        guard !updating else { return }
-        updating = true
-        Task {
+        if let updating { return updating }
+        let worker = Task { @MainActor in
             while dirty {
                 dirty = false
                 if let owner = Notifications.widgetOwner, let current = ShellModel.shared.rooms,
@@ -39,8 +39,10 @@ enum WidgetSession {
                     await sync(current, core: screen.notifyCore, owner: owner)
                 }
             }
-            updating = false
+            updating = nil
         }
+        updating = worker
+        return worker
     }
 
     private static func placement(_ owner: String) async throws -> Set<String> {
@@ -113,11 +115,25 @@ enum WidgetSession {
         for _ in 0..<50 {
             guard !Task.isCancelled, screen === ShellModel.shared.screens else { return nil }
             if let read = try? await core.widgetRequest(owner: owner, .choicesAfter("")), read.hasChoices {
-                return core
+                if Notifications.widgetOwner == nil { await Notifications.launch(core: core) }
+                return Notifications.widgetOwner == owner ? core : nil
             }
             try? await Task.sleep(for: .milliseconds(80))
         }
         return nil
+    }
+
+    private static func prepared(_ selection: String) async -> (WidgetBook, any ScreenCore)? {
+        guard let owner = WidgetBook.read()?.owner ?? Notifications.widgetOwner,
+              selection.hasPrefix(owner + "/"), let core = await ready(owner) else { return nil }
+        await changed().value
+        guard !Task.isCancelled, Notifications.widgetOwner == owner, let book = WidgetBook.read(),
+              book.owner == owner, book.card(selection) != nil else { return nil }
+        return (book, core)
+    }
+
+    static func load(_ selection: String) async -> Bool {
+        await prepared(selection) != nil
     }
 
     static func press(_ selection: String, token: String) async -> Bool {
@@ -134,11 +150,12 @@ enum WidgetSession {
     }
 
     private static func dispatch(_ selection: String, token: String, opening: Bool) async -> Bool {
-        guard let book = WidgetBook.read(), let card = book.card(selection),
-              card.accepts(token, opening: opening), let core = await ready(book.owner),
-              let rooms = ShellModel.shared.rooms else { return false }
+        guard let (book, core) = await prepared(selection), let rooms = ShellModel.shared.rooms,
+              let card = book.card(selection) else { return false }
+        guard card.accepts(token, opening: opening) else { return !opening }
         let id = String(selection.dropFirst(book.owner.count + 1))
         guard let ids = try? await placement(book.owner), ids.contains(id), !Task.isCancelled,
+              Notifications.widgetOwner == book.owner, rooms === ShellModel.shared.rooms,
               WidgetBook.read()?.card(selection)?.accepts(token, opening: opening) == true else { return false }
         var tap = Centraid_Core_V1_MemberWidgetTap()
         tap.id = id
@@ -150,7 +167,7 @@ enum WidgetSession {
         if opening && !result.openRoom.isEmpty {
             await rooms.openWidgetRoom(result.openRoom, owner: book.owner)
         }
-        await sync(rooms, core: core, owner: book.owner)
+        await changed().value
         return result.committed || !result.message.isEmpty || !result.openRoom.isEmpty
     }
 }

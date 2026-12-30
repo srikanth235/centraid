@@ -104,7 +104,7 @@ public object KitWords {
     public const val WIDGET_MEMBER: String = "Your widget"
     public const val WIDGET_MEMBER_DESCRIPTION: String = "Choose a widget you made in Centraid."
     public const val WIDGET_CHOOSE: String = "Choose a widget"
-    public const val WIDGET_OPEN: String = "Open Centraid"
+    public const val WIDGET_REFRESH: String = "Refresh"
     public const val WIDGET_SMALL: String = "Small"
     public const val WIDGET_MEDIUM: String = "Medium"
     public const val WIDGET_LARGE: String = "Large"

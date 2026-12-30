@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import CentraidApp
 
@@ -46,6 +47,34 @@ final class MemberWidgetTests: XCTestCase {
         source = sample()
         source.lines[0].percent = 101
         XCTAssertNil(MemberCard(source, owner: "o", photos: [:]))
+    }
+
+    func testPreviewMirrorsItsControlsForAllFamilies() throws {
+        for family in [Centraid_Core_V1_MemberWidgetSize.small, .medium, .large] {
+            var source = sample()
+            source.size = family
+            source.title = "Errands"
+            source.lines = [.with { row in
+                row.style = .list
+                row.text = "Spinach"
+                row.detail = "Today"
+                row.button = .with { $0.text = "Done" }
+            }]
+            let card = try XCTUnwrap(MemberCard(source, owner: "", photos: [:]))
+            func render(_ direction: LayoutDirection) throws -> Data {
+                let face = MemberCardView(card: card)
+                    .frame(width: family == .small ? 158 : 338, height: family == .large ? 354 : 158)
+                    .background(WidgetPalette.page)
+                    .environment(\.layoutDirection, direction)
+                let image = try XCTUnwrap(ImageRenderer(content: face).uiImage)
+                let proof = XCTAttachment(image: image)
+                proof.name = "Member widget \(family.rawValue) \(direction)"
+                proof.lifetime = .keepAlways
+                add(proof)
+                return try XCTUnwrap(image.pngData())
+            }
+            XCTAssertNotEqual(try render(.leftToRight), try render(.rightToLeft))
+        }
     }
 
     func testReplacementDropsRemovedPhotosAndOtherOwners() throws {
