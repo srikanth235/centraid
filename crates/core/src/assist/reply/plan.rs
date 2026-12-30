@@ -1,10 +1,10 @@
 use centraid_assist::result::Reduced;
 use centraid_assist::state::WorkingSet;
-use centraid_domain::apps::{cards, money, photos, reminders};
+use centraid_domain::apps::{cards, moments, money, photos, reminders};
 use centraid_domain::chat_query;
 use centraid_domain::civil::shift_day;
 use centraid_domain::read::Args;
-use centraid_vault::rusqlite::{self, Connection};
+use centraid_vault::rusqlite::Connection;
 use centraid_vault::time::zone::parse_wall_iso;
 
 use super::graph::{self, DRAWN};
@@ -413,44 +413,16 @@ fn inside(conn: &Connection, of: &str, id: &str) -> Option<(Reply, Vec<Item>)> {
 }
 
 fn in_order(conn: &Connection, cx: &Context, kind: &str, ids: Vec<String>) -> Vec<String> {
-    let statement = match kind {
-        "task" => "SELECT id, due FROM task WHERE id IN (SELECT unhex(value) FROM json_each(?1))",
-        "event" => {
-            "SELECT id, starts FROM event WHERE id IN (SELECT unhex(value) FROM json_each(?1))"
-        }
-        "transaction" => {
-            "SELECT id, posted_on FROM txn WHERE id IN (SELECT unhex(value) FROM json_each(?1))"
-        }
-        "photo" => {
-            "SELECT id, strftime('%Y-%m-%dT%H:%M:%SZ', effective_at / 1000.0, 'unixepoch') FROM photo \
-             WHERE id IN (SELECT unhex(value) FROM json_each(?1))"
-        }
-        "workout" => {
-            "SELECT id, strftime('%Y-%m-%dT%H:%M:%SZ', starts / 1000.0, 'unixepoch') FROM activity \
-             WHERE id IN (SELECT unhex(value) FROM json_each(?1))"
-        }
-        _ => return ids,
-    };
-    let wanted: Vec<String> = ids
-        .iter()
-        .filter_map(|id| centraid_vault::id::parse_id_bytes(id).ok())
-        .map(hex::encode)
-        .collect();
-    let rows = (|| -> rusqlite::Result<Vec<(String, Option<String>)>> {
-        let list = serde_json::to_string(&wanted).unwrap_or_default();
-        conn.prepare_cached(statement)?
-            .query_map([list], |row| {
-                Ok((
-                    centraid_vault::id::format_id_bytes(&row.get::<_, Vec<u8>>(0)?)
-                        .unwrap_or_default(),
-                    row.get::<_, Option<String>>(1)?,
-                ))
-            })?
-            .collect()
-    })();
-    let Ok(rows) = rows else {
+    let Some(read) = moments::of(kind) else {
         return ids;
     };
+    let rows: Vec<_> = ids
+        .chunks(moments::BATCH)
+        .flat_map(|batch| On(conn).rows(read, &moments::args(batch)))
+        .collect();
+    if rows.is_empty() {
+        return ids;
+    }
     let now = cx.now();
     let mut dated: Vec<(String, Option<String>)> = rows
         .into_iter()
