@@ -1,6 +1,7 @@
 use crate::apps::{id, opt_id};
 use crate::read::{MAX_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, param, read};
 
+use super::spent::{BUCKETS, Largest, SpentRow};
 use super::{CategoryRow, DetailRow, Monthly, Payment};
 
 macro_rules! months {
@@ -182,6 +183,129 @@ pub const CATEGORY: Read<DetailRow> = read(
                 amount_minor: row.get("paid")?,
             }))
         }
+    },
+);
+
+macro_rules! buckets {
+    ($amount:literal) => {
+        buckets!($amount; 0 1, 1 2, 2 3, 3 4, 4 5, 5 6, 6 7, 7 8, 8 9, 9 10, 10 11, 11 12, 12 13)
+    };
+    ($amount:literal; $($from:literal $to:literal),+) => {
+        concat!($(
+            ", SUM(", $amount, ") FILTER (WHERE t.posted_on >= :d", $from,
+            " AND t.posted_on < :d", $to, ")"
+        ),+)
+    };
+}
+
+macro_rules! titled {
+    () => {
+        " AND (:title = '' OR instr(lower(e.title), :title) > 0) "
+    };
+}
+
+/// What each category moved in up to [`BUCKETS`] runs of days, and the payments that have none.
+pub const SPENT: Read<SpentRow> = read(
+    ReadDecl {
+        name: "money.spent",
+        shape: Shape::PagedList,
+        sql: concat!(
+            "SELECT s.category_id AS category_key, s.category_id, c.title",
+            buckets!("s.amount_minor"),
+            " FROM txn_split s INDEXED BY txn_split_by_category \
+              CROSS JOIN txn t ON t.id = s.txn_id \
+              CROSS JOIN entity e ON e.id = t.id \
+              CROSS JOIN entity c ON c.id = s.category_id ",
+            posted!(),
+            titled!(),
+            " AND s.category_id > :after_id AND c.deleted_at IS NULL \
+              GROUP BY s.category_id COLLATE BINARY \
+              UNION ALL \
+              SELECT x'00', NULL, NULL",
+            buckets!("t.amount_minor"),
+            " FROM txn t INDEXED BY txn_by_day CROSS JOIN entity e ON e.id = t.id ",
+            posted!(),
+            titled!(),
+            " AND x'00' > :after_id AND t.amount_minor < 0 \
+              AND NOT EXISTS (SELECT 1 FROM txn_split s WHERE s.txn_id = t.id) \
+              HAVING COUNT(*) > 0 \
+              ORDER BY category_key LIMIT :n"
+        ),
+        params: &[
+            param("currency", ParamTy::Text),
+            param("title", ParamTy::Text),
+            param("from_day", ParamTy::Day),
+            param("to_day", ParamTy::Day),
+            param("d0", ParamTy::Text),
+            param("d1", ParamTy::Text),
+            param("d2", ParamTy::Text),
+            param("d3", ParamTy::Text),
+            param("d4", ParamTy::Text),
+            param("d5", ParamTy::Text),
+            param("d6", ParamTy::Text),
+            param("d7", ParamTy::Text),
+            param("d8", ParamTy::Text),
+            param("d9", ParamTy::Text),
+            param("d10", ParamTy::Text),
+            param("d11", ParamTy::Text),
+            param("d12", ParamTy::Text),
+            param("d13", ParamTy::Text),
+        ],
+        reads: &["txn", "account", "txn_split", "transfer"],
+        across: &["entity"],
+        bound: MAX_PAGE,
+        cursor: &[asc_id("category_key", "after_id")],
+    },
+    |row| {
+        let mut amounts = [None; BUCKETS];
+        for (at, amount) in amounts.iter_mut().enumerate() {
+            *amount = row.get(3 + at)?;
+        }
+        Ok(SpentRow {
+            category_id: opt_id(row, "category_id")?,
+            title: row.get("title")?,
+            amounts,
+        })
+    },
+);
+
+/// The largest payment between two days, in one category or in all, and how many there were.
+pub const LARGEST: Read<Largest> = read(
+    ReadDecl {
+        name: "money.largest_payment",
+        shape: Shape::Aggregate,
+        sql: concat!(
+            "SELECT id, title, posted_on, paid, COUNT(*) AS payments, ",
+            largest!(),
+            " AS pick FROM (SELECT t.id, e.title, t.posted_on, \
+              CASE WHEN :category = x'' THEN t.amount_minor ELSE ( \
+                SELECT SUM(p.amount_minor) FROM txn_split p INDEXED BY split_by_txn_category \
+                WHERE p.txn_id = t.id AND p.category_id = :category) END AS paid \
+              FROM txn t INDEXED BY txn_by_day CROSS JOIN entity e ON e.id = t.id ",
+            posted!(),
+            titled!(),
+            ") WHERE paid < 0 HAVING COUNT(*) > 0"
+        ),
+        params: &[
+            param("currency", ParamTy::Text),
+            param("title", ParamTy::Text),
+            param("from_day", ParamTy::Day),
+            param("to_day", ParamTy::Day),
+            param("category", ParamTy::OptId),
+        ],
+        reads: &["txn", "account", "txn_split", "transfer"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| {
+        Ok(Largest {
+            id: id(row, "id")?,
+            title: row.get("title")?,
+            posted_on: row.get("posted_on")?,
+            amount_minor: row.get::<_, i64>("paid")?.saturating_neg(),
+            payments: row.get("payments")?,
+        })
     },
 );
 

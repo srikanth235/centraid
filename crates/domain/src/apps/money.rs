@@ -2196,6 +2196,8 @@ pub const READS: &[ReadDecl] = &[
     CATEGORY_AMOUNTS.decl,
     report::OVERVIEW.decl,
     report::CATEGORY.decl,
+    report::SPENT.decl,
+    report::LARGEST.decl,
     MONTHLY_CATEGORY.decl,
     SPENDING_UNCATEGORIZED.decl,
     CASHFLOW_WINDOW.decl,

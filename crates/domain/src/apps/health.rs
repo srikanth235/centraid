@@ -353,6 +353,53 @@ pub const METRIC_SPAN: Read<MetricSpan> = read(
     },
 );
 
+/// One metric over the twelve months up to `to_day`'s, the newest first: each month's sum and how
+/// many days it has.
+pub type MetricMonths = [(f64, i64); 12];
+
+macro_rules! metric_months {
+    ($($back:literal),+) => {
+        concat!($(
+            ", SUM(m.value) FILTER (WHERE m.day >= date(:to_day,'start of month','-", $back,
+            " months') AND m.day < date(:to_day,'start of month','-", $back,
+            " months','+1 month')), COUNT(*) FILTER (WHERE m.day >= date(:to_day,'start of month','-",
+            $back, " months') AND m.day < date(:to_day,'start of month','-", $back,
+            " months','+1 month'))"
+        ),+)
+    };
+}
+
+pub const METRIC_MONTHS: Read<MetricMonths> = read(
+    ReadDecl {
+        name: "health.metric_months",
+        shape: Shape::Aggregate,
+        sql: concat!(
+            "SELECT COUNT(*)",
+            metric_months!(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11),
+            " FROM measurement m INDEXED BY measurement_by_metric \
+              WHERE m.metric = :metric AND m.person_id = :person \
+                AND m.day >= date(:to_day,'start of month','-11 months') AND m.day <= :to_day"
+        ),
+        params: &[
+            param("metric", ParamTy::Text),
+            param("person", ParamTy::Id),
+            param("to_day", ParamTy::Day),
+        ],
+        reads: &["measurement"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| {
+        let mut months = [(0.0, 0); 12];
+        for (back, month) in months.iter_mut().enumerate() {
+            let sum: Option<f64> = row.get(1 + 2 * back)?;
+            *month = (sum.unwrap_or(0.0), row.get(2 + 2 * back)?);
+        }
+        Ok(months)
+    },
+);
+
 pub const WORKOUTS: Read<WorkoutSummary> = read(
     ReadDecl {
         name: "health.workouts",
@@ -767,6 +814,7 @@ pub const READS: &[ReadDecl] = &[
     DAY_TOTALS.decl,
     METRIC_TREND.decl,
     METRIC_SPAN.decl,
+    METRIC_MONTHS.decl,
     medicine::DAY.decl,
     medicine::MEDICINE.decl,
     cycle::DAYS.decl,
