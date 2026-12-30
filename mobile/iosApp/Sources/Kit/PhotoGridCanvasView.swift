@@ -1090,6 +1090,7 @@ private struct PhotoViewerView: View {
                         if !viewer.slideshow, !chromeHidden {
                             if viewer.hasLive, live.ready, !detailsOpen, !viewer.live.holdHint.isEmpty {
                                 Text(viewer.live.holdHint)
+                                    .multilineTextAlignment(.center)
                                     .kitType(.meta)
                                     .foregroundStyle(Surface.meta)
                                     .padding(.horizontal, 14)

@@ -742,7 +742,7 @@ struct RoomActionsBlock: View {
                             .fixedSize(horizontal: false, vertical: !crowded)
                             .lineLimit(crowded ? 1 : nil)
                             .minimumScaleFactor(crowded ? 0.6 : 1)
-                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                            .dynamicTypeSize(...(crowded ? DynamicTypeSize.large : .xxxLarge))
                     }
                     .frame(minWidth: roundSide, maxWidth: min(125, max(84, roundColumnWidth)))
                     .contentShape(Rectangle())
