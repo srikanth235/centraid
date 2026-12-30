@@ -2296,16 +2296,16 @@ impl LockerItemForm {
 
     fn own_entries(&self, b: &mut Build<'_>, field: &BuiltIn) -> Vec<wire::RoomField> {
         let mut entries = vec![self.own_entry(b, field)];
-        if field.key == "password" {
-            if let Some(password) = entries.first_mut() {
-                password.accessory = Some(blocks::action(
-                    &mut b.sel,
-                    "gen/make",
-                    &words::gen_make(EN),
-                    "",
-                    Handler::Tag("gen:make".to_owned()),
-                ));
-            }
+        if field.key == "password"
+            && let Some(password) = entries.first_mut()
+        {
+            password.accessory = Some(blocks::action(
+                &mut b.sel,
+                "gen/make",
+                &words::gen_make(EN),
+                "",
+                Handler::Tag("gen:make".to_owned()),
+            ));
         }
         if field.kind == "otp"
             && let Some(code) = entries.first_mut()
