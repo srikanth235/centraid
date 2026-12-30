@@ -127,8 +127,8 @@ struct PhotoColours: Equatable, Sendable {
     var curve: [UInt8] = Array(0...255)
     var unchanged = true
 
-    /// Red, green, blue and one spare byte to a pixel, sRGB.
-    func colour(_ pixels: UnsafeMutableRawPointer, width: Int, height: Int, rowBytes: Int) {
+    /// Red, green, blue and one spare byte to a pixel, sRGB; a video's frame has its blue first.
+    func colour(_ pixels: UnsafeMutableRawPointer, width: Int, height: Int, rowBytes: Int, blueFirst: Bool = false) {
         guard !unchanged, matrix.count == 20, curve.count == 256 else { return }
         var buffer = vImage_Buffer(
             data: pixels, height: vImagePixelCount(height), width: vImagePixelCount(width), rowBytes: rowBytes
@@ -136,9 +136,10 @@ struct PhotoColours: Equatable, Sendable {
         vImageTableLookUp_ARGB8888(&buffer, &buffer, curve, curve, curve, nil, vImage_Flags(kvImageNoFlags))
         var turned = [Int16](repeating: 0, count: 16)
         var added = [Int32](repeating: 0, count: 4)
+        func byte(_ channel: Int) -> Int { blueFirst ? 2 - channel : channel }
         for row in 0..<3 {
-            for column in 0..<3 { turned[column * 4 + row] = Int16(clamping: matrix[row * 5 + column]) }
-            added[row] = matrix[row * 5 + 4] + matrix[row * 5 + 3] * 255 + Self.one / 2
+            for column in 0..<3 { turned[byte(column) * 4 + byte(row)] = Int16(clamping: matrix[row * 5 + column]) }
+            added[byte(row)] = matrix[row * 5 + 4] + matrix[row * 5 + 3] * 255 + Self.one / 2
         }
         added[3] = 255 * Self.one
         vImageMatrixMultiply_ARGB8888(
