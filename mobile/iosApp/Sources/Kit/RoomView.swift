@@ -157,6 +157,7 @@ struct RoomView: View {
 
     @Environment(\.colorScheme) private var scheme
     @State private var typing = RoomTyping()
+    @State private var film = FilmPreview()
     @State private var avatars: [String: String] = [:]
     @State private var moreMenuPresented = false
     @State private var photoScroll = PhotoScrollState()
@@ -416,6 +417,7 @@ struct RoomView: View {
         .privacySensitive(room.secure)
         .appAccent(room.hueKey)
         .environment(\.roomTyping, typing)
+        .environment(film)
         .environment(\.roomPhotoPaths, callbacks.photoPaths)
         .environment(\.roomDocumentFile, callbacks.documentFile)
         .environment(\.roomAvatars, avatars)

@@ -60,6 +60,10 @@ struct PhotoPreviewPixels: @unchecked Sendable {
     /// The photo at `place`, no longer than `edge`.
     @MainActor
     static func load(_ place: PhotoContentLocation, edge: Int) async -> PhotoPreviewPixels? {
+        if place.videoMediaType != nil {
+            guard let film = await FilmSource.asset(at: place) else { return nil }
+            return await FilmSource.firstFrame(of: film, edge: edge).flatMap(Self.init)
+        }
         if let asset = place.assetIdentifier,
            let image = await ImageCache.shared.image(forAsset: asset, targetEdge: CGFloat(edge)) {
             return await Task.detached(priority: .userInitiated) { upright(image).flatMap(Self.init) }.value
