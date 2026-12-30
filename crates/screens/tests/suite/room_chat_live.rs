@@ -2182,3 +2182,46 @@ fn several_move_in_one_card_one_stays_and_one_undo_takes_them_back() {
     assert_eq!(lead(&answer(&back)), "Undone");
     assert_eq!(dues(&phone), before);
 }
+
+#[test]
+fn a_change_lists_its_items_as_the_answer_did_and_never_says_its_command() {
+    let mut phone = phone(true);
+    let _ = phone.open();
+    let mut shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
+    for (title, due) in [
+        ("Renew passport", "2026-11-28"),
+        ("Call Ana", "2026-11-27"),
+        ("Water the plants", "2026-11-29"),
+    ] {
+        crate::room_support::command(
+            &phone.handle,
+            "task.add",
+            serde_json::json!({"title": title, "due": due}),
+            title,
+        );
+    }
+    shown = phone.ask(&shown, "What is due?");
+    let listed = answer(&shown).reply.unwrap().rows;
+    let listed: Vec<_> = listed.iter().map(|row| row.title.as_str()).collect();
+    assert_eq!(listed, ["Call Ana", "Renew passport", "Water the plants"]);
+    shown = phone.ask(&shown, "Move them to 2026-12-03");
+    let asks = answer(&shown);
+    let moved = &asks.change.as_ref().unwrap().rows;
+    let moved: Vec<_> = moved.iter().map(|row| row.title.as_str()).collect();
+    assert_eq!(moved, listed);
+    assert_eq!(asks.text, lead(&asks));
+
+    let id = phone.handle.with_vault(|v| Ok(v.chat_threads(2)?)).unwrap()[0]
+        .thread_id
+        .clone();
+    let again = crate::room_support::open(&phone.handle, &format!("chat/{id}"), true);
+    assert_eq!(answer(&again).text, "Nothing changed.");
+    let drawer = crate::room_support::open(&phone.handle, "chat/threads", true);
+    for room in [&shown, &again, &drawer] {
+        let said = format!("{:?}", room.room);
+        assert!(
+            !said.contains("task \\\"") && !said.contains("edit task"),
+            "{said}"
+        );
+    }
+}

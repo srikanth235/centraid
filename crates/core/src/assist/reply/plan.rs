@@ -412,6 +412,26 @@ fn inside(conn: &Connection, of: &str, id: &str) -> Option<(Reply, Vec<Item>)> {
     ))
 }
 
+/// Every item of a change, in the order an answer lists them.
+pub(in crate::assist) fn as_listed(
+    conn: &Connection,
+    kind: &str,
+    ids: Vec<String>,
+    tz: &str,
+    now_ms: i64,
+) -> Vec<String> {
+    let Some(cx) = Context::new(tz, now_ms, false, false) else {
+        return ids;
+    };
+    let mut listed = in_order(conn, &cx, kind, ids.clone());
+    for id in ids {
+        if !listed.contains(&id) {
+            listed.push(id);
+        }
+    }
+    listed
+}
+
 fn in_order(conn: &Connection, cx: &Context, kind: &str, ids: Vec<String>) -> Vec<String> {
     let Some(read) = moments::of(kind) else {
         return ids;

@@ -938,6 +938,36 @@ fn resolve_set_ids(
     Ok(extract_query_ids(&res))
 }
 
+fn entities(ids: Vec<String>) -> Result<Vec<Handle>, String> {
+    if ids.is_empty() {
+        return Err("Nothing matched.".to_owned());
+    }
+    Ok(ids.into_iter().map(Handle::Entity).collect())
+}
+
+fn as_listed(
+    conn: &centraid_vault::rusqlite::Connection,
+    kind: &str,
+    found: Vec<Handle>,
+    tz: &str,
+    now_ms: i64,
+) -> Vec<Handle> {
+    let ids: Option<Vec<String>> = found
+        .iter()
+        .map(|handle| match handle {
+            Handle::Entity(id) => Some(id.clone()),
+            _ => None,
+        })
+        .collect();
+    match ids {
+        Some(ids) => super::reply::plan::as_listed(conn, kind, ids, tz, now_ms)
+            .into_iter()
+            .map(Handle::Entity)
+            .collect(),
+        None => found,
+    }
+}
+
 fn expand_bulk_calls(
     conn: &centraid_vault::rusqlite::Connection,
     calls: &[ActCall],
@@ -984,50 +1014,28 @@ fn expand_bulk_calls(
         };
 
         if let Some(key) = target_key {
-            match call.slots.get(key).cloned() {
-                Some(SlotValue::HandleList(handles)) => {
-                    for handle in handles {
-                        let mut single = call.clone();
-                        single.slots.remove(key);
-                        single
-                            .slots
-                            .insert("id".to_owned(), SlotValue::Handle(handle));
-                        out.push(single);
-                    }
-                    continue;
-                }
+            let found = match call.slots.get(key) {
+                Some(SlotValue::HandleList(handles)) => Some(handles.clone()),
                 Some(SlotValue::Find(inner)) => {
-                    let res = super::query::run(conn, &inner, &state, tz, now_ms)?;
-                    let ids = extract_query_ids(&res);
-                    if ids.is_empty() {
-                        return Err("Nothing matched.".to_owned());
-                    }
-                    for id in ids {
-                        let mut single = call.clone();
-                        single.slots.remove(key);
-                        single
-                            .slots
-                            .insert("id".to_owned(), SlotValue::Handle(Handle::Entity(id)));
-                        out.push(single);
-                    }
-                    continue;
+                    let res = super::query::run(conn, inner, &state, tz, now_ms)?;
+                    Some(entities(extract_query_ids(&res))?)
                 }
-                Some(SlotValue::Handle(Handle::Set(set_handle))) => {
-                    let ids = resolve_set_ids(conn, &set_handle, sets, tz, now_ms)?;
-                    if ids.is_empty() {
-                        return Err("Nothing matched.".to_owned());
-                    }
-                    for id in ids {
-                        let mut single = call.clone();
-                        single.slots.remove(key);
-                        single
-                            .slots
-                            .insert("id".to_owned(), SlotValue::Handle(Handle::Entity(id)));
-                        out.push(single);
-                    }
-                    continue;
+                Some(SlotValue::Handle(Handle::Set(set))) => {
+                    Some(entities(resolve_set_ids(conn, set, sets, tz, now_ms)?)?)
                 }
-                _ => {}
+                _ => None,
+            };
+            if let Some(found) = found {
+                let kind = call.op.split('.').next().unwrap_or_default();
+                for handle in as_listed(conn, kind, found, tz, now_ms) {
+                    let mut single = call.clone();
+                    single.slots.remove(key);
+                    single
+                        .slots
+                        .insert("id".to_owned(), SlotValue::Handle(handle));
+                    out.push(single);
+                }
+                continue;
             }
         }
         out.push(call);
