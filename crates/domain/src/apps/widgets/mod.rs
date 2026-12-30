@@ -409,3 +409,23 @@ pub fn render(
     let facts = reader.run(&FEED, &args)?.rows;
     Ok(draw::draw(&facts, clock, saved))
 }
+
+#[must_use]
+pub fn watches(table: &str) -> bool {
+    FEED.decl.tables().any(|t| t == table)
+}
+
+pub fn render_on(
+    connection: &rusqlite::Connection,
+    clock: &Clock<'_>,
+    saved: &Saved,
+) -> Result<Widget, crate::read::ReadError> {
+    if !saved.recipe.valid() || saved.deleted {
+        return Ok(Widget::missing(saved));
+    }
+    let args = clock
+        .args(saved)
+        .ok_or(crate::read::ReadError::StaleCursor)?;
+    let facts = crate::read::door::run_on(connection, &FEED, &args)?.rows;
+    Ok(draw::draw(&facts, clock, saved))
+}

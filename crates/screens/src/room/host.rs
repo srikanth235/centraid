@@ -1477,6 +1477,11 @@ impl RoomHost for RoomRuntime {
             Vec::new()
         };
         let mut shown = match &request.kind {
+            Some(K::MemberWidgets(request)) => {
+                let mut response = response(ctx, Vec::new(), Vec::new());
+                response.member_widgets = Some(ctx.member_widgets(request)?);
+                return Ok(response);
+            }
             Some(K::Open(open)) => {
                 if !open.platform.is_empty() {
                     open.platform.clone_into(
@@ -1699,6 +1704,7 @@ fn response(
         effects,
         secure_epoch,
         locks_in_ms: ctx.locker_locks_in_ms(),
+        member_widgets: None,
     }
 }
 

@@ -282,7 +282,7 @@ impl HandleState {
             matches!(
                 table.as_str(),
                 "event" | "task" | "entity" | "vault" | "measurement" | "workout" | "reading"
-            )
+            ) || centraid_domain::apps::widgets::watches(table)
         }) {
             self.widget_refresh(service);
         }
@@ -333,7 +333,11 @@ impl HandleState {
         match self.with_vault(|vault| Ok(vault.self_id()?.is_some())) {
             Ok(true) => {}
             Ok(false) | Err(crate::error::CoreError::Unpaired) => {
-                for key in ["widget.today", "widget.health"] {
+                for key in [
+                    "widget.today",
+                    "widget.health",
+                    crate::device::member_widgets::KEY,
+                ] {
                     if let Err(reason) = store.delete_core_owned(key) {
                         tracing::warn!(key, %reason, "could not clear an unowned widget snapshot");
                     }

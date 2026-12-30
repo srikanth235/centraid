@@ -102,6 +102,7 @@ pub const DEVICE_KEYS: &[KeyDecl] = &[
     key("settings.app-icon", "D8", Core, Device, Json(1)),
     key("widget.today", "D6", Core, Device, Json(1)),
     key("widget.health", "D6", Core, Device, Json(1)),
+    key("widget.member", "D6", Core, Device, Json(1)),
     key("centraid.notify.outbox", "D7", Shell, Settings, Json(1)),
     key("centraid.notify", "D7", Shell, Settings, Json(1)),
     key(

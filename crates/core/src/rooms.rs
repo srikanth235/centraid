@@ -58,6 +58,13 @@ pub struct LockerEarlierPasskeyPreview {
 }
 
 pub trait RoomCtx {
+    fn member_widgets(
+        &self,
+        _request: &wire::MemberWidgetRequest,
+    ) -> Result<wire::MemberWidgetResult> {
+        Err(crate::error::CoreError::Unpaired)
+    }
+
     /// The mounted vault's clock, in milliseconds.
     fn now_ms(&self) -> i64;
 

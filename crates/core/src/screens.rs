@@ -765,6 +765,13 @@ impl ScreenCtx for HandleState {
 }
 
 impl crate::rooms::RoomCtx for HandleState {
+    fn member_widgets(
+        &self,
+        request: &wire::MemberWidgetRequest,
+    ) -> Result<wire::MemberWidgetResult> {
+        self.member_widget_request(request)
+    }
+
     fn now_ms(&self) -> i64 {
         self.room_now_ms()
     }

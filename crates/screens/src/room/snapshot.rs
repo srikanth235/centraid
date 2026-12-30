@@ -739,6 +739,15 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
         return;
     };
     match kind {
+        B::WidgetPreview(card) => out.line(
+            depth,
+            "widget",
+            &[
+                ("", q(&card.title)),
+                ("spoken", q(&card.spoken)),
+                ("more", q(&card.more)),
+            ],
+        ),
         B::Setup(setup) => {
             out.line(
                 depth,

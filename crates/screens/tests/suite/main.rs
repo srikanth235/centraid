@@ -60,6 +60,7 @@ mod locker_journey;
 mod locker_list;
 mod locker_lock_delay;
 mod locker_versions;
+mod member_widgets;
 mod messages;
 mod money_accounts;
 mod money_amount_input;
