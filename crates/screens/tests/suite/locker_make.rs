@@ -151,6 +151,32 @@ fn another_one_draws_again_and_use_puts_it_shown_in_the_form() {
 }
 
 #[test]
+fn wrapping_keeps_the_words_intact_through_use_save_and_copy() {
+    for separator in ["-", " ", ".", ",", "_"] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = unlocked(dir.path(), "make-copy");
+        let (form, sheet) = sheet(&handle);
+        change_option(&handle, sheet.instance, "choice/kind", "words");
+        change_option(&handle, sheet.instance, "field/between", separator);
+        let words = first(change_integer(&handle, sheet.instance, "field/count", 1, 7));
+        let value = made(&words);
+        assert_eq!(value.split(separator).count(), 8);
+        let used = tap(&handle, sheet.instance, "form/save");
+        assert!(secret(&shown_at(&used, "locker/new"), "field/password").value == value);
+        change_text(&handle, form.instance, "field/title", "Example");
+        tap(&handle, form.instance, "form/save");
+        let item = super::locker_form::only_item(&handle);
+        let id = centraid_vault::commands::locker::field_id_of(&item, "password");
+        let detail = open(&handle, &format!("locker/item/{item}"), false);
+        let answer = tap(&handle, detail.instance, &format!("field/{id}/copy"));
+        let Some(wire::shell_effect::Kind::ClipboardCopy(copy)) = &answer.effects[0].kind else {
+            panic!("nothing was copied");
+        };
+        assert!(copy.sealed && copy.text == value);
+    }
+}
+
+#[test]
 fn leaving_the_sheet_leaves_the_form_as_it_was() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = unlocked(dir.path(), "make-cancel");

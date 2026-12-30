@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,9 +38,14 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.ParagraphStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,17 +74,25 @@ internal fun RoomMadeBlock(made: RoomMade, onTap: (String) -> Unit, modifier: Mo
         verticalArrangement = Arrangement.spacedBy(6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(Modifier.fillMaxWidth().heightIn(min = 74.dp), contentAlignment = Alignment.Center) {
-            Text(
-                made.text,
+        BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 74.dp), contentAlignment = Alignment.Center) {
+            val style = LocalTextStyle.current.copy(
                 color = Surface.ink,
                 fontSize = if (made.large) 34.sp else 24.sp,
                 lineHeight = if (made.large) 48.sp else 34.sp,
                 fontWeight = FontWeight.Medium,
                 fontFamily = FontFamily.Monospace,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.testTag("made/value"),
             )
+            val value = if (made.large || ('\u200B' !in made.text && ' ' !in made.text)) {
+                AnnotatedString(made.text)
+            } else {
+                val measure = rememberTextMeasurer(cacheSize = 0)
+                val width = constraints.maxWidth
+                remember(made.text, style, width, measure) {
+                    phraseLines(made.text) { measure.measure(it, style, softWrap = false).size.width <= width }
+                }
+            }
+            Text(value, style = style, modifier = Modifier.testTag("made/value"))
         }
         made.again?.let { again ->
             Row(
@@ -94,6 +109,21 @@ internal fun RoomMadeBlock(made: RoomMade, onTap: (String) -> Unit, modifier: Mo
             }
         }
     }
+}
+
+private fun phraseLines(drawn: String, fits: (String) -> Boolean): AnnotatedString = buildAnnotatedString {
+    val boundary = if ('\u200B' in drawn) '\u200B' else ' '
+    val words = drawn.split(boundary)
+    var line = ""
+    words.forEachIndexed { index, word ->
+        val part = if (boundary == ' ' && index < words.lastIndex) "$word " else word
+        if (line.isNotEmpty() && !fits(line + part)) {
+            withStyle(ParagraphStyle()) { append(line) }
+            line = ""
+        }
+        line += part
+    }
+    append(line)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
