@@ -55,6 +55,13 @@ impl Context {
         }
     }
 
+    pub(super) fn short(&self, day: &str) -> String {
+        match days_between(&self.today, day) {
+            Some(-6..=6) => weekday(day).chars().take(3).collect(),
+            _ => format!("{} {}", number_of_day(day), month_short(day)),
+        }
+    }
+
     pub(super) fn on_day(&self, day: &str) -> String {
         self.near(day)
             .unwrap_or_else(|| fill(words::reply_on(), &[("day", &self.dated(day))]))
@@ -386,7 +393,12 @@ pub(super) fn inside(name: &str) -> String {
     }
 }
 
-pub(super) fn opening(sentence: &str) -> String {
+/// A sentence or a title with its capital. "iPhone case" keeps the one it has.
+pub(in crate::assist) fn opening(sentence: &str) -> String {
+    let first = sentence.split(' ').next().unwrap_or_default();
+    if first.chars().any(char::is_uppercase) {
+        return sentence.to_owned();
+    }
     let mut letters = sentence.chars();
     letters.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(letters).collect()
@@ -396,6 +408,12 @@ pub(super) fn opening(sentence: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_title_gets_its_capital_unless_its_first_word_has_one() {
+        assert_eq!(opening("bring Ana a card"), "Bring Ana a card");
+        assert_eq!(opening("iPhone case"), "iPhone case");
+    }
 
     fn at(now: &str) -> Context {
         let now = centraid_vault::clock::parse_iso_ms(now).unwrap();

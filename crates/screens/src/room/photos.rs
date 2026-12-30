@@ -655,6 +655,65 @@ fn media_kind(form: &str) -> wire::RoomMediaKind {
     }
 }
 
+fn tile_of(
+    door: &dyn Door,
+    sel: &mut Sel,
+    id: &str,
+    photo: &reads::PhotoTile,
+    tap: Handler,
+) -> wire::RoomPhotoTile {
+    let label = if photo.title.is_empty() {
+        let taken = photo.taken_at.as_deref().unwrap_or(&photo.at);
+        long_day(door, &taken_wall(door, taken, photo.offset_min))
+    } else {
+        photo.title.clone()
+    };
+    wire::RoomPhotoTile {
+        selector_id: sel.on(id.to_owned(), tap),
+        kind: tile_kind(&photo.form) as i32,
+        thumb: Some(wire::RoomThumb {
+            r#ref: photo.id.clone(),
+            alt: label.clone(),
+            ..Default::default()
+        }),
+        duration_label: format_duration(photo.duration_s),
+        starred: photo.starred,
+        badge: if photo.live {
+            live_words::live(EN)
+        } else {
+            String::new()
+        },
+        a11y_label: if photo.live {
+            format!("{label}. {}", live_words::live_photo(EN))
+        } else {
+            label
+        },
+        ..Default::default()
+    }
+}
+
+/// The photos of a chat's answer, each opening in its album when they are all from one.
+pub(super) fn answer_tiles(
+    b: &mut Build<'_>,
+    key: &str,
+    photos: &[reads::PhotoTile],
+    album: Option<&str>,
+) -> Vec<wire::RoomPhotoTile> {
+    let scope = album.map_or(Scope::Library, |id| Scope::Album(id.to_owned()));
+    photos
+        .iter()
+        .map(|photo| {
+            tile_of(
+                b.door,
+                &mut b.sel,
+                &format!("{key}/{}", photo.id),
+                photo,
+                Handler::Open(scope.photo(&photo.id)),
+            )
+        })
+        .collect()
+}
+
 /// The tiles of photos already in the Library's order, under the headings of the zoom. A run keeps
 /// the order it is given: a photo taken far away can have an earlier day on the wall than the one
 /// before it.
@@ -690,33 +749,9 @@ fn build_photo_sections(
         } else {
             Handler::Open(scope.photo(&photo.id))
         };
-        let label = if photo.title.is_empty() {
-            long_day(door, &stamp)
-        } else {
-            photo.title.clone()
-        };
         let tile = wire::RoomPhotoTile {
-            selector_id: sel.on(format!("tile/{}", photo.id), handler),
-            kind: tile_kind(&photo.form) as i32,
-            thumb: Some(wire::RoomThumb {
-                r#ref: photo.id.clone(),
-                alt: label.clone(),
-                ..Default::default()
-            }),
-            duration_label: format_duration(photo.duration_s),
-            starred: photo.starred,
             selected: is_picked(&photo.id),
-            badge: if photo.live {
-                live_words::live(EN)
-            } else {
-                String::new()
-            },
-            a11y_label: if photo.live {
-                format!("{label}. {}", live_words::live_photo(EN))
-            } else {
-                label
-            },
-            ..Default::default()
+            ..tile_of(door, sel, &format!("tile/{}", photo.id), photo, handler)
         };
         let at = if headed {
             sections.iter().position(|(at, _)| at == key)

@@ -1123,7 +1123,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                   }
                 },
                 "statement_layouts": {
-                  "type": "array", "maxItems": 1,
+                  "type": "array", "maxItems": 200,
                   "items": {
                     "type": "object", "required": ["account_id", "expected_layout", "restore_layout"],
                     "additionalProperties": false,
@@ -1135,7 +1135,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                   }
                 },
                 "checkpoints": {
-                  "type": "array", "maxItems": 1,
+                  "type": "array", "maxItems": 200,
                   "items": {
                     "type": "object", "required": ["account_id", "day", "expected_balance_minor", "restore_balance_minor"],
                     "additionalProperties": false,
@@ -1148,7 +1148,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                   }
                 },
                 "measurements": {
-                  "type": "array", "maxItems": 1,
+                  "type": "array", "maxItems": 200,
                   "items": {
                     "type": "object",
                     "required": ["person_id", "day", "metric", "expected_current", "restore"],
@@ -1163,7 +1163,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                   }
                 },
                 "budgets": {
-                  "type": "array", "maxItems": 1,
+                  "type": "array", "maxItems": 200,
                   "items": {
                     "type": "object",
                     "required": ["category_id", "month", "expected_current", "restore"],

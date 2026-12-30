@@ -1036,7 +1036,6 @@ fn run_turn(handle: &Handle, asked: &wire::AssistSendRequest, running: &Running)
                 notice: None,
                 reply: answered.reply.clone(),
                 items: answered.items.clone(),
-                apps: read_apps.clone(),
             };
             let saved = store::save(
                 handle,

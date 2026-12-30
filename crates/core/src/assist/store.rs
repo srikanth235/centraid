@@ -39,8 +39,6 @@ pub struct Said {
     /// What kind of answer it is; the model's words and a change's have none to say again.
     pub reply: Option<Reply>,
     pub items: Vec<Item>,
-    /// The apps the answer read, in the order it read them.
-    pub apps: Vec<String>,
 }
 
 /// Thread identity returned after a turn is saved.
@@ -206,7 +204,6 @@ fn command_input(turned: &Turned<'_>, thread: Option<&str>) -> serde_json::Value
         "outcome": turned.said.outcome,
         "text": turned.said.text,
         "cards": turned.said.items.iter().map(card_json).collect::<Vec<_>>(),
-        "apps": turned.said.apps,
     });
     if let Some(reply) = &turned.said.reply {
         answer["reply"] = serde_json::to_value(reply).unwrap_or_default();

@@ -6,7 +6,7 @@ use centraid_domain::apps::cards;
 
 use super::lists::noun;
 use super::say::{self, Context};
-use super::{Reads, facts};
+use super::{Reads, card, facts};
 use crate::words::{self, fill};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,6 +109,126 @@ pub const BOOKKEEPING: [&str; 12] = [
     "sort",
     "order",
 ];
+
+const UNSAID: [&str; 4] = ["due timing", "manual value", "stated", "origin id"];
+const EMPTY: &str = "empty";
+
+/// What one step does to its item, as the card draws it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    pub title: String,
+    pub before: String,
+    pub after: String,
+    pub details: Vec<String>,
+}
+
+#[must_use]
+pub fn row(reads: &mut impl Reads, cx: &Context, step: &wire::AssistPendingStep) -> Row {
+    let Step { act, kind, .. } = Step::of(step);
+    let title = Some(step.title.clone())
+        .filter(|title| !title.is_empty())
+        .or_else(|| facts::name_of(reads, &step.id).filter(|title| !title.is_empty()))
+        .unwrap_or_else(|| say::opening(noun(&kind, 1)));
+    let mut row = Row {
+        title: say::opening(&title),
+        before: String::new(),
+        after: String::new(),
+        details: Vec::new(),
+    };
+    if !matches!(act, Act::Move | Act::Edit | Act::Other) {
+        return row;
+    }
+    let lines = moved(&step.changes);
+    if let Some((_, from, to)) = lines.iter().find(|(name, ..)| DATES.contains(name)) {
+        let (from, to) = (Moment::of(cx, from), Moment::of(cx, to));
+        let clock = from.time != to.time;
+        row.before = from.said(cx, &to, clock);
+        row.after = to.said(cx, &from, clock);
+    }
+    let dated = !row.after.is_empty() || !row.before.is_empty();
+    for (name, from, to) in lines {
+        if DATES.contains(&name)
+            || (dated && name == "ends")
+            || UNSAID.contains(&name)
+            || BOOKKEEPING.contains(&name)
+            || name.ends_with(" at")
+        {
+            continue;
+        }
+        let (Some(from), Some(to)) = (value(reads, cx, name, from), value(reads, cx, name, to))
+        else {
+            continue;
+        };
+        let label = card::label(&name.replace(' ', "_"));
+        row.details.push(match (from.as_str(), to.as_str()) {
+            ("", to) => fill(words::reply_now(), &[("label", &label), ("to", to)]),
+            (from, "") => fill(
+                words::reply_was(),
+                &[
+                    ("label", &label),
+                    ("from", from),
+                    ("to", words::reply_none()),
+                ],
+            ),
+            (from, to) => fill(
+                words::reply_was(),
+                &[("label", &label), ("from", from), ("to", to)],
+            ),
+        });
+    }
+    row
+}
+
+struct Moment {
+    day: String,
+    time: Option<String>,
+}
+
+impl Moment {
+    fn of(cx: &Context, at: &str) -> Self {
+        let wall = cx.wall(at).unwrap_or_default();
+        Self {
+            day: wall.get(..10).unwrap_or_default().to_owned(),
+            time: cx.clock(&wall),
+        }
+    }
+
+    fn said(&self, cx: &Context, other: &Self, clock: bool) -> String {
+        if self.day.is_empty() {
+            return String::new();
+        }
+        let day = cx.short(&self.day);
+        match &self.time {
+            Some(time) if clock && self.day == other.day => time.clone(),
+            Some(time) if clock => format!("{day} {time}"),
+            _ => day,
+        }
+    }
+}
+
+fn is_id(raw: &str) -> bool {
+    raw.len() == 36
+        && raw.char_indices().all(|(at, c)| match at {
+            8 | 13 | 18 | 23 => c == '-',
+            _ => c.is_ascii_hexdigit(),
+        })
+}
+
+fn value(reads: &mut impl Reads, cx: &Context, name: &str, raw: &str) -> Option<String> {
+    if raw == EMPTY {
+        return Some(String::new());
+    }
+    if raw.starts_with(['{', '[']) || (name.ends_with(" minor") && raw.parse::<i64>().is_ok()) {
+        return None;
+    }
+    if is_id(raw) {
+        return facts::name_of(reads, raw).filter(|title| !title.is_empty());
+    }
+    if cx.wall(raw).is_some() {
+        return Some(say::opening(&day_of(cx, raw)));
+    }
+    Some(raw.to_owned())
+}
 
 fn shared(steps: &[Step]) -> (Act, &str, Option<&str>) {
     let Some(first) = steps.first() else {
@@ -238,10 +358,13 @@ pub(in crate::assist) fn did(
         })
         .and_then(|card| card.row.parent_id)
         .and_then(|list| facts::name_of(reads, &list));
-    let line = |day: Option<String>| done(steps, list.as_deref(), day);
     Settled {
-        said: line(to.map(|to| day_of(cx, to))),
-        kept: line(to.map(|to| at_time(cx, to, |day| cx.dated(day)))),
+        said: done(steps, list.as_deref(), to.map(|to| day_of(cx, to))),
+        kept: done(
+            steps,
+            None,
+            to.map(|to| at_time(cx, to, |day| cx.dated(day))),
+        ),
     }
 }
 

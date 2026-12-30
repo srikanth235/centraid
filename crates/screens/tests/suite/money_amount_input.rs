@@ -71,7 +71,8 @@ fn a_malformed_amount_stays_in_the_new_transaction_form_and_is_not_posted() {
                 .text("category_id", "")
                 .int("pending_only", 0)
                 .int("uncategorized_only", 0)
-                .int("transfers_only", 0),
+                .int("transfers_only", 0)
+                .text("title", ""),
         )
         .expect("daily transaction read")
         .rows;
@@ -387,7 +388,8 @@ fn the_first_account_returns_to_the_account_field_and_leaves_the_category_alone(
                     .text("category_id", "")
                     .int("pending_only", 0)
                     .int("uncategorized_only", 0)
-                    .int("transfers_only", 0),
+                    .int("transfers_only", 0)
+                    .text("title", ""),
             )
             .expect("saved transactions")
             .rows;

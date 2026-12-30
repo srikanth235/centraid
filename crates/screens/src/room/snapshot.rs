@@ -754,6 +754,143 @@ fn widget_of(
     );
 }
 
+fn chat_reply_of(out: &mut Out, depth: usize, reply: &wire::RoomChatReply) {
+    if let Some(lead) = &reply.lead {
+        out.line(depth, "lead", &[]);
+        spans_of(out, depth + 1, &lead.spans);
+    }
+    if let Some(face) = &reply.face {
+        out.line(depth, "face", &[("", q(&face.text))]);
+    }
+    if let Some(graph) = &reply.graph {
+        out.line(
+            depth,
+            "graph",
+            &[
+                ("ground", q(&graph.ground)),
+                ("figure", q(&graph.figure)),
+                ("caption", q(&graph.caption)),
+                ("average", num(graph.average_milli)),
+                ("a11y", q(&graph.a11y_label)),
+            ],
+        );
+        for bar in &graph.bars {
+            out.line(
+                depth + 1,
+                "bar",
+                &[
+                    ("", q(&bar.label)),
+                    ("height", num(bar.height_milli)),
+                    ("absent", flag(bar.absent)),
+                    ("bright", flag(bar.bright)),
+                ],
+            );
+        }
+        for (name, action) in [("earlier", &graph.earlier), ("later", &graph.later)] {
+            if let Some(action) = action {
+                action_of(out, depth + 1, name, action);
+            }
+        }
+        for span in &graph.spans {
+            action_of(out, depth + 1, "span", span);
+        }
+    }
+    for row in &reply.rows {
+        row_of(out, depth, row, "row");
+    }
+    if let Some(photos) = &reply.photos {
+        out.line(depth, "photos", &[]);
+        for tile in &photos.tiles {
+            out.line(
+                depth + 1,
+                "tile",
+                &[
+                    ("kind", photo_tile_kind(tile.kind)),
+                    ("", sel(&tile.selector_id)),
+                    ("a11y", q(&tile.a11y_label)),
+                ],
+            );
+        }
+        if let Some(more) = &photos.more {
+            action_of(out, depth + 1, "more", more);
+        }
+    }
+    for face in &reply.faces {
+        out.line(
+            depth,
+            "face",
+            &[
+                ("", q(&face.name)),
+                ("detail", q(&face.detail)),
+                ("", sel(&face.selector_id)),
+            ],
+        );
+    }
+    for (name, action) in [("more", &reply.more), ("add", &reply.add)] {
+        if let Some(action) = action {
+            action_of(out, depth, name, action);
+        }
+    }
+    if let Some(source) = &reply.source {
+        out.line(
+            depth,
+            "source",
+            &[
+                ("", q(&source.text)),
+                ("app", q(&source.app_key)),
+                ("", sel(&source.selector_id)),
+            ],
+        );
+    }
+    for button in &reply.buttons {
+        action_of(out, depth, "button", button);
+    }
+    if !reply.note.is_empty() {
+        out.line(depth, "note", &[("", q(&reply.note))]);
+    }
+}
+
+fn chat_change_of(out: &mut Out, depth: usize, change: &wire::RoomChatChange) {
+    out.line(depth, "change", &[("remaining", q(&change.remaining))]);
+    for row in &change.rows {
+        out.line(
+            depth + 1,
+            "row",
+            &[
+                ("", q(&row.title)),
+                ("mark", mark_of(row.mark.as_ref())),
+                ("before", q(&row.before)),
+                ("after", q(&row.after)),
+                ("details", q(&row.details.join(" | "))),
+                ("left_out", flag(row.left_out)),
+                ("a11y", q(&row.a11y_label)),
+                ("", sel(&row.selector_id)),
+            ],
+        );
+    }
+    for field in &change.fields {
+        out.line(
+            depth + 1,
+            "field",
+            &[
+                ("", q(&field.label)),
+                ("a11y", q(&field.a11y_label)),
+                ("icon", q(&field.icon)),
+                ("missing", flag(field.missing)),
+                ("", sel(&field.selector_id)),
+            ],
+        );
+        if let Some(menu) = &field.menu {
+            menu_of(out, depth + 2, menu);
+        }
+    }
+    for (name, action) in [("confirm", &change.confirm), ("dismiss", &change.dismiss)] {
+        if let Some(action) = action {
+            action_of(out, depth + 1, name, action);
+        }
+    }
+}
+
 fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
     let Some(kind) = &block.kind else {
         out.line(depth, "empty block", &[]);
@@ -1424,16 +1561,17 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                         ("dimmed", flag(message.dimmed)),
                     ],
                 );
-                if let Some(work) = &message.work {
-                    out.line(
-                        depth + 2,
-                        "work",
-                        &[
-                            ("", q(&work.label)),
-                            ("running", flag(work.running)),
-                            ("steps", q(&work.steps.join(" | "))),
-                        ],
-                    );
+                if !message.looking.is_empty() {
+                    out.line(depth + 2, "looking", &[("", q(&message.looking))]);
+                }
+                for part in &message.parts {
+                    rich_of(out, depth + 2, &part.prose);
+                    if !part.code.is_empty() {
+                        out.line(depth + 2, "code", &[("", q(&part.code))]);
+                    }
+                }
+                if let Some(reply) = &message.reply {
+                    chat_reply_of(out, depth + 2, reply);
                 }
                 if let Some(ended) = &message.ended {
                     out.line(
@@ -1467,48 +1605,12 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     );
                 }
                 if let Some(change) = &message.change {
-                    out.line(
-                        depth + 2,
-                        "change",
-                        &[("", q(&change.heading)), ("note", q(&change.note))],
-                    );
-                    for step in &change.steps {
-                        out.line(
-                            depth + 3,
-                            "step",
-                            &[
-                                ("", q(&step.title)),
-                                ("receipt", q(&step.receipt)),
-                                ("note", q(&step.note)),
-                                (
-                                    "undo",
-                                    step.undo
-                                        .as_ref()
-                                        .map(|undo| sel(&undo.selector_id))
-                                        .unwrap_or_default(),
-                                ),
-                            ],
-                        );
-                    }
-                    for action in &change.actions {
-                        out.line(
-                            depth + 3,
-                            "action",
-                            &[("", q(&action.label)), ("", sel(&action.selector_id))],
-                        );
-                    }
+                    chat_change_of(out, depth + 2, change);
                 }
                 for action in &message.menu {
                     out.line(
                         depth + 2,
                         "menu",
-                        &[("", q(&action.label)), ("", sel(&action.selector_id))],
-                    );
-                }
-                for action in &message.actions {
-                    out.line(
-                        depth + 2,
-                        "action",
                         &[("", q(&action.label)), ("", sel(&action.selector_id))],
                     );
                 }

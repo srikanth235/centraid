@@ -700,33 +700,6 @@ fn an_applied_answer_cannot_be_asked_again_and_a_waiting_proposal_is_dismissed_w
 }
 
 #[test]
-fn the_apps_an_answer_read_are_saved_with_it_in_order() {
-    let w = world("chat_apps");
-    let saved = turn(
-        &w,
-        None,
-        "Who is at lunch?",
-        json!({"outcome":"answered","text":"Ana","apps":["calendar","people"]}),
-    );
-    let thread = saved["thread_id"].as_str().unwrap();
-    assert_eq!(
-        w.one::<String>(
-            "SELECT group_concat(qualifier, ',') FROM message_part WHERE thread_id = ?1 AND part = 'app' AND ordinal = 1",
-            &[thread]
-        ),
-        "calendar,people"
-    );
-    assert!(
-        w.run(
-            "thread.save_turn",
-            json!({"turn":{"question":{"text":"q"},"answer":{"outcome":"answered","text":"a","apps":["nowhere"]}}}),
-        )
-        .status
-            != CommandStatus::Executed
-    );
-}
-
-#[test]
 fn the_roster_is_the_schemas_not_a_check() {
     let w = world("chat_roster");
     let attempt = |scope: Value| {

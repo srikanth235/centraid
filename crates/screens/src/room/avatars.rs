@@ -11,9 +11,13 @@ use super::door::Door;
 
 fn face(mark: &mut Option<wire::RoomMark>) -> Option<&mut wire::RoomInitials> {
     match mark.as_mut()?.kind.as_mut()? {
-        wire::room_mark::Kind::Initials(face) if !face.photo.is_empty() => Some(face),
+        wire::room_mark::Kind::Initials(face) => pictured(Some(face)),
         _ => None,
     }
+}
+
+fn pictured(face: Option<&mut wire::RoomInitials>) -> Option<&mut wire::RoomInitials> {
+    face.filter(|face| !face.photo.is_empty())
 }
 
 fn faces<'a>(blocks: &'a mut [wire::RoomBlock], found: &mut Vec<&'a mut wire::RoomInitials>) {
@@ -31,6 +35,19 @@ fn faces<'a>(blocks: &'a mut [wire::RoomBlock], found: &mut Vec<&'a mut wire::Ro
             }
             Some(Kind::Section(section)) => faces(&mut section.blocks, found),
             Some(Kind::NoteEditor(editor)) => faces(&mut editor.details, found),
+            Some(Kind::ChatThread(thread)) => {
+                for message in &mut thread.messages {
+                    if let Some(reply) = &mut message.reply {
+                        found.extend(pictured(reply.face.as_mut()));
+                        found.extend(reply.rows.iter_mut().filter_map(|row| face(&mut row.mark)));
+                        let faces = reply.faces.iter_mut();
+                        found.extend(faces.filter_map(|one| pictured(one.initials.as_mut())));
+                    }
+                    if let Some(change) = &mut message.change {
+                        found.extend(change.rows.iter_mut().filter_map(|row| face(&mut row.mark)));
+                    }
+                }
+            }
             _ => {}
         }
     }

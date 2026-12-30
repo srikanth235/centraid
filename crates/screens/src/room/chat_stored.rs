@@ -11,8 +11,12 @@ use centraid_domain::read::Args;
 use zeroize::Zeroizing;
 
 use super::blocks;
-use super::chat::{app_of_kind, app_words, chat_item};
-use super::chat_live::step_words_of;
+use centraid_core::assist::reply::{Item, Reply};
+
+use super::chat::chat_item;
+use super::chat_change;
+use super::chat_live::Foot;
+use super::chat_reply::{self, Replies, Said};
 use super::door::Refused;
 use super::screen::Build;
 use super::selector::{Handler, Sel};
@@ -38,13 +42,12 @@ pub(super) fn message_children<R: 'static>(
     Ok(rows)
 }
 
-/// What hangs off saved messages: the items an answer named, what a question attached, and the
-/// apps an answer read.
+/// What hangs off saved messages: the items an answer named, what a question attached, and what a
+/// change wrote.
 #[derive(Default)]
 pub(super) struct Parts {
     pub cards: BTreeMap<i64, Vec<reads::MessageCardRow>>,
     pub attachments: BTreeMap<i64, Vec<reads::MessageAttachmentRow>>,
-    pub apps: BTreeMap<i64, Vec<String>>,
     pub steps: BTreeMap<i64, Vec<reads::MessageStep>>,
 }
 
@@ -63,20 +66,15 @@ impl Parts {
             .int("before", before);
         b.read(&reads::MESSAGE_CARDS.decl);
         b.read(&reads::MESSAGE_ATTACHMENTS.decl);
-        b.read(&reads::MESSAGE_APPS.decl);
         b.read(&reads::MESSAGE_STEPS.decl);
         let cards = message_children(b, &reads::MESSAGE_CARDS, &range)?;
         let attachments = message_children(b, &reads::MESSAGE_ATTACHMENTS, &range)?;
-        let apps = b.run(&reads::MESSAGE_APPS, &range)?.rows;
         let steps = b.run(&reads::MESSAGE_STEPS, &range)?.rows;
         for row in cards {
             self.cards.entry(row.ordinal).or_default().push(row);
         }
         for row in attachments {
             self.attachments.entry(row.ordinal).or_default().push(row);
-        }
-        for row in apps {
-            self.apps.entry(row.ordinal).or_default().push(row.app);
         }
         for row in steps {
             self.steps.entry(row.ordinal).or_default().push(row);
@@ -174,83 +172,6 @@ pub(super) fn control(
     }
 }
 
-/// The work line of an answer that read these apps: no steps are saved, so no chevron.
-pub(super) fn finished_work(apps: &[String], steps: &[String]) -> Option<wire::RoomChatWork> {
-    let names: Vec<String> = apps.iter().map(|app| app_words(app)).collect();
-    let label = match names.as_slice() {
-        [] => return None,
-        [one] => fill(&words::looked_in_one(EN), &[("app", one)]),
-        [first, second] => fill(
-            &words::looked_in_two(EN),
-            &[("first", first), ("second", second)],
-        ),
-        many => fill(
-            &words::looked_in_many(EN),
-            &[("count", &many.len().to_string())],
-        ),
-    };
-    Some(wire::RoomChatWork {
-        label,
-        running: false,
-        steps: steps.to_vec(),
-    })
-}
-
-/// What a confirmed change did, as the receipts it left: the same lines the live card showed,
-/// without Undo, each item under the name it has now.
-fn settled_card(steps: &[reads::MessageStep]) -> wire::RoomChatChange {
-    let mut card = wire::RoomChatChange {
-        state: wire::RoomChatChangeState::Done as i32,
-        ..wire::RoomChatChange::default()
-    };
-    for step in steps {
-        let (verb, undone) = match step.verb.strip_suffix("_undone") {
-            Some(verb) => (verb, true),
-            None => (step.verb.as_str(), false),
-        };
-        let kind = step.entity_kind.as_deref().unwrap_or_default();
-        let (app_key, app_label) = app_of_kind(kind);
-        let gone = step.entity_kind.is_none() || (step.entity_deleted_at.is_some() && !undone);
-        let words_of = step_words_of(verb, kind, "");
-        card.steps.push(wire::RoomChatChangeStep {
-            title: if gone {
-                words::deleted_card(EN)
-            } else {
-                step.entity_title
-                    .as_deref()
-                    .filter(|title| !title.is_empty())
-                    .map_or_else(|| app_label.clone(), super::chat_live::capitalised)
-            },
-            meta: app_label.clone(),
-            app_key: app_key.to_owned(),
-            app_label,
-            receipt: if undone {
-                words::change_undone(EN)
-            } else {
-                words_of
-                    .as_ref()
-                    .map_or_else(|| words::change_done(EN), |one| one.result.clone())
-            },
-            ..wire::RoomChatChangeStep::default()
-        });
-    }
-    let all_undone = !steps.is_empty() && steps.iter().all(|s| s.verb.ends_with("_undone"));
-    if all_undone {
-        card.state = wire::RoomChatChangeState::Undone as i32;
-    }
-    card.heading = if all_undone {
-        words::change_undone(EN)
-    } else if let [only] = card.steps.as_slice() {
-        only.receipt.clone()
-    } else {
-        fill(
-            &words::change_done_many(EN),
-            &[("count", &card.steps.len().to_string())],
-        )
-    };
-    card
-}
-
 /// A saved secret a card can reveal behind the owner check, held by the room that draws it.
 pub(super) struct Reveal<'a> {
     pub shown: &'a BTreeMap<String, Zeroizing<String>>,
@@ -261,47 +182,106 @@ pub(super) fn card_key(ordinal: i64, position: f64, field_id: &str) -> String {
     format!("{ordinal}:{}:{field_id}", position.to_bits())
 }
 
+/// Where one saved message is drawn: what its answer read, its words for Copy, and what stands at
+/// its foot.
+pub(super) struct Drawing<'a, 'r> {
+    pub texts: &'a mut BTreeMap<i64, String>,
+    pub replies: &'a mut Replies,
+    pub feet: &'a mut BTreeMap<String, Foot>,
+    pub reveal: Option<&'a mut Reveal<'r>>,
+}
+
+const FORGOTTEN: &str = "forgotten";
+
+/// An answer's cards as the items it is about. One whose item is gone keeps its place, for a pick
+/// among them is kept by place.
+fn items_of(cards: &[reads::MessageCardRow]) -> Vec<Item> {
+    cards
+        .iter()
+        .map(|card| Item {
+            kind: card.entity_kind.clone().unwrap_or_default(),
+            id: card
+                .entity_id
+                .clone()
+                .unwrap_or_else(|| FORGOTTEN.to_owned()),
+            qualifier: card.qualifier.clone().unwrap_or_default(),
+        })
+        .collect()
+}
+
+fn said_of(msg: &reads::MessageRow, parts: &Parts) -> Option<Said> {
+    Some(match msg.outcome.as_str() {
+        "applied" => {
+            let steps = parts.steps.get(&msg.ordinal).map_or(&[][..], Vec::as_slice);
+            if !steps.is_empty() && steps.iter().all(|step| step.verb.ends_with("_undone")) {
+                Said::line(&words::change_undone(EN))
+            } else {
+                Said::Did {
+                    line: msg.text.clone(),
+                    items: chat_change::items_of(steps),
+                }
+            }
+        }
+        "failed" => Said::line(&chat_change::refused(&msg.text)),
+        "stale" => Said::line(&msg.text),
+        "proposed" | "dismissed" => Said::line(&words::nothing_changed(EN)),
+        _ => match Reply::read(msg.reply.as_deref()?)? {
+            Reply::Talk | Reply::Attached => return None,
+            reply => Said::Answer {
+                reply,
+                items: items_of(parts.cards.get(&msg.ordinal).map_or(&[], Vec::as_slice)),
+                kept: msg.text.clone(),
+            },
+        },
+    })
+}
+
 /// One saved message as the conversation draws it. Its text is kept in `texts` for Copy.
 pub(super) fn message(
     b: &mut Build<'_>,
-    mut reveal: Option<&mut Reveal<'_>>,
-    texts: &mut BTreeMap<i64, String>,
+    drawing: &mut Drawing<'_, '_>,
     msg: &reads::MessageRow,
     parts: &Parts,
 ) -> wire::RoomChatMessage {
-    let mut chips = Vec::new();
-    let ended = match msg.outcome.as_str() {
-        "stopped" => Some(wire::RoomChatEnded {
-            label: words::outcome_stopped(EN),
-            failed: false,
-            retry: None,
-        }),
-        "refused" => Some(wire::RoomChatEnded {
-            label: words::did_not_finish(EN),
-            failed: true,
-            retry: None,
-        }),
-        _ => None,
-    };
-    match msg.outcome.as_str() {
-        "proposed" => chips.push(blocks::chip(
-            &words::outcome_proposed(EN),
-            wire::RoomTone::Seam,
-        )),
-        "applied" if !parts.steps.contains_key(&msg.ordinal) => chips.push(blocks::chip(
-            &words::outcome_applied(EN),
-            wire::RoomTone::Neutral,
-        )),
-        "stale" | "failed" => chips.push(blocks::chip(
-            &words::change_not_done(EN),
-            wire::RoomTone::Warning,
-        )),
-        "dismissed" => chips.push(blocks::chip(
-            &words::outcome_dismissed(EN),
-            wire::RoomTone::Neutral,
-        )),
-        _ => {}
+    let key = format!("msg/{}", msg.ordinal);
+    let mine = msg.role == "user";
+    let mut text = msg.text.clone();
+    let mut reply = None;
+    let mut ended = None;
+    let said = if mine { None } else { said_of(msg, parts) };
+    let answered = said.is_some();
+    if let Some(said) = said {
+        let (drawn, words) = drawing.replies.draw(b, &key, &said);
+        reply = Some(drawn);
+        text = words;
+    } else if !mine {
+        let kind = msg.reply.as_deref().and_then(Reply::read);
+        match (msg.outcome.as_str(), msg.refusal.as_deref()) {
+            ("refused", Some("unparsable")) => {
+                text = words::not_understood(EN);
+                reply = Some(chat_reply::saying(&text));
+                drawing.feet.insert(key.clone(), Foot::Unclear);
+            }
+            ("stopped" | "refused", _) => {
+                let failed = msg.outcome == "refused";
+                ended = Some(wire::RoomChatEnded {
+                    label: if failed {
+                        words::did_not_finish(EN)
+                    } else {
+                        words::outcome_stopped(EN)
+                    },
+                    failed,
+                    retry: None,
+                });
+            }
+            _ if kind == Some(Reply::Talk) => {
+                drawing.feet.insert(key.clone(), Foot::Talk);
+            }
+            _ if kind.is_none() && !text.is_empty() => reply = Some(chat_reply::saying(&text)),
+            _ => {}
+        }
     }
+    let mut chips = Vec::new();
     if msg.notice.as_deref() == Some(centraid_vault::lookups::MessageNotice::DocTruncated.as_str())
     {
         chips.push(blocks::chip(
@@ -351,6 +331,7 @@ pub(super) fn message(
     for (idx, card) in parts
         .cards
         .get(&msg.ordinal)
+        .filter(|_| !answered)
         .into_iter()
         .flatten()
         .enumerate()
@@ -378,7 +359,7 @@ pub(super) fn message(
         };
         let mut item = chat_item(b, &card_id, title, &qualifier, kind, eid);
         if kind == "locker_item"
-            && let Some(reveal) = reveal.as_deref_mut()
+            && let Some(reveal) = drawing.reveal.as_deref_mut()
             && let Some(column) = card
                 .qualifier
                 .as_deref()
@@ -431,29 +412,15 @@ pub(super) fn message(
         items.push(item);
     }
 
-    let change = (msg.outcome == "applied")
-        .then(|| parts.steps.get(&msg.ordinal))
-        .flatten()
-        .map(|steps| settled_card(steps));
-    let text = if msg.outcome == "proposed" || change.is_some() {
-        String::new()
-    } else {
-        msg.text.clone()
-    };
-    texts.insert(msg.ordinal, msg.text.clone());
+    drawing.texts.insert(msg.ordinal, text.clone());
     wire::RoomChatMessage {
-        key: format!("msg/{}", msg.ordinal),
-        mine: msg.role == "user",
+        key,
+        mine,
         text,
         chips,
         items,
+        reply,
         ended,
-        change,
-        work: if msg.role == "user" {
-            None
-        } else {
-            finished_work(parts.apps.get(&msg.ordinal).map_or(&[], Vec::as_slice), &[])
-        },
         ..wire::RoomChatMessage::default()
     }
 }

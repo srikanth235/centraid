@@ -818,6 +818,7 @@ const FILTERED_ACTIVITY_PARAMS: &[Param] = &[
     param("pending_only", ParamTy::Int),
     param("uncategorized_only", ParamTy::Int),
     param("transfers_only", ParamTy::Int),
+    param("title", ParamTy::Text),
 ];
 const BUDGET_CONFLICT_PARAMS: &[Param] = &[
     param("source", ParamTy::Id),
@@ -1345,6 +1346,7 @@ macro_rules! activity_filter {
                 AND (:uncategorized_only = 0 OR NOT EXISTS ( \
                     SELECT 1 FROM txn_split s WHERE s.txn_id = t.id \
                 )) \
+                AND (:title = '' OR instr(lower(e.title), :title) > 0) \
                 AND (t.posted_on, t.id) < (:after_day, :after_id) \
               ORDER BY t.posted_on DESC, t.id DESC LIMIT :n")
     };

@@ -15,6 +15,7 @@ use crate::kit::civil;
 
 pub(super) const REPORT: &str = "money/report";
 const NONE: &str = "none";
+const ALL: &str = "all";
 const PERIODS: [usize; 4] = [1, 3, 6, 12];
 const NAMED: usize = 8;
 
@@ -25,11 +26,12 @@ pub(super) fn resolve(key: &str) -> Option<Box<dyn RoomScreen>> {
     let rest = key.strip_prefix("money/report/")?;
     let parts: Vec<&str> = rest.split('/').collect();
     Some(match *parts {
-        [category, currency, "all", from, to] => Box::new(PaymentsRoom {
+        [category, currency, "all", from, to, ref title @ ..] => Box::new(PaymentsRoom {
             category: category.to_owned(),
             currency: currency.to_owned(),
             from: from.to_owned(),
             to: to.to_owned(),
+            title: title.join("/"),
             loaded: 0,
         }),
         [category, currency, months] => Box::new(CategoryRoom {
@@ -45,6 +47,25 @@ pub(super) fn resolve(key: &str) -> Option<Box<dyn RoomScreen>> {
         }),
         _ => return None,
     })
+}
+
+/// The payments behind a sum: one category or every one, between two days, or only those whose name
+/// holds `title`.
+pub(in super::super) fn payments(
+    category: Option<&str>,
+    currency: &str,
+    from: &str,
+    to: &str,
+    title: Option<&str>,
+) -> String {
+    let page = format!(
+        "{REPORT}/{}/{currency}/all/{from}/{to}",
+        category.unwrap_or(ALL)
+    );
+    match title {
+        Some(title) => format!("{page}/{title}"),
+        None => page,
+    }
 }
 
 /// What a report is looking at: how many months, in which money, and the month being read.
@@ -738,21 +759,34 @@ struct PaymentsRoom {
     currency: String,
     from: String,
     to: String,
+    title: String,
     loaded: usize,
 }
 
 impl PaymentsRoom {
     fn content(&self, b: &mut Build<'_>) -> Result<(String, Vec<wire::RoomBlock>), Refused> {
-        let title = title_of(b, &self.category)?;
+        let title = match self.category.as_str() {
+            _ if !self.title.is_empty() => self.title.clone(),
+            ALL => words::report_payments(EN),
+            category => title_of(b, category)?,
+        };
         let none = self.category == NONE;
         let args = Args::new()
             .day("from_day", &self.from)
             .day("to_day", &self.to)
             .text("account_id", "")
-            .text("category_id", if none { "" } else { &self.category })
+            .text(
+                "category_id",
+                if matches!(self.category.as_str(), NONE | ALL) {
+                    ""
+                } else {
+                    &self.category
+                },
+            )
             .int("pending_only", 0)
             .int("uncategorized_only", i64::from(none))
-            .int("transfers_only", 0);
+            .int("transfers_only", 0)
+            .text("title", self.title.to_lowercase());
         let found = b.reload(&reads::TXN_ACTIVITY_FILTERED, &args, self.loaded)?;
         let today = b.door.today();
         let more = found.next.is_some();
@@ -786,9 +820,12 @@ impl PaymentsRoom {
 
 impl RoomScreen for PaymentsRoom {
     fn key(&self) -> String {
-        format!(
-            "money/report/{}/{}/all/{}/{}",
-            self.category, self.currency, self.from, self.to
+        payments(
+            Some(&self.category),
+            &self.currency,
+            &self.from,
+            &self.to,
+            (!self.title.is_empty()).then_some(self.title.as_str()),
         )
     }
 

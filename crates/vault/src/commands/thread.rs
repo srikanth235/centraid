@@ -36,9 +36,8 @@
 //! answer already made its change (`applied`); a waiting proposal is dismissed in the same commit by
 //! the dismissal every turn makes. Which version shows is the room's view state and is never
 //! stored; the model's context reads the newest version only, and search and backup keep them all.
-//! The apps an answer read are `message_part` rows of part `app`, saved with it; the writes a
-//! confirmed proposal made are rows of part `step` (the verb, and the item it touched), saved when it
-//! settles as applied, so a reopened chat can say what was done.
+//! The writes a confirmed proposal made are `message_part` rows of part `step` (the verb, and the item
+//! it touched), saved when it settles as applied, so a reopened chat can show what was done.
 //!
 //! ## An answer keeps what it is, never its words about an item
 //!
@@ -141,7 +140,6 @@ fn reply_schema() -> Value {
 }
 
 fn answer_schema() -> Value {
-    let apps: Vec<Value> = roster::ids().map(Value::from).collect();
     json!({
       "type": "object",
       "required": ["outcome"],
@@ -152,8 +150,7 @@ fn answer_schema() -> Value {
         "refusal": { "type": "string", "minLength": 1 },
         "notice": { "type": "string", "minLength": 1 },
         "reply": reply_schema(),
-        "cards": { "type": "array", "maxItems": 50, "items": card_schema() },
-        "apps": { "type": "array", "maxItems": 12, "uniqueItems": true, "items": { "enum": apps } }
+        "cards": { "type": "array", "maxItems": 50, "items": card_schema() }
       }
     })
 }
@@ -460,8 +457,6 @@ struct AnswerInput {
     reply: Option<Value>,
     #[serde(default)]
     cards: Vec<CardInput>,
-    #[serde(default)]
-    apps: Vec<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -520,18 +515,6 @@ fn insert_message(
         ],
     )?;
     insert_cards(ctx.connection(), &thread_bytes, ordinal, &answer.cards)?;
-    for (position, app) in answer.apps.iter().enumerate() {
-        ctx.connection().execute(
-            "INSERT INTO message_part (part, thread_id, ordinal, position, qualifier)
-             VALUES ('app', ?1, ?2, ?3, ?4)",
-            rusqlite::params![
-                thread_bytes,
-                ordinal,
-                i64::try_from(position).unwrap_or(0),
-                app
-            ],
-        )?;
-    }
     Ok(())
 }
 

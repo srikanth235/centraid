@@ -338,8 +338,8 @@ pub(super) fn auxiliary_changes(
                     account: account.into(),
                     day: day.into(),
                 },
-                &v["restore_balance_minor"],
-                &v["expected_balance_minor"],
+                &serde_json::json!({ "balance_minor": v["restore_balance_minor"] }),
+                &serde_json::json!({ "balance_minor": v["expected_balance_minor"] }),
             );
         }
     }
@@ -361,7 +361,10 @@ pub(super) fn describe(before: &Value, after: &Value) -> String {
             v => v.to_string(),
         }
     }
-    fn walk(lines: &mut Vec<String>, path: &str, a: &Value, b: &Value) {
+    fn currency<'a>(a: &'a Value, b: &'a Value) -> Option<&'a str> {
+        b["currency"].as_str().or(a["currency"].as_str())
+    }
+    fn walk(lines: &mut Vec<String>, path: &str, a: &Value, b: &Value, currency_of: Option<&str>) {
         if a == b || lines.len() >= 20 {
             return;
         }
@@ -376,14 +379,20 @@ pub(super) fn describe(before: &Value, after: &Value) -> String {
                 if matches!(key.as_str(), "version" | "kind" | "id") {
                     continue;
                 }
-                walk(lines, key, &a[key], &b[key]);
+                walk(lines, key, &a[key], &b[key], currency(a, b));
             }
         } else {
             let name = path.replace('_', " ");
-            lines.push(format!("{name}: {} → {}", label(a), label(b)));
+            let said = |value: &Value| match (value.as_i64(), currency_of) {
+                (Some(minor), Some(currency)) if path.ends_with("_minor") => {
+                    super::reply::amount(minor, currency)
+                }
+                _ => label(value),
+            };
+            lines.push(format!("{name}: {} → {}", said(a), said(b)));
         }
     }
     let mut lines = Vec::new();
-    walk(&mut lines, "item", before, after);
+    walk(&mut lines, "item", before, after, None);
     lines.join("\n")
 }
