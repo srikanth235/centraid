@@ -328,7 +328,7 @@ fn invalidate_snapshot(store: &super::Checked<super::DirStore>, key: &str) {
     }
 }
 
-fn refresh_value(
+pub(super) fn refresh_value(
     store: &super::Checked<super::DirStore>,
     key: &str,
     snapshot: Result<Value>,
@@ -545,6 +545,8 @@ pub fn refresh(
     words: &dyn Words,
     twelve: bool,
 ) -> Result<bool> {
+    let member_result =
+        super::member_widgets::refresh(connection, store, now_ms, zone, owner_vault_id, twelve);
     let snapshot = (|| {
         let hidden = super::CalendarVisibility::read(store)?.hidden;
         today(
@@ -561,7 +563,7 @@ pub fn refresh(
     // Evaluate Health even when Today failed; the snapshots have independent source reads.
     let health_result = refresh_health(connection, store, now_ms, zone, owner_vault_id, words);
     match (today_result, health_result) {
-        (Ok(today), Ok(health)) => Ok(today || health),
+        (Ok(today), Ok(health)) => Ok(member_result? || today || health),
         (Err(today), Ok(_)) => Err(today),
         (Ok(_), Err(health)) => Err(health),
         (Err(today), Err(health)) => {

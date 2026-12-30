@@ -36,6 +36,7 @@ room app_place key="people"
           item "Link to…" sym="Link" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/link-to
           item "New note" sym="FileText" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/note
           item "Merge" sym="Copy" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/merge
+          item "Add as widget" sym="Grid" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/widget
           item "History" sym="History" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/versions
           item "Select" sym="CheckCircle" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/select
         section
@@ -51,6 +52,7 @@ room app_place key="people"
             item "Link to…" sym="Link" #row/01900000-0000-7000-8000-000000000010/menu/link-to
             item "New note" sym="FileText" #row/01900000-0000-7000-8000-000000000010/menu/note
             item "Merge" sym="Copy" #row/01900000-0000-7000-8000-000000000010/menu/merge
+            item "Add as widget" sym="Grid" #row/01900000-0000-7000-8000-000000000010/menu/widget
             item "History" sym="History" #row/01900000-0000-7000-8000-000000000010/menu/versions
             item "Select" sym="CheckCircle" #row/01900000-0000-7000-8000-000000000010/menu/select
           section
@@ -65,6 +67,7 @@ room app_place key="people"
             item "Link to…" sym="Link" #row/01900000-0000-7000-8000-000000000020/menu/link-to
             item "New note" sym="FileText" #row/01900000-0000-7000-8000-000000000020/menu/note
             item "Merge" sym="Copy" #row/01900000-0000-7000-8000-000000000020/menu/merge
+            item "Add as widget" sym="Grid" #row/01900000-0000-7000-8000-000000000020/menu/widget
             item "History" sym="History" #row/01900000-0000-7000-8000-000000000020/menu/versions
             item "Select" sym="CheckCircle" #row/01900000-0000-7000-8000-000000000020/menu/select
           section
@@ -79,6 +82,7 @@ room app_place key="people"
             item "Link to…" sym="Link" #row/01900000-0000-7000-8000-000000000030/menu/link-to
             item "New note" sym="FileText" #row/01900000-0000-7000-8000-000000000030/menu/note
             item "Merge" sym="Copy" #row/01900000-0000-7000-8000-000000000030/menu/merge
+            item "Add as widget" sym="Grid" #row/01900000-0000-7000-8000-000000000030/menu/widget
             item "History" sym="History" #row/01900000-0000-7000-8000-000000000030/menu/versions
             item "Select" sym="CheckCircle" #row/01900000-0000-7000-8000-000000000030/menu/select
           section

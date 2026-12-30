@@ -310,6 +310,7 @@ pub fn is_id_column(table: &str, column: &str) -> bool {
             | ("occurrence", "series_id" | "place_id")
             | ("task", "id" | "series_id" | "section_id")
             | ("task_section", "id" | "list_id")
+            | ("widget", "id")
             | ("task_filter", "id")
             | ("task_filter_pick", "filter_id" | "pick_id")
             | ("activity", "id" | "type_id" | "place_id")

@@ -643,3 +643,43 @@ fn the_blob_scan_probe_catches_a_forced_reconcile_on_a_new_pin() {
     assert!(probe.load(std::sync::atomic::Ordering::Relaxed) > 0);
     centraid_vault::testdoor::clear_backup_blob_read_probe(rig.vault()).expect("clears probe");
 }
+
+#[test]
+fn a_restored_widget_keeps_its_recipe_and_reference_to_the_original_note() {
+    use centraid_vault::{Command, CommandStatus, Principal, commands::Registry};
+    use serde_json::json;
+
+    let rig = Rig::new("restored-widget");
+    let note = common::insert_note(rig.vault(), "Packing list").expect("note");
+    let recipe = json!({
+        "layout":"mix", "size":"large",
+        "parts":[
+            {"source":"note","style":"text","item_id":note},
+            {"source":"water","style":"number","button":"glass"}
+        ]
+    });
+    let result = rig
+        .vault()
+        .execute(
+            &Registry::with_system_commands().expect("registry"),
+            &Principal::owner("phone"),
+            &Command::new("vault.add_item", json!({"title":"Travel","recipe":recipe})),
+        )
+        .expect("create widget");
+    assert_eq!(
+        result.status,
+        CommandStatus::Executed,
+        "{:?}",
+        result.detail
+    );
+    let store = MemoryStore::new("desk");
+    rig.pair(&store);
+    let taken = rig.snapshot(T0);
+    let restored = restore_taken(&rig, &store, &taken);
+    assert_eq!(restored["widget"].len(), 1);
+    assert!(restored["widget"][0].contains(&note));
+    assert_eq!(
+        restored,
+        centraid_vault::backup::drill::dump(rig.vault()).expect("dump")
+    );
+}

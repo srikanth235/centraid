@@ -278,6 +278,7 @@ message RoomBlock {
   reserved "glance", "linked", "mentioned_in", "steps";
   oneof kind {
     RoomHero hero = 1;
+    MemberWidgetCard widget_preview = 110;
     RoomSection section = 2;
     RoomRow row = 3;
     RoomFacts facts = 4;
@@ -3198,6 +3199,7 @@ message RoomOpen {
   repeated string cannot_open = 13;
   // This phone's PDF renderer cannot say where words stand on a page: no screen offers to find any.
   bool no_pdf_search = 14;
+  bool can_pin_widget = 110;
 }
 
 message RoomSend {
@@ -3214,6 +3216,7 @@ message RoomRequest {
     RoomDeviceFacts facts = 4;
     // How far a model transfer has come, sent as it moves.
     RoomDownloadProgress progress = 5;
+    MemberWidgetRequest member_widgets = 110;
   }
 }
 
@@ -3261,6 +3264,7 @@ message RoomResponse {
   uint64 secure_epoch = 3;
   // How long an open Locker has before it locks itself; zero while it is locked.
   uint64 locks_in_ms = 4;
+  MemberWidgetResult member_widgets = 110;
 }
 
 // The device store (app-plane §10), through the core's key registry: a key that is not listed, or a
@@ -3322,6 +3326,7 @@ message ShellEffect {
     DeleteModelFile delete_model_file = 19;
     ShellSetAppIcon set_app_icon = 42;
     ShellCurrentLocation current_location = 43;
+    PinMemberWidget pin_widget = 110;
   }
 }
 
@@ -3781,4 +3786,103 @@ message ShareInResponse {
   repeated ShareInItem items = 1;
   // Ready to show once for this batch. Empty when the drain should stay quiet.
   string notice = 2;
+}
+
+enum MemberWidgetSize {
+  MEMBER_WIDGET_SIZE_UNSPECIFIED = 0;
+  MEMBER_WIDGET_SIZE_SMALL = 1;
+  MEMBER_WIDGET_SIZE_MEDIUM = 2;
+  MEMBER_WIDGET_SIZE_LARGE = 3;
+}
+
+enum MemberWidgetStyle {
+  MEMBER_WIDGET_STYLE_UNSPECIFIED = 0;
+  MEMBER_WIDGET_STYLE_LIST = 1;
+  MEMBER_WIDGET_STYLE_NUMBER = 2;
+  MEMBER_WIDGET_STYLE_PROGRESS = 3;
+  MEMBER_WIDGET_STYLE_COUNTDOWN = 4;
+  MEMBER_WIDGET_STYLE_TEXT = 5;
+  MEMBER_WIDGET_STYLE_PHOTO = 6;
+  MEMBER_WIDGET_STYLE_ROW = 7;
+}
+
+message MemberWidgetButton {
+  string text = 1;
+  string spoken = 2;
+  string token = 3;
+}
+
+message MemberWidgetLine {
+  MemberWidgetStyle style = 1;
+  string icon = 2;
+  string text = 3;
+  string detail = 4;
+  string spoken = 5;
+  optional uint32 percent = 6;
+  string photo_id = 7;
+  string open_token = 8;
+  MemberWidgetButton button = 9;
+}
+
+message MemberWidgetCard {
+  string id = 1;
+  MemberWidgetSize size = 2;
+  string title = 3;
+  string subtitle = 4;
+  repeated MemberWidgetLine lines = 5;
+  string more = 6;
+  string spoken = 7;
+  string open_token = 8;
+  MemberWidgetButton button = 9;
+  repeated int64 refresh_at_ms = 10;
+}
+
+message MemberWidgetPlacements {
+  repeated string ids = 1;
+}
+
+message MemberWidgetTap {
+  string id = 1;
+  string token = 2;
+}
+
+message MemberWidgetRequest {
+  string owner_vault_id = 1;
+  string time_zone = 2;
+  oneof operation {
+    MemberWidgetPlacements replace = 3;
+    MemberWidgetTap tap = 4;
+    bool refresh = 5;
+    string choices_after = 6;
+  }
+}
+
+message MemberWidgetChoice {
+  string id = 1;
+  string title = 2;
+  MemberWidgetSize size = 3;
+}
+
+message MemberWidgetChoices {
+  repeated MemberWidgetChoice items = 1;
+  string next = 2;
+}
+
+message MemberWidgetSnapshot {
+  string owner_vault_id = 1;
+  repeated MemberWidgetCard cards = 2;
+}
+
+message MemberWidgetResult {
+  MemberWidgetSnapshot snapshot = 1;
+  string open_room = 2;
+  string message = 3;
+  bool committed = 4;
+  MemberWidgetChoices choices = 5;
+}
+
+message PinMemberWidget {
+  string owner_vault_id = 1;
+  string id = 2;
+  MemberWidgetSize size = 3;
 }

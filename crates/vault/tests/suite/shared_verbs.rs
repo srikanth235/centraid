@@ -206,6 +206,9 @@ impl World {
                 return Ok(());
             }
             Kind::Thread => "INSERT INTO thread (id) VALUES (?1)",
+            Kind::Widget => {
+                r#"INSERT INTO widget (id,recipe) VALUES (?1,'{"size":"small","layout":"single","parts":[{"source":"water","style":"number"}]}')"#
+            }
             Kind::TaskFilter => "INSERT INTO task_filter (id) VALUES (?1)",
             Kind::LockerItem => "INSERT INTO locker_item (id, type) VALUES (?1, 'login')",
             Kind::Tag | Kind::Category | Kind::WorkoutKind | Kind::TouchKind | Kind::Relation => {

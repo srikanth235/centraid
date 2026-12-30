@@ -446,7 +446,7 @@ fn every_command_with_an_action_verb_is_an_action_and_no_system_command_is() {
         .filter(|command| verbs.contains(verb_of(command)) && !SYSTEM_COMMANDS.contains(command))
         .collect();
     let wrapped: BTreeSet<&str> = ACTIONS.iter().map(|action| action.command).collect();
-    assert_eq!(wanted.len(), 178);
+    assert_eq!(wanted.len(), 180);
     assert_eq!(wrapped, wanted);
     for action in ACTIONS {
         assert_eq!(

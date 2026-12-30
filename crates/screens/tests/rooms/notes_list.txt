@@ -38,6 +38,7 @@ room app_place key="notes"
             item "Attachments" sym="Paperclip" #starred/01900000-0000-7000-8000-000000001020/menu/attachments
             item "Linked" sym="Layers" #starred/01900000-0000-7000-8000-000000001020/menu/linked
             item "Properties" sym="List" #starred/01900000-0000-7000-8000-000000001020/menu/properties
+            item "Add as widget" sym="Grid" #starred/01900000-0000-7000-8000-000000001020/menu/widget
             item "History" sym="History" #starred/01900000-0000-7000-8000-000000001020/menu/versions
             item "Select" sym="CheckCircle" #starred/01900000-0000-7000-8000-000000001020/menu/select
           section
@@ -54,6 +55,7 @@ room app_place key="notes"
             item "Attachments" sym="Paperclip" #note/01900000-0000-7000-8000-000000001032/menu/attachments
             item "Linked" sym="Layers" #note/01900000-0000-7000-8000-000000001032/menu/linked
             item "Properties" sym="List" #note/01900000-0000-7000-8000-000000001032/menu/properties
+            item "Add as widget" sym="Grid" #note/01900000-0000-7000-8000-000000001032/menu/widget
             item "History" sym="History" #note/01900000-0000-7000-8000-000000001032/menu/versions
             item "Select" sym="CheckCircle" #note/01900000-0000-7000-8000-000000001032/menu/select
           section
@@ -69,6 +71,7 @@ room app_place key="notes"
             item "Attachments" sym="Paperclip" #note/01900000-0000-7000-8000-000000001031/menu/attachments
             item "Linked" sym="Layers" #note/01900000-0000-7000-8000-000000001031/menu/linked
             item "Properties" sym="List" #note/01900000-0000-7000-8000-000000001031/menu/properties
+            item "Add as widget" sym="Grid" #note/01900000-0000-7000-8000-000000001031/menu/widget
             item "History" sym="History" #note/01900000-0000-7000-8000-000000001031/menu/versions
             item "Select" sym="CheckCircle" #note/01900000-0000-7000-8000-000000001031/menu/select
           section
@@ -84,6 +87,7 @@ room app_place key="notes"
             item "Attachments" sym="Paperclip" #note/01900000-0000-7000-8000-000000001030/menu/attachments
             item "Linked" sym="Layers" #note/01900000-0000-7000-8000-000000001030/menu/linked
             item "Properties" sym="List" #note/01900000-0000-7000-8000-000000001030/menu/properties
+            item "Add as widget" sym="Grid" #note/01900000-0000-7000-8000-000000001030/menu/widget
             item "History" sym="History" #note/01900000-0000-7000-8000-000000001030/menu/versions
             item "Select" sym="CheckCircle" #note/01900000-0000-7000-8000-000000001030/menu/select
           section

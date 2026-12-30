@@ -155,6 +155,7 @@ pub mod shared;
 pub mod snooze;
 pub mod tags;
 pub mod vault;
+pub mod widgets;
 
 /// A sentence with holes (`{name}`) filled in, once, by name. A hole the
 /// sentence lacks is ignored and a hole left unfilled stays visible in the

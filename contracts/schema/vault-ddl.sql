@@ -543,6 +543,12 @@ CREATE INDEX water_by_day ON reading(person_id, water_day, at, id) WHERE metric 
 -- index water_by_size on reading
 CREATE INDEX water_by_size ON reading(person_id, context, at, id) WHERE metric = 'water_ml';
 
+-- index widget_by_layout on widget
+CREATE INDEX widget_by_layout ON widget(layout);
+
+-- index widget_by_size on widget
+CREATE INDEX widget_by_size ON widget(size);
+
 -- index workout_running on activity
 CREATE INDEX workout_running ON activity(kind, starts DESC, id DESC) WHERE ends IS NULL;
 
@@ -1797,6 +1803,21 @@ CREATE TABLE vocab (
   code   TEXT NOT NULL CHECK (code GLOB '[a-z]*' AND code NOT GLOB '*[^a-z0-9_-]*'),
   PRIMARY KEY (domain, code)
 ) STRICT, WITHOUT ROWID;
+
+-- table widget on widget
+CREATE TABLE widget (
+  id     BLOB PRIMARY KEY CHECK (length(id) = 16),
+  kind   TEXT GENERATED ALWAYS AS ('widget') VIRTUAL,
+  recipe TEXT NOT NULL CHECK (length(recipe) <= 4096 AND json_valid(recipe)
+      AND json_type(recipe,'$.parts') IS 'array' AND json_array_length(recipe,'$.parts') BETWEEN 1 AND 6),
+  size   TEXT GENERATED ALWAYS AS (json_extract(recipe,'$.size')) STORED NOT NULL,
+  size_domain TEXT GENERATED ALWAYS AS ('widget_size') VIRTUAL,
+  layout TEXT GENERATED ALWAYS AS (json_extract(recipe,'$.layout')) STORED NOT NULL,
+  layout_domain TEXT GENERATED ALWAYS AS ('widget_layout') VIRTUAL,
+  FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
+  FOREIGN KEY (size, size_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
+  FOREIGN KEY (layout, layout_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
+) STRICT;
 
 -- table workout_exercise on workout_exercise
 CREATE TABLE workout_exercise (

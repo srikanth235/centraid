@@ -2493,6 +2493,12 @@ impl HandleState {
                 ))))
             }
             // THE APP PLANE: a room by key and a room's events, and the notification service.
+            K::Room(wire::RoomRequest {
+                kind: Some(wire::room_request::Kind::MemberWidgets(request)),
+            }) => Ok(response(wire::response::Kind::Room(wire::RoomResponse {
+                member_widgets: Some(self.member_widget_request(request)?),
+                ..Default::default()
+            }))),
             K::Room(request) => {
                 let host = self.rooms.get().ok_or_else(|| CoreError::Unsupported {
                     type_url: "centraid.core.v1.RoomRequest".to_owned(),

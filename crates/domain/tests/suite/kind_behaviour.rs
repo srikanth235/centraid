@@ -25,6 +25,7 @@ fn trash_read(name: &str) -> &'static Read<Trashed> {
         "photos.trash" => &apps::photos::TRASH,
         "reminders.trash" => &apps::reminders::TRASH,
         "shared.trash" => &apps::shared::TRASH,
+        "widgets.trash" => &apps::widgets::TRASH,
         other => panic!("a Trash read this test does not know: {other}"),
     }
 }
@@ -55,6 +56,7 @@ fn make(world: &World, kind: &str) -> Option<String> {
             }),
         ),
         "folder" | "album" | "notebook" | "list" | "task_list" | "calendar" => container(world, kind),
+        "widget" => world.made("vault.add_item",json!({"title":"My glass","recipe":{"size":"small","layout":"single","parts":[{"source":"water","style":"number"}]}})),
         "task_filter" => world.made("task_filter.create", json!({ "title": "Charter filter" })),
         "photo" => world.made(
             "photo.add",

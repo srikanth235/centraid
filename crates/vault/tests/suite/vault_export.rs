@@ -1124,3 +1124,61 @@ fn duplicate_owner_titles_keep_separate_originals_and_only_live_owners_are_expor
     assert!(!has_bytes(&zip, b"Private owner"));
     assert!(!has_bytes(&zip, b"private original"));
 }
+
+#[test]
+fn widget_recipes_have_history_and_export_only_the_live_choices() {
+    let w = World::new();
+    let recipe = json!({"size":"small","layout":"single","parts":[{"source":"water","style":"number","button":"glass"}]});
+    let id = w.id(
+        "vault.add_item",
+        json!({"title":"My water","recipe":recipe}),
+    );
+    let version = || w.one::<i64>("SELECT edit_version FROM entity WHERE id=?1", &[&id]);
+    let saved = version();
+    let mut changed = recipe.clone();
+    changed["size"] = json!("large");
+    w.ok(
+        "vault.edit_item",
+        json!({"id":id,"expected_rev":saved,"title":"Renamed","recipe":changed}),
+    );
+    w.refused(
+        "vault.edit_item",
+        json!({"id":id,"expected_rev":saved,"title":"Stale","recipe":recipe}),
+    );
+    let archive =
+        || serde_json::from_slice::<Value>(find(&w.all().1, "Widgets.jsonl")).expect("a recipe");
+    assert_eq!(archive()["recipe"]["size"], "large");
+    w.ok("history.undo", json!({"id":id,"seq":version()}));
+    let exported = archive();
+    assert_eq!(exported["title"], "My water");
+    assert_eq!(exported["recipe"]["size"], "small");
+    assert_eq!(exported["recipe"]["parts"][0]["button"], "glass");
+    assert!(exported.get("placement").is_none());
+    w.ok("entity.trash", json!({"id":id}));
+    assert!(w.all().1.iter().all(|(name, _)| name != "Widgets.jsonl"));
+    w.ok("entity.restore", json!({"id":id}));
+    assert_eq!(archive(), exported);
+}
+
+#[test]
+fn widget_recipes_refuse_fake_sources_code_dead_items_and_undrawable_parts() {
+    let w = World::new();
+    let note = w.note("An ordinary note");
+    let attempt = |part: Value| json!({"title":"Example","recipe":{"layout":"single","size":"medium","parts":[part]}});
+    for part in [
+        json!({"source":"locker_item","style":"text"}),
+        json!({"source":"cycle_day","style":"row"}),
+        json!({"source":"note","item_id":note,"style":"number"}),
+        json!({"source":"goal","item_id":note,"style":"progress"}),
+        json!({"source":"note","item_id":note,"style":"text","off":true}),
+        json!({"source":"note","item_id":note,"style":"text","script":"anything"}),
+        json!({"source":"water","style":"number","button":"taken"}),
+    ] {
+        w.refused("vault.add_item", attempt(part));
+    }
+    assert_eq!(w.one::<i64>("SELECT count(*) FROM widget", &[]), 0);
+    let valid = attempt(json!({"source":"note","item_id":note,"style":"text"}));
+    w.ok("vault.add_item", valid.clone());
+    w.ok("entity.trash", json!({"id":note}));
+    w.refused("vault.add_item", valid);
+}

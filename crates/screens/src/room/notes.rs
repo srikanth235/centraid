@@ -247,6 +247,7 @@ fn note_menu<'a>(sel: &'a mut Sel, at: &str, id: &str, starred: bool) -> ItemMen
             "List",
             Handler::Open(format!("{page}/properties")),
         )
+        .widget()
         .history(&page)
 }
 

@@ -43,6 +43,7 @@ pub(crate) mod location;
 pub mod locker;
 mod locker_import;
 pub mod locker_tiles;
+mod member_widgets;
 pub mod mention;
 pub mod money;
 pub(crate) mod money_metrics;

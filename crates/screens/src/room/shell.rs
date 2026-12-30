@@ -79,6 +79,7 @@ pub fn registry_with(secrets: &VaultSecrets) -> Registry {
         .merge(super::home::registry())
         .merge(super::home_add::registry())
         .merge(super::setup::registry())
+        .merge(super::member_widgets::registry())
         .merge(super::snooze::registry())
 }
 
@@ -343,6 +344,15 @@ impl RoomScreen for Settings {
         .mark(blocks::glyph_mark("Sliders", "graphite"))
         .chevron()
         .into_block();
+        let widgets_row = blocks::row(
+            &mut b.sel,
+            "row/widgets",
+            &settings_words::settings_widgets(EN),
+            Handler::Open(super::member_widgets::ROOT.into()),
+        )
+        .mark(blocks::glyph_mark("Grid", "graphite"))
+        .chevron()
+        .into_block();
         let apps_row = blocks::row(
             &mut b.sel,
             "row/apps",
@@ -407,6 +417,7 @@ impl RoomScreen for Settings {
             )
             .style(wire::RoomSectionStyle::Eyebrow)
             .block(apps_row)
+            .block(widgets_row)
             .block(setup_row)
             .into_block(),
             blocks::section(

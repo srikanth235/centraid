@@ -108,6 +108,10 @@ pub trait Door {
         false
     }
 
+    fn can_pin_widget(&self) -> bool {
+        false
+    }
+
     fn has_camera(&self) -> bool {
         true
     }

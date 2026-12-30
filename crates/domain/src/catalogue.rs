@@ -16,6 +16,32 @@ const fn restore_repeat(qualifier: &'static str, inverse: &'static str) -> Actio
 
 pub const ACTIONS: &[ActionDecl] = &[
     act(
+        "vault",
+        "add_item",
+        "vault.add_item",
+        &[
+            mint("id"),
+            req("recipe", Ty::Object),
+            req("title", Ty::Text),
+        ],
+    )
+    .q("widget")
+    .pair("entity.trash")
+    .hand(Handoff::Open),
+    act(
+        "vault",
+        "edit_item",
+        "vault.edit_item",
+        &[
+            req("expected_rev", Ty::Int),
+            req("id", Ty::Text),
+            req("recipe", Ty::Object),
+            req("title", Ty::Text),
+        ],
+    )
+    .q("widget")
+    .hand(Handoff::Open),
+    act(
         "goal",
         "add",
         "goal.add",

@@ -1020,6 +1020,23 @@ CREATE TABLE task_filter (
 ) STRICT;
 CREATE INDEX task_filter_by_due ON task_filter(due);
 CREATE INDEX task_filter_by_sort ON task_filter(sort);
+
+CREATE TABLE widget (
+  id     BLOB PRIMARY KEY CHECK (length(id) = 16),
+  kind   TEXT GENERATED ALWAYS AS ('widget') VIRTUAL,
+  recipe TEXT NOT NULL CHECK (length(recipe) <= 4096 AND json_valid(recipe)
+      AND json_type(recipe,'$.parts') IS 'array' AND json_array_length(recipe,'$.parts') BETWEEN 1 AND 6),
+  size   TEXT GENERATED ALWAYS AS (json_extract(recipe,'$.size')) STORED NOT NULL,
+  size_domain TEXT GENERATED ALWAYS AS ('widget_size') VIRTUAL,
+  layout TEXT GENERATED ALWAYS AS (json_extract(recipe,'$.layout')) STORED NOT NULL,
+  layout_domain TEXT GENERATED ALWAYS AS ('widget_layout') VIRTUAL,
+  FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
+  FOREIGN KEY (size, size_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
+  FOREIGN KEY (layout, layout_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
+) STRICT;
+CREATE INDEX widget_by_size ON widget(size);
+CREATE INDEX widget_by_layout ON widget(layout);
+
 CREATE TABLE task_filter_pick (
   filter_id BLOB NOT NULL REFERENCES task_filter(id) ON DELETE CASCADE CHECK (length(filter_id) = 16),
   pick_id   BLOB NOT NULL CHECK (length(pick_id) = 16),
@@ -1985,7 +2002,7 @@ INSERT INTO entity_kind (code, linkable, may_be_top, may_be_named, may_be_unname
   ('medicine',0,1,1,0),
   ('cycle_day',0,1,0,1),
   ('food_entry',0,1,1,0),
-  ('calendar',0,1,1,1), ('task_filter',0,1,1,0);
+  ('calendar',0,1,1,1), ('task_filter',0,1,1,0), ('widget',0,1,1,0);
 
 -- Where each kind may sit. A concept's parent is of its own kind.
 INSERT INTO home_shape (kind, home_kind, shallow) VALUES
@@ -2048,6 +2065,9 @@ INSERT INTO vocab (domain, code) VALUES
   ('event_guest_role','required'), ('event_guest_role','optional'), ('event_guest_role','non-participant'),
   ('event_guest_status','needs-action'), ('event_guest_status','accepted'), ('event_guest_status','declined'), ('event_guest_status','tentative'),
   ('task_anchor','scheduled'), ('task_anchor','completion'),
+  ('widget_size','small'), ('widget_size','medium'), ('widget_size','large'),
+  ('widget_layout','single'), ('widget_layout','morning'), ('widget_layout','week'),
+  ('widget_layout','evening'), ('widget_layout','mix'),
   ('task_filter_due','any'), ('task_filter_due','overdue'), ('task_filter_due','today'),
   ('task_filter_due','week'), ('task_filter_due','month'), ('task_filter_due','none'),
   ('task_filter_sort','date'), ('task_filter_sort','priority'), ('task_filter_sort','name'),

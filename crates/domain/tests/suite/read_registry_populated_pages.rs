@@ -495,6 +495,7 @@ fn parameter_value(
                         )?)
                     })
                     .expect("a seeded Locker type"),
+                "source" if decl.name == "widgets.choices" => "note".to_owned(),
                 "system" => "files".to_owned(),
                 "metric" => ids.reading_metric.clone(),
                 "low" | "from_day" => "2020-01-01".to_owned(),
@@ -680,6 +681,15 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         "task_filter.create",
         json!({ "title": "Audit filter", "lists": [task_list] }),
     );
+    for n in 0..51 {
+        let id = world.made(
+            "vault.add_item",
+            json!({"title":format!("Glass {n}"),"recipe":{"size":"small","layout":"single","parts":[{"source":"water","style":"number"}]}}),
+        );
+        if n == 0 {
+            world.ok("entity.trash", json!({"id":id}));
+        }
+    }
     let ids = world.seed_year3();
     let mut bills =
         seed_scoped_page_boundaries(&world, &folder, &notebook, &people_list, &task_list, &album);
@@ -1281,6 +1291,8 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "reminders.in_list",
                 "reminders.sections",
                 "shared.trashed_with",
+                "widgets.saved",
+                "widgets.choices",
             ],
         "expected the known high-volume or scoped walks to cross at least one page bound; remaining reads are smaller for these selected fixtures: {crossed_reads:?}"
     );

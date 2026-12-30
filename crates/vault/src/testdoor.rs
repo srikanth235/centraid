@@ -894,3 +894,40 @@ pub fn remove_backup_blob_tracking(
     )?;
     Ok(())
 }
+
+pub struct WidgetTotals {
+    pub water_entries: i64,
+    pub open_reminders: i64,
+    pub recorded_doses: i64,
+}
+
+pub fn widget_totals(vault: &crate::Vault) -> crate::Result<WidgetTotals> {
+    vault.read(|db| {
+        Ok(db.query_row(
+            "SELECT (SELECT count(*) FROM reading WHERE metric='water_ml'),
+                (SELECT count(*) FROM task WHERE status='open'),
+                (SELECT count(*) FROM medicine_dose)",
+            [],
+            |r| {
+                Ok(WidgetTotals {
+                    water_entries: r.get(0)?,
+                    open_reminders: r.get(1)?,
+                    recorded_doses: r.get(2)?,
+                })
+            },
+        )?)
+    })
+}
+
+pub fn interrupt_water_log(vault: &crate::Vault, fail: bool) -> crate::Result<()> {
+    vault.commit(|tx| {
+        tx.connection().execute_batch(if fail {
+            "CREATE TEMP TRIGGER refuse_drink BEFORE INSERT ON reading
+             WHEN NEW.metric='water_ml' BEGIN SELECT RAISE(ABORT,'Full'); END;"
+        } else {
+            "DROP TRIGGER refuse_drink;"
+        })?;
+        Ok(())
+    })?;
+    Ok(())
+}

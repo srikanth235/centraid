@@ -26,6 +26,7 @@ impl CalendarVisibility {
 }
 
 pub mod inbox;
+pub mod member_widgets;
 pub mod open_url;
 pub mod registry;
 pub mod store;
@@ -141,6 +142,7 @@ impl crate::handle::HandleState {
             key if crate::notify::owns(key) => self.notify_push(),
             HIDDEN_CALENDARS_KEY => self.refresh_visible_widgets(),
             "settings.appearance" => self.events().invalidate("appearance"),
+            "widget.member" => self.events().invalidate("widget.snapshots"),
             "widget.today" => self.events().invalidate("widget.today"),
             "widget.health" => self.events().invalidate("widget.health"),
             _ => {}

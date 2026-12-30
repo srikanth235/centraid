@@ -148,6 +148,9 @@ impl VaultExportSnapshot {
                 }
             })
             .collect();
+        if let Some(widgets) = super::widget::export(connection)? {
+            entries.push(("Widgets.jsonl".to_owned(), widgets));
+        }
         if let Some(links) = connections(connection, &notes, &photos)? {
             entries.push(("Connections.json".to_owned(), links));
         }

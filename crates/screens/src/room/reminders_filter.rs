@@ -216,12 +216,14 @@ fn answers_args(door: &dyn Door, wanted: &Wanted) -> Args {
 }
 
 fn menu<'a>(sel: &'a mut Sel, at: &str, id: &str) -> ItemMenu<'a> {
-    ItemMenu::new(sel, at, id).own(
-        "edit",
-        &words::edit_filter(EN),
-        "Pencil",
-        Handler::Open(format!("{}/edit", route(id))),
-    )
+    ItemMenu::new(sel, at, id)
+        .own(
+            "edit",
+            &words::edit_filter(EN),
+            "Pencil",
+            Handler::Open(format!("{}/edit", route(id))),
+        )
+        .widget()
 }
 
 /// The add row for a filter, under the filters or, while there are none, under the lists.
