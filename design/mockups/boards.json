@@ -652,7 +652,7 @@
           ]
         },
         {
-          "title": "Widgets you make (target)",
+          "title": "Widgets you make",
           "boards": [
             {"name": "WidgetMenu", "title": "1 · Add a list as a widget, from its menu"},
             {"name": "WidgetNew", "title": "1 · Choose its size and see it"},

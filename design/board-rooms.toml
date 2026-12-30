@@ -2314,22 +2314,22 @@ reach = "manual: on Food tap Add food"
 reach = "manual: in Health's More tap Water"
 
 [WidgetMenu]
-reach = "manual: not built yet (target)"
+reach = "manual: in Reminders open a list and tap More"
 
 [WidgetNew]
-reach = "manual: not built yet (target)"
+reach = "manual: in a list menu tap Add as widget"
 
 [WidgetPlace]
-reach = "manual: not built yet (target)"
+reach = "manual: save a widget or open its placement instructions in Settings, Widgets"
 
 [WidgetSmall]
-reach = "manual: not built yet (target)"
+reach = "manual: place small widgets made from a list, goal, person, water, note and album"
 
 [WidgetMorning]
-reach = "manual: not built yet (target)"
+reach = "manual: in Settings, Widgets choose Morning or edit the saved Morning widget"
 
 [WidgetsYours]
-reach = "manual: not built yet (target)"
+reach = "manual: in Settings tap Widgets"
 
 [WidgetHome]
-reach = "manual: not built yet (target)"
+reach = "manual: on the phone’s Home Screen place Morning, a reminder list and water"

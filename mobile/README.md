@@ -121,3 +121,11 @@ The script marks its sample directory and supplies a development seed at launch.
 ## Finding the implementation
 
 Start at the [Android session](androidApp/src/main/kotlin/org/centraid/android/session/AppSession.kt) or [iOS shell](iosApp/Sources/ShellModel.swift). The [Kotlin binding](core/src/jnaMain) and [Swift binding](iosApp/Sources/Core.swift) call the same [C ABI](../crates/core-ffi/CONTRACT.md). Keep vault writes in Rust and platform-specific effects in the native app.
+
+### Home Screen widgets
+
+The phone gallery offers Today, Reminders, Health and Your widget. For Your widget, use Settings → Widgets or choose Add as widget from a reminder list, saved filter, note, person, savings goal or album. The [room](../crates/screens/src/room/member_widgets) supplies the preview, controls and placement instructions. Saving a recipe updates its placed copies. Each phone keeps its own placements.
+
+The [Rust widget protocol](../crates/core/src/device/member_widgets.rs) supplies the rendered rows, action tokens and refresh boundaries. The [Android provider](androidApp/src/main/kotlin/org/centraid/android/glance/WidgetReceivers.kt) runs private button broadcasts through the existing app session. Android launchers can disable widgets on force-stop. Open Centraid to resume updates. The [iPhone extension](iosApp/Widgets/YourWidget.swift) reads a protected display snapshot. Its [intents](iosApp/Shared/MemberWidgets.swift) hand the operation to the app. If a newly selected card has no current snapshot, Refresh asks the app for a fresh one.
+
+Test button delivery with the app closed and a disposable vault. Confirm a single entry after repeating the same tap, cancellation of stale actions after a vault change, and removal of the last copy. Only the original token for a visible button can request a write. Never replay a failed gesture. Quick Add opens a draft.
