@@ -72,6 +72,14 @@ impl Writing {
         writing
     }
 
+    pub fn accept_edit(&mut self, seq: u64) -> bool {
+        if seq <= self.accepted_seq {
+            return false;
+        }
+        self.accepted_seq = seq;
+        true
+    }
+
     pub fn title(&self) -> &str {
         &self.title
     }

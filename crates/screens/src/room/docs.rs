@@ -2184,15 +2184,18 @@ impl DocDetail {
         if tag == "editor" {
             return Some(match input {
                 Input::Canvas(wire::room_canvas_event::Kind::NoteEdit(edited)) => {
-                    edit.writing.accepted_seq = edited.seq;
-                    if edit.writing.typed("", &edited.body, edited.caret) {
+                    if edit.writing.accept_edit(edited.seq)
+                        && edit.writing.typed("", &edited.body, edited.caret)
+                    {
                         self.autosave(e.door)
                     } else {
                         Outcome::default()
                     }
                 }
                 Input::Canvas(wire::room_canvas_event::Kind::NoteFormat(asked)) => {
-                    edit.writing.accepted_seq = asked.seq;
+                    if !edit.writing.accept_edit(asked.seq) {
+                        return Some(Outcome::default());
+                    }
                     match edit.writing.format(asked, ASKS) {
                         Did::Nothing | Did::Photo => Outcome::default(),
                         Did::Ask(route) => Outcome::push(&route),

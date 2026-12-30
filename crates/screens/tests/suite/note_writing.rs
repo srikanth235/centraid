@@ -449,6 +449,72 @@ fn a_document_is_written_with_the_same_keys_and_no_insert() {
     }
 }
 
+fn delayed_input(page: &mut Page<'_>) {
+    let early = canvas(wire::room_canvas_event::Kind::NoteEdit(
+        wire::RoomNoteEdited {
+            title: page.editor().title.clone(),
+            body: "Old".to_owned(),
+            seq: 1,
+            rev: page.editor().rev,
+            caret: 3,
+        },
+    ));
+    page.seq = 1;
+    page.write("Now‸");
+    page.event(early);
+    assert_eq!(page.editor().body, "Now");
+    assert_eq!(page.editor().accepted_seq, 2);
+
+    let key = canvas(wire::room_canvas_event::Kind::NoteFormat(
+        wire::RoomNoteFormatted {
+            format: Key::Strike as i32,
+            start: 0,
+            end: 3,
+            seq: 3,
+            rev: page.editor().rev,
+        },
+    ));
+    page.event(key.clone());
+    page.event(key);
+    assert_eq!(page.editor().body, "~~Now~~");
+    assert_eq!(page.editor().accepted_seq, 3);
+    page.seq = page.editor().accepted_seq;
+    page.write("~~Now~~ and later‸");
+    assert_eq!(page.editor().accepted_seq, 4);
+}
+
+#[test]
+fn delayed_input_cannot_replace_newer_words_in_a_note() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "late-note");
+    let key = note(&handle, "First");
+    let mut page = Page::new(&handle, &key);
+    delayed_input(&mut page);
+    assert_eq!(page.kept(), "~~Now~~ and later");
+}
+
+#[test]
+fn delayed_input_cannot_replace_newer_words_in_a_document() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "late-doc");
+    let made = command(
+        &handle,
+        "document.create_text",
+        json!({ "title": "Trip.md", "body_text": "First", "media_type": "text/markdown" }),
+        "doc",
+    );
+    let key = format!("docs/doc/{}", made["id"].as_str().unwrap());
+    let mut page = Page::new(&handle, &key);
+    page.event(tap("body/open"));
+    delayed_input(&mut page);
+    let mut reopened = Page::new(&handle, &key);
+    reopened.event(tap("body/open"));
+    assert_eq!(reopened.editor().body, "~~Now~~ and later");
+    assert_eq!(reopened.editor().accepted_seq, 0);
+    reopened.write("Another day‸");
+    assert_eq!(reopened.editor().body, "Another day");
+}
+
 #[test]
 fn undo_takes_back_a_sentence_a_return_and_a_run_of_deleting_and_redo_brings_them_back() {
     let dir = tempfile::tempdir().expect("tempdir");

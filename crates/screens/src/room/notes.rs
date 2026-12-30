@@ -2257,15 +2257,18 @@ impl RoomScreen for NoteEditor {
         if tag == "editor" {
             match input {
                 Input::Canvas(wire::room_canvas_event::Kind::NoteEdit(edit)) => {
-                    self.writing.accepted_seq = edit.seq;
-                    if !self.writing.typed(&edit.title, &edit.body, edit.caret) {
+                    if !self.writing.accept_edit(edit.seq)
+                        || !self.writing.typed(&edit.title, &edit.body, edit.caret)
+                    {
                         return Outcome::default();
                     }
                     self.typed_over(edit.rev);
                     return self.autosave(e.door);
                 }
                 Input::Canvas(wire::room_canvas_event::Kind::NoteFormat(asked)) => {
-                    self.writing.accepted_seq = asked.seq;
+                    if !self.writing.accept_edit(asked.seq) {
+                        return Outcome::default();
+                    }
                     self.typed_over(asked.rev);
                     let did = self.writing.format(asked, ASKS);
                     return self.after(e.door, did);
