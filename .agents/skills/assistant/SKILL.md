@@ -19,7 +19,7 @@ Chat helps a member act on their own vault. Inference stays on the phone. The mo
 The owner’s rules of 2026-12-30 (#1301), drawn on the Chat boards:
 
 - **The answer comes first**, in one or two short sentences. Below it stands at most one thing: a graph, a list, photos, a change to confirm or a choice. Then at most three buttons.
-- **Rust writes every sentence about the member’s own things** from values it read. The model’s words appear only in open conversation and about a file the member attached, with the line that says they can be wrong. Found items are shown, never described by the model.
+- **Rust writes every sentence about the member’s own things** from values it read. The model’s words appear only in open conversation and about a file the member attached, with one line that says they can be wrong, under the last of several in a row. Found items are shown, never described by the model.
 - State facts only. No praise, advice or guess. Never fill in a time the member did not say.
 - The command and what came back choose the kind of reply, never the member’s words. One small table is the exception: questions that no command can answer yet.
 - A button works without the model and changes the same answer in place. Only a typed question adds a message.
