@@ -105,6 +105,22 @@ pub fn css_roles(tokens: &Tokens) -> Vec<CssRole> {
             dark: value.clone(),
         });
     }
+    for (id, ground) in &tokens.widget {
+        for (part, value) in &ground.colours()[..7] {
+            out.push(CssRole {
+                name: format!("widget-{id}-{part}"),
+                light: (*value).to_owned(),
+                dark: (*value).to_owned(),
+            });
+        }
+        for (part, role) in [("quiet", &ground.quiet), ("quiet-dim", &ground.quiet_dim)] {
+            out.push(CssRole {
+                name: format!("widget-{id}-{part}"),
+                light: role.light.clone(),
+                dark: role.dark.clone(),
+            });
+        }
+    }
     for (id, value) in &tokens.brand {
         out.push(CssRole {
             name: format!("brand-{id}"),
@@ -945,6 +961,11 @@ fn token_hexes(tokens: &Tokens) -> (BTreeSet<String>, BTreeSet<String>) {
     }
     for value in tokens.list.values().chain(tokens.brand.values()) {
         put(&mut all, value);
+    }
+    for ground in tokens.widget.values() {
+        for (_, value) in ground.colours() {
+            put(&mut all, value);
+        }
     }
     for role in tokens.board.values() {
         put(&mut all, &role.light);
