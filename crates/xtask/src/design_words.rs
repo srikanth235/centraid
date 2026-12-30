@@ -40,7 +40,7 @@ pub const OTHER_SOURCES: [(&str, &str); 10] = [
 
 /// Member name to the Rust key. Exactly the words a native kit view reads; a
 /// word nothing native draws stays Rust's alone.
-const CONSTANTS: [(&str, &str); 112] = [
+const CONSTANTS: [(&str, &str); 111] = [
     ("ADD_ATTACHMENT", "kit_add_attachment"),
     ("ALL_DAY", "all_day"),
     ("BACK", "back"),
@@ -106,7 +106,6 @@ const CONSTANTS: [(&str, &str); 112] = [
     ("NOTE_EDITOR_BODY", "notes::field_body"),
     ("NOTE_EDITOR_BODY_HINT", "notes::field_body_hint"),
     ("OPEN", "kit_open"),
-    ("OPEN_CENTRAID", "room::widget_open_centraid"),
     ("OPEN_DAY_PROMPT", "room::open_day_prompt"),
     ("OPENING", "kit_opening"),
     ("PAUSE", "kit_pause"),

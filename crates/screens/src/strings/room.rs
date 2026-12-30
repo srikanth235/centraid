@@ -61,7 +61,6 @@ catalog! {
     plain notify_anniversary = ("Anniversary", "Anniversary");
     plain notify_date = ("Date", "Date");
     plain widget_today = ("Today", "Today");
-    plain widget_open_centraid = ("Open Centraid", "Open Centraid");
     plain open_day_prompt = ("Open Centraid to see your day.", "Open Centraid to see your day.");
     plain whats_next_intent_title = ("What’s next", "What’s next");
     plain widget_up_next_description = ("Today’s events and reminders.", "Today’s events and reminders.");
