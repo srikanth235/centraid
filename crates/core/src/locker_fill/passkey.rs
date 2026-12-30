@@ -3,7 +3,8 @@
 //!
 //! The signature counter is always 0. The same key can answer from a restored phone, so any count it gave
 //! would be wrong there, and 0 is how the standard says that none is kept. The key travels in the vault's
-//! backup, so it is always eligible for backup and is called backed up only once a gateway holds it.
+//! backup, so it is always eligible for backup. It is called backed up once a gateway holds it, and on the
+//! iPhone always: see [`super::backup`].
 
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair as _};
@@ -47,7 +48,7 @@ pub(crate) struct Signed {
     pub(crate) signature: Vec<u8>,
 }
 
-pub(crate) fn make(site: &str) -> Result<Made, Unusable> {
+pub(crate) fn make(site: &str, backed_up: bool) -> Result<Made, Unusable> {
     let random = SystemRandom::new();
     let mut credential_id = vec![0_u8; CREDENTIAL_ID_BYTES];
     aws_lc_rs::rand::fill(&mut credential_id).map_err(|_| Unusable)?;
@@ -56,13 +57,8 @@ pub(crate) fn make(site: &str) -> Result<Made, Unusable> {
     let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, key.as_ref())
         .map_err(|_| Unusable)?;
     let point = point_of(&pair)?;
-    let authenticator_data = registration_data(
-        site,
-        PRESENT | VERIFIED | BACKUP_ELIGIBLE,
-        &[0; 16],
-        &credential_id,
-        &point,
-    )?;
+    let authenticator_data =
+        registration_data(site, flags_of(backed_up), &[0; 16], &credential_id, &point)?;
     let mut public_key = PUBLIC_KEY_HEAD.to_vec();
     public_key.extend_from_slice(&point);
     Ok(Made {
@@ -83,11 +79,7 @@ pub(crate) fn sign(
     let key = Zeroizing::new(URL_SAFE_NO_PAD.decode(secret).map_err(|_| Unusable)?);
     let pair =
         EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &key).map_err(|_| Unusable)?;
-    let mut flags = PRESENT | VERIFIED | BACKUP_ELIGIBLE;
-    if backed_up {
-        flags |= BACKED_UP;
-    }
-    let authenticator_data = sign_in_data(site, flags);
+    let authenticator_data = sign_in_data(site, flags_of(backed_up));
     let signature = pair
         .sign(
             &SystemRandom::new(),
@@ -98,6 +90,11 @@ pub(crate) fn sign(
         authenticator_data,
         signature: signature.as_ref().to_vec(),
     })
+}
+
+const fn flags_of(backed_up: bool) -> u8 {
+    let kept = if backed_up { BACKED_UP } else { 0 };
+    PRESENT | VERIFIED | BACKUP_ELIGIBLE | kept
 }
 
 fn point_of(pair: &EcdsaKeyPair) -> Result<[u8; POINT_BYTES], Unusable> {
@@ -274,7 +271,9 @@ mod tests {
 
     #[test]
     fn a_passkey_made_here_signs_what_another_library_verifies() {
-        let made = make("harbour-rail.example").expect("made");
+        let made = make("harbour-rail.example", false).expect("made");
+        let kept = make("harbour-rail.example", true).expect("made");
+        assert_eq!(kept.authenticator_data[32], 0x5d);
         let point = &made.public_key[PUBLIC_KEY_HEAD.len()..];
         assert_eq!(point.len(), POINT_BYTES);
         assert!(made.attestation_object.ends_with(&made.authenticator_data));
@@ -301,7 +300,7 @@ mod tests {
                 &hash,
                 &signed.signature
             ));
-            let other = make("harbour-rail.example").expect("made");
+            let other = make("harbour-rail.example", false).expect("made");
             assert!(!verifies(
                 &other.public_key[PUBLIC_KEY_HEAD.len()..],
                 &signed.authenticator_data,
@@ -315,7 +314,7 @@ mod tests {
 
     #[test]
     fn a_damaged_private_key_signs_nothing() {
-        let made = make("harbour-rail.example").expect("made");
+        let made = make("harbour-rail.example", false).expect("made");
         let hash = [7; 32];
         for damaged in ["", "not a key", &made.secret[..made.secret.len() / 2]] {
             assert!(sign("harbour-rail.example", damaged, false, &hash).is_err());

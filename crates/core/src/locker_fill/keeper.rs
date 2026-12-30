@@ -14,6 +14,7 @@ use centraid_vault::file::fill_copy::{FillFolder, FillKey, FillWatch};
 use centraid_vault::rusqlite::Connection;
 use wire::LockerFillCopied as Said;
 
+use super::backup::{Backup, Judge};
 use super::{Allowed, change, copy, source};
 use crate::error::Result;
 use crate::handle::HandleState;
@@ -28,13 +29,17 @@ struct Held {
     front: Option<String>,
     /// What the vault in front may fill, once it was asked.
     allowed: Option<Allowed>,
+    judge: Option<Judge>,
+    /// How the backup of the vault in front stood when it was last asked.
+    backup: Backup,
 }
 
 impl Keeper {
     #[must_use]
-    pub fn at(folder: impl Into<PathBuf>) -> Self {
+    pub fn at(folder: impl Into<PathBuf>, judge: Judge) -> Self {
         Self(Arc::new(Mutex::new(Held {
             folder: Some(FillFolder::at(folder)),
+            judge: Some(judge),
             ..Held::default()
         })))
     }
@@ -61,6 +66,7 @@ impl Keeper {
         }
         held.front = vault.map(str::to_owned);
         held.allowed = None;
+        held.backup = Backup::Off;
     }
 
     /// A vault is erased from this phone: what waited for it goes, and the key is never used again.
@@ -162,6 +168,7 @@ impl Keeper {
             return self.stop(state, &folder, &vault).map(|_| ());
         }
         change::drain(state, &folder, &key, &vault)?;
+        self.ask_backup(state);
         let (refused, at) = locker_key::read_failed_unlocks(&folder.refusals())?;
         if refused > 0 {
             locker_key::move_failed_unlocks(&folder.refusals(), state.path(), at.as_deref())?;
@@ -170,6 +177,42 @@ impl Keeper {
             return Ok(());
         };
         state.with_vault(|vault| Ok(vault.read(|connection| Ok(watch.write(connection)))?))?
+    }
+
+    /// The backup of `state` moved: the copy is written again when it says something else by now.
+    pub(crate) fn backup_moved(&self, state: &HandleState) -> Result<()> {
+        let mine = {
+            let held = self.lock();
+            held.key.is_some() && held.allowed.is_some() && held.front == state.vault_hex()
+        };
+        if !mine || !self.ask_backup(state) {
+            return Ok(());
+        }
+        let Some(watch) = state.fill_watch() else {
+            return Ok(());
+        };
+        state.with_vault(|vault| Ok(vault.read(|connection| Ok(watch.write(connection)))?))?
+    }
+
+    /// Whether the backup stands otherwise than was known. One that cannot be read works for nobody.
+    fn ask_backup(&self, state: &HandleState) -> bool {
+        let Some(judge) = self.lock().judge else {
+            return false;
+        };
+        let now_ms = centraid_vault::Clock::now_ms(&centraid_vault::clock::SystemClock);
+        let standing = state.backup_standing().map_or_else(
+            |error| {
+                tracing::warn!(%error, "how the backup stands could not be read for filling");
+                Backup::Stopped
+            },
+            |status| judge(&status, now_ms),
+        );
+        let mut held = self.lock();
+        let news = !held.backup.serves_for(standing);
+        if news {
+            held.backup = standing;
+        }
+        news
     }
 
     /// Filling is off: what waits is written while the key is still here, and then everything goes.
@@ -221,7 +264,11 @@ impl Watch {
             },
         )?;
         let fillable = reads::fillable(connection)?;
-        copy::write(folder, key, &self.vault, allowed, &fillable, &locker).map(|_| ())
+        let head = copy::Head {
+            allowed,
+            backup: held.backup,
+        };
+        copy::write(folder, key, &self.vault, head, &fillable, &locker).map(|_| ())
     }
 }
 

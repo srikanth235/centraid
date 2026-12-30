@@ -68,7 +68,12 @@ fn a_driven_run_writes_no_vault_content_to_the_log() {
     let folder = dir.path().join("locker-fill");
     std::fs::create_dir(&folder).expect("a folder");
     let phone = phone_with(dir.path(), |mut config| {
-        config.filling = centraid_core::locker_fill::keeper::Keeper::at(folder);
+        config.filling = centraid_core::locker_fill::keeper::Keeper::at(folder, |_, now_ms| {
+            centraid_core::locker_fill::backup::Backup::Works {
+                from_ms: now_ms,
+                until_ms: i64::MAX,
+            }
+        });
         config
     });
     let id = pair(&phone, &gateway)

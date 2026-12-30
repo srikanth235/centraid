@@ -258,6 +258,7 @@ catalog! {
     plain fill_on_passkeys = ("Passkeys", "Passkeys");
     plain fill_on_note = ("The phone asks for your face, finger or passcode each time. A login for another address asks before it is filled.", "The phone asks for your face, finger or passcode each time. A login for another address asks before it is filled.");
     plain fill_on_chrome = ("Chrome has a switch of its own: in Chrome’s Settings, open Autofill services and choose “Autofill using another service”.", "Chrome has a switch of its own: in Chrome’s Settings, open Autofill services and choose “Autofill using another service”.");
+    plain fill_on_more_ios = ("For a passkey, choose “More from Centraid” when your iPhone says that nothing is saved.", "For a passkey, choose “More from Centraid” when your iPhone says that nothing is saved.");
     plain fill_on_refused = ("Couldn’t save that. Try again.", "Couldn’t save that. Try again.");
 
     plain scan_key = ("Scan a QR code", "Scan a QR code");
@@ -318,6 +319,9 @@ catalog! {
     plain passkey_create = ("Create passkey", "Create passkey");
     plain passkey_kept_backup = ("Kept in Locker and in your backup.", "Kept in Locker and in your backup.");
     plain passkey_kept = ("Kept in Locker.", "Kept in Locker.");
+    plain passkey_backup_off = ("Turn on backup first", "Turn on backup first");
+    plain passkey_backup_stopped = ("Backup needs a look first", "Backup needs a look first");
+    plain passkey_backup_why = ("Without it, losing this phone would lose this passkey. Open Centraid, then Backup.", "Without it, losing this phone would lose this passkey. Open Centraid, then Backup.");
     plain passkey_new_failed = ("Couldn’t create the passkey. Try again.", "Couldn’t create the passkey. Try again.");
     plain passkey_use_title = ("Sign in to {site}?", "Sign in to {site}?");
     plain passkey_use_reason = ("Confirm it’s you to sign in with a passkey.", "Confirm it’s you to sign in with a passkey.");

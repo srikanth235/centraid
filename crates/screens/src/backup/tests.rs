@@ -4434,3 +4434,33 @@ fn discovery_keeps_partial_media_counts_visible() {
         "finding photos asks nothing of the member"
     );
 }
+
+#[test]
+fn a_backup_holds_exactly_until_it_would_need_the_member() {
+    use centraid_core::locker_fill::backup::Backup;
+    let day = 24 * 60 * MINUTE;
+    let mut waiting = steady();
+    waiting.content_confirmed -= 3;
+    waiting.oldest_waiting_ms = Some(NOW - day);
+    let mut unseen = steady();
+    unseen.destinations[0].last_seen_ms = NOW - 2 * day;
+    for status in [steady(), waiting, unseen] {
+        let Backup::Works { from_ms, until_ms } = line::holds(&status, NOW) else {
+            panic!("it needs nobody now");
+        };
+        let needs = |at| line::needs_the_member(&reading(&status), at, false);
+        assert!(!needs(from_ms) && !needs(until_ms));
+        assert!(needs(from_ms - 1) && needs(until_ms + 1));
+    }
+    let mut full = steady();
+    full.destinations[0].reach = wire::WaitReason::Refused as i32;
+    assert_eq!(line::holds(&full, NOW), Backup::Stopped);
+    let mut fresh = steady();
+    fresh.acked_at_ms = None;
+    assert_eq!(line::holds(&fresh, NOW), Backup::Stopped);
+    assert_eq!(line::holds(&steady(), NOW + 30 * day), Backup::Stopped);
+    assert_eq!(
+        line::holds(&wire::BackupStatusResponse::default(), NOW),
+        Backup::Off
+    );
+}

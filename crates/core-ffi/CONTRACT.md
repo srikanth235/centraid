@@ -84,7 +84,7 @@ In single-vault mode `path` is the only required key. `create` defaults to `true
 
 Test: `a_configuration_defaults_to_founding_and_an_explicit_choice_wins` (`src/marshal.rs`)
 
-**The folder of what can be filled in other apps** (the iPhone, #1301) is `fillFolder`, an absolute path, in either form. The core keeps one sealed copy there of the logins and passkeys the vault in front may fill, and writes what the fill extension leaves beside it. Without the key nothing is copied, which is what Android sends: its fill pages run in the app's own process.
+**The folder of what can be filled in other apps** (the iPhone, #1301) is `fillFolder`, an absolute path, in either form. The core keeps one sealed copy there of the logins and passkeys the vault in front may fill, with how that vault’s backup stands, and writes what the fill extension leaves beside it. The copy is written again when a request moves the backup’s record. Without the key nothing is copied, which is what Android sends: its fill pages run in the app's own process.
 
 The copy's key never crosses `centraid_open`. The app says it with `LockerFillCopy` over `centraid_call`, and does what `LockerFillCopied` answers: keep the key, delete it, or make a new one and say that. No answer leaves the key as it is. The [Locker ruling](../../.agents/skills/product/rulings/locker.md) says what the copy may hold and when it goes.
 

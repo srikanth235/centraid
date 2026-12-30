@@ -330,7 +330,10 @@ impl Driver {
         config.dev_seed = dev_seed.map(str::to_owned);
         config.pkarr_relays = Some(Vec::new());
         let mut config = CoreConfig::fronting(config);
-        config.filling = centraid_core::locker_fill::keeper::Keeper::at(dir.join(FILL_FOLDER));
+        config.filling = centraid_core::locker_fill::keeper::Keeper::at(
+            dir.join(FILL_FOLDER),
+            crate::backup::line::holds,
+        );
         Self::fronting(runtime, shelf, config, prepare)
     }
 

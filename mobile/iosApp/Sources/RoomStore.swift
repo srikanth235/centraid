@@ -291,7 +291,6 @@ final class RoomStore: ObservableObject {
         await open(key: "home", tab: RustScreens.homeTab, root: true)
         started = true
         starting = false
-        lockerFill?.say()
         if !backgrounded { documentText.refresh(core: core) }
         let deepLinks = pendingDeepLinks
         pendingDeepLinks.removeAll()

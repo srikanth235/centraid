@@ -211,7 +211,7 @@ fn fill_folder(parsed: &serde_json::Value) -> Result<Keeper, CoreError> {
     folder
         .as_str()
         .filter(|folder| std::path::Path::new(folder).is_absolute())
-        .map(Keeper::at)
+        .map(|folder| Keeper::at(folder, centraid_screens::backup::line::holds))
         .ok_or_else(|| CoreError::InvalidRequest {
             detail: "`fillFolder` is not an absolute path".to_owned(),
         })

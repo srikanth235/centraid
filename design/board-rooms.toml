@@ -2139,6 +2139,9 @@ reach = "manual: not built yet (target)"
 [LockerPasskeyNew]
 reach = "manual: not built yet (target)"
 
+[LockerPasskeyBackup]
+reach = "manual: not built yet (target)"
+
 [LockerPasskeyUse]
 reach = "manual: not built yet (target)"
 

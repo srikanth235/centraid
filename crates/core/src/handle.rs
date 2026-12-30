@@ -1316,6 +1316,9 @@ impl HandleState {
         // screen reading `backup-status` hears it as a change to
         // [`crate::phone::backup_reads::TABLE`].
         if crate::phone::backup_reads::moves_the_ledger(request) {
+            if let Err(error) = self.filling.backup_moved(self) {
+                tracing::warn!(%error, "what Locker fills does not know the backup moved");
+            }
             self.backup_moved();
         }
     }

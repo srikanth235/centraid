@@ -8,6 +8,7 @@
 //! The iPhone's fill extension runs the same desk over a sealed copy and never opens the vault: [`copy`]
 //! is what it holds, and [`keeper`] is how the app keeps it true.
 
+pub mod backup;
 pub mod browsers;
 mod change;
 pub mod copy;
@@ -26,6 +27,7 @@ use zeroize::Zeroizing;
 
 use crate::error::{CoreError, Result};
 use crate::handle::{Handle, LOCKER_IDLE_MS};
+use backup::Backup;
 use change::{Change, NewItem, NewPasskey, Secret};
 use source::{Opened, Source};
 
@@ -324,6 +326,8 @@ pub enum About {
         site: String,
         site_name: String,
         user_name: String,
+        /// See [`Made::BackUpFirst`]. `None` on a phone where a passkey may say that it is not backed up.
+        backup: Option<Backup>,
     },
     PasskeyUse {
         site: String,
@@ -406,6 +410,8 @@ pub enum Made {
     Ready(wire::ShellPasskeyMade),
     /// The site named a passkey that is kept here already.
     Already,
+    /// This phone's system takes only a passkey that says it is backed up, and it would not be.
+    BackUpFirst(Backup),
 }
 
 /// Whether there is anything to fill from.
@@ -544,6 +550,7 @@ impl Desk {
                         site: ask.site.clone(),
                         site_name: ask.site_name.clone(),
                         user_name: ask.user_name.clone(),
+                        backup: self.0.backup(),
                     },
                     Ask::PasskeyUse(ask) => About::PasskeyUse {
                         site: ask.site.clone(),
@@ -744,7 +751,8 @@ impl Desk {
         Ok(Kept::Saved)
     }
 
-    /// The passkeys the site takes, the one used last first.
+    /// The passkeys the site takes, the one used or made last first: a site that gives an account a second
+    /// one may have dropped the first.
     ///
     /// # Errors
     /// The ask ended or is not open.
@@ -785,6 +793,10 @@ impl Desk {
             self.end(id);
             return Ok(Made::Already);
         }
+        let backup = self.0.backup();
+        if let Some(standing) = backup.filter(|standing| !standing.works()) {
+            return Ok(Made::BackUpFirst(standing));
+        }
         let account = self.with_new(id, |ask| Ok(ask.user_name.clone()))?;
         let here = here(&*opened, &place)?;
         let mut onto = opened.logins()?;
@@ -796,7 +808,7 @@ impl Desk {
                     .as_deref()
                     .is_some_and(|kept| kept.trim().to_lowercase() == account.to_lowercase())
         });
-        let made = passkey::make(&site).map_err(|_| Refusal::Damaged)?;
+        let made = passkey::make(&site, backup.is_some()).map_err(|_| Refusal::Damaged)?;
         let mut otherwise = new_item(&place, &account, None);
         let (passkey, client_data_json) = self.with_new(id, |ask| {
             if !ask.site_name.is_empty() {
@@ -945,12 +957,16 @@ impl Desk {
                 .as_ref()
                 .is_some_and(|credential| allow.is_empty() || allow.contains(credential))
         });
-        found.sort_by(|a, b| {
-            (b.last_used_at.as_deref(), account_of(a), &a.passkey_id).cmp(&(
-                a.last_used_at.as_deref(),
-                account_of(b),
-                &b.passkey_id,
-            ))
+        found.sort_by_cached_key(|passkey| {
+            let used_ms = passkey
+                .last_used_at
+                .as_deref()
+                .and_then(centraid_vault::clock::parse_iso_ms);
+            (
+                std::cmp::Reverse(used_ms.max(Some(passkey.changed_ms))),
+                account_of(passkey),
+                std::cmp::Reverse(passkey.passkey_id.clone()),
+            )
         });
         Ok((opened, found))
     }

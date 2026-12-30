@@ -13,6 +13,7 @@ use centraid_vault::custody::locker_key;
 use centraid_vault::rusqlite::Connection;
 use zeroize::Zeroizing;
 
+use super::backup::Backup;
 use super::change::{self, Change};
 use super::{ALLOWED_KEY, Allowed, Answer, Refusal, Slot, Standing, new_id};
 use crate::error::{CoreError, Result};
@@ -25,6 +26,12 @@ pub(super) trait Source: Send + Sync {
 
     fn standing(&self) -> Standing {
         Standing::Ready
+    }
+
+    /// How the vault's backup stands, on a phone where a passkey has to say that it is backed up. `None` on
+    /// one that takes the truth.
+    fn backup(&self) -> Option<Backup> {
+        None
     }
 
     /// The phone knew its owner.

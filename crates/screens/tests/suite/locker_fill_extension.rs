@@ -3,6 +3,7 @@
 use super::room_support::*;
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_core::locker_fill::backup::{Backup, Judge};
 use centraid_core::locker_fill::keeper::Keeper;
 use centraid_core::rooms::RoomCtx as _;
 use centraid_core::{Core, CoreConfig, Handle};
@@ -33,11 +34,18 @@ struct Both {
 
 impl Both {
     fn new() -> Self {
+        Self::judged(|_, now_ms| Backup::Works {
+            from_ms: now_ms,
+            until_ms: i64::MAX,
+        })
+    }
+
+    fn judged(judge: Judge) -> Self {
         let dir = tempfile::tempdir().expect("a directory");
         let mut config = CoreConfig::new(dir.path().join("vault.db"))
             .for_fast_test()
             .with_seed(RecoveryPhrase::parse(WORDS).expect("a phrase").seed(), 0);
-        config.filling = Keeper::at(dir.path().join("filling"));
+        config.filling = Keeper::at(dir.path().join("filling"), judge);
         let app = Core::open(config).expect("the core opens");
         app.with_vault(|vault| Ok(vault.found("Household", "Ada")?))
             .expect("the vault is founded");
@@ -194,6 +202,17 @@ impl Extension {
     }
 }
 
+fn new_passkey() -> Ask {
+    Ask::PasskeyNew(wire::LockerPasskeyNewAsk {
+        client: client(),
+        site: "harbour-rail.example".to_owned(),
+        user_handle: b"alex".to_vec(),
+        user_name: "alex@example.com".to_owned(),
+        algorithms: vec![-7],
+        ..Default::default()
+    })
+}
+
 fn filled(response: &wire::RoomResponse) -> Option<Fill> {
     response
         .effects
@@ -302,15 +321,12 @@ fn the_extension_fills_searches_keeps_and_signs_in_from_the_copy_alone() {
         "what was just kept is what is filled"
     );
 
-    let sheet = page.open(Ask::PasskeyNew(wire::LockerPasskeyNewAsk {
-        client: client(),
-        site: "harbour-rail.example".to_owned(),
-        user_handle: b"alex".to_vec(),
-        user_name: "alex@example.com".to_owned(),
-        algorithms: vec![-7],
-        ..Default::default()
-    }));
+    let sheet = page.open(new_passkey());
     assert!(sheet.contains("Create a passkey?"), "{sheet}");
+    assert!(
+        sheet.contains("Kept in Locker and in your backup."),
+        "{sheet}"
+    );
     let Some(Fill::PasskeyMade(made)) = page.check("passkey/create", &KEY) else {
         panic!("the passkey is made");
     };
@@ -388,4 +404,32 @@ fn leaving_ends_the_page_and_a_late_check_fills_nothing() {
         },
     ));
     assert!(late.effects.is_empty() && late.shown.is_empty());
+}
+
+#[test]
+fn without_a_working_backup_the_page_makes_no_passkey_and_says_what_to_do_first() {
+    let unpaired: (Judge, _) = (
+        centraid_screens::backup::line::holds,
+        "Turn on backup first",
+    );
+    let stopped: (Judge, _) = (|_, _| Backup::Stopped, "Backup needs a look first");
+    for (judge, title) in [unpaired, stopped] {
+        let both = Both::judged(judge);
+        let mut page = both.extension();
+        let said = page.open(new_passkey());
+        assert!(said.contains(title), "{said}");
+        assert!(
+            said.contains("losing this phone would lose this passkey"),
+            "{said}"
+        );
+        assert!(said.contains("Open Centraid, then Backup."), "{said}");
+        assert!(!said.contains("Create passkey"), "{said}");
+        assert!(EXTENSION.contains("case .empty(let"));
+        let closed = page.tap("passkey/not-now");
+        assert!(matches!(filled(&closed), Some(Fill::Ended(ended)) if !ended.already_here));
+        page.open(fill_at(HERE));
+        assert!(
+            matches!(page.check("wall/unlock", &KEY), Some(Fill::Login(login)) if login.password == PASSWORD)
+        );
+    }
 }

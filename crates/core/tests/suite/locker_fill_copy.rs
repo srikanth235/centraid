@@ -9,9 +9,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_core::locker_fill::backup::{Backup, Judge};
 use centraid_core::locker_fill::copy::InCopy;
 use centraid_core::locker_fill::keeper::Keeper;
-use centraid_core::locker_fill::{Desk, Keep, Kept, Refusal, Standing};
+use centraid_core::locker_fill::{About, Desk, Keep, Kept, Made, Refusal, Standing};
 use centraid_core::rooms::RoomCtx as _;
 use centraid_vault::file::fill_copy::{FillFolder, FillKey};
 use centraid_vault::stage::{Stage, set_hook};
@@ -49,11 +50,22 @@ impl Filler {
     }
 }
 
+fn works(now_ms: i64) -> Backup {
+    Backup::Works {
+        from_ms: now_ms - 60_000,
+        until_ms: now_ms + 60_000,
+    }
+}
+
 impl Both {
     fn new() -> Self {
+        Self::judged(|_, now_ms| works(now_ms))
+    }
+
+    fn judged(judge: Judge) -> Self {
         let folder = tempfile::tempdir().expect("a folder");
         let app = Phone::with(|mut config| {
-            config.filling = Keeper::at(folder.path());
+            config.filling = Keeper::at(folder.path(), judge);
             config
         });
         let both = Self { app, folder };
@@ -557,8 +569,7 @@ fn what_the_extension_keeps_changes_no_vault_and_is_written_once_by_the_app() {
     let id = filler.opened(&both_boxes());
     assert_eq!(filled(desk.fill(&id, &rail, false)).password, NEW);
     let id = filler.opened(&Ask::PasskeyNew(passkey_new(SITE, ORIGIN, "alex")));
-    let centraid_core::locker_fill::Made::Ready(first) = desk.make_passkey(&id).expect("made")
-    else {
+    let Made::Ready(first) = desk.make_passkey(&id).expect("made") else {
         panic!("nothing was excluded");
     };
     let use_ask = Ask::PasskeyUse(passkey_use(SITE, ORIGIN));
@@ -567,7 +578,7 @@ fn what_the_extension_keeps_changes_no_vault_and_is_written_once_by_the_app() {
     assert_eq!(held.len(), 1);
     let signed = desk.sign_in(&id, &held[0].passkey_id).expect("signs");
     assert!(accepts(&first, &signed, SITE));
-    assert_eq!(signed.authenticator_data[32], 0x0d);
+    assert_eq!(signed.authenticator_data[32], 0x1d);
     assert_eq!(
         (files(), std::fs::read(both.copy()).expect("a copy")),
         before
@@ -712,4 +723,80 @@ fn a_phone_that_names_no_folder_keeps_no_copy() {
         panic!("a fill request is answered as one");
     };
     assert_eq!(answer.copied(), Said::Unspecified);
+}
+
+#[test]
+fn the_iphone_makes_a_passkey_only_while_the_backup_works_and_always_signs_in() {
+    let gateway = common::gateway();
+    let both = Both::judged(|status, now_ms| {
+        if status.destinations.is_empty() {
+            Backup::Off
+        } else if status.last_snapshot_ms.is_some() {
+            works(now_ms)
+        } else {
+            Backup::Stopped
+        }
+    });
+    let new = Ask::PasskeyNew(passkey_new(SITE, ORIGIN, "alex"));
+    let refused = |standing: Backup| {
+        let filler = both.filler();
+        let id = filler.opened(&new);
+        let Some(About::PasskeyNew { backup, .. }) = filler.desk.view(&id).map(|view| view.about)
+        else {
+            panic!("the ask is for a new passkey");
+        };
+        assert_eq!(backup, Some(standing));
+        let made = filler.desk.make_passkey(&id).expect("answers");
+        assert!(matches!(made, Made::BackUpFirst(why) if why == standing));
+        assert!(both.left().is_empty());
+    };
+    refused(Backup::Off);
+    let paired = common::pair(&both.app.handle, &gateway);
+    refused(Backup::Stopped);
+    common::drain(&both.app.handle, common::at_home());
+
+    let filler = both.filler();
+    let id = filler.opened(&new);
+    let Made::Ready(made) = filler.desk.make_passkey(&id).expect("made") else {
+        panic!("the backup works");
+    };
+    assert_eq!(made.authenticator_data[32], 0x5d);
+    assert_eq!(both.say(&KEY), Said::Kept);
+
+    common::ask(
+        &both.app.handle,
+        wire::request::Kind::ForgetDestination(wire::ForgetDestinationRequest {
+            gateway_id: paired.destination.expect("a gateway").gateway_id,
+        }),
+    );
+    refused(Backup::Off);
+    let id = filler.opened(&Ask::PasskeyUse(passkey_use(SITE, ORIGIN)));
+    let held = filler.desk.passkeys(&id).expect("listed");
+    let signed = filler
+        .desk
+        .sign_in(&id, &held[0].passkey_id)
+        .expect("signs");
+    assert!(accepts(&made, &signed, SITE));
+    assert_eq!(signed.authenticator_data[32], 0x1d);
+}
+
+#[test]
+fn a_passkey_made_last_is_offered_before_one_used_earlier() {
+    let both = Both::new();
+    let desk = both.app.desk();
+    made(&desk, passkey_new(SITE, ORIGIN, "alex"));
+    let ask = Ask::PasskeyUse(passkey_use(SITE, ORIGIN));
+    let id = opened(&desk, &ask);
+    let first = desk.passkeys(&id).expect("listed")[0].passkey_id.clone();
+    desk.sign_in(&id, &first).expect("signs");
+    made(&desk, passkey_new(SITE, ORIGIN, "alex"));
+    let copied = both.filler();
+    for (desk, id) in [
+        (&desk, opened(&desk, &ask)),
+        (&copied.desk, copied.opened(&ask)),
+    ] {
+        let held = desk.passkeys(&id).expect("listed");
+        assert_eq!(held.len(), 2);
+        assert_eq!(held[1].passkey_id, first);
+    }
 }

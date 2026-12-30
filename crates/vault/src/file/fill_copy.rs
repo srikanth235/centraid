@@ -25,6 +25,9 @@ const CHANGE: &str = "change";
 const WAITING: &str = "waiting";
 const SPENT: &str = "spent";
 
+/// How many bytes a copy says without its key. What they mean is its writer's.
+pub const SAID: usize = 18;
+
 /// More than a member can make between two openings of the app, and few enough to read at once.
 pub const MOST_WAITING: usize = 500;
 
@@ -161,30 +164,30 @@ impl FillFolder {
     ///
     /// # Errors
     /// A full disk, or the cipher's refusal. The copy before stays then.
-    pub fn write_copy(&self, key: &FillKey, said: u8, plain: &[u8]) -> Result<()> {
+    pub fn write_copy(&self, key: &FillKey, said: &[u8; SAID], plain: &[u8]) -> Result<()> {
         let mut bytes = MARK.to_vec();
-        bytes.push(said);
+        bytes.extend(said);
         bytes.extend(key.seal(&copy_name(said), plain)?);
         put(&self.copy(), &bytes)
     }
 
     /// What the copy says without its key. `None` when there is none that can be read.
     #[must_use]
-    pub fn said(&self) -> Option<u8> {
+    pub fn said(&self) -> Option<[u8; SAID]> {
         use std::io::Read as _;
-        let mut head = [0; MARK.len() + 1];
+        let mut head = [0; MARK.len() + SAID];
         std::fs::File::open(self.copy())
             .and_then(|mut file| file.read_exact(&mut head))
             .ok()?;
-        (head[..MARK.len()] == *MARK).then_some(head[MARK.len()])
+        head.strip_prefix(MARK)?.try_into().ok()
     }
 
     /// The copy. `None` when it is missing, cut short, damaged, or not this key's.
     #[must_use]
     pub fn read_copy(&self, key: &FillKey) -> Option<Zeroizing<Vec<u8>>> {
         let bytes = std::fs::read(self.copy()).ok()?;
-        let (said, sealed) = bytes.strip_prefix(MARK)?.split_first()?;
-        key.open(&copy_name(*said), sealed)
+        let (said, sealed) = bytes.strip_prefix(MARK)?.split_first_chunk()?;
+        key.open(&copy_name(said), sealed)
     }
 
     /// Keep one change for the app. It is on disk, and the folder with it, when this returns.
@@ -304,8 +307,8 @@ impl FillFolder {
     }
 }
 
-fn copy_name(said: u8) -> String {
-    format!("copy/{said}")
+fn copy_name(said: &[u8; SAID]) -> String {
+    format!("copy/{}", hex::encode(said))
 }
 
 fn change_name(vault: &str, id: &str) -> String {
@@ -365,9 +368,9 @@ mod tests {
         let (_root, folder, key) = folder();
         assert!(folder.read_copy(&key).is_none() && folder.said().is_none());
         folder
-            .write_copy(&key, 5, b"harbour-rail.example")
+            .write_copy(&key, &[5; SAID], b"harbour-rail.example")
             .expect("written");
-        assert_eq!(folder.said(), Some(5));
+        assert_eq!(folder.said(), Some([5; SAID]));
         assert_eq!(
             folder.read_copy(&key).expect("reads").as_slice(),
             b"harbour-rail.example"
@@ -446,7 +449,9 @@ mod tests {
     #[test]
     fn clearing_leaves_only_the_note_of_a_spent_key() {
         let (root, folder, key) = folder();
-        folder.write_copy(&key, 7, b"copy").expect("written");
+        folder
+            .write_copy(&key, &[7; SAID], b"copy")
+            .expect("written");
         folder.leave(&key, VAULT, FIRST, b"first").expect("kept");
         folder.spend(None).expect("noted");
         folder.clear().expect("cleared");

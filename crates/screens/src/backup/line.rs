@@ -8,6 +8,7 @@
 //! its lockup, so both read one set of words.
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_core::locker_fill::backup::Backup;
 use wire::backup_line::Tone;
 
 use super::claim::bytes;
@@ -112,6 +113,35 @@ pub fn needs_the_member(reading: &Reading, now_ms: i64, running: bool) -> bool {
             .iter()
             .any(|d| !matches!(d.footing(), Footing::Current | Footing::Behind) || d.reach != 0)
         || backlog_old(reading, now_ms, running)
+}
+
+/// HOW LONG [`needs_the_member`] STAYS FALSE, for what must know it while Centraid is closed: until
+/// something new is learned, only time turns it.
+#[must_use]
+pub fn holds(status: &wire::BackupStatusResponse, now_ms: i64) -> Backup {
+    let reading = Reading::from_wire(status);
+    if reading.destinations.is_empty() {
+        return Backup::Off;
+    }
+    if needs_the_member(&reading, now_ms, false) {
+        return Backup::Stopped;
+    }
+    let seen = reading.destinations.iter().filter_map(|d| d.last_seen_ms);
+    let waiting = reading
+        .oldest_waiting_ms
+        .filter(|_| reading.unconfirmed() > 0);
+    let from_ms = reading.last_ack_ms.max(waiting);
+    let until_ms = [reading.last_ack_ms, seen.max(), waiting]
+        .into_iter()
+        .flatten()
+        .min();
+    match (from_ms, until_ms) {
+        (Some(from_ms), Some(until_ms)) => Backup::Works {
+            from_ms: from_ms - CLOCK_TOLERANCE_MS,
+            until_ms: until_ms + STALE_MS,
+        },
+        _ => Backup::Stopped,
+    }
 }
 
 /// THE PHONE IS SIMPLY WAITING ITS TURN: edits not yet sent, photos still being found, a device

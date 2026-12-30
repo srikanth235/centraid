@@ -3,6 +3,7 @@
 //! (`centraid_core::locker_fill`) holds the ask, the key and the password; a page holds none of them.
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_core::locker_fill::backup::Backup;
 use centraid_core::locker_fill::{
     ALLOWED_KEY, About, Allowed, Boxes, Desk, Filled, Keep, Kept, Login, Made, Place, ROOM,
     Refusal, View,
@@ -181,6 +182,9 @@ impl RoomScreen for TurnOn {
         ]);
         if b.door.platform() == "android" {
             content.push(blocks::footnote(&words::fill_on_chrome(EN)));
+        }
+        if b.door.platform() == "ios" && allowed.passkeys {
+            content.push(blocks::footnote(&words::fill_on_more_ios(EN)));
         }
         page.ready(content).build()
     }
@@ -549,7 +553,28 @@ impl FillRoom {
         place: &Place,
         site_name: &str,
         user_name: &str,
+        backup: Option<Backup>,
     ) -> wire::Room {
+        let first = match backup {
+            Some(Backup::Off) => Some(words::passkey_backup_off(EN)),
+            Some(Backup::Stopped) => Some(words::passkey_backup_stopped(EN)),
+            _ => None,
+        };
+        if let Some(first) = first {
+            let not_now = quiet(b, "passkey/not-now", &words::fill_not_now(EN), "fill:close");
+            return self
+                .sheet(b, &words::passkey_new_title(EN))
+                .ready(vec![
+                    blocks::explained(
+                        blocks::glyph("Backup", "app.locker"),
+                        &first,
+                        &words::passkey_backup_why(EN),
+                        None,
+                    ),
+                    blocks::action_stack(vec![not_now]),
+                ])
+                .build();
+        }
         let site = place.shown();
         let named = if site_name.is_empty() {
             &site
@@ -575,7 +600,7 @@ impl FillRoom {
             "passkey:create",
         );
         let not_now = quiet(b, "passkey/not-now", &words::fill_not_now(EN), "fill:close");
-        let kept = if backs_up(b.door) {
+        let kept = if backup.is_some() || backs_up(b.door) {
             words::passkey_kept_backup(EN)
         } else {
             words::passkey_kept(EN)
@@ -734,6 +759,7 @@ impl FillRoom {
                 Ok(Made::Already) => {
                     self.done(Fill::Ended(wire::ShellFillEnded { already_here: true }))
                 }
+                Ok(Made::BackUpFirst(_)) => Outcome::default(),
                 Err(refusal) => refuse(&refusal, &words::passkey_new_failed(EN)),
             },
             About::PasskeyUse { .. } => Outcome::default(),
@@ -827,9 +853,10 @@ impl RoomScreen for FillRoom {
                 About::PasskeyNew {
                     site_name,
                     user_name,
+                    backup,
                     ..
                 },
-            ) => self.passkey_new(b, &place, site_name, user_name),
+            ) => self.passkey_new(b, &place, site_name, user_name, *backup),
             (_, About::Fill { .. } | About::PasskeyUse { .. }) if !opened => {
                 self.wall(b, &desk, &place.shown())
             }

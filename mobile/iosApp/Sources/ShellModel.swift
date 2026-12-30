@@ -310,7 +310,8 @@ final class ShellModel: ObservableObject {
     private func attach(_ core: Core) {
         NotificationStartupTrace.mark(.coreAttachStarted)
         let store = ScreenStore(core: core)
-        let roomStore = RoomStore(core: core, lockerFill: Self.fillFolder.map { LockerFill(core: core, folder: $0) })
+        let lockerFill = Self.fillFolder.map { LockerFill(core: core, folder: $0) }
+        let roomStore = RoomStore(core: core, lockerFill: lockerFill)
         store.onOpenRoute = { [weak self] route in self?.open(route) }
         store.onHomeAppeared = { [weak self] in
             if self?.restoreAsked == true {
@@ -348,6 +349,7 @@ final class ShellModel: ObservableObject {
             }
             NotificationStartupTrace.mark(.storePublished)
             storeStarted = true
+            lockerFill?.say()
             let queued = queuedFacts
             queuedFacts = []
             for fact in queued { store.report(fact) }

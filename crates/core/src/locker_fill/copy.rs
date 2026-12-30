@@ -13,10 +13,11 @@ use base64::engine::general_purpose::STANDARD;
 use centraid_vault::commands::locker::addresses::{self, Address};
 use centraid_vault::commands::locker::reads::{Fillable, LoginRef, PasskeyRef, SealedValue};
 use centraid_vault::custody::locker_key;
-use centraid_vault::file::fill_copy::{FillFolder, FillKey};
+use centraid_vault::file::fill_copy::{FillFolder, FillKey, SAID};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+use super::backup::Backup;
 use super::change::{self, Change, NewItem};
 use super::source::{Opened, Source};
 use super::{Allowed, Answer, Refusal, Slot, Standing};
@@ -52,6 +53,33 @@ struct CopiedPasskey {
     key: String,
 }
 
+/// What the copy says without its key: what may be filled, and how the vault's backup stands.
+#[derive(Clone, Copy)]
+pub(super) struct Head {
+    pub allowed: Allowed,
+    pub backup: Backup,
+}
+
+impl Head {
+    fn bytes(self) -> [u8; SAID] {
+        let mut bytes = [0; SAID];
+        bytes[0] = self.allowed.said();
+        bytes[1..].copy_from_slice(&self.backup.bytes());
+        bytes
+    }
+
+    fn of(folder: &FillFolder) -> Option<Self> {
+        folder.said().map(|said| Self {
+            allowed: Allowed::heard(said[0]),
+            backup: Backup::of(&said[1..]),
+        })
+    }
+
+    fn serves_for(self, now: Self) -> bool {
+        self.allowed == now.allowed && self.backup.serves_for(now.backup)
+    }
+}
+
 const PASSWORD: &str = "password";
 const CODE: &str = "code";
 const PASSKEY: &str = "passkey";
@@ -68,10 +96,11 @@ pub(super) fn write(
     folder: &FillFolder,
     key: &FillKey,
     vault: &str,
-    allowed: Allowed,
+    head: Head,
     held: &Fillable,
     locker: &centraid_identity::LockerKey,
 ) -> Result<bool> {
+    let allowed = head.allowed;
     let unwritten = |_| crate::error::CoreError::Invariant {
         context: "what Locker fills is not JSON".to_owned(),
     };
@@ -79,7 +108,7 @@ pub(super) fn write(
         serde_json::to_vec(&(VERSION, vault, allowed.said(), held)).map_err(unwritten)?,
     );
     let mark = hex::encode(key.mark(&rows));
-    if folder.said() == Some(allowed.said())
+    if Head::of(folder).is_some_and(|said| said.serves_for(head))
         && read(folder, key).is_some_and(|now| now.mark == mark)
     {
         return Ok(false);
@@ -140,7 +169,7 @@ pub(super) fn write(
         passkeys,
     };
     let plain = Zeroizing::new(serde_json::to_vec(&copied).map_err(unwritten)?);
-    folder.write_copy(key, allowed.said(), &plain)?;
+    folder.write_copy(key, &head.bytes(), &plain)?;
     Ok(true)
 }
 
@@ -185,7 +214,11 @@ impl Source for InCopy {
     }
 
     fn allowed(&self) -> Allowed {
-        self.folder.said().map_or(Allowed::NOTHING, Allowed::heard)
+        Head::of(&self.folder).map_or(Allowed::NOTHING, |head| head.allowed)
+    }
+
+    fn backup(&self) -> Option<Backup> {
+        Some(Head::of(&self.folder).map_or(Backup::Off, |head| head.backup.at(self.now_ms())))
     }
 
     fn standing(&self) -> Standing {
@@ -408,9 +441,9 @@ impl Opened for OpenCopy {
         self.plain(PASSKEY, &passkey.passkey_id, &held.key)
     }
 
-    /// The extension cannot ask the backup's record, so it says no.
+    /// iOS refuses a sign-in that does not say so, and a passkey is made here only while it is about to be true.
     fn backed_up(&self, _: &PasskeyRef) -> bool {
-        false
+        true
     }
 
     fn keep(&self, change: Change) -> Answer<()> {

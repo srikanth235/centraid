@@ -207,6 +207,7 @@ pub(super) fn made(desk: &Desk, ask: wire::LockerPasskeyNewAsk) -> wire::ShellPa
     match desk.make_passkey(&id).expect("made") {
         Made::Ready(made) => made,
         Made::Already => panic!("nothing was excluded"),
+        Made::BackUpFirst(standing) => panic!("the backup is {standing:?}"),
     }
 }
 
