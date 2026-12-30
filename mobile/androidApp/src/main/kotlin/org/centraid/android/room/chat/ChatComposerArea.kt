@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -101,7 +100,7 @@ internal fun ChatComposerArea(
             if (granted) listen() else endVoice(true)
         }
     }
-    val pending = last?.change?.let(::changeDraw) == ChatChangeDraw.CARD
+    val pending = last?.change != null
     LaunchedEffect(last?.key, last?.streaming, composer.error, voice, waiting, pending) {
         if (!voice) return@LaunchedEffect
         if (pending || composer.error.isNotEmpty() || composer.attachments.isNotEmpty()) {

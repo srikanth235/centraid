@@ -157,8 +157,9 @@ internal fun RoomRichText(
     places: ProsePlaces? = null,
     /** Words beside the page's own, drawn smaller and in the meta ink. */
     small: Boolean = false,
+    words: TextStyle = kitTextStyle(if (small) KitType.Meta else KitType.Row),
+    growing: Boolean = false,
 ) {
-    val rung = if (small) KitType.Meta else KitType.Row
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(NOTE_STACK_GAP)) {
         lines.forEachIndexed { index, line ->
             val table = line.table
@@ -183,7 +184,7 @@ internal fun RoomRichText(
                 RichPicture(picture, onTap)
             } else {
                 val check = line.kind == RoomRichLineKind.ROOM_RICH_LINE_KIND_CHECK
-                val firstLine = if (check) with(LocalDensity.current) { kitTextStyle(rung).lineHeight.toDp() } else 0.dp
+                val firstLine = if (check) with(LocalDensity.current) { words.lineHeight.toDp() } else 0.dp
                 val checkHeight = maxOf(NOTE_CHECK_PITCH - NOTE_STACK_GAP, firstLine)
                 Row(
                     Modifier.fillMaxWidth().padding(start = NOTE_LIST_STEP * line.depth),
@@ -215,16 +216,16 @@ internal fun RoomRichText(
                             Text(
                                 "•",
                                 Modifier.align(Alignment.Top).clearAndSetSemantics { }.drawWithContent { drawListMark(line.depth, center, ink) },
-                                style = kitTextStyle(rung),
+                                style = words,
                             )
                         }
-                        RoomRichLineKind.ROOM_RICH_LINE_KIND_NUMBERED -> Text(line.marker, Modifier.align(Alignment.Top), style = kitTextStyle(rung), color = Surface.meta)
+                        RoomRichLineKind.ROOM_RICH_LINE_KIND_NUMBERED -> Text(line.marker, Modifier.align(Alignment.Top), style = words, color = Surface.meta)
                         else -> Unit
                     }
                     val heading = line.kind == RoomRichLineKind.ROOM_RICH_LINE_KIND_HEADING
                     RichWords(
                         line.spans,
-                        kitTextStyle(if (heading && line.level <= 2) KitType.Section else rung),
+                        if (heading && line.level <= 2) kitTextStyle(KitType.Section) else words,
                         onTap,
                         Modifier.weight(1f)
                             .then(if (check) Modifier.padding(vertical = (checkHeight - firstLine) / 2) else Modifier)
@@ -235,6 +236,7 @@ internal fun RoomRichText(
                         done = line.done,
                         spoken = if (check) "" else line.a11y_label,
                         onLayout = { places?.laidOut(index, it) },
+                        growing = growing && index == lines.lastIndex,
                     )
                 }
             }
@@ -245,6 +247,8 @@ internal fun RoomRichText(
 private fun RoomRichLine.isBlank() = kind == RoomRichLineKind.ROOM_RICH_LINE_KIND_BLANK
 
 private fun RoomRichLine.isBlock() = table != null || code != null || picture != null
+
+internal fun RoomRichLine.isWords() = !isBlank() && !isBlock()
 
 internal val CHIP_KINDS = setOf(
     RoomRichSpanKind.ROOM_RICH_SPAN_KIND_LINK,
@@ -259,6 +263,18 @@ internal val NOTE_LINK_ROOM = 6.sp
 /** Where a web link is drawn in the words, and the room its arrow takes. */
 internal class LinkPlace(val from: Int, val until: Int, val arrow: Boolean)
 
+internal fun TextLayoutResult.eachPiece(from: Int, until: Int, each: (line: Int, box: Rect) -> Unit) {
+    if (from >= until || until > layoutInput.text.length) return
+    for (line in getLineForOffset(from)..getLineForOffset(until - 1)) {
+        val first = maxOf(from, getLineStart(line))
+        val last = minOf(until, getLineEnd(line, visibleEnd = true))
+        if (last <= first) continue
+        val start = getBoundingBox(first)
+        val end = getBoundingBox(last - 1)
+        each(line, Rect(minOf(start.left, end.left), getLineTop(line), maxOf(start.right, end.right), getLineBottom(line)))
+    }
+}
+
 /** What stands behind the words and after them: a highlight's ground, a web link's underline and its arrow. */
 internal fun Modifier.richMarks(
     layout: () -> TextLayoutResult?,
@@ -271,30 +287,19 @@ internal fun Modifier.richMarks(
     val arrow = remember { iconPaths("OpenExternal") }
     drawBehind {
         val drawn = layout() ?: return@drawBehind
-        val length = drawn.layoutInput.text.length
-        fun pieces(from: Int, until: Int, each: (Int, Rect) -> Unit) {
-            if (from >= until || until > length) return
-            for (line in drawn.getLineForOffset(from)..drawn.getLineForOffset(until - 1)) {
-                val first = maxOf(from, drawn.getLineStart(line))
-                val last = minOf(until, drawn.getLineEnd(line, visibleEnd = true))
-                if (last > first) each(line, drawn.getBoundingBox(first).let { start -> drawn.getBoundingBox(last - 1).let { end ->
-                    Rect(minOf(start.left, end.left), drawn.getLineTop(line), maxOf(start.right, end.right), drawn.getLineBottom(line))
-                } })
-            }
-        }
         val radius = CornerRadius(3.dp.toPx())
         highlights.forEach { range ->
-            pieces(range.first, range.last + 1) { _, box ->
+            drawn.eachPiece(range.first, range.last + 1) { _, box ->
                 val pad = 2.dp.toPx()
                 drawRoundRect(ground, Offset(box.left - pad, box.top), Size(box.width + 2 * pad, box.height), radius)
             }
         }
         links.forEach { link ->
-            pieces(link.from, link.until) { line, box ->
+            drawn.eachPiece(link.from, link.until) { line, box ->
                 val y = drawn.getLineBaseline(line) + 3.dp.toPx()
                 drawLine(rule, Offset(box.left, y), Offset(box.right, y), 1.dp.toPx())
             }
-            if (link.arrow && link.until < length) {
+            if (link.arrow && link.until < drawn.layoutInput.text.length) {
                 val slot = drawn.getBoundingBox(link.until)
                 val side = 12.sp.toPx()
                 translate(slot.center.x - side / 2, slot.center.y - side / 2) { drawIcon(arrow, ink, side) }
@@ -316,9 +321,10 @@ internal fun RichWords(
     live: Boolean = true,
     spoken: String = "",
     onLayout: (TextLayoutResult) -> Unit = {},
+    growing: Boolean = false,
 ) {
-    if (spans.none { it.kind in CHIP_KINDS }) return RichRun(spans, style, onTap, modifier, strong, ink, done, live, spoken, onLayout, 0.dp)
-    BoxWithConstraints(modifier) { RichRun(spans, style, onTap, Modifier, strong, ink, done, live, spoken, onLayout, maxWidth) }
+    if (spans.none { it.kind in CHIP_KINDS }) return RichRun(spans, style, onTap, modifier, strong, ink, done, live, spoken, onLayout, 0.dp, growing)
+    BoxWithConstraints(modifier) { RichRun(spans, style, onTap, Modifier, strong, ink, done, live, spoken, onLayout, maxWidth, growing) }
 }
 
 @Composable
@@ -334,6 +340,7 @@ private fun RichRun(
     spoken: String,
     onLayout: (TextLayoutResult) -> Unit,
     room: Dp,
+    growing: Boolean,
 ) {
     val density = LocalDensity.current
     val measure = rememberTextMeasurer()
@@ -406,6 +413,12 @@ private fun RichRun(
         }
         if (span.highlight) highlights += from until text.length
     }
+    if (growing) {
+        text.appendInlineContent(GROWING, " ")
+        inline[GROWING] = InlineTextContent(with(density) { Placeholder((GROWING_GAP + GROWING_DOT).toSp(), GROWING_DOT.toSp(), PlaceholderVerticalAlign.TextCenter) }) {
+            GrowingDot(Modifier.padding(start = GROWING_GAP))
+        }
+    }
     val said = text.toAnnotatedString()
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     var held by remember { mutableStateOf<Pair<RoomRichSpan, Offset>?>(null) }
@@ -428,6 +441,15 @@ private fun RichRun(
             }
         }
     }
+}
+
+private const val GROWING = "growing"
+private val GROWING_DOT = 8.dp
+private val GROWING_GAP = 4.dp
+
+@Composable
+internal fun GrowingDot(modifier: Modifier = Modifier) {
+    Box(modifier.size(GROWING_DOT).background(Surface.ink, CircleShape))
 }
 
 /** A hold on a web link opens its menu; a screen reader finds its choices among the words' actions. */

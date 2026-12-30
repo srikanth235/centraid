@@ -1,9 +1,13 @@
 package org.centraid.android.room.chat
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.positionOnScreen
+import androidx.compose.ui.test.TouchInjectionScope
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
@@ -12,12 +16,15 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomAction
-import centraid.core.v1.RoomChatItem
+import centraid.core.v1.RoomChatEnded
 import centraid.core.v1.RoomChatMessage
+import centraid.core.v1.RoomChatReply
 import centraid.core.v1.RoomHeader
 import centraid.core.v1.RoomMenu
 import centraid.core.v1.RoomMenuItem
 import centraid.core.v1.RoomMenuSection
+import centraid.core.v1.RoomRichLine
+import centraid.core.v1.RoomRichSpan
 import org.centraid.android.theme.CentraidTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -36,13 +43,13 @@ class ChatMenuPlacementTest {
     private val message = RoomChatMessage(
         key = "recent",
         text = "Last week",
+        reply = RoomChatReply(lead = RoomRichLine(spans = listOf(RoomRichSpan(text = "Last week")))),
         menu = listOf(RoomAction(icon = "Refresh", label = "Try again", selector_id = "retry", enabled = true)),
-        actions = listOf(RoomAction(icon = "Copy", label = "Copy", selector_id = "copy", enabled = true)),
     )
 
-    private fun opensAt(tag: String, label: String, atEnd: Boolean = false) {
+    private fun opensAt(tag: String, label: String, atEnd: Boolean = false, touch: TouchInjectionScope.() -> Unit = { click() }) {
         val button = rule.onNodeWithTag(tag)
-        button.performTouchInput { click() }
+        button.performTouchInput(touch)
         val option = rule.onNodeWithText(label)
         val anchor = button.fetchSemanticsNode().layoutInfo.coordinates
         val root = option.fetchSemanticsNode().layoutInfo.coordinates.findRootCoordinates()
@@ -73,26 +80,19 @@ class ChatMenuPlacementTest {
     }
 
     @Test
-    fun moreOpensEvenWhenTheMessageOnlyHasCardsAndActions() {
-        rule.setContent {
-            CentraidTheme(dark = false) {
-                ChatMessageView(message.copy(text = "", items = listOf(RoomChatItem(title = "Lunch"))), env)
-            }
-        }
-        opensAt("chat-more-recent", "Try again")
+    fun holdingTheSentenceOpensTheMenuAndNoKeyStandsUnderIt() {
+        rule.setContent { CentraidTheme(dark = false) { ChatMessageView(message, env) } }
+        rule.onAllNodes(hasClickAction()).assertCountEquals(0)
+        opensAt("chat-lead", "Try again") { longClick() }
         assertEquals(listOf("retry"), actions)
     }
 
     @Test
-    fun moreAndHoldingAnAnswerEachOpenOneMenu() {
+    fun holdingAnAnswerThatDidNotFinishOpensTheSameMenu() {
         rule.setContent {
-            CentraidTheme(dark = false) {
-                ChatMessageView(message, env)
-            }
+            CentraidTheme(dark = false) { ChatMessageView(message.copy(text = "", reply = null, ended = RoomChatEnded("Didn't finish.", failed = true)), env) }
         }
-        opensAt("chat-more-recent", "Try again")
-        rule.onNodeWithTag("chat-answer").performTouchInput { longClick() }
-        rule.onNodeWithText("Try again").performClick()
-        assertEquals(listOf("retry", "retry"), actions)
+        opensAt("chat-ended", "Try again") { longClick(Offset(1f, centerY)) }
+        assertEquals(listOf("retry"), actions)
     }
 }

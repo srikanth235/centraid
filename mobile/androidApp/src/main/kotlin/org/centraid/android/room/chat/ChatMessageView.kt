@@ -2,14 +2,13 @@ package org.centraid.android.room.chat
 
 import android.content.Intent
 import android.speech.tts.TextToSpeech
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import org.centraid.android.kit.appAccent
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -39,9 +38,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -53,8 +56,10 @@ import centraid.core.v1.RoomChatVersions
 import org.centraid.android.kit.CentraidIcon
 import org.centraid.android.kit.KitMenu
 import org.centraid.android.kit.KitMenuItem
+import org.centraid.android.kit.KitType
 import org.centraid.android.kit.SheetRoom
 import org.centraid.android.kit.Surface
+import org.centraid.android.kit.kitTextStyle
 import org.centraid.android.kit.rememberInsetPress
 import org.centraid.android.room.rememberRoomText
 
@@ -66,7 +71,6 @@ internal class ChatEnv(
     val dictating: Boolean,
 )
 
-/** The state of one message's long-press menu and the sheet it can open. */
 internal class ChatMenuState {
     var open by mutableStateOf(false)
     var selecting by mutableStateOf(false)
@@ -75,48 +79,73 @@ internal class ChatMenuState {
 @Composable
 internal fun ChatMessageView(message: RoomChatMessage, env: ChatEnv, modifier: Modifier = Modifier) {
     val menu = remember(message.key) { ChatMenuState() }
-    Column(
-        modifier.fillMaxWidth().alpha(if (message.dimmed) 0.4f else 1f),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        chatParts(message).forEach { part ->
-            when (part) {
-                ChatPart.QUESTION -> ChatQuestion(message, env, menu)
-                ChatPart.EDIT -> message.edit?.let { ChatEditField(it, env) }
-                ChatPart.VERSIONS -> message.versions?.let { ChatVersions(it, env.onTap) }
-                ChatPart.WORK -> message.work?.let { ChatWorkLine(message.key, it) }
-                ChatPart.ANSWER -> ChatAnswer(message, env, menu)
-                ChatPart.STATUS -> ChatStatus(message.chips)
-                ChatPart.SOURCES -> ChatSources(message.items, env.onTap)
-                ChatPart.CHANGE -> message.change?.let { ChatChangeView(it, env.onTap) }
-                ChatPart.ENDED -> message.ended?.let { ChatEnded(it, env.onTap) }
-                ChatPart.REPLY_CHIPS -> ChatChips(message.reply_chips, env.onTap)
-                ChatPart.ACTIONS -> ChatActions(message, env)
-            }
+    val first = remember(message.key) { message.text }
+    val parts = chatParts(message)
+    val column: @Composable (Modifier) -> Unit = { held ->
+        Column(held.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (message.mine || message.ended != null) 8.dp else 12.dp)) {
+            parts.forEach { part -> ChatPartView(part, message, env, menu, changed = !message.streaming && message.text != first) }
+        }
+    }
+    Box(modifier.fillMaxWidth().alpha(if (message.dimmed) 0.4f else 1f)) {
+        if (message.mine) {
+            column(Modifier)
+        } else {
+            column(Modifier.chatHold(menu))
+            ChatMessageMenu(message, env, menu)
         }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ChatPartView(part: ChatPart, message: RoomChatMessage, env: ChatEnv, menu: ChatMenuState, changed: Boolean) {
+    val said = if (changed) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier
+    val reply = message.reply
+    when (part) {
+        ChatPart.QUESTION -> ChatQuestion(message, env, menu)
+        ChatPart.EDIT -> message.edit?.let { ChatEditField(it, env) }
+        ChatPart.VERSIONS -> message.versions?.let { ChatVersions(it, env.onTap) }
+        ChatPart.LOOKING -> ChatLooking(message.looking)
+        ChatPart.TALK -> ChatTalk(message, env.onTap, said)
+        ChatPart.LEAD -> reply?.let { ChatLead(it, env.onTap, said) }
+        ChatPart.STATUS -> ChatStatus(message.chips)
+        ChatPart.ITEMS -> ChatItems(message.items, env.onTap)
+        ChatPart.CHANGE, ChatPart.GRAPH, ChatPart.ROWS, ChatPart.PHOTOS, ChatPart.FACES, ChatPart.MORE, ChatPart.ADD -> Unit
+        ChatPart.SOURCE -> reply?.source?.let { ChatSource(it, env.onTap) }
+        ChatPart.NOTE -> reply?.let { ChatNote(it.note) }
+        ChatPart.BUTTONS -> reply?.let { ChatButtons(it.buttons, env.onTap) }
+        ChatPart.ENDED -> message.ended?.let { ChatEnded(it, env.onTap, said) }
+    }
+}
+
+@Composable
+private fun Modifier.chatHold(menu: ChatMenuState): Modifier {
+    val haptics = LocalHapticFeedback.current
+    return pointerInput(menu) {
+        detectTapGestures(onLongPress = {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            menu.open = true
+        })
+    }
+}
+
 @Composable
 private fun ChatQuestion(message: RoomChatMessage, env: ChatEnv, menu: ChatMenuState) {
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
         val limit = maxWidth * 0.78f
         Box {
-        Text(
-            message.text,
-            color = Surface.ink,
-            fontSize = 16.sp,
-            lineHeight = 24.sp,
-            modifier = Modifier
-                .widthIn(max = limit)
-                .clip(RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp))
-                .background(Surface.fill)
-                .combinedClickable(onClick = {}, onLongClick = { menu.open = true })
-                .padding(horizontal = 14.dp, vertical = 10.dp)
-                .testTag("chat-question"),
-        )
-        ChatMessageMenu(message, env, menu)
+            Text(
+                message.text,
+                style = kitTextStyle(KitType.Row).copy(lineHeight = 22.sp),
+                color = Surface.ink,
+                modifier = Modifier
+                    .widthIn(max = limit)
+                    .clip(RoundedCornerShape(20.dp, 20.dp, 4.dp, 20.dp))
+                    .background(Surface.fill)
+                    .chatHold(menu)
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .testTag("chat-question"),
+            )
+            ChatMessageMenu(message, env, menu)
         }
     }
 }
@@ -212,9 +241,8 @@ private fun ChatLinkKey(label: String, tag: String, color: Color, enabled: Boole
     }
 }
 
-/** Long-press and the More key open the same menu; Select text opens a plain sheet. */
 @Composable
-internal fun ChatMessageMenu(message: RoomChatMessage, env: ChatEnv, menu: ChatMenuState) {
+private fun ChatMessageMenu(message: RoomChatMessage, env: ChatEnv, menu: ChatMenuState) {
     val context = LocalContext.current
     val canRead = env.reader.ready && !env.dictating && message.text.length <= TextToSpeech.getMaxSpeechInputLength()
     val reading = env.reader.key == message.key

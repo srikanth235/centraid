@@ -3,20 +3,25 @@ package org.centraid.android.room.chat
 import centraid.core.v1.RoomAction
 import centraid.core.v1.RoomChatBanner
 import centraid.core.v1.RoomChatChange
-import centraid.core.v1.RoomChatChangeState
-import centraid.core.v1.RoomChatChangeStep
 import centraid.core.v1.RoomChatComposer
 import centraid.core.v1.RoomChatEdit
 import centraid.core.v1.RoomChatEnded
+import centraid.core.v1.RoomChatFace
+import centraid.core.v1.RoomChatGraph
 import centraid.core.v1.RoomChatGreeting
 import centraid.core.v1.RoomChatItem
 import centraid.core.v1.RoomChatMessage
+import centraid.core.v1.RoomChatPart
+import centraid.core.v1.RoomChatPhotos
+import centraid.core.v1.RoomChatReply
 import centraid.core.v1.RoomChatSetup
+import centraid.core.v1.RoomChatSource
 import centraid.core.v1.RoomChatStarter
 import centraid.core.v1.RoomChatThread
 import centraid.core.v1.RoomChatVersions
-import centraid.core.v1.RoomChatWork
 import centraid.core.v1.RoomChip
+import centraid.core.v1.RoomRichLine
+import centraid.core.v1.RoomRow
 import java.io.File
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
@@ -61,35 +66,10 @@ class ChatModelTest {
     }
 
     @Test
-    fun anAnswerIsDrawnWorkFirstActionsLast() {
-        val message = RoomChatMessage(
-            key = "2",
-            text = "Lunch at noon",
-            work = RoomChatWork(label = "Looked in Calendar"),
-            items = listOf(RoomChatItem(title = "Lunch")),
-            reply_chips = listOf(RoomAction(selector_id = "more")),
-            actions = listOf(RoomAction(selector_id = "copy")),
-        )
-        assertEquals(
-            listOf(ChatPart.WORK, ChatPart.ANSWER, ChatPart.SOURCES, ChatPart.REPLY_CHIPS, ChatPart.ACTIONS),
-            chatParts(message),
-        )
-    }
-
-    @Test
-    fun aStreamingAnswerWithNoTextYetStillDrawsItsPlace() {
-        assertEquals(listOf(ChatPart.ANSWER), chatParts(RoomChatMessage(streaming = true)))
-    }
-
-    @Test
-    fun aProposalAndAnEndedAnswerAreTheirOwnParts() {
-        val message = RoomChatMessage(
-            text = "Done",
-            change = RoomChatChange(state = RoomChatChangeState.ROOM_CHAT_CHANGE_STATE_PROPOSED),
-            ended = RoomChatEnded(label = "Stopped"),
-            chips = listOf(RoomChip(label = "Proposed")),
-        )
-        assertEquals(listOf(ChatPart.ANSWER, ChatPart.STATUS, ChatPart.CHANGE, ChatPart.ENDED), chatParts(message))
+    fun anAnswerThatHasSaidNothingYetStillHasItsPlace() {
+        assertEquals(listOf(ChatPart.TALK), chatParts(RoomChatMessage(streaming = true)))
+        assertEquals(listOf(ChatPart.LOOKING), chatParts(RoomChatMessage(streaming = true, looking = "Looking in Money…")))
+        assertTrue(chatParts(RoomChatMessage(reply = RoomChatReply())).isEmpty())
     }
 
     @Test
@@ -177,43 +157,32 @@ class ChatPartsTest {
             val fields = fixture.getJSONArray("fields").strings().toSet()
             val message = RoomChatMessage(
                 mine = "mine" in fields,
-                text = if ("text" in fields) "Lunch" else "",
                 streaming = "streaming" in fields,
-                work = if ("work" in fields) RoomChatWork() else null,
+                looking = if ("looking" in fields) "Looking in Money…" else "",
+                parts = if ("parts" in fields) listOf(RoomChatPart()) else emptyList(),
                 edit = if ("edit" in fields) RoomChatEdit() else null,
                 versions = if ("versions" in fields) RoomChatVersions() else null,
                 chips = if ("chips" in fields) listOf(RoomChip(label = "Truncated")) else emptyList(),
                 items = if ("items" in fields) listOf(RoomChatItem()) else emptyList(),
-                change = when {
-                    "change" in fields -> RoomChatChange(state = RoomChatChangeState.ROOM_CHAT_CHANGE_STATE_PROPOSED)
-                    "unspecified" in fields -> RoomChatChange()
-                    "dismissed" in fields -> RoomChatChange(state = RoomChatChangeState.ROOM_CHAT_CHANGE_STATE_DISMISSED)
-                    "done" in fields -> RoomChatChange(
-                        state = RoomChatChangeState.ROOM_CHAT_CHANGE_STATE_DONE,
-                        steps = listOf(RoomChatChangeStep(receipt = if ("receipt" in fields) "Saved" else "")),
-                    )
-                    else -> null
-                },
-                reply_chips = if ("replyChips" in fields) listOf(RoomAction()) else emptyList(),
+                change = if ("change" in fields) RoomChatChange() else null,
                 ended = if ("ended" in fields) RoomChatEnded() else null,
-                actions = if ("actions" in fields) listOf(RoomAction()) else emptyList(),
+                reply = RoomChatReply(
+                    lead = if ("lead" in fields) RoomRichLine() else null,
+                    graph = if ("graph" in fields) RoomChatGraph() else null,
+                    rows = if ("rows" in fields) listOf(RoomRow()) else emptyList(),
+                    photos = if ("photos" in fields) RoomChatPhotos() else null,
+                    faces = if ("faces" in fields) listOf(RoomChatFace()) else emptyList(),
+                    more = if ("more" in fields) RoomAction() else null,
+                    add = if ("add" in fields) RoomAction() else null,
+                    source = if ("source" in fields) RoomChatSource() else null,
+                    note = if ("note" in fields) "A general answer" else "",
+                    buttons = if ("buttons" in fields) listOf(RoomAction()) else emptyList(),
+                ),
             )
-            val actual = chatParts(message).map {
-                when (it) {
-                    ChatPart.EDIT -> "editField"
-                    ChatPart.REPLY_CHIPS -> "replyChips"
-                    else -> it.name.lowercase()
-                }
-            }
+            val actual = chatParts(message).map { if (it == ChatPart.EDIT) "editField" else it.name.lowercase() }
             assertEquals(fields.toString(), fixture.getJSONArray("parts").strings(), actual)
         }
     }
 
     private fun JSONArray.strings() = List(length()) { getString(it) }
-
-    @Test
-    fun aTableColumnTakesWidthByItsLongestCell() {
-        val rows = listOf(listOf("Week", "Spent", "Visits"), listOf("10 – 16 Nov", "211.40 USD", "7"))
-        assertEquals(listOf(13f, 12f, 8f), columnShares(rows))
-    }
 }
