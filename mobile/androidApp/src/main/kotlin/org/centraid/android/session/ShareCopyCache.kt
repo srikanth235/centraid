@@ -27,6 +27,9 @@ internal object ShareCopyCache {
      */
     fun captures(context: Context): File = File(context.applicationContext.cacheDir, "camera-captures")
 
+    /** Where an edited copy is written before the vault takes it. A share during the writing must not reach it. */
+    fun edits(context: Context): File = File(context.applicationContext.cacheDir, "photo-edits")
+
     fun retain(directory: File) {
         synchronized(lock) { retained += directory.absolutePath }
     }

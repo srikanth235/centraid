@@ -3522,8 +3522,14 @@ final class RoomStore: ObservableObject {
             Task { @MainActor in self?.rendering(edit, permille: permille, instance: instance) }
         }
         let task = Task { [weak self] in
+            let grace = edit.hasCut ? ForegroundGrace(name: "org.centraid.film") : nil
+            if edit.hasCut { StayAwake.hold(job) }
+            defer {
+                grace?.end()
+                StayAwake.release(job)
+                self?.renders[job] = nil
+            }
             let made = await PhotoEditRenderer.render(edit, progress: progress)
-            defer { self?.renders[job] = nil }
             switch made {
             case .failure(.cancelled):
                 self?.answer(effect, instance: instance, failed: EffectReason.cancelled)

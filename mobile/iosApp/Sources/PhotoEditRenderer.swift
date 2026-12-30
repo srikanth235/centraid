@@ -32,16 +32,22 @@ enum PhotoEditRenderer {
         return PhotoEditPlan.upright(orientation, stored: PhotoEditPlan.Pixels(width: width, height: height)).photo
     }
 
+    private static let mediaTypes = ["jpg": "image/jpeg", "mp4": "video/mp4", "mov": "video/quicktime"]
+
     static func render(
         _ edit: Centraid_Core_V1_ShellRenderEdit, progress: @escaping @Sendable (UInt32) -> Void
     ) async -> Result<Centraid_Core_V1_ShellPickedItem, Failure> {
         guard edit.path.isEmpty != edit.osRef.isEmpty else { return .failure(.because(EffectReason.unreadable)) }
         do {
             try Task.checkCancellation()
-            let target = try newFile(edit.hasCut ? "mp4" : "jpg")
+            let target = try newFile(edit.hasCut ? FilmRenderer.ending(edit) : "jpg")
             var kept = false
             defer { if !kept { try? FileManager.default.removeItem(at: target) } }
-            try await photo(edit, to: target)
+            if edit.hasCut {
+                try await FilmRenderer.write(edit, to: target, progress: progress)
+            } else {
+                try await photo(edit, to: target)
+            }
             try Task.checkCancellation()
             let size = try FileManager.default.attributesOfItem(atPath: target.path)[.size] as? NSNumber
             guard let size, size.uint64Value > 0 else { throw Failure.because(EffectReason.failed) }
@@ -49,11 +55,15 @@ enum PhotoEditRenderer {
             return .success(.with {
                 $0.path = target.path
                 $0.name = edit.name
-                $0.mediaType = "image/jpeg"
+                $0.mediaType = mediaTypes[target.pathExtension] ?? ""
                 $0.size = size.uint64Value
             })
         } catch let failure as Failure {
             return .failure(failure)
+        } catch FilmRenderer.Failure.unreadable {
+            return .failure(.because(EffectReason.unreadable))
+        } catch FilmRenderer.Failure.storageFull {
+            return .failure(.because(EffectReason.storageFull))
         } catch PhotoPixels.Failure.cancelled {
             return .failure(.cancelled)
         } catch PhotoPixels.Failure.storageFull {
@@ -101,7 +111,7 @@ enum PhotoEditRenderer {
         }
     }
 
-    private static let leastRoom: Int64 = 64 * 1_024 * 1_024
+    static let leastRoom: Int64 = 64 * 1_024 * 1_024
 
     private static func roomLeft(at file: URL) -> Bool {
         let folder = file.deletingLastPathComponent()

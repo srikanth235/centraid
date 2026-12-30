@@ -28,7 +28,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +64,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -108,6 +111,7 @@ import org.centraid.android.kit.KitType
 import org.centraid.android.kit.KitWords
 import org.centraid.android.kit.LocalFilmPreview
 import org.centraid.android.kit.PhotoColours
+import org.centraid.android.kit.PhotoEditJobs
 import org.centraid.android.kit.PhotoEditPlan
 import org.centraid.android.kit.PhotoEditPreview
 import org.centraid.android.kit.PhotoPreviewPixels
@@ -130,6 +134,12 @@ internal fun isPhotoStage(block: RoomBlock): Boolean = block.photo_crop?.let { i
 /** The stage takes what the page's other blocks leave of it; the page scrolls once that is too little. */
 @Composable
 internal fun PhotoEditPage(blocks: List<RoomBlock>, foot: Dp, block: @Composable (RoomBlock, Modifier) -> Unit) {
+    val writing by PhotoEditJobs.writing.collectAsState(false)
+    val view = LocalView.current
+    DisposableEffect(view, writing) {
+        view.keepScreenOn = writing
+        onDispose { view.keepScreenOn = false }
+    }
     CompositionLocalProvider(LocalFilmPreview provides rememberFilmPreview()) { PhotoEditColumn(blocks, foot, block) }
 }
 

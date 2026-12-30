@@ -21,6 +21,7 @@ import centraid.core.v1.RoomMinute
 import centraid.core.v1.RoomLoading
 import centraid.core.v1.Room
 import centraid.core.v1.RoomRequest
+import centraid.core.v1.RoomPhotoRendering
 import centraid.core.v1.RoomScrolled
 import centraid.core.v1.RoomSend
 import centraid.core.v1.RoomShown
@@ -30,6 +31,7 @@ import centraid.core.v1.RoomTransition
 import centraid.core.v1.ShellEffect
 import centraid.core.v1.ShellEffectResult
 import centraid.core.v1.ShellFailed
+import centraid.core.v1.ShellRenderEdit
 import centraid.core.v1.FollowRequest
 import centraid.core.v1.ShareInRequest
 import centraid.core.v1.ShareInResponse
@@ -691,11 +693,26 @@ internal class RoomClient internal constructor(
             null
         }
         if (ownerRevision != null && ownerPromptCancellationRevision.get() != ownerRevision) return
-        val result = roomEffectDispatcher.perform(effect)
+        val telling = edit?.takeIf { it.progress_selector_id.isNotEmpty() }?.let { scope.launch { tellProgress(instance, it) } }
+        val result = try {
+            roomEffectDispatcher.perform(effect)
+        } finally {
+            telling?.cancel()
+        }
         // A vault switch or relock can cancel a native prompt while this performer is suspended.
         // Its callback belongs to the evicted room and must not be sent into the new foreground.
         if (ownerRevision != null && ownerPromptCancellationRevision.get() != ownerRevision) return
         send(instance, ShellEffectAnswers.roomResult(effect, result))
+    }
+
+    private suspend fun tellProgress(instance: Long, edit: ShellRenderEdit) = PhotoEditJobs.progress(edit.job_id).collect {
+        canvas(
+            instance,
+            RoomCanvasEvent(
+                selector_id = edit.progress_selector_id,
+                photo_rendering = RoomPhotoRendering(job_id = edit.job_id, done_permille = it),
+            ),
+        )
     }
 
     private fun isSecureEffect(effect: ShellEffect): Boolean =

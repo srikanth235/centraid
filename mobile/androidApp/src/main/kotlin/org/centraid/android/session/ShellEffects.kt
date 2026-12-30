@@ -160,6 +160,7 @@ internal class ShellEffects(
         org.centraid.android.kit.FilesToRead.removeAbandoned(context)
         ShareCopyCache.sweep(context)
         ShareCopyCache.captures(context).deleteRecursively()
+        ShareCopyCache.edits(context).deleteRecursively()
         scope.launch {
             screens.views.collect { browsing.retain(screens.views.value.keys) }
         }
