@@ -112,7 +112,7 @@ final class ShellModel: ObservableObject {
     /// screen stays.
     func reopenForRestore() {
         let directory = Self.vaultDirectory
-        var configuration = Core.Configuration(shelf: directory, devSeed: Self.devSeedHex)
+        var configuration = Self.configuration(directory)
         configuration.restoreDamaged = true
         Task.detached(priority: .userInitiated) {
             do {
@@ -130,9 +130,23 @@ final class ShellModel: ObservableObject {
         }
     }
 
+    private static func configuration(_ directory: String) -> Core.Configuration {
+        let folder = fillFolder
+        if let folder { VaultFileProtection.secure(fill: folder) }
+        return Core.Configuration(shelf: directory, devSeed: devSeedHex, fillFolder: folder?.path)
+    }
+
+    /// A UI test's copy of the vaults never becomes what this phone fills.
+    private static var fillFolder: URL? {
+        #if DEBUG
+        if uiTestRoster != nil { return nil }
+        #endif
+        return LockerFillStore.folder
+    }
+
     func openCore() {
         let directory = Self.vaultDirectory
-        let configuration = Core.Configuration(shelf: directory, devSeed: Self.devSeedHex)
+        let configuration = Self.configuration(directory)
         vaultUnopened = false
         Task.detached(priority: .userInitiated) {
             do {
@@ -296,7 +310,7 @@ final class ShellModel: ObservableObject {
     private func attach(_ core: Core) {
         NotificationStartupTrace.mark(.coreAttachStarted)
         let store = ScreenStore(core: core)
-        let roomStore = RoomStore(core: core)
+        let roomStore = RoomStore(core: core, lockerFill: Self.fillFolder.map { LockerFill(core: core, folder: $0) })
         store.onOpenRoute = { [weak self] route in self?.open(route) }
         store.onHomeAppeared = { [weak self] in
             if self?.restoreAsked == true {

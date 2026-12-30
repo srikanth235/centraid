@@ -194,7 +194,7 @@ struct PhotoEditStage: View {
     }
 
     private func load() async {
-        guard room > 0, let resolve = callbacks.photoPaths, RoomStore.isOpaquePhotoReference(crop.photo.ref) else { return }
+        guard room > 0, let resolve = callbacks.photoPaths, PhotoContentLocation.isOpaque(crop.photo.ref) else { return }
         let edge = min(Int((room * displayScale).rounded(.up)), Self.mostEdge)
         if crop.hasCut { return await loadFilm(edge: edge) }
         let place = await resolve([crop.photo.ref])[crop.photo.ref]

@@ -12,6 +12,19 @@ struct PhotoContentLocation: Equatable, Sendable {
     var path: String?
     var assetIdentifier: String?
     var videoMediaType: String? = nil
+
+    static let batchSize = 100
+
+    static func isOpaque(_ value: String) -> Bool {
+        guard !value.isEmpty, !value.hasPrefix("/") else { return false }
+        if UUID(uuidString: value) != nil { return true }
+        if value.contains(":") {
+            let lower = value.lowercased()
+            if value.contains("://") || ["file:", "http:", "https:", "content:", "ph:", "assets-library:"]
+                .contains(where: lower.hasPrefix) { return false }
+        }
+        return !FileManager.default.fileExists(atPath: value)
+    }
 }
 
 struct ContentImage: View {

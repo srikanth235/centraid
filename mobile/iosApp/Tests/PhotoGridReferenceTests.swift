@@ -59,7 +59,7 @@ final class PhotoGridReferenceTests: XCTestCase {
     @MainActor
     func testUUIDsAndFilesUseSeparatePaths() throws {
         let id = UUID().uuidString
-        XCTAssertTrue(RoomStore.isOpaquePhotoReference(id))
+        XCTAssertTrue(PhotoContentLocation.isOpaque(id))
         XCTAssertNil(PhotoGridCanvasView.localFilePath(id))
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(id)
         try Data([1]).write(to: file)

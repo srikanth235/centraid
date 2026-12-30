@@ -63,7 +63,7 @@ Use a fresh installation to check first launch. To exercise populated screens in
 
 ## The iOS hand-off
 
-The commands below build for Simulator on Apple silicon. For an Intel Mac use `x86_64-apple-ios`. For a physical device use `aarch64-apple-ios` and configure signing in Xcode.
+The commands below build for Simulator on Apple silicon. For an Intel Mac use `x86_64-apple-ios`. For a physical device use `aarch64-apple-ios` and configure signing in Xcode. The app and its fill extension both need App Groups, Keychain Sharing and AutoFill Credential Provider on their identifiers.
 
 ```sh
 brew install cmake xcodegen protobuf swift-protobuf

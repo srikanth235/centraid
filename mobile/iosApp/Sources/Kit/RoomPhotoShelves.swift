@@ -14,7 +14,7 @@ struct RoomPhotoShelvesBlock: View {
     private static let side: CGFloat = 150
 
     private var refs: [String] {
-        shelves.shelves.compactMap { $0.hasCover ? $0.cover.ref : nil }.filter(RoomStore.isOpaquePhotoReference)
+        shelves.shelves.compactMap { $0.hasCover ? $0.cover.ref : nil }.filter(PhotoContentLocation.isOpaque)
     }
 
     var body: some View {

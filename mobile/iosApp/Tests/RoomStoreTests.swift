@@ -2031,20 +2031,20 @@ final class RoomStoreTests: XCTestCase {
     }
 
     func testOwnerCheckCapabilityErrorsDoNotCountAsDenials() {
-        let unavailable = RoomStore.ownerCheckOutcome(available: false, errorCode: LAError.biometryNotAvailable.rawValue, passed: false)
+        let unavailable = OwnerCheckOutcome.of(available: false, errorCode: LAError.biometryNotAvailable.rawValue, passed: false)
         guard case .failed(let noCapability) = unavailable else { return XCTFail("Expected unavailable") }
         XCTAssertEqual(noCapability.reason, EffectReason.unavailable)
 
-        let noPasscode = RoomStore.ownerCheckOutcome(available: false, errorCode: LAError.passcodeNotSet.rawValue, passed: false)
+        let noPasscode = OwnerCheckOutcome.of(available: false, errorCode: LAError.passcodeNotSet.rawValue, passed: false)
         guard case .owner(let ownerNoPasscode) = noPasscode else { return XCTFail("Expected no-passcode owner result") }
         XCTAssertTrue(ownerNoPasscode.noPasscode)
 
-        let denial = RoomStore.ownerCheckOutcome(available: true, errorCode: LAError.authenticationFailed.rawValue, passed: false)
+        let denial = OwnerCheckOutcome.of(available: true, errorCode: LAError.authenticationFailed.rawValue, passed: false)
         guard case .owner(let ownerDenied) = denial else { return XCTFail("Expected an owner denial") }
         XCTAssertFalse(ownerDenied.passed)
         XCTAssertFalse(ownerDenied.cancelled)
 
-        let cancel = RoomStore.ownerCheckOutcome(available: true, errorCode: LAError.userCancel.rawValue, passed: false)
+        let cancel = OwnerCheckOutcome.of(available: true, errorCode: LAError.userCancel.rawValue, passed: false)
         guard case .owner(let ownerCancelled) = cancel else { return XCTFail("Expected cancellation") }
         XCTAssertTrue(ownerCancelled.cancelled)
     }

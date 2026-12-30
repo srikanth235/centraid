@@ -38,6 +38,8 @@
 	</array>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>CentraidLockerFillKeychainGroup</key>
+	<string>$(AppIdentifierPrefix)org.centraid.Centraid.fill</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSApplicationQueriesSchemes</key>

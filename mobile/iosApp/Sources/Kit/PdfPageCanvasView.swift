@@ -346,7 +346,7 @@ struct PdfPageCanvasView: View {
 
     private func tapPage(_ point: CGPoint) {
         if focus?.size == nil {
-            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            AppWindow.hideKeyboard()
         }
         send { $0.pdfTap = Centraid_Core_V1_RoomPdfPoint(point) }
     }
