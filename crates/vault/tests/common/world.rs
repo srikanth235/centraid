@@ -235,7 +235,7 @@ pub fn host_row(
             )?;
         }
         Kind::Widget => {
-            let recipe = serde_json::json!({"size":"small","layout":"single","parts":[{"source":"water","style":"number"}]});
+            let recipe = serde_json::json!({"size":"small","layout":"single","look":"own","parts":[{"source":"water"}]});
             db.execute(
                 "INSERT INTO widget(id,recipe) VALUES (?1,?2)",
                 rusqlite::params![key, recipe.to_string()],
