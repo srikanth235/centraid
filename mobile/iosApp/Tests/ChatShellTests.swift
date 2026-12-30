@@ -122,10 +122,9 @@ final class ChatShellTests: XCTestCase {
     }
 
     func testTheFirstPhotoIsLargeAndNoneLeavesAHole() {
-        let expected: [ChatPhotoLayout] = [
-            .one, .halves(rows: 1), .large(under: 0), .halves(rows: 2), .large(under: 2), .large(under: 3), .large(under: 3),
-        ]
-        XCTAssertEqual((1...7).map(ChatPhotoLayout.of), expected)
+        let layouts = (1...6).map(ChatPhotoLayout.init(count:))
+        XCTAssertEqual(layouts.map(\.beside), [0, 1, 2, 2, 2, 2])
+        XCTAssertEqual(layouts.map(\.under), [0, 0, 0, 1, 2, 3])
     }
 
     func testAQuestionDrawsABubbleOrTheFieldItIsEditedIn() {

@@ -1,15 +1,14 @@
 import SwiftUI
 
 /// ONE GRAPH UNDER ITS SENTENCE (`ChatSleep`, `ChatSpending`), on the ground its widget has. A screen reader
-/// hears the figure and one line for the bars. At the accessibility text sizes the bars give their room to
-/// the words.
+/// hears the figure and one line for the bars. At the accessibility text sizes the bars give room to the
+/// words.
 struct ChatGraphView: View {
     let graph: Centraid_Core_V1_RoomChatGraph
     let onTap: (String) -> Void
 
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    private static let barsHeight: CGFloat = 124
     private static let labelsHeight: CGFloat = 22
 
     private var paint: WidgetPaint { WidgetPaint(ground: graph.ground) }
@@ -18,9 +17,7 @@ struct ChatGraphView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             head
-            if !large {
-                bars.frame(height: Self.barsHeight + Self.labelsHeight)
-            }
+            bars.frame(height: (large ? 72 : 124) + Self.labelsHeight)
             if !graph.spans.isEmpty { spans }
         }
         .padding(16)

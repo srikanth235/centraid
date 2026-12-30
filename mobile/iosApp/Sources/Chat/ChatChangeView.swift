@@ -155,8 +155,6 @@ private struct ChatChangeRowView: View {
     let row: Centraid_Core_V1_RoomChatChangeRow
     let onTap: (String) -> Void
 
-    @Environment(\.dynamicTypeSize) private var typeSize
-
     var body: some View {
         if row.selectorID.isEmpty {
             content.accessibilityElement(children: .ignore).accessibilityLabel(row.a11YLabel)
@@ -172,30 +170,36 @@ private struct ChatChangeRowView: View {
     }
 
     private var content: some View {
-        let stacked = typeSize.isAccessibilitySize
-        let layout = stacked
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-            : AnyLayout(HStackLayout(spacing: 12))
-        return HStack(spacing: 12) {
+        HStack(spacing: 12) {
             lead
-            layout {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(row.title)
-                        .kitScaledFont(16)
-                        .foregroundStyle(row.leftOut ? Surface.meta : Surface.ink)
-                    ForEach(row.details, id: \.self) { detail in
-                        Text(detail).kitScaledFont(13).foregroundStyle(Surface.meta)
-                    }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    words.frame(minWidth: 0, idealWidth: 120, maxWidth: .infinity, alignment: .leading)
+                    ChatMoves(row: row).fixedSize()
                 }
-                .multilineTextAlignment(.leading)
+                VStack(alignment: .leading, spacing: 4) {
+                    words
+                    ChatMoves(row: row)
+                }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                ChatMoves(row: row)
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .frame(minHeight: ChatCard.row)
         .contentShape(Rectangle())
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(row.title)
+                .kitScaledFont(16)
+                .foregroundStyle(row.leftOut ? Surface.meta : Surface.ink)
+            ForEach(row.details, id: \.self) { detail in
+                Text(detail).kitScaledFont(13).foregroundStyle(Surface.meta)
+            }
+        }
+        .multilineTextAlignment(.leading)
     }
 
     @ViewBuilder

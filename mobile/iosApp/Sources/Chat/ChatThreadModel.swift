@@ -58,19 +58,14 @@ enum ChatMessageParts {
     }
 }
 
-/// How many pictures stand in each row of an answer: the first is drawn large, with two beside it.
-enum ChatPhotoLayout: Equatable {
-    case one
-    case halves(rows: Int)
-    case large(under: Int)
+/// The first photo is large, up to two stand beside it and the rest share the row under it.
+struct ChatPhotoLayout {
+    let beside: Int
+    let under: Int
 
-    static func of(_ count: Int) -> ChatPhotoLayout {
-        switch count {
-        case ...1: .one
-        case 2: .halves(rows: 1)
-        case 4: .halves(rows: 2)
-        default: .large(under: min(count, 6) - 3)
-        }
+    init(count: Int) {
+        beside = min(max(count - 1, 0), 2)
+        under = max(count - 3, 0)
     }
 }
 

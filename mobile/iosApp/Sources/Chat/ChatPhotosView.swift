@@ -18,7 +18,7 @@ struct ChatPhotosView: View {
             let side = (space.size.width - 2 * Self.gap) / 3
             grid(width: space.size.width, side: side)
         }
-        .aspectRatio(shape, contentMode: .fit)
+        .aspectRatio(layout.under > 0 ? 1 : 1.5, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .task(id: refs) {
             guard let resolve = photoPaths else { return }
@@ -28,40 +28,23 @@ struct ChatPhotosView: View {
         }
     }
 
-    private var shape: CGFloat {
-        switch ChatPhotoLayout.of(tiles.count) {
-        case .one: 1.5
-        case .halves(let rows): rows == 1 ? 2 : 1
-        case .large(let under): under == 0 ? 1.5 : 1
-        }
-    }
+    private var layout: ChatPhotoLayout { ChatPhotoLayout(count: tiles.count) }
 
-    @ViewBuilder
     private func grid(width: CGFloat, side: CGFloat) -> some View {
-        let half = (width - Self.gap) / 2
-        switch ChatPhotoLayout.of(tiles.count) {
-        case .one:
-            if let only = tiles.first { cell(only, width, width / 1.5) }
-        case .halves(let rows):
-            VStack(spacing: Self.gap) {
-                ForEach(0..<rows, id: \.self) { row in
-                    line(Array(tiles[(row * 2)..<(row * 2 + 2)]), width: half, height: half)
-                }
-            }
-        case .large(let under):
-            let big = side * 2 + Self.gap
-            VStack(spacing: Self.gap) {
-                HStack(spacing: Self.gap) {
-                    cell(tiles[0], big, big)
+        let big = side * 2 + Self.gap
+        let beside = layout.beside
+        let under = layout.under
+        return VStack(spacing: Self.gap) {
+            HStack(spacing: Self.gap) {
+                ForEach(tiles.prefix(1), id: \.selectorID) { cell($0, beside == 0 ? width : big, big) }
+                if beside > 0 {
                     VStack(spacing: Self.gap) {
-                        cell(tiles[1], side, side)
-                        cell(tiles[2], side, side)
+                        ForEach(tiles.dropFirst().prefix(beside), id: \.selectorID) { cell($0, side, beside == 1 ? big : side) }
                     }
                 }
-                if under > 0 {
-                    let wide = (width - Self.gap * CGFloat(under - 1)) / CGFloat(under)
-                    line(Array(tiles[3..<(3 + under)]), width: wide, height: side)
-                }
+            }
+            if under > 0 {
+                line(Array(tiles.suffix(under)), width: (width - Self.gap * CGFloat(under - 1)) / CGFloat(under), height: side)
             }
         }
     }

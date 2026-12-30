@@ -89,7 +89,7 @@ private fun ChatGraphBars(graph: RoomChatGraph, largest: Boolean) {
         graph.bars.map { DayBar(if (it.absent) null else it.height_milli / 1000f, it.label, it.bright) }
     }
     val wide = when {
-        bars.size <= 5 -> 36.dp
+        bars.size <= 6 -> 36.dp
         bars.size <= 7 -> 26.dp
         bars.size <= 12 -> 17.dp
         else -> 7.dp
