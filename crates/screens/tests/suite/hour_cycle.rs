@@ -8,6 +8,7 @@ use centraid_api_proto::core_v1 as wire;
 use centraid_core::Handle;
 use serde_json::{Value, json};
 
+use super::member_widgets;
 use super::room_support::{NOW, change_text, key_of, open, phone, text};
 
 fn say_environment(handle: &Handle, twelve: bool) {
@@ -345,35 +346,15 @@ fn the_widget_and_a_notification_say_the_time_the_phone_keeps() {
         locale: "en".to_owned(),
         ..Default::default()
     }));
-    let widget_lines = || -> Vec<String> {
-        let store = handle.device().expect("device store");
-        let raw = store
-            .get("widget.today")
-            .expect("read")
-            .expect("a snapshot");
-        let snapshot: Value = serde_json::from_str(&raw).expect("json");
-        snapshot["lines"]
-            .as_array()
-            .expect("lines")
-            .iter()
-            .map(|line| line["time"].as_str().unwrap_or_default().to_owned())
-            .collect()
-    };
+    member_widgets::place(handle, &["reminders/medium", "today/large"]);
+    let said_by = || format!("{:?}", member_widgets::kept(handle));
     say_environment(handle, false);
-    assert!(
-        widget_lines().contains(&"18:05".to_owned()),
-        "{:?}",
-        widget_lines()
-    );
+    assert!(said_by().contains("18:05"), "{}", said_by());
 
     say_environment(handle, true);
-    let lines = widget_lines();
-    assert!(lines.contains(&"6:05 PM".to_owned()), "{lines:?}");
-    assert!(lines.contains(&"12:00 AM".to_owned()), "{lines:?}");
-    assert!(
-        lines.iter().all(|line| bare_clock_times(line).is_empty()),
-        "{lines:?}"
-    );
+    let cards = said_by();
+    assert!(cards.contains("6:05 PM"), "{cards}");
+    assert!(bare_clock_times(&cards).is_empty(), "{cards}");
 
     let pending = wire::NotifyRequest {
         kind: Some(wire::notify_request::Kind::Launched(wire::NotifyLaunched {

@@ -165,10 +165,7 @@ const CONSTANTS: [(&str, &str); 121] = [
     ("WIDGET_OPEN", "room::widget_open"),
     ("WIDGET_EMPTY", "room::widget_empty"),
     ("WIDGET_TODAY", "room::widget_today"),
-    (
-        "WIDGET_UP_NEXT_DESCRIPTION",
-        "room::widget_up_next_description",
-    ),
+    ("WIDGET_TODAY_DESCRIPTION", "room::widget_today_description"),
     // THE LAUNCH SCREEN FOR A DAMAGED VAULT (#1191): no core is open, so no Rust screen can carry
     // these words. They are the Backup screen's own sentences, said once.
     ("VAULT_SETTING_UP_TITLE", "backup::vault_setting_up_title"),
@@ -612,12 +609,13 @@ pub fn kotlin(words: &KitWords) -> String {
 /// their labels and descriptions are emitted as XML resources from Rust copy.
 #[must_use]
 pub fn android_xml(words: &KitWords) -> String {
-    const RESOURCES: [(&str, &str); 9] = [
+    const RESOURCES: [(&str, &str); 10] = [
         ("widget_member", "WIDGET_MEMBER"),
         ("widget_member_description", "WIDGET_MEMBER_DESCRIPTION"),
         ("widget_choose", "WIDGET_CHOOSE"),
+        ("widget_open", "WIDGET_OPEN"),
         ("widget_today", "WIDGET_TODAY"),
-        ("widget_today_description", "WIDGET_UP_NEXT_DESCRIPTION"),
+        ("widget_today_description", "WIDGET_TODAY_DESCRIPTION"),
         ("widget_reminders", "WIDGET_REMINDERS"),
         (
             "widget_reminders_description",

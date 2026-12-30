@@ -19,7 +19,7 @@ fn request(h: &Handle, op: Operation) -> wire::MemberWidgetResult {
     .expect("member widgets")
 }
 
-fn place(h: &Handle, ids: &[&str]) -> Vec<wire::MemberWidgetCard> {
+pub fn place(h: &Handle, ids: &[&str]) -> Vec<wire::MemberWidgetCard> {
     request(
         h,
         Operation::Replace(wire::MemberWidgetPlacements {
@@ -30,6 +30,19 @@ fn place(h: &Handle, ids: &[&str]) -> Vec<wire::MemberWidgetCard> {
     .snapshot
     .unwrap()
     .cards
+}
+
+pub fn kept(h: &Handle) -> Vec<wire::MemberWidgetCard> {
+    use base64::Engine as _;
+    use prost::Message as _;
+    let raw = h.device().unwrap().get("widget.member").unwrap().unwrap();
+    let payload = serde_json::from_str::<Value>(&raw).unwrap();
+    let data = base64::engine::general_purpose::STANDARD
+        .decode(payload["snapshot"].as_str().unwrap())
+        .unwrap();
+    wire::MemberWidgetSnapshot::decode(data.as_slice())
+        .unwrap()
+        .cards
 }
 
 fn tap(h: &Handle, id: &str, token: &str) -> wire::MemberWidgetResult {
@@ -183,6 +196,66 @@ fn taken_marks_one_named_dose_and_a_forged_or_stale_token_cannot_act() {
 }
 
 #[test]
+fn the_ready_widgets_act_once_and_open_the_right_rooms_with_nothing_chosen() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = phone(dir.path(), "widget-ready");
+    let ids = [
+        "health/small",
+        "reminders/medium",
+        "reminders/small",
+        "today/large",
+        "today/small",
+    ];
+    let by = |cards: &[wire::MemberWidgetCard], id: &str| {
+        cards.iter().find(|card| card.id == id).unwrap().clone()
+    };
+    let empty = place(&h, &ids);
+    assert_eq!(empty.len(), ids.len());
+    let health = by(&empty, "health/small");
+    assert_eq!(health.answer, "Open Centraid");
+    for (id, room) in [
+        ("health/small", "health"),
+        ("reminders/small", "reminders"),
+        ("today/small", "calendar"),
+    ] {
+        let opened = tap(&h, id, &by(&empty, id).open_token);
+        assert_eq!(opened.open_room, room, "{id}");
+        assert!(!opened.committed);
+    }
+
+    command(
+        &h,
+        "task.add",
+        json!({"title":"Buy apples","due":"2025-01-01"}),
+        "task",
+    );
+    let med = h.with_vault(|v| Ok(v.ids().next())).unwrap();
+    command(
+        &h,
+        "medicine.add",
+        json!({"id":med,"name":"Vitamin D","plan":{"dose":"one","starts_on":"2025-01-01","times":["00:00"],"rule":"FREQ=DAILY"}}),
+        "medicine",
+    );
+    let cards = place(&h, &ids);
+    let health = by(&cards, "health/small");
+    let dose = &health.button.as_ref().unwrap().token;
+    assert!(health.spoken.contains("Vitamin D"), "{health:?}");
+    let list = by(&cards, "reminders/medium");
+    let tick = &list.rows[0].button.as_ref().unwrap().token;
+    let quick = tap(&h, &list.id, &list.button.as_ref().unwrap().token);
+    assert_eq!(quick.open_room, "reminders/inbox/new");
+    assert!(tap(&h, &health.id, dose).committed);
+    assert!(!tap(&h, &health.id, dose).committed);
+    let ticked = tap(&h, &list.id, tick);
+    assert!(ticked.committed);
+    assert!(!tap(&h, &list.id, tick).committed);
+    assert_eq!(totals(&h).recorded_doses, 1);
+    assert_eq!(totals(&h).open_reminders, 0);
+    let small = by(&ticked.snapshot.unwrap().cards, "reminders/small");
+    assert_eq!(small.answer, "Nothing due");
+}
+
+#[test]
 fn failed_write_returns_the_original_row_and_the_button_can_retry() {
     let dir = tempfile::tempdir().unwrap();
     let h = phone(dir.path(), "widget-refused");
@@ -206,8 +279,6 @@ fn failed_write_returns_the_original_row_and_the_button_can_retry() {
 
 #[test]
 fn trash_refreshes_the_device_copy_and_wrong_vault_cannot_request_it() {
-    use base64::Engine as _;
-    use prost::Message;
     let dir = tempfile::tempdir().unwrap();
     let h = phone(dir.path(), "widget-trash");
     let note = command(
@@ -238,14 +309,9 @@ fn trash_refreshes_the_device_copy_and_wrong_vault_cannot_request_it() {
     assert!(h.call(&query).is_err());
     command(&h, "entity.trash", json!({"id":note["id"]}), "trash");
     while h.next_event(std::time::Duration::ZERO).unwrap().is_some() {}
-    let raw = h.device().unwrap().get("widget.member").unwrap().unwrap();
-    let payload = serde_json::from_str::<Value>(&raw).unwrap();
-    let data = base64::engine::general_purpose::STANDARD
-        .decode(payload["snapshot"].as_str().unwrap())
-        .unwrap();
-    let snapshot = wire::MemberWidgetSnapshot::decode(data.as_slice()).unwrap();
-    assert_eq!(snapshot.cards[0].answer, "Deleted. Choose another");
-    assert!(!snapshot.cards[0].spoken.contains("Sensitive"));
+    let cards = kept(&h);
+    assert_eq!(cards[0].answer, "Deleted. Choose another");
+    assert!(!cards[0].spoken.contains("Sensitive"));
 }
 
 use super::promise_support::{last, open, push, rendered, send, tap as press, text_change};
@@ -738,6 +804,9 @@ fn the_picker_pages_past_trash_and_an_overfull_placement_keeps_the_last_set() {
     assert_eq!(offered, ids);
     let mut slots = ids[..32].to_vec();
     slots.push(ids[0]);
+    let ready = ["today/small", "today/large", "health/small", "next"];
+    let beside = place(&h, &[slots.as_slice(), &ready].concat());
+    assert_eq!(beside.len(), 32 + ready.len());
     let placed = place(&h, &slots);
     assert_eq!(placed.len(), 32);
     let too_many = wire::MemberWidgetRequest {

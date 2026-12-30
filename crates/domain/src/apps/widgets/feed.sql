@@ -27,7 +27,10 @@ SELECT * FROM (
  AND e.deleted_at IS NULL LIMIT 64
 )
 UNION ALL
-SELECT 'water',NULL,NULL,coalesce(sum(r.value) FILTER (WHERE e.deleted_at IS NULL),0),count(*),count(e.deleted_at),NULL,NULL,NULL,NULL,NULL
+SELECT 'water',NULL,NULL,coalesce(sum(r.value) FILTER (WHERE e.deleted_at IS NULL),0),count(*),count(e.deleted_at),
+ :water AND EXISTS(SELECT 1 FROM reading h INDEXED BY water_by_day CROSS JOIN entity g ON g.id=h.id
+  WHERE h.person_id=(SELECT self_id FROM vault WHERE id=1) AND h.metric='water_ml'
+  AND h.water_day>=date(:day,'-6 days') AND h.water_day<=:day AND g.deleted_at IS NULL),NULL,NULL,NULL,NULL
 FROM reading r INDEXED BY water_by_day CROSS JOIN entity e ON e.id=r.id
 WHERE :water AND r.person_id=(SELECT self_id FROM vault WHERE id=1)
 AND r.metric='water_ml' AND r.water_day=:day

@@ -77,7 +77,7 @@ fn dose_of(notice: &Notice) -> Option<&str> {
 }
 
 /// The words a notification says. Every sentence is the catalogue's; the scheduler only picks one.
-pub trait Words: Send + Sync + crate::device::widget::Words {
+pub trait Words: Send + Sync {
     /// Title and body of an alert of an event, a task or a person's date.
     /// `zone` is the member's, in which a zoned instant is read; `fire_ms` is the instant the
     /// notification sounds, so a relative day ("Today", "Tomorrow") is read from the day it

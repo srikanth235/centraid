@@ -632,6 +632,7 @@ impl<'f> Pen<'f, '_> {
             ml,
             entries,
             deleted,
+            ..
         } = self.drunk().unwrap_or_default();
         self.view.drawing = Drawing::Level;
         self.view.label = "Water".into();
@@ -1121,7 +1122,7 @@ impl<'f> Pen<'f, '_> {
             });
     }
 
-    fn single(&mut self, part: &Part) {
+    pub fn single(&mut self, part: &Part) {
         if let (Source::Event, Some(id), Some(shown)) =
             (part.source, &part.item_id, &part.countdown)
         {
@@ -1219,15 +1220,7 @@ pub(super) fn draw(facts: &[Fact], clock: &super::Clock<'_>, saved: &Saved) -> W
         view,
     };
     match recipe.layout {
-        Layout::Single => {
-            for part in &recipe.parts {
-                pen.view = Widget::blank(recipe.size);
-                pen.single(part);
-                if !pen.view.empty {
-                    break;
-                }
-            }
-        }
+        Layout::Single => pen.tile(),
         Layout::MyDay => pen.my_day(),
         Layout::Week => pen.week(),
         Layout::Mix => pen.mix(),

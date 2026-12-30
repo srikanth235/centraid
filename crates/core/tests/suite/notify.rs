@@ -29,52 +29,6 @@ const DAY: i64 = 24 * HOUR;
 
 struct English;
 
-impl centraid_core::device::widget::Words for English {
-    fn title(&self) -> String {
-        "Today".to_owned()
-    }
-
-    fn empty(&self) -> String {
-        "Nothing today".to_owned()
-    }
-
-    fn stale_sentence(&self) -> String {
-        "Open Centraid to update.".to_owned()
-    }
-
-    fn counts(&self, events: u64, tasks: u64) -> String {
-        format!("{events} events, {tasks} tasks")
-    }
-
-    fn reminders(&self, count: u64) -> String {
-        format!("{count} today")
-    }
-
-    fn overdue(&self, count: u64) -> String {
-        format!("{count} overdue")
-    }
-
-    fn starred(&self, count: u64) -> String {
-        format!("{count} starred")
-    }
-
-    fn health_nothing_yet(&self) -> String {
-        "Nothing yet today".to_owned()
-    }
-
-    fn nothing_else(&self) -> String {
-        "Nothing else today".to_owned()
-    }
-
-    fn tomorrow(&self) -> String {
-        "Tomorrow".to_owned()
-    }
-
-    fn time(&self, hhmm: Option<&str>, _twelve: bool) -> String {
-        hhmm.unwrap_or("All day").to_owned()
-    }
-}
-
 impl Words for English {
     fn alert(
         &self,
@@ -195,62 +149,6 @@ impl World {
             json!({ "id": e, "title": "Dentist", "starts": starts, "timing": "zoned", "zone": "UTC" }),
         );
         e
-    }
-
-    fn recurring_event(
-        &self,
-        n: u64,
-        title: &str,
-        starts: &str,
-        timing: &str,
-        zone: Option<&str>,
-        rule: &str,
-    ) -> String {
-        let e = id(n);
-        let mut input = json!({
-            "id": e,
-            "title": title,
-            "starts": starts,
-            "timing": timing,
-            "rule": rule,
-        });
-        if let Some(zone) = zone {
-            input["zone"] = json!(zone);
-        }
-        self.run("event.propose", input);
-        e
-    }
-
-    fn occurrence(&self, event: &str, original_start: &str, action: &str, changes: Value) {
-        let mut input = json!({
-            "id": event,
-            "original_start": original_start,
-            "action": action,
-            "expected_current": {
-                "exists": false,
-                "series_timing": null,
-                "cancelled": null,
-                "starts": null,
-                "ends": null,
-                "timing": null,
-                "zone": null,
-                "title": null,
-                "description": null,
-                "url": null,
-                "location": null,
-                "place_id": null,
-                "conference_url": null,
-                "lat": null,
-                "lon": null,
-            }
-        });
-        for (key, value) in changes
-            .as_object()
-            .expect("occurrence changes are an object")
-        {
-            input[key] = value.clone();
-        }
-        self.run("event.edit_occurrence", input);
     }
 
     fn task(&self, n: u64, due: &str) -> String {
@@ -2164,467 +2062,59 @@ fn the_desired_function_reads_the_same_set_as_the_scheduler() {
     assert_eq!(direct.all, via.all);
 }
 
-fn widget(world: &World) -> serde_json::Value {
-    let store = world.handle.device().unwrap();
-    serde_json::from_str(&store.get("widget.today").unwrap().expect("a snapshot")).unwrap()
-}
+const READY: [&str; 5] = [
+    "today/small",
+    "today/large",
+    "reminders/small",
+    "reminders/medium",
+    "health/small",
+];
 
-fn refresh_widget(world: &World) -> bool {
-    refresh_widget_at(world, NOW, "UTC")
-}
-
-fn refresh_widget_at(world: &World, now: i64, zone: &str) -> bool {
-    let store = world.handle.device().unwrap();
-    world
-        .handle
-        .with_vault(|vault| {
-            let owner_vault_id = world.handle.device_vault_id();
-            vault
-                .read(|c| {
-                    Ok(centraid_core::device::widget::refresh(
-                        c,
-                        &store,
-                        now,
-                        zone,
-                        &owner_vault_id,
-                        &English,
-                        false,
-                    ))
-                })
-                .map_err(Into::into)
-        })
-        .unwrap()
-        .unwrap()
-}
-
-#[test]
-fn the_today_widget_projects_recurrences_and_their_occurrence_exceptions() {
-    let world = World::new();
-    let daily = world.recurring_event(
-        700,
-        "Daily",
-        "2026-11-24T10:00:00.000Z",
-        "zoned",
-        Some("UTC"),
-        "FREQ=DAILY",
-    );
-    world.occurrence(
-        &daily,
-        "2026-11-26T10:00:00",
-        "override",
-        json!({ "title": "Daily title override" }),
-    );
-    let skipped = world.recurring_event(
-        701,
-        "Skipped",
-        "2026-11-24T12:00:00.000Z",
-        "zoned",
-        Some("UTC"),
-        "FREQ=DAILY",
-    );
-    world.occurrence(&skipped, "2026-11-26T12:00:00", "skip", json!({}));
-    let moved = world.recurring_event(
-        702,
-        "Moved",
-        "2026-11-20T14:00:00.000Z",
-        "zoned",
-        Some("UTC"),
-        "FREQ=WEEKLY",
-    );
-    world.occurrence(
-        &moved,
-        "2026-11-20T14:00:00",
-        "override",
-        json!({
-            "starts": "2026-11-26T15:00:00.000Z",
-            "ends": "2026-11-26T15:30:00.000Z",
-            "timing": "zoned",
-            "title": "Moved into today"
-        }),
-    );
-
-    assert!(refresh_widget(&world));
-    let snapshot = widget(&world);
-    assert_eq!(snapshot["summary"], "2 events, 0 tasks");
-    let titles: Vec<&str> = snapshot["lines"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|line| line["text"].as_str().unwrap())
-        .collect();
-    assert_eq!(titles, ["Daily title override", "Moved into today"]);
-    assert!(
-        snapshot["lines"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|line| line["url"].as_str().unwrap().contains(&world.vault_id()))
-    );
-}
-
-#[test]
-fn the_today_widget_uses_member_day_dst_and_multiday_occurrence_ranges() {
-    let world = World::new();
-    let zoned = world.recurring_event(
-        710,
-        "Zoned after DST",
-        "2026-10-31T09:00",
-        "zoned",
-        Some("America/Los_Angeles"),
-        "FREQ=DAILY",
-    );
-    let floating = world.recurring_event(
-        711,
-        "Floating",
-        "2026-11-01T08:00",
-        "floating",
-        None,
-        "FREQ=DAILY",
-    );
-    let all_day = id(712);
-    world.run(
-        "event.propose",
-        json!({
-            "id": all_day,
-            "title": "Multi-day all day",
-            "starts": "2026-10-31",
-            "ends": "2026-11-02",
-            "timing": "all-day",
-            "rule": "FREQ=DAILY"
-        }),
-    );
-
-    let now =
-        centraid_vault::time::recurrence::parse_instant_ms("2026-11-01T16:30:00.000Z").unwrap();
-    assert!(refresh_widget_at(&world, now, "America/Los_Angeles"));
-    let snapshot = widget(&world);
-    assert_eq!(snapshot["day"], "2026-11-01");
-    assert_eq!(snapshot["summary"], "4 events, 0 tasks");
-    let titles: Vec<&str> = snapshot["lines"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|line| line["text"].as_str().unwrap())
-        .collect();
-    assert!(titles.contains(&"Floating"));
-    assert!(titles.contains(&"Multi-day all day"));
-    let zone = centraid_vault::time::FireZone::named("America/Los_Angeles").unwrap();
-    let from = centraid_domain::civil::day_start(&zone, "2026-11-01").unwrap();
-    let to = centraid_domain::civil::day_start(&zone, "2026-11-02").unwrap();
-    let direct = world
-        .handle
-        .with_vault(|vault| {
-            vault
-                .read(|connection| {
-                    Ok(centraid_domain::glance::today(
-                        connection,
-                        &centraid_domain::glance::Day {
-                            day: "2026-11-01",
-                            from: &from,
-                            to: &to,
-                            floating_from: "2026-11-01T00:00",
-                            floating_to: "2026-11-01T23:59",
-                            hidden_calendars: &std::collections::BTreeSet::new(),
-                            zone: &zone,
-                        },
-                    )?)
-                })
-                .map_err(Into::into)
-        })
-        .unwrap();
-    assert_eq!(direct.events.len(), 4);
-    assert!(
-        direct
-            .events
-            .iter()
-            .any(|item| { item.id == zoned && item.at == "2026-11-01T17:00:00.000Z" })
-    );
-    assert!(direct.events.iter().any(|item| item.id == floating));
-    assert_eq!(
-        direct
-            .events
-            .iter()
-            .filter(|item| item.id == all_day)
-            .count(),
-        2,
-        "both overlapping occurrences of the multi-day all-day series are counted"
-    );
-}
-
-#[test]
-fn today_includes_late_member_day_floating_and_future_anchor_moved_occurrences() {
-    let world = World::new();
-    let late_floating = world.recurring_event(
-        720,
-        "Late floating occurrence",
-        "2026-11-27T23:59",
-        "floating",
-        None,
-        "FREQ=DAILY",
-    );
-    let future_anchor = world.recurring_event(
-        721,
-        "Future anchor",
-        "2026-11-30T09:00",
-        "floating",
-        None,
-        "FREQ=DAILY",
-    );
-    world.occurrence(
-        &future_anchor,
-        "2026-11-30T09:00",
-        "override",
-        json!({
-            "starts": "2026-11-27T23:59",
-            "ends": "2026-11-28T00:30",
-            "timing": "floating",
-            "title": "Moved from future anchor"
-        }),
-    );
-
-    let now =
-        centraid_vault::time::recurrence::parse_instant_ms("2026-11-26T12:00:00.000Z").unwrap();
-    assert!(refresh_widget_at(&world, now, "Pacific/Kiritimati"));
-    let snapshot = widget(&world);
-    assert_eq!(snapshot["day"], "2026-11-27");
-    assert_eq!(snapshot["summary"], "2 events, 0 tasks");
-    let titles: Vec<&str> = snapshot["lines"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|line| line["text"].as_str().unwrap())
-        .collect();
-    assert!(titles.contains(&"Late floating occurrence"));
-    assert!(titles.contains(&"Moved from future anchor"));
-    let lines = snapshot["lines"].as_array().unwrap();
-    for (title, id) in [
-        ("Late floating occurrence", &late_floating),
-        ("Moved from future anchor", &future_anchor),
-    ] {
-        let line = lines
-            .iter()
-            .find(|line| line["text"] == title)
-            .expect("each occurrence has a titled widget line");
-        assert_eq!(
-            line["url"],
-            centraid_core::device::open_url::link_owned("event", id, &world.vault_id())
-        );
+fn place(world: &World, ids: &[&str], ahead: bool) -> wire::MemberWidgetSnapshot {
+    let asked = wire::request::Kind::Room(wire::RoomRequest {
+        kind: Some(wire::room_request::Kind::MemberWidgets(
+            wire::MemberWidgetRequest {
+                owner_vault_id: world.vault_id(),
+                time_zone: "UTC".into(),
+                operation: Some(wire::member_widget_request::Operation::Replace(
+                    wire::MemberWidgetPlacements {
+                        ids: ids.iter().map(ToString::to_string).collect(),
+                        ahead,
+                    },
+                )),
+                ..Default::default()
+            },
+        )),
+    });
+    match common::ask(&world.handle, asked) {
+        wire::response::Kind::Room(answer) => answer.member_widgets.unwrap().snapshot.unwrap(),
+        other => panic!("{other:?}"),
     }
 }
 
-#[test]
-fn widget_orders_floating_and_zoned_events_by_member_instant_with_id_ties() {
-    let world = World::new();
-    let zoned_late = id(730);
-    let floating_early = id(731);
-    let zoned_tie = id(732);
-    world.run(
-        "event.propose",
-        json!({
-            "id": zoned_late,
-            "title": "Zoned 09Z",
-            "starts": "2026-11-01T09:00:00.000Z",
-            "timing": "zoned",
-            "zone": "UTC"
-        }),
-    );
-    world.run(
-        "event.propose",
-        json!({
-            "id": floating_early,
-            "title": "Floating 10",
-            "starts": "2026-11-01T10:00",
-            "timing": "floating"
-        }),
-    );
-    world.run(
-        "event.propose",
-        json!({
-            "id": zoned_tie,
-            "title": "Zoned 01Z",
-            "starts": "2026-11-01T01:00:00.000Z",
-            "timing": "zoned",
-            "zone": "UTC"
-        }),
-    );
-
-    let now =
-        centraid_vault::time::recurrence::parse_instant_ms("2026-11-01T04:00:00.000Z").unwrap();
-    assert!(refresh_widget_at(&world, now, "Asia/Tokyo"));
-    let snapshot = widget(&world);
-    let titles: Vec<&str> = snapshot["lines"]
-        .as_array()
+fn kept(world: &World) -> Option<wire::MemberWidgetSnapshot> {
+    use base64::Engine as _;
+    use prost::Message as _;
+    let raw = world
+        .handle
+        .device()
         .unwrap()
-        .iter()
-        .map(|line| line["text"].as_str().unwrap())
-        .collect();
-    assert_eq!(titles, ["Floating 10", "Zoned 01Z", "Zoned 09Z"]);
-    let urls: Vec<&str> = snapshot["lines"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|line| line["url"].as_str().unwrap())
-        .collect();
-    assert_eq!(
-        urls,
-        [
-            centraid_core::device::open_url::link_owned(
-                "event",
-                &floating_early,
-                &world.vault_id()
-            ),
-            centraid_core::device::open_url::link_owned("event", &zoned_tie, &world.vault_id()),
-            centraid_core::device::open_url::link_owned("event", &zoned_late, &world.vault_id())
-        ]
-    );
-}
-
-#[test]
-fn the_widget_snapshot_names_todays_items_with_their_links_and_a_trash_clears_it_at_once() {
-    let world = World::new();
-    let event = world.event(70, "2026-11-26T15:00:00.000Z");
-    let task = world.task(71, "2026-11-26T18:00:00.000Z");
-    world.event(72, "2026-11-27T09:00:00.000Z");
-    assert!(refresh_widget(&world));
-    let snapshot = widget(&world);
-    assert_eq!(snapshot["v"], 1);
-    assert_eq!(snapshot["day"], "2026-11-26");
-    assert_eq!(snapshot["summary"], "1 events, 1 tasks");
-    let urls: Vec<&str> = snapshot["lines"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|line| line["url"].as_str().unwrap())
-        .collect();
-    assert_eq!(
-        urls,
-        [
-            centraid_core::device::open_url::link_owned("event", &event, &world.vault_id()),
-            centraid_core::device::open_url::link_owned("task", &task, &world.vault_id())
-        ]
-    );
-    assert!(
-        !refresh_widget(&world),
-        "an unchanged snapshot is not written again"
-    );
-
-    common::command(
-        &world.handle,
-        "entity.trash",
-        &json!({ "ids": [event] }),
-        "t1",
-    );
-    assert!(refresh_widget(&world));
-    let after = widget(&world);
-    assert_eq!(after["summary"], "0 events, 1 tasks");
-    assert_eq!(
-        after["lines"].as_array().unwrap().len(),
-        1,
-        "the trashed event is gone"
-    );
-}
-
-#[test]
-fn changing_visible_calendars_updates_both_widget_days_without_an_event_edit() {
-    let world = World::new();
-    world.event(820, "2026-11-26T13:00:00.000Z");
-    world.task(821, "2026-11-26T18:00:00.000Z");
-    world.recurring_event(
-        822,
-        "Daily",
-        "2026-11-25T17:30",
-        "floating",
-        None,
-        "FREQ=DAILY",
-    );
-    world.run(
-        "event.propose",
-        json!({
-            "id": id(823), "title": "Leave", "starts": "2026-11-01",
-            "ends": "2026-11-30", "timing": "all-day"
-        }),
-    );
-    let future = world.recurring_event(
-        824,
-        "Future",
-        "2026-11-30T12:00",
-        "floating",
-        None,
-        "FREQ=DAILY",
-    );
-    world.occurrence(
-        &future,
-        "2026-11-30T12:00",
-        "override",
-        json!({
-            "starts": "2026-11-27T12:00", "ends": "2026-11-27T13:00",
-            "timing": "floating", "title": "Rescheduled"
-        }),
-    );
-    world.handle.attach_notify(Arc::new(English));
-    refresh_widget(&world);
-    let before = widget(&world);
-    assert_eq!(before["summary"], "3 events, 1 tasks");
-    assert_eq!(before["tomorrow"].as_array().unwrap().len(), 3);
-    let set_hidden = |hidden: &[&str]| {
-        centraid_core::rooms::RoomCtx::device_core_write(
-            &*world.handle,
-            "view.calendar.hidden",
-            Some(&json!({"v": 1, "hidden": hidden}).to_string()),
-        )
+        .get("widget.member")
+        .unwrap()?;
+    let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(value["snapshot"].as_str().unwrap())
         .unwrap();
-    };
-    set_hidden(&[centraid_vault::model::DEFAULT_CALENDAR_ID]);
-    let hidden = widget(&world);
-    assert_eq!(hidden["summary"], "0 events, 1 tasks");
-    assert_eq!(hidden["lines"], before["reminders"]);
-    assert_eq!(hidden["tomorrow"], json!([]));
-    assert!(!refresh_widget(&world));
-    set_hidden(&[]);
-    assert_eq!(widget(&world), before);
+    Some(wire::MemberWidgetSnapshot::decode(bytes.as_slice()).unwrap())
 }
 
-#[test]
-fn notify_launch_refreshes_widget_for_a_new_day_without_a_vault_commit() {
-    let world = World::new();
-    world.handle.attach_notify(Arc::new(English));
-    world.event(75, "2026-11-26T15:00:00.000Z");
-    let launched = || {
-        common::ask(
-            &world.handle,
-            wire::request::Kind::Notify(wire::NotifyRequest {
-                kind: Some(wire::notify_request::Kind::Launched(wire::NotifyLaunched {
-                    pending_cap: 64,
-                    button_cap: 4,
-                    zone: "UTC".to_owned(),
-                    locale: "en".to_owned(),
-                    ..Default::default()
-                })),
-            }),
-        )
-    };
-
-    let first = launched();
-    assert!(matches!(first, wire::response::Kind::Notify(_)));
-    assert_eq!(widget(&world)["day"], "2026-11-26");
-    world.clock.advance_days(1);
-
-    // No event/task commit occurs between these launches. The wall clock alone changes Today.
-    let next_day = launched();
-    assert!(matches!(next_day, wire::response::Kind::Notify(_)));
-    assert_eq!(widget(&world)["day"], "2026-11-27");
-    assert_eq!(widget(&world)["summary"], "Nothing today");
+fn spoken(world: &World) -> Vec<String> {
+    let cards = kept(world).expect("a snapshot").cards;
+    cards.into_iter().map(|card| card.spoken).collect()
 }
 
-#[test]
-fn notify_launch_writes_both_widget_snapshots_with_no_commit() {
-    let world = World::new();
-    world.handle.attach_notify(Arc::new(English));
-    let store = world.handle.device().unwrap();
-    assert_eq!(store.get("widget.health").unwrap(), None);
-    assert_eq!(store.get("widget.today").unwrap(), None);
-
-    let launched = common::ask(
+fn launched(world: &World) {
+    let answer = common::ask(
         &world.handle,
         wire::request::Kind::Notify(wire::NotifyRequest {
             kind: Some(wire::notify_request::Kind::Launched(wire::NotifyLaunched {
@@ -2636,25 +2126,64 @@ fn notify_launch_writes_both_widget_snapshots_with_no_commit() {
             })),
         }),
     );
-    assert!(matches!(launched, wire::response::Kind::Notify(_)));
-    let health: serde_json::Value = serde_json::from_str(
-        &store
-            .get("widget.health")
-            .unwrap()
-            .expect("a Health snapshot"),
-    )
-    .unwrap();
-    assert_eq!(health["title"], "Health");
-    assert!(store.get("widget.today").unwrap().is_some());
-    let mut wakes = 0;
-    while let Some(event) = world.handle.next_event(std::time::Duration::ZERO).unwrap() {
-        if let Some(wire::event::Kind::Change(change)) = event.kind
-            && change.table == "widget.snapshots"
-        {
-            wakes += 1;
-        }
-    }
-    assert_eq!(wakes, 1);
+    assert!(matches!(answer, wire::response::Kind::Notify(_)));
+}
+
+#[test]
+fn a_ready_widget_follows_a_trash_and_the_visible_calendars_at_once() {
+    let world = World::new();
+    world.handle.attach_notify(Arc::new(English));
+    let event = world.event(820, "2026-11-26T13:00:00.000Z");
+    world.task(821, "2026-11-26T18:00:00.000Z");
+    place(&world, &["today/small", "reminders/small"], false);
+    let before = spoken(&world);
+    assert_eq!(before[1], "Dentist at 13:00");
+    assert!(before[0].contains("Call mum"), "{before:?}");
+    let set_hidden = |hidden: &[&str]| {
+        centraid_core::rooms::RoomCtx::device_core_write(
+            &*world.handle,
+            "view.calendar.hidden",
+            Some(&json!({"v": 1, "hidden": hidden}).to_string()),
+        )
+        .unwrap();
+    };
+    set_hidden(&[centraid_vault::model::DEFAULT_CALENDAR_ID]);
+    assert_eq!(
+        spoken(&world),
+        [before[0].as_str(), "Next up. Nothing else today"]
+    );
+    set_hidden(&[]);
+    assert_eq!(spoken(&world), before);
+    world.run("entity.trash", json!({ "ids": [event] }));
+    assert!(widget_wakes(&world) > 0);
+    assert_eq!(spoken(&world)[1], "Next up. Nothing else today");
+}
+
+#[test]
+fn notify_launch_redraws_the_ready_widgets_for_a_new_day_without_a_vault_commit() {
+    let world = World::new();
+    world.handle.attach_notify(Arc::new(English));
+    world.event(75, "2026-11-26T15:00:00.000Z");
+    place(&world, &["today/small"], false);
+    launched(&world);
+    assert_eq!(spoken(&world), ["Dentist at 15:00"]);
+    widget_wakes(&world);
+    world.clock.advance_days(1);
+    launched(&world);
+    assert_eq!(spoken(&world), ["Next up. Nothing else today"]);
+    assert_eq!(widget_wakes(&world), 1);
+    launched(&world);
+    assert_eq!(widget_wakes(&world), 0);
+}
+
+#[test]
+fn notify_launch_writes_and_wakes_nothing_while_no_widget_is_placed() {
+    let world = World::new();
+    world.handle.attach_notify(Arc::new(English));
+    launched(&world);
+    world.event(76, "2026-11-26T15:00:00.000Z");
+    assert_eq!(kept(&world), None);
+    assert_eq!(widget_wakes(&world), 0);
 }
 
 fn widget_wakes(world: &World) -> usize {
@@ -2678,33 +2207,7 @@ fn asking_again_for_placed_widgets_changes_nothing_and_wakes_nobody() {
     for ahead in [false, true] {
         let placed = || {
             world.clock.advance_ms(1_000);
-            let request = wire::MemberWidgetRequest {
-                owner_vault_id: world.vault_id(),
-                time_zone: "UTC".into(),
-                operation: Some(wire::member_widget_request::Operation::Replace(
-                    wire::MemberWidgetPlacements {
-                        ids: [
-                            "today/small",
-                            "today/large",
-                            "reminders/small",
-                            "health/small",
-                        ]
-                        .map(str::to_owned)
-                        .to_vec(),
-                        ahead,
-                    },
-                )),
-                ..Default::default()
-            };
-            let asked = wire::request::Kind::Room(wire::RoomRequest {
-                kind: Some(wire::room_request::Kind::MemberWidgets(request)),
-            });
-            match common::ask(&world.handle, asked) {
-                wire::response::Kind::Room(answer) => {
-                    answer.member_widgets.unwrap().snapshot.unwrap()
-                }
-                other => panic!("{other:?}"),
-            }
+            place(&world, &READY, ahead)
         };
         let first = placed();
         widget_wakes(&world);
@@ -2724,26 +2227,20 @@ fn asking_again_for_placed_widgets_changes_nothing_and_wakes_nobody() {
 }
 
 #[test]
-fn refreshing_a_new_owner_discards_the_old_placed_widget_snapshot() {
-    use base64::Engine as _;
-    use prost::Message as _;
-    let world = World::new();
-    let store = world.handle.device().unwrap();
-    let previous = wire::MemberWidgetSnapshot {
-        owner_vault_id: "other".into(),
-        cards: vec![wire::MemberWidgetCard {
-            label: "Private".into(),
-            ..Default::default()
-        }],
-        ahead: false,
-    };
-    let encoded = base64::engine::general_purpose::STANDARD.encode(previous.encode_to_vec());
-    let old = serde_json::json!({"v":1,"owner_vault_id":"other","snapshot":encoded});
-    store
-        .put_core_owned("widget.member", &old.to_string())
-        .unwrap();
-    assert!(refresh_widget(&world));
-    assert!(store.get("widget.member").unwrap().is_none());
+fn a_launch_with_another_vault_discards_the_ready_widgets_of_the_last_one() {
+    let first = World::new();
+    first.handle.attach_notify(Arc::new(English));
+    first.event(76, "2026-11-26T15:00:00.000Z");
+    place(&first, &READY, true);
+    let key = "widget.member";
+    let old = first.handle.device().unwrap().get(key).unwrap().unwrap();
+    let second = World::with_key_index("other", 1);
+    second.handle.attach_notify(Arc::new(English));
+    assert_ne!(first.vault_id(), second.vault_id());
+    let store = second.handle.device().unwrap();
+    store.put_core_owned(key, &old).unwrap();
+    launched(&second);
+    assert!(store.get(key).unwrap().is_none());
 }
 
 #[test]
@@ -2752,13 +2249,6 @@ fn notify_launch_on_a_core_without_a_vault_returns_rebootstrap_required() {
     let handle = Core::open(CoreConfig::new(dir.path().join("unpaired.db"))).unwrap();
     handle.attach_notify(Arc::new(English));
     let device = handle.device().unwrap();
-    device
-        .put_core_owned("widget.today", r#"{"v":1,"owner_vault_id":"old"}"#)
-        .unwrap();
-    device
-        .put_core_owned("widget.health", r#"{"v":1,"owner_vault_id":"old"}"#)
-        .unwrap();
-
     device
         .put_core_owned("widget.member", r#"{"v":1,"owner_vault_id":"old"}"#)
         .unwrap();
@@ -2781,9 +2271,7 @@ fn notify_launch_on_a_core_without_a_vault_returns_rebootstrap_required() {
         wire::ErrorCode::NoVault,
         "the shell can distinguish this authoritative no-vault refusal from an empty schedule"
     );
-    assert_eq!(device.get("widget.today").unwrap(), None);
     assert_eq!(device.get("widget.member").unwrap(), None);
-    assert_eq!(device.get("widget.health").unwrap(), None);
 }
 
 #[test]
@@ -2836,72 +2324,4 @@ fn desired_batches_multiple_alerts_in_order() {
             .iter()
             .all(|item| item.category_id == "alert.event")
     );
-}
-
-#[test]
-fn the_up_next_widget_carries_times_and_tomorrow() {
-    let world = World::new();
-    world.event(710, "2026-11-26T15:30:00.000Z");
-    world.event(711, "2026-11-27T09:30:00.000Z");
-    world.run(
-        "event.propose",
-        json!({ "id": id(712), "title": "Holiday", "starts": "2026-11-27", "timing": "all-day" }),
-    );
-
-    assert!(refresh_widget(&world));
-    let snapshot = widget(&world);
-    assert_eq!(snapshot["nothing_else"], "Nothing else today");
-    assert_eq!(snapshot["tomorrow_label"], "Tomorrow");
-    let today = snapshot["lines"].as_array().unwrap();
-    assert_eq!(today.len(), 1);
-    assert_eq!(today[0]["time"], "15:30");
-    assert_eq!(today[0]["all_day"], false);
-    assert_eq!(today[0]["at_ms"], NOW + 5 * HOUR + 30 * 60_000);
-    let tomorrow: Vec<(&str, &str)> = snapshot["tomorrow"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|line| {
-            (
-                line["time"].as_str().unwrap(),
-                line["text"].as_str().unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(tomorrow, [("09:30", "Dentist"), ("All day", "Holiday")]);
-}
-
-#[test]
-fn reminders_are_counted_independently_of_up_next_and_quick_add_belongs_to_the_vault() {
-    use centraid_core::device::open_url;
-    let world = World::new();
-    for n in 0..6 {
-        world.event(720 + n, "2026-11-26T11:00:00.000Z");
-        world.task(730 + n, "2026-11-26T12:00:00.000Z");
-    }
-    assert!(refresh_widget(&world));
-    let snapshot = widget(&world);
-    assert!(
-        snapshot["lines"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|line| line["kind"] == "event")
-    );
-    assert_eq!(snapshot["reminder_count"], 6);
-    assert_eq!(snapshot["reminder_summary"], "6 today");
-    let rows = snapshot["reminders"].as_array().unwrap();
-    assert_eq!(rows.len(), 4);
-    assert!(
-        rows.iter()
-            .all(|line| line["kind"] == "task" && line["time"] == "12:00")
-    );
-    let target = open_url::parse(snapshot["quick_add_url"].as_str().unwrap()).unwrap();
-    assert_eq!(
-        target.owner_vault_id.as_deref(),
-        snapshot["owner_vault_id"].as_str()
-    );
-    assert_eq!(target.route_key().unwrap(), "reminders/inbox/new");
-    let unowned = open_url::parse("centraid://open/task/new").unwrap();
-    assert_eq!(unowned.route_key(), Err(open_url::Refused::BadOwner));
 }

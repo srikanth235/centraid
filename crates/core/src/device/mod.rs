@@ -30,7 +30,6 @@ pub mod member_widgets;
 pub mod open_url;
 pub mod registry;
 pub mod store;
-pub mod widget;
 
 pub use registry::{DEVICE_KEYS, KeyDecl, KeyError, Owner, Place, Shape};
 pub use store::{Checked, DeviceStore, DirStore, MemoryStore, StoreError};
@@ -155,8 +154,6 @@ impl crate::handle::HandleState {
                 self.settle_filling();
                 self.events().invalidate("locker.fill");
             }
-            "widget.today" => self.events().invalidate("widget.today"),
-            "widget.health" => self.events().invalidate("widget.health"),
             _ => {}
         }
     }

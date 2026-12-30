@@ -11,10 +11,12 @@ mod day;
 mod draw;
 mod facts;
 mod schedule;
+mod shipped;
 
 pub use card::{
     Action, Bar, Dose, DoseState, Drawing, Picture, Ribbon, Row, Sky, Target, Tone, Widget,
 };
+pub use shipped::shipped;
 
 use batch::Batch;
 use facts::{FEED, Fact, NEAR, Run, gather};
@@ -149,43 +151,6 @@ pub fn display_title(saved: &Saved) -> String {
         "Widget",
         !money || shows_numbers(&saved.recipe),
     )
-}
-
-/// The widgets every phone offers without making one, by the key the phone asks for.
-#[must_use]
-pub fn shipped(key: &str) -> Option<Saved> {
-    let single = |size, parts: Vec<Part>| Recipe {
-        size,
-        parts,
-        ..Recipe::single(Part::new(Source::Events, None))
-    };
-    let one = |size, source| single(size, vec![Part::new(source, None)]);
-    let (title, recipe) = match key {
-        "today/small" => ("Today", one(Size::Small, Source::Events)),
-        "today/medium" => ("Today", one(Size::Medium, Source::Events)),
-        "today/large" => ("Today", my_day()),
-        "reminders/small" => ("Reminders", one(Size::Small, Source::Reminders)),
-        "reminders/medium" => ("Reminders", one(Size::Medium, Source::Reminders)),
-        "health/small" => (
-            "Health",
-            single(
-                Size::Small,
-                [
-                    Source::Medicines,
-                    Source::Water,
-                    Source::Sleep,
-                    Source::Water,
-                ]
-                .map(|source| Part::new(source, None))
-                .to_vec(),
-            ),
-        ),
-        _ => return None,
-    };
-    Some(Saved {
-        id: key.to_owned(),
-        ..Saved::preview(title.to_owned(), recipe)
-    })
 }
 
 #[must_use]

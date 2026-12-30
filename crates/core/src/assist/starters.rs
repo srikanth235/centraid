@@ -210,7 +210,7 @@ pub fn starters(
 ) -> Vec<Starter> {
     let mut out = Vec::new();
     if let Ok(zone) = FireZone::named(zone_name).or_else(|_| FireZone::named("UTC")) {
-        let (day, from, to) = super::super::device::widget::day_parts(&zone, now_ms);
+        let (day, from, to) = centraid_domain::glance::day_parts(&zone, now_ms);
         out.extend(due(connection, zone_name, &day));
         out.extend(next_event(
             connection,

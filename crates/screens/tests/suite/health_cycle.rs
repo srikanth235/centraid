@@ -6,6 +6,7 @@ use centraid_domain::read::Args;
 use centraid_vault::clock::{Ids as _, SeededIds};
 use serde_json::json;
 
+use super::member_widgets;
 use super::room_support::{
     change_flag, change_option, change_text_seq, command, first, key_of, open, phone, reader,
     shown_at, status_of, tap, text,
@@ -254,6 +255,15 @@ fn it_is_named_on_summary_only_and_never_on_home_in_a_widget_or_in_search() {
     command(&handle, "task.add", task, &id);
     let home_before = text(&open(&handle, "home", true));
 
+    let ready = [
+        "today/small",
+        "today/large",
+        "reminders/medium",
+        "health/small",
+        "next",
+    ];
+    let cards = member_widgets::place(&handle, &ready);
+
     three_periods(&handle);
     turn_the_alert_on(&handle);
     launched(&handle);
@@ -278,13 +288,8 @@ fn it_is_named_on_summary_only_and_never_on_home_in_a_widget_or_in_search() {
     let home = text(&open(&handle, "home", true));
     assert_eq!(home, home_before);
     assert!(!home.contains("Cycle"), "{home}");
-    let device = handle.device().expect("the device store");
-    for widget in ["widget.today", "widget.health"] {
-        let held = device.get(widget).expect("a read").unwrap_or_default();
-        for word in said.into_iter().chain(["Cycle", "cycle"]) {
-            assert!(!held.contains(word), "{widget}: {held}");
-        }
-    }
+    assert_eq!(member_widgets::kept(&handle), cards);
+    assert_eq!(member_widgets::place(&handle, &ready), cards);
     for query in ["Lavender", "cramps", "cycle", "period"] {
         let found = searched(&handle, "home", query);
         assert!(!found.contains("health/cycle"), "{query}: {found}");

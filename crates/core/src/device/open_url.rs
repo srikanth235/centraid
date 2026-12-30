@@ -263,22 +263,6 @@ pub fn snooze_owned(kind: &str, id: &str, reminder_id: &str, owner_vault_id: &st
     )
 }
 
-/// The registered Health home room, used as the tap target for its summary widget.
-#[must_use]
-pub fn health_home() -> String {
-    "centraid://open/health".to_owned()
-}
-
-/// Health widget tap target bound to the vault that produced the snapshot.
-#[must_use]
-pub fn health_home_owned(owner_vault_id: &str) -> String {
-    format!(
-        "{}?owner_vault_id={}",
-        health_home(),
-        encode_query(owner_vault_id)
-    )
-}
-
 /// The Backup home room, used by the Core-owned stale-backup notification.
 #[must_use]
 pub fn backup_home_owned(owner_vault_id: &str) -> String {
@@ -381,7 +365,7 @@ mod tests {
 
     #[test]
     fn health_home_is_a_canonical_app_root_target() {
-        let open = parse(&health_home()).expect("Health home link");
+        let open = parse("centraid://open/health").expect("Health home link");
         assert_eq!(open.app, "health");
         assert_eq!(open.route_key(), Ok("health".to_owned()));
         assert_eq!(open.url(), "centraid://open/health");
@@ -405,5 +389,12 @@ mod tests {
             parse("centraid://open/event/event-1?owner_vault_id=a&owner_vault_id=b"),
             Err(Refused::BadOwner)
         );
+    }
+    #[test]
+    fn the_quick_add_link_opens_only_with_the_vault_it_belongs_to() {
+        let owned = parse(&link_owned("task", "new", "vault")).expect("quick add link");
+        assert_eq!(owned.route_key(), Ok("reminders/inbox/new".to_owned()));
+        let unowned = parse(&link("task", "new")).expect("a link");
+        assert_eq!(unowned.route_key(), Err(Refused::BadOwner));
     }
 }

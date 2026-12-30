@@ -4,10 +4,11 @@
     <string name="widget_member">Your widget</string>
     <string name="widget_member_description">Choose a widget you made in Centraid.</string>
     <string name="widget_choose">Choose a widget</string>
+    <string name="widget_open">Open Centraid</string>
     <string name="widget_today">Today</string>
     <string name="widget_today_description">Today’s events and reminders.</string>
     <string name="widget_reminders">Reminders</string>
     <string name="widget_reminders_description">Today’s reminders.</string>
     <string name="widget_health">Health</string>
-    <string name="widget_health_description">Today’s steps, sleep and activity.</string>
+    <string name="widget_health_description">The medicine due now, water or sleep.</string>
 </resources>

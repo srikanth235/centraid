@@ -4,6 +4,7 @@ use centraid_vault::commands::widget::{Size, Source};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Open(Source, String),
+    Health,
     Choose,
     Add(Option<String>),
     Tick(String, i64),

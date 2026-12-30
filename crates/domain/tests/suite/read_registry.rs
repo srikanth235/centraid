@@ -1741,7 +1741,7 @@ fn every_index_has_a_reader() {
 }
 
 #[test]
-fn glance_reads_run_through_the_registered_reads() {
+fn an_item_is_held_only_while_it_exists() {
     let world = World::new("reads-glance");
     let book = world.notebook("Notes");
     let held = world
@@ -1754,113 +1754,6 @@ fn glance_reads_run_through_the_registered_reads() {
         .read(|conn| Ok(centraid_domain::glance::entity_held(conn, "no-such-id")?))
         .expect("entity_held missing");
     assert!(!missing);
-
-    let event_id = world.made(
-        "event.propose",
-        serde_json::json!({
-            "title": "Standup",
-            "starts": "2026-06-15T09:00",
-            "ends": "2026-06-15T09:30",
-            "timing": "floating",
-        }),
-    );
-    let long_id = world.made(
-        "event.propose",
-        serde_json::json!({
-            "title": "Summer trip",
-            "starts": "2026-06-01",
-            "ends": "2026-06-20",
-            "timing": "all-day",
-        }),
-    );
-    let due_id = world.made(
-        "task.add",
-        serde_json::json!({
-            "title": "Send invoice",
-            "due": "2026-06-15",
-        }),
-    );
-    let sched_id = world.made(
-        "task.add",
-        serde_json::json!({
-            "title": "Water plants",
-            "scheduled_on": "2026-06-15",
-        }),
-    );
-    let zone = centraid_vault::time::FireZone::named("UTC").unwrap();
-    let today = world
-        .vault
-        .read(|conn| {
-            Ok(centraid_domain::glance::today(
-                conn,
-                &centraid_domain::glance::Day {
-                    day: "2026-06-15",
-                    from: "2026-06-15T00:00:00.000Z",
-                    to: "2026-06-16T00:00:00.000Z",
-                    floating_from: "2026-06-15T00:00",
-                    floating_to: "2026-06-15T23:59",
-                    hidden_calendars: &std::collections::BTreeSet::new(),
-                    zone: &zone,
-                },
-            )?)
-        })
-        .expect("today");
-    let event_ids: Vec<&str> = today.events.iter().map(|i| i.id.as_str()).collect();
-    let task_ids: Vec<&str> = today.tasks.iter().map(|i| i.id.as_str()).collect();
-    assert!(event_ids.contains(&event_id.as_str()), "{event_ids:?}");
-    assert!(event_ids.contains(&long_id.as_str()), "{event_ids:?}");
-    assert!(task_ids.contains(&due_id.as_str()), "{task_ids:?}");
-    assert!(task_ids.contains(&sched_id.as_str()), "{task_ids:?}");
-}
-
-#[test]
-fn the_device_glance_includes_only_overnight_events_still_underway_at_local_midnight() {
-    let world = World::new("glance-overnight");
-    for (title, starts, ends) in [
-        ("Late shift", "2026-06-14T23:30", "2026-06-15T00:30"),
-        ("Done at midnight", "2026-06-14T23:30", "2026-06-15T00:00"),
-        ("Flight", "2026-06-14T18:00:00Z", "2026-06-14T18:45:00Z"),
-        ("Landed", "2026-06-14T18:00:00Z", "2026-06-14T18:30:00Z"),
-        ("Week away", "2026-06-07T22:00:00Z", "2026-06-14T19:00:00Z"),
-        ("Long stay", "2026-05-31T18:00:00Z", "2026-06-14T20:00:00Z"),
-        ("Long visit", "2026-06-01T12:00", "2026-06-15T00:00"),
-        ("Day trip", "2026-06-14", "2026-06-15"),
-    ] {
-        let mut input = serde_json::json!({"title":title,"starts":starts,"ends":ends});
-        if starts.ends_with('Z') {
-            input["zone"] = serde_json::json!("Asia/Kolkata");
-        }
-        world.made("event.propose", input);
-    }
-    let zone = centraid_vault::time::FireZone::named("Asia/Kolkata").unwrap();
-    let read = |hidden_calendars: &BTreeSet<String>| {
-        world
-            .vault
-            .read(|conn| {
-                Ok(centraid_domain::glance::today(
-                    conn,
-                    &centraid_domain::glance::Day {
-                        day: "2026-06-15",
-                        from: "2026-06-14T18:30:00.000Z",
-                        to: "2026-06-15T18:30:00.000Z",
-                        floating_from: "2026-06-15T00:00",
-                        floating_to: "2026-06-15T23:59",
-                        zone: &zone,
-                        hidden_calendars,
-                    },
-                )?)
-            })
-            .expect("today")
-    };
-    let today = read(&BTreeSet::new());
-    let mut titles: Vec<_> = today.events.iter().map(|e| e.title.as_str()).collect();
-    titles.sort_unstable();
-    assert_eq!(
-        titles,
-        ["Day trip", "Flight", "Late shift", "Long stay", "Week away"]
-    );
-    let hidden = BTreeSet::from([centraid_vault::model::DEFAULT_CALENDAR_ID.to_owned()]);
-    assert!(read(&hidden).events.is_empty());
 }
 
 #[test]

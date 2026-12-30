@@ -811,3 +811,225 @@ fn ready_widgets_come_from_the_vault_in_a_fixed_number_of_reads() {
         Some(note.as_str())
     );
 }
+
+fn shipped(key: &str) -> Saved {
+    widgets::shipped(key).unwrap()
+}
+
+const READY: [&str; 7] = [
+    "today/small",
+    "today/medium",
+    "today/large",
+    "reminders/small",
+    "reminders/medium",
+    "health/small",
+    "next",
+];
+
+#[test]
+fn health_shows_a_medicine_due_now_then_water_then_sleep() {
+    let w = World::new("widget-health");
+    let health = |time: &str| {
+        let view = drawn(&w, &utc(time), &shipped("health/small"));
+        (view.label.clone(), view.answer.clone(), view)
+    };
+    let (label, answer, nothing) = health("07:00");
+    assert_eq!((&*label, &*answer), ("Health", "Open Centraid"));
+    assert_eq!(nothing.open, Target::Health);
+    assert!(nothing.button.is_none());
+
+    let id = new_id(&w);
+    w.ok("medicine.add", json!({"id":id,"name":"Vitamin D","plan":{"starts_on":"2026-01-01","dose":"one","times":["08:00","21:00"],"rule":"FREQ=DAILY"}}));
+    assert_eq!(health("07:00").0, "Next at 08:00");
+    w.ok(
+        "measurement.log",
+        json!({"day":"2026-06-15","metric":"sleep_min","value":430}),
+    );
+    assert_eq!(health("07:00").0, "Slept");
+    w.ok(
+        "reading.log",
+        json!({"id":new_id(&w),"at":"2026-06-13T09:00:00.000Z","offset_min":0,"size":"glass"}),
+    );
+    let (label, answer, water) = health("07:00");
+    assert_eq!((&*label, &*answer), ("Water", "0 L"));
+    assert!(matches!(
+        water.button.as_ref().unwrap().target,
+        Target::Glass(_, 0)
+    ));
+    assert!(water.refresh.contains(&utc("08:00").now));
+
+    let (label, answer, due) = health("08:00");
+    assert_eq!((&*label, &*answer), ("Due at 08:00", "Vitamin D"));
+    assert!(matches!(due.button.unwrap().target, Target::Taken(..)));
+    assert_eq!(health("20:59").0, "Was due at 08:00");
+    let rev = w
+        .vault
+        .read(|c| {
+            Ok(c.query_row(
+                "SELECT edit_version FROM entity WHERE kind='medicine'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )?)
+        })
+        .unwrap();
+    w.ok("medicine.record", json!({"id":id,"expected_rev":rev,"dose":{"day":"2026-06-15","slot":"08:00","status":"taken","at":"2026-06-15T08:05:00.000Z"}}));
+    assert_eq!(health("08:10").0, "Water");
+    assert_eq!(health("21:00").0, "Due at 21:00");
+
+    let later = at(&FireZone::named("UTC").unwrap(), "2026-06-20T07:00:00Z");
+    assert_eq!(
+        drawn(&w, &later, &shipped("health/small")).label,
+        "Slept, Monday",
+        "water leaves a week after the last glass"
+    );
+}
+
+#[test]
+fn whats_next_is_todays_event_then_the_reminders_then_tomorrow() {
+    let w = World::new("widget-next");
+    let said = |time: &str| drawn(&w, &utc(time), &shipped("next")).spoken;
+    assert_eq!(said("10:00"), "Next up. Nothing else today");
+    w.ok("event.propose", json!({"title":"Standup","timing":"floating","starts":"2026-06-16T09:30","ends":"2026-06-16T10:00"}));
+    assert_eq!(said("10:00"), "Standup, tomorrow at 09:30");
+    w.ok(
+        "task.add",
+        json!({"title":"Pay rent","due":"2026-06-15T18:05"}),
+    );
+    assert_eq!(
+        said("10:00"),
+        drawn(&w, &utc("10:00"), &shipped("reminders/small")).spoken
+    );
+    w.ok("event.propose", json!({"title":"Dentist","timing":"floating","starts":"2026-06-15T15:00","ends":"2026-06-15T15:30"}));
+    assert_eq!(said("10:00"), "Dentist at 15:00");
+    assert_ne!(said("16:00"), "Dentist at 15:00");
+}
+
+#[test]
+fn ready_widgets_need_no_choice_and_one_read_however_much_there_is() {
+    let w = World::new("widget-shipped");
+    let all = READY.map(shipped);
+    let reader = w.reader();
+    let reads = |all: &[Saved]| {
+        let before = reader.answered();
+        let views = widgets::render(&reader, &utc("10:00"), all).unwrap();
+        (views, reader.answered() - before)
+    };
+    let (empty, first) = reads(&all);
+    assert_eq!(first, 1);
+    for (saved, view) in all.iter().zip(&empty) {
+        assert_eq!(view.size, saved.recipe.size, "{}", saved.id);
+        assert_ne!(view.open, Target::Choose, "{}", saved.id);
+        assert!(!view.spoken.is_empty(), "{}", saved.id);
+    }
+    for n in 0..30 {
+        w.ok(
+            "task.add",
+            json!({"title":format!("Task {n}"),"due":"2026-06-15"}),
+        );
+        w.ok("event.propose", json!({"title":format!("Event {n}"),"timing":"floating","starts":"2026-06-15T15:00","ends":"2026-06-15T15:30"}));
+    }
+    let (full, more) = reads(&all);
+    assert_eq!(more, 2, "one more for what is near the next event");
+    assert_eq!(full[3].rows.len(), 3);
+    assert!(widgets::shipped("today/huge").is_none());
+}
+
+#[test]
+fn ready_widgets_never_show_the_cycle_the_locker_or_a_figure() {
+    let w = World::new("widget-private");
+    let all = READY.map(shipped);
+    let draw = || widgets::render(&w.reader(), &utc("10:00"), &all).unwrap();
+    let before = draw();
+    for day in ["2026-04-20", "2026-05-18", "2026-06-15"] {
+        w.ok(
+            "cycle_day.add",
+            json!({"id":new_id(&w),"day":day,"bleeding":"light","note":"Private marker"}),
+        );
+    }
+    assert_eq!(draw(), before);
+    let account = w.made(
+        "account.add",
+        json!({"title":"Savings","type":"checking","currency":"USD"}),
+    );
+    w.ok("txn.add_repeat", json!({"id":new_id(&w),"account_id":account,"term":{"mode":"ask","starts_on":"2026-06-15","rrule":"FREQ=MONTHLY","payment":{"title":"Rent","amount_minor":-314_159}}}));
+    let after = draw();
+    assert!(words(&after[2]).contains("Rent"), "{:?}", after[2]);
+    for view in &after {
+        assert!(!words(view).contains("141"), "{}", words(view));
+    }
+    for read in widgets::dependencies() {
+        assert!(
+            read.tables()
+                .all(|table| !table.starts_with("cycle") && !table.starts_with("locker"))
+        );
+    }
+}
+
+#[test]
+fn an_all_day_event_stays_through_its_last_day() {
+    let w = World::new("widget-all-day");
+    let next = || drawn(&w, &utc("12:00"), &shipped("today/small"));
+    for (starts, ends, rule) in [
+        ("2026-06-15", "2026-06-15", None),
+        ("2026-06-13", "2026-06-15", None),
+        ("2026-06-01", "2026-06-02", Some("FREQ=WEEKLY;BYDAY=SU")),
+    ] {
+        let mut input = json!({"title":"Leave","timing":"all-day","starts":starts,"ends":ends});
+        if let Some(rule) = rule {
+            input["rule"] = json!(rule);
+        }
+        let id = w.made("event.propose", input);
+        assert_eq!(next().note, "Leave", "{starts} to {ends}");
+        w.ok("entity.trash", json!({"ids":[id]}));
+    }
+    w.ok(
+        "event.propose",
+        json!({"title":"Leave","timing":"all-day","starts":"2026-06-12","ends":"2026-06-14"}),
+    );
+    assert!(next().empty);
+}
+
+#[test]
+fn my_day_keeps_what_is_still_running_at_midnight_and_drops_what_ended() {
+    let w = World::new("widget-overnight");
+    let zone = FireZone::named("Asia/Kolkata").unwrap();
+    let clock = at(&zone, "2026-06-14T18:31:00Z");
+    for (title, starts, ends, shown) in [
+        ("Late shift", "2026-06-14T23:30", "2026-06-15T00:30", true),
+        (
+            "Done at midnight",
+            "2026-06-14T23:30",
+            "2026-06-15T00:00",
+            false,
+        ),
+        (
+            "Flight",
+            "2026-06-14T18:00:00Z",
+            "2026-06-14T18:45:00Z",
+            true,
+        ),
+        (
+            "Landed",
+            "2026-06-14T18:00:00Z",
+            "2026-06-14T18:30:00Z",
+            false,
+        ),
+        (
+            "Long stay",
+            "2026-05-31T18:00:00Z",
+            "2026-06-14T20:00:00Z",
+            true,
+        ),
+        ("Long visit", "2026-06-01T12:00", "2026-06-15T00:00", false),
+        ("Day trip", "2026-06-14", "2026-06-15", true),
+    ] {
+        let mut input = json!({"title":title,"starts":starts,"ends":ends});
+        if starts.ends_with('Z') {
+            input["zone"] = json!("Asia/Kolkata");
+        }
+        let id = w.made("event.propose", input);
+        let view = drawn(&w, &clock, &shipped("today/small"));
+        assert_eq!(view.note == title, shown, "{title}: {view:?}");
+        w.ok("entity.trash", json!({"ids":[id]}));
+    }
+}

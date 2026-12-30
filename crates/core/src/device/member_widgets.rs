@@ -229,13 +229,19 @@ fn replace(store: &Store, snapshot: &Snapshot) -> Result<bool> {
         }
         return Ok(had);
     }
-    super::widget::refresh_value(
-        store,
-        KEY,
-        Ok(
-            json!({"v":1,"owner_vault_id":snapshot.owner_vault_id,"snapshot":STANDARD.encode(snapshot.encode_to_vec())}),
-        ),
-    )
+    let value = json!({"v":1,"owner_vault_id":snapshot.owner_vault_id,"snapshot":STANDARD.encode(snapshot.encode_to_vec())}).to_string();
+    let written = store.get(KEY).and_then(|kept| {
+        if kept.as_deref() == Some(value.as_str()) {
+            return Ok(false);
+        }
+        store.put(KEY, &value).map(|()| true)
+    });
+    if written.is_err()
+        && let Err(reason) = store.delete_core_owned(KEY)
+    {
+        tracing::warn!(%reason, "could not clear the widgets");
+    }
+    Ok(written?)
 }
 
 struct Batch {
@@ -297,7 +303,7 @@ fn kept(snapshot: &Snapshot) -> Vec<String> {
         .collect()
 }
 
-pub(super) fn refresh(
+pub(crate) fn refresh(
     db: &Connection,
     store: &Store,
     now: i64,
@@ -441,11 +447,9 @@ impl HandleState {
                     let result = (|| {
                         let (ids, ahead) = if let Some(places) = placements {
                             let ids = places.ids.iter().collect::<BTreeSet<_>>();
-                            if ids.len() > 32
-                                || ids.iter().any(|id| {
-                                    id::try_parse_id_bytes(id).is_none()
-                                        && widgets::shipped(id).is_none()
-                                })
+                            let mut chosen = ids.iter().filter(|id| widgets::shipped(id).is_none());
+                            if chosen.clone().count() > 32
+                                || chosen.any(|id| id::try_parse_id_bytes(id).is_none())
                             {
                                 return Err(invalid("Choose up to 32 saved widgets."));
                             }
@@ -527,6 +531,7 @@ impl HandleState {
                 }
                 Some(Target::Call(_, phone)) => answer.open_url = format!("tel:{phone}"),
                 Some(Target::Open(source, id)) => answer.open_room = open(*source, id),
+                Some(Target::Health) => answer.open_room = "health".into(),
                 Some(Target::Add(list)) => {
                     answer.open_room = list.as_ref().map_or_else(
                         || "reminders/inbox/new".into(),

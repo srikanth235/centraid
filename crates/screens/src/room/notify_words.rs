@@ -72,76 +72,6 @@ impl Catalogue {
     }
 }
 
-impl centraid_core::device::widget::Words for Catalogue {
-    fn title(&self) -> String {
-        words::widget_up_next(self.locale)
-    }
-
-    fn empty(&self) -> String {
-        words::widget_nothing(self.locale)
-    }
-
-    fn stale_sentence(&self) -> String {
-        words::widget_stale(self.locale)
-    }
-
-    fn counts(&self, events: u64, tasks: u64) -> String {
-        [
-            (events > 0).then(|| words::widget_events(self.locale, events)),
-            (tasks > 0).then(|| words::widget_tasks(self.locale, tasks)),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ")
-    }
-
-    fn reminders(&self, count: u64) -> String {
-        use crate::strings::home;
-        if count == 0 {
-            home::tile_reminders_none(self.locale)
-        } else {
-            fill(
-                &home::tile_reminders_count(self.locale),
-                &[("n", &count.to_string())],
-            )
-        }
-    }
-
-    fn overdue(&self, count: u64) -> String {
-        fill(
-            &words::widget_overdue(self.locale),
-            &[("n", &count.to_string())],
-        )
-    }
-
-    fn starred(&self, count: u64) -> String {
-        fill(
-            &words::widget_starred(self.locale),
-            &[("n", &count.to_string())],
-        )
-    }
-
-    fn health_nothing_yet(&self) -> String {
-        crate::strings::health::summary_today_nothing(self.locale)
-    }
-
-    fn nothing_else(&self) -> String {
-        words::widget_nothing_else(self.locale)
-    }
-
-    fn tomorrow(&self) -> String {
-        words::widget_tomorrow(self.locale)
-    }
-
-    fn time(&self, hhmm: Option<&str>, twelve: bool) -> String {
-        hhmm.map_or_else(
-            || crate::strings::shared::all_day(self.locale),
-            |hhmm| civil::time_for(self.locale, hhmm, HourCycle::of(twelve)),
-        )
-    }
-}
-
 impl Words for Catalogue {
     fn alert(&self, notice: &Notice, zone: &str, fire_ms: i64, twelve: bool) -> (String, String) {
         let title = if notice.title.trim().is_empty() {
@@ -438,18 +368,17 @@ mod tests {
     }
 
     #[test]
-    fn a_12_hour_phone_hears_its_notification_and_its_widget_in_12_hour_time() {
-        use centraid_core::device::widget::Words as _;
+    fn a_12_hour_phone_hears_its_notification_in_12_hour_time() {
         let catalogue = Catalogue::default();
         let event = notice("event", "2026-12-03T21:05:00.000Z", "zoned", Some("Home"));
         assert_eq!(
             Words::alert(&catalogue, &event, "UTC", UTC_NOON, true).1,
             "Tomorrow at 9:05 PM · Home"
         );
-        assert_eq!(catalogue.time(Some("00:00"), true), "12:00 AM");
-        assert_eq!(catalogue.time(Some("12:00"), true), "12:00 PM");
-        assert_eq!(catalogue.time(Some("21:05"), false), "21:05");
-        assert_eq!(catalogue.time(None, true), "All day");
+        assert_eq!(
+            Words::alert(&catalogue, &event, "UTC", UTC_NOON, false).1,
+            "Tomorrow at 21:05 · Home"
+        );
     }
 
     #[test]

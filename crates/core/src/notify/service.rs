@@ -285,12 +285,10 @@ impl HandleState {
         let Some(service) = self.notify.get() else {
             return;
         };
-        if tables.iter().any(|table| {
-            matches!(
-                table.as_str(),
-                "event" | "task" | "entity" | "vault" | "measurement" | "workout" | "reading"
-            ) || centraid_domain::apps::widgets::watches(table)
-        }) {
+        if tables
+            .iter()
+            .any(|table| centraid_domain::apps::widgets::watches(table))
+        {
             self.widget_refresh(service);
         }
         if !tables.iter().any(|table| watches(table)) {
@@ -340,14 +338,8 @@ impl HandleState {
         match self.with_vault(|vault| Ok(vault.self_id()?.is_some())) {
             Ok(true) => {}
             Ok(false) | Err(crate::error::CoreError::Unpaired) => {
-                for key in [
-                    "widget.today",
-                    "widget.health",
-                    crate::device::member_widgets::KEY,
-                ] {
-                    if let Err(reason) = store.delete_core_owned(key) {
-                        tracing::warn!(key, %reason, "could not clear an unowned widget snapshot");
-                    }
+                if let Err(reason) = store.delete_core_owned(crate::device::member_widgets::KEY) {
+                    tracing::warn!(%reason, "could not clear an unowned widget snapshot");
                 }
                 self.widget_snapshots_changed();
                 return;
@@ -361,13 +353,12 @@ impl HandleState {
         let refresh = self.with_vault(|vault| {
             vault
                 .read(|connection| {
-                    Ok(crate::device::widget::refresh(
+                    Ok(crate::device::member_widgets::refresh(
                         connection,
                         &store,
                         now,
                         &zone,
                         &self.device_vault_id(),
-                        service.words.as_ref(),
                         service.scheduler.hour_cycle_12(),
                     ))
                 })

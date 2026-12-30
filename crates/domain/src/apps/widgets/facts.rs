@@ -105,6 +105,8 @@ pub(super) struct Water {
     /// is a new one.
     pub entries: i64,
     pub deleted: i64,
+    /// Something was logged in the last seven days.
+    pub lately: bool,
 }
 
 #[derive(Debug)]
@@ -191,6 +193,7 @@ fn fact(r: &rusqlite::Row<'_>) -> rusqlite::Result<Fact> {
             ml: r.get(3)?,
             entries: r.get(4)?,
             deleted: r.get(5)?,
+            lately: r.get(6)?,
         }),
         "medicine" => Fact::Medicine(Medicine {
             id: id()?,

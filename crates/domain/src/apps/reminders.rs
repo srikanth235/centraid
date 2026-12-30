@@ -9,7 +9,7 @@ use crate::read::{
 };
 
 use super::calendar::{AlertRow, SnoozeRow};
-use super::{Item, Trashed, id, instant, instant_or_text, opt_id, opt_instant, trash};
+use super::{Trashed, id, instant, instant_or_text, opt_id, opt_instant, trash};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TaskSummary {
@@ -256,54 +256,6 @@ impl TaskListRow {
 }
 
 pub const TRASH: Read<Trashed> = trash!("reminders.trash", "'task', 'task_list', 'task_filter'");
-
-pub const TODAY_DUE: Read<Item> = read(
-    ReadDecl {
-        name: "reminders.today_due",
-        shape: Shape::PagedList,
-        sql: "SELECT t.id, n.title, t.due AS at \
-              FROM task t INDEXED BY task_by_due CROSS JOIN entity n ON n.id = t.id \
-              WHERE n.deleted_at IS NULL AND t.status = 'open' \
-                AND t.due >= :low AND t.due <= :high \
-                AND (t.due, t.id) > (:a, :b) \
-                AND ((t.due_timing = 'zoned' AND t.due >= :from AND t.due < :to) \
-                  OR (t.due_timing = 'floating' AND t.due >= :floating_from AND t.due <= :floating_to) \
-                  OR (t.due_timing = 'all-day' AND t.due = :day)) \
-              ORDER BY t.due ASC, t.id ASC LIMIT :n",
-        params: &[
-            param("day", ParamTy::Day),
-            param("from", ParamTy::Text),
-            param("to", ParamTy::Text),
-            param("floating_from", ParamTy::Text),
-            param("floating_to", ParamTy::Text),
-            param("low", ParamTy::Text),
-            param("high", ParamTy::Text),
-        ],
-        reads: &["task"],
-        across: &["entity"],
-        bound: DEFAULT_PAGE,
-        cursor: &[asc("at", "a"), asc_id("id", "b")],
-    },
-    Item::of,
-);
-
-pub const TODAY_SCHEDULED: Read<Item> = read(
-    ReadDecl {
-        name: "reminders.today_scheduled",
-        shape: Shape::PagedList,
-        sql: "SELECT t.id, n.title, ifnull(t.due, '') AS at \
-              FROM task t INDEXED BY task_by_scheduled CROSS JOIN entity n ON n.id = t.id \
-              WHERE n.deleted_at IS NULL AND t.status = 'open' \
-                AND t.scheduled_on = :day AND t.id > :a \
-              ORDER BY t.id ASC LIMIT :n",
-        params: &[param("day", ParamTy::Day)],
-        reads: &["task"],
-        across: &["entity"],
-        bound: DEFAULT_PAGE,
-        cursor: &[asc_id("id", "a")],
-    },
-    Item::of,
-);
 
 pub const TODAY_OPEN_DUE: Read<TaskSummary> = read(
     ReadDecl {
@@ -862,8 +814,6 @@ pub const SNOOZE: Read<SnoozeRow> = read(
 
 pub const READS: &[ReadDecl] = &[
     TRASH.decl,
-    TODAY_DUE.decl,
-    TODAY_SCHEDULED.decl,
     TODAY_OPEN_DUE.decl,
     TODAY_PLANNED.decl,
     OPEN_BY_DUE.decl,
