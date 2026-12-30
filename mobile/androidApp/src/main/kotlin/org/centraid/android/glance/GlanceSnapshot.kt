@@ -10,6 +10,8 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
+private fun JSONObject.optionalText(key: String): String = (opt(key) as? String).orEmpty()
+
 internal data class GlanceLine(
     val text: String,
     val url: String,
@@ -107,8 +109,8 @@ internal data class GlanceSnapshot(
                     reminders = lines(root.optJSONArray("reminders")),
                     reminderSummary = root.optString("reminder_summary", KitWords.OPEN_DAY_PROMPT),
                     reminderCount = root.optInt("reminder_count"),
-                    reminderOverdue = root.optString("reminder_overdue"),
-                    reminderStarred = root.optString("reminder_starred"),
+                    reminderOverdue = root.optionalText("reminder_overdue"),
+                    reminderStarred = root.optionalText("reminder_starred"),
                 )
             }
         } catch (_: JSONException) {
@@ -137,7 +139,7 @@ internal data class GlanceSnapshot(
                     time = row.optString("time"),
                     allDay = row.optBoolean("all_day"),
                     atMs = if (row.isNull("at_ms")) null else row.optLong("at_ms"),
-                    place = row.optString("place"),
+                    place = row.optionalText("place"),
                 )
             }
         }

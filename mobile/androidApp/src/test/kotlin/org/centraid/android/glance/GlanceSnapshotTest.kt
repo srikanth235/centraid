@@ -3,7 +3,10 @@ package org.centraid.android.glance
 import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
+import android.view.View
+import android.widget.FrameLayout
 import androidx.core.content.pm.ShortcutManagerCompat
+import org.centraid.android.R
 import org.centraid.design.KitWords
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -86,6 +89,25 @@ class GlanceSnapshotTest {
                 PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
             ),
         )
+    }
+
+    @Test
+    fun emptyBadgesAndLocationsStayHiddenWhenRustSendsNull() {
+        val snapshot = requireNotNull(GlanceSnapshot.parse(
+            """
+            {"v":1,"title":"Today","reminder_count":5,"reminder_overdue":null,"reminder_starred":null,
+             "lines":[{"text":"Meeting","place":null},{"text":"Walk","place":"Park"}]}
+            """.trimIndent(),
+        ))
+        val context = RuntimeEnvironment.getApplication()
+        val reminders = RemindersWidget.Draw.small(context, snapshot, 0L).apply(context, FrameLayout(context))
+        assertEquals(View.VISIBLE, reminders.findViewById<View>(R.id.glance_count).visibility)
+        assertEquals(View.GONE, reminders.findViewById<View>(R.id.glance_overdue).visibility)
+        assertEquals(View.GONE, reminders.findViewById<View>(R.id.glance_flagged).visibility)
+        val today = UpNextWidget.Draw.small(context, snapshot, 0L).apply(context, FrameLayout(context))
+        assertEquals(View.GONE, today.findViewById<View>(R.id.glance_place).visibility)
+        assertEquals("Today Meeting", today.contentDescription.toString())
+        assertEquals("Park", snapshot.lines.last().place)
     }
 
     @Test
