@@ -1,4 +1,5 @@
 use crate::civil::{civil_day, day_start, shift_day};
+use crate::kind::{KindDecl, Trash};
 use crate::read::{Args, ParamTy, Read, ReadDecl, Shape, asc_id, param, read};
 use centraid_vault::commands::widget::{Order, Recipe, Source};
 use centraid_vault::id::{get_id, get_opt_id};
@@ -235,9 +236,9 @@ fn fact(r: &rusqlite::Row<'_>) -> rusqlite::Result<Fact> {
 }
 
 macro_rules! tasks {
-    ($name:literal,$from:expr,$test:expr,$order:expr) => {
+    ($name:literal,$from:expr,$index:literal,$test:expr,$order:expr) => {
         concat!(" UNION ALL SELECT '",$name,"_total',NULL,NULL,count(*),NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM ",$from,
-        " entity e INDEXED BY entity_by_title CROSS JOIN task t ON t.id=e.id LEFT JOIN entity p ON p.id=e.parent_id WHERE e.kind='task' AND e.deleted_at IS NULL AND t.status='open' AND ",$test,
+        " entity e INDEXED BY ",$index," CROSS JOIN task t ON t.id=e.id LEFT JOIN entity p ON p.id=e.parent_id WHERE e.kind='task' AND e.deleted_at IS NULL AND t.status='open' AND ",$test,
         " UNION ALL SELECT * FROM (SELECT '",$name,"',e.id,e.title,e.edit_version,t.due,NULL,NULL,NULL,NULL,NULL,NULL FROM ",$from,
         " task t INDEXED BY task_open_by_date CROSS JOIN entity e ON e.id=t.id LEFT JOIN entity p ON p.id=e.parent_id WHERE t.due_order>='' AND t.status='open' AND e.deleted_at IS NULL AND ",$order,"='date' AND ",$test," ORDER BY t.due_order,t.id LIMIT 7)",
         " UNION ALL SELECT * FROM (SELECT '",$name,"',e.id,e.title,e.edit_version,t.due,NULL,NULL,NULL,NULL,NULL,NULL FROM ",$from,
@@ -256,19 +257,22 @@ pub(crate) const FEED: Read<Fact> = read(
             tasks!(
                 "list",
                 "",
-                " :list<>x'' AND iif(p.kind='task',p.parent_id,e.parent_id)=:list",
+                "entity_by_home",
+                " :list<>x'' AND e.parent_id=:list",
                 ":list_order"
             ),
             " UNION ALL SELECT * FROM (SELECT 'list',e.id,e.title,e.edit_version,t.due,NULL,NULL,NULL,NULL,NULL,NULL FROM entity e INDEXED BY entity_by_home CROSS JOIN task t ON t.id=e.id WHERE :list<>x'' AND :list_order='' AND e.parent_id=:list AND e.kind='task' AND e.deleted_at IS NULL AND t.status='open' ORDER BY e.updated_at DESC,e.id DESC LIMIT 7)",
             tasks!(
                 "filter",
                 "task_filter f CROSS JOIN ",
+                "entity_by_title",
                 concat!("f.id=:filter ", include_str!("filter.sql")),
                 "coalesce(nullif(:filter_order,''),f.sort)"
             ),
             tasks!(
                 "reminders",
                 "",
+                "entity_by_title",
                 " :reminders AND ((t.due>=iif(t.due_timing='zoned',:start,:day) AND t.due<iif(t.due_timing='zoned',:end,:tomorrow)) OR (t.due IS NULL AND t.scheduled_on=:day))",
                 ":reminder_order"
             ),
@@ -334,7 +338,18 @@ pub(crate) const FEED: Read<Fact> = read(
     fact,
 );
 
+pub const TRASH: Read<super::Trashed> = super::trash!("widgets.trash", "'widget'");
+
+pub const KINDS: &[KindDecl] = &[KindDecl::new(
+    "widget",
+    "shared",
+    "widget",
+    "widgets",
+    Trash::Listed("widgets.trash"),
+)];
+
 pub const READS: &[ReadDecl] = &[
+    TRASH.decl,
     SAVED.decl,
     PLACED.decl,
     CHOICES.decl,

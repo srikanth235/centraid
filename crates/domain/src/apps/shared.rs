@@ -8,7 +8,7 @@ use crate::read::{DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc_int, param, 
 use super::{Held, Trashed, blob_hash, kind_counts, opt_id, opt_instant, trash, went, went_sql};
 
 /// Chats in the trash.
-pub const TRASH: Read<Trashed> = trash!("shared.trash", "'thread', 'widget'");
+pub const TRASH: Read<Trashed> = trash!("shared.trash", "'thread'");
 
 /// One item in the trash, whichever app's it is.
 pub const TRASHED: Read<Trashed> = read(
@@ -195,13 +195,6 @@ pub const READS: &[ReadDecl] = &[
 ];
 
 pub const KINDS: &[KindDecl] = &[
-    KindDecl::new(
-        "widget",
-        "shared",
-        "widget",
-        "widgets",
-        Trash::Listed("shared.trash"),
-    ),
     KindDecl::new(
         "tag",
         "shared",

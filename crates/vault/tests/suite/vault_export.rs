@@ -1129,17 +1129,20 @@ fn duplicate_owner_titles_keep_separate_originals_and_only_live_owners_are_expor
 fn widget_recipes_have_history_and_export_only_the_live_choices() {
     let w = World::new();
     let recipe = json!({"size":"small","layout":"single","parts":[{"source":"water","style":"number","button":"glass"}]});
-    let id = w.id("widget.create", json!({"title":"My water","recipe":recipe}));
+    let id = w.id(
+        "vault.add_item",
+        json!({"title":"My water","recipe":recipe}),
+    );
     let version = || w.one::<i64>("SELECT edit_version FROM entity WHERE id=?1", &[&id]);
     let saved = version();
     let mut changed = recipe.clone();
     changed["size"] = json!("large");
     w.ok(
-        "widget.edit",
+        "vault.edit_item",
         json!({"id":id,"expected_rev":saved,"title":"Renamed","recipe":changed}),
     );
     w.refused(
-        "widget.edit",
+        "vault.edit_item",
         json!({"id":id,"expected_rev":saved,"title":"Stale","recipe":recipe}),
     );
     let archive =
@@ -1171,11 +1174,11 @@ fn widget_recipes_refuse_fake_sources_code_dead_items_and_undrawable_parts() {
         json!({"source":"note","item_id":note,"style":"text","script":"anything"}),
         json!({"source":"water","style":"number","button":"taken"}),
     ] {
-        w.refused("widget.create", attempt(part));
+        w.refused("vault.add_item", attempt(part));
     }
     assert_eq!(w.one::<i64>("SELECT count(*) FROM widget", &[]), 0);
     let valid = attempt(json!({"source":"note","item_id":note,"style":"text"}));
-    w.ok("widget.create", valid.clone());
+    w.ok("vault.add_item", valid.clone());
     w.ok("entity.trash", json!({"id":note}));
-    w.refused("widget.create", valid);
+    w.refused("vault.add_item", valid);
 }

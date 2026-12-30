@@ -710,7 +710,7 @@ const CALLER_MINTED_ID_COMMANDS: &[&str] = &[
     "document.create_pdf",
     "event.propose",
     "goal.add",
-    "widget.create",
+    "vault.add_item",
     "food_entry.add",
     "workout.add",
     "medicine.add",

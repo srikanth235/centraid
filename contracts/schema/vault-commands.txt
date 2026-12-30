@@ -193,10 +193,10 @@ txn.stop_repeat
 txn.transfer
 txn.undo_loan_payment
 txn.unlink_transfer
+vault.add_item
+vault.edit_item
 vault.export_all
 vault.rename
-widget.create
-widget.edit
 workout.add
 workout.edit
 workout.log

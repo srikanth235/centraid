@@ -272,4 +272,5 @@ pub const KINDS: &[KindDecl] = crate::concat_slices!(
     photos::KINDS,
     reminders::KINDS,
     shared::KINDS,
+    widgets::KINDS,
 );

@@ -115,7 +115,7 @@ fn list_and_filter_use_saved_order_live_sources_and_do_not_leak_deleted_items() 
     let mut draft = single(Source::List, list.clone());
     draft.recipe.parts[0].order = Some(Order::Name);
     let id = w.made(
-        "widget.create",
+        "vault.add_item",
         json!({"title":"Errands","recipe":draft.recipe}),
     );
     let placed = reader
@@ -281,7 +281,7 @@ fn a_morning_recipe_on_a_later_page_still_hides_the_starter_until_trashed() {
         json!({"layout":"single","size":"small","parts":[{"source":"water","style":"number"}]});
     for n in 0..50 {
         w.ok(
-            "widget.create",
+            "vault.add_item",
             json!({"title":format!("Glass {n}"),"recipe":first}),
         );
     }
@@ -292,11 +292,38 @@ fn a_morning_recipe_on_a_later_page_still_hides_the_starter_until_trashed() {
         parts: MORNING.map(|s| Part::new(s, None)).to_vec(),
         show_amounts: false,
     };
-    let id = w.made("widget.create", json!({"title":"Dawn","recipe":recipe}));
+    let id = w.made("vault.add_item", json!({"title":"Dawn","recipe":recipe}));
     let page = w.reader().run(&widgets::SAVED, &Args::new()).unwrap();
     assert!(page.next.is_some());
     assert!(page.rows.iter().all(|r| r.id != id));
     assert!(has());
     w.ok("entity.trash", json!({"id":id}));
     assert!(!has());
+}
+
+#[test]
+fn list_counts_and_all_orders_match_the_top_level_reminders_on_the_page() {
+    let w = World::new("widget-list-children");
+    let zone = FireZone::named("UTC").unwrap();
+    let list = w.made(
+        "container.create",
+        json!({"kind":"task_list","title":"Move"}),
+    );
+    let parent = w.made("task.add", json!({"parent_id":list,"title":"Pack"}));
+    w.ok("task.add", json!({"parent_id":parent,"title":"Books"}));
+    let mut card = single(Source::List, list);
+    let r = w.reader();
+    for order in [
+        None,
+        Some(Order::Name),
+        Some(Order::Priority),
+        Some(Order::Date),
+    ] {
+        card.recipe.parts[0].order = order;
+        let view = widgets::render(&r, &clock(&zone), &card).unwrap();
+        assert_eq!(view.lines.len(), 1);
+        assert_eq!(view.lines[0].text, "Pack");
+        assert_eq!(view.subtitle, "1 to do");
+        assert!(view.more.is_empty());
+    }
 }
