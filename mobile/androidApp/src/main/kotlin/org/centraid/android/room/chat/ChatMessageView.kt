@@ -42,9 +42,13 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -60,6 +64,7 @@ import org.centraid.android.kit.KitType
 import org.centraid.android.kit.SheetRoom
 import org.centraid.android.kit.Surface
 import org.centraid.android.kit.kitTextStyle
+import org.centraid.android.kit.navigationChevron
 import org.centraid.android.kit.rememberInsetPress
 import org.centraid.android.room.rememberRoomText
 
@@ -71,19 +76,45 @@ internal class ChatEnv(
     val dictating: Boolean,
 )
 
-internal class ChatMenuState {
+private class ChatHeld {
     var open by mutableStateOf(false)
     var selecting by mutableStateOf(false)
 }
 
+private class ChatMenu(val entries: List<ChatMenuEntry>, val held: ChatHeld, val choose: (ChatMenuEntry) -> Unit)
+
+private val CARRIES_THE_MENU = setOf(ChatPart.QUESTION, ChatPart.TALK, ChatPart.LEAD, ChatPart.ENDED)
+
+@Composable
+private fun chatMenuFor(message: RoomChatMessage, env: ChatEnv): ChatMenu {
+    val context = LocalContext.current
+    val held = remember(message.key) { ChatHeld() }
+    val canRead = env.reader.ready && !env.dictating && message.text.length <= TextToSpeech.getMaxSpeechInputLength()
+    return ChatMenu(chatMenu(message, canRead, reading = env.reader.key == message.key), held) { entry ->
+        when (entry) {
+            is ChatMenuEntry.Core -> env.onTap(entry.action.selector_id)
+            is ChatMenuEntry.SelectText -> held.selecting = true
+            is ChatMenuEntry.ReadAloud -> env.reader.toggle(message)
+            is ChatMenuEntry.Share -> context.startActivity(
+                Intent.createChooser(
+                    Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, message.text),
+                    null,
+                ),
+            )
+        }
+    }
+}
+
 @Composable
 internal fun ChatMessageView(message: RoomChatMessage, env: ChatEnv, modifier: Modifier = Modifier) {
-    val menu = remember(message.key) { ChatMenuState() }
+    val menu = chatMenuFor(message, env)
     val first = remember(message.key) { message.text }
     val parts = chatParts(message)
+    val carrier = parts.firstOrNull { it in CARRIES_THE_MENU }
+    val said = if (!message.streaming && message.text != first) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier
     val column: @Composable (Modifier) -> Unit = { held ->
         Column(held.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (message.mine || message.ended != null) 8.dp else 12.dp)) {
-            parts.forEach { part -> ChatPartView(part, message, env, menu, changed = !message.streaming && message.text != first) }
+            parts.forEach { part -> ChatPartView(part, message, env, menu, if (part == carrier) said.chatActions(menu) else said) }
         }
     }
     Box(modifier.fillMaxWidth().alpha(if (message.dimmed) 0.4f else 1f)) {
@@ -91,17 +122,16 @@ internal fun ChatMessageView(message: RoomChatMessage, env: ChatEnv, modifier: M
             column(Modifier)
         } else {
             column(Modifier.chatHold(menu))
-            ChatMessageMenu(message, env, menu)
+            ChatMessageMenu(message, menu)
         }
     }
 }
 
 @Composable
-private fun ChatPartView(part: ChatPart, message: RoomChatMessage, env: ChatEnv, menu: ChatMenuState, changed: Boolean) {
-    val said = if (changed) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier
+private fun ChatPartView(part: ChatPart, message: RoomChatMessage, env: ChatEnv, menu: ChatMenu, said: Modifier) {
     val reply = message.reply
     when (part) {
-        ChatPart.QUESTION -> ChatQuestion(message, env, menu)
+        ChatPart.QUESTION -> ChatQuestion(message, menu, said)
         ChatPart.EDIT -> message.edit?.let { ChatEditField(it, env) }
         ChatPart.VERSIONS -> message.versions?.let { ChatVersions(it, env.onTap) }
         ChatPart.LOOKING -> ChatLooking(message.looking)
@@ -134,18 +164,32 @@ private fun ChatPartView(part: ChatPart, message: RoomChatMessage, env: ChatEnv,
 }
 
 @Composable
-private fun Modifier.chatHold(menu: ChatMenuState): Modifier {
+private fun Modifier.chatHold(menu: ChatMenu): Modifier {
+    if (menu.entries.isEmpty()) return this
     val haptics = LocalHapticFeedback.current
-    return pointerInput(menu) {
+    return pointerInput(menu.held) {
         detectTapGestures(onLongPress = {
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-            menu.open = true
+            menu.held.open = true
         })
     }
 }
 
+private fun Modifier.chatActions(menu: ChatMenu): Modifier = if (menu.entries.isEmpty()) this else semantics {
+    onLongClick {
+        menu.held.open = true
+        true
+    }
+    customActions = menu.entries.filter { it.enabled }.map { entry ->
+        CustomAccessibilityAction(entry.label) {
+            menu.choose(entry)
+            true
+        }
+    }
+}
+
 @Composable
-private fun ChatQuestion(message: RoomChatMessage, env: ChatEnv, menu: ChatMenuState) {
+private fun ChatQuestion(message: RoomChatMessage, menu: ChatMenu, modifier: Modifier) {
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
         val limit = maxWidth * 0.78f
         Box {
@@ -153,7 +197,7 @@ private fun ChatQuestion(message: RoomChatMessage, env: ChatEnv, menu: ChatMenuS
                 message.text,
                 style = kitTextStyle(KitType.Row).copy(lineHeight = 22.sp).asWritten(),
                 color = Surface.ink,
-                modifier = Modifier
+                modifier = modifier
                     .widthIn(max = limit)
                     .clip(RoundedCornerShape(20.dp, 20.dp, 4.dp, 20.dp))
                     .background(Surface.fill)
@@ -161,7 +205,7 @@ private fun ChatQuestion(message: RoomChatMessage, env: ChatEnv, menu: ChatMenuS
                     .padding(horizontal = 16.dp, vertical = 10.dp)
                     .testTag("chat-question"),
             )
-            ChatMessageMenu(message, env, menu)
+            ChatMessageMenu(message, menu)
         }
     }
 }
@@ -174,10 +218,10 @@ private fun ChatVersions(versions: RoomChatVersions, onTap: (String) -> Unit) {
         horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        listOf("ChevronLeft" to versions.earlier, "ChevronRight" to versions.later).forEachIndexed { index, (icon, action) ->
-            if (index == 1) Text(versions.label, color = Surface.meta, fontSize = 13.sp)
+        listOf(versions.earlier, versions.later).forEachIndexed { index, action ->
+            if (index == 1) ChatText(versions.label, KitType.Meta, Surface.meta)
             ChatGlyphKey(
-                icon = icon,
+                icon = LocalLayoutDirection.current.navigationChevron(back = index == 0),
                 label = action?.label.orEmpty(),
                 tag = action?.selector_id?.ifEmpty { null } ?: "chat-version-$index",
                 tint = if (action?.enabled == true) Surface.ink else Surface.meta,
@@ -210,7 +254,7 @@ private fun ChatEditField(edit: RoomChatEdit, env: ChatEnv) {
                     env.onChange(RoomChange(selector_id = edit.text_selector_id, seq = seq, text = value))
                 }
             },
-            textStyle = LocalTextStyle.current.copy(color = Surface.ink, fontSize = 16.sp, lineHeight = 24.sp),
+            textStyle = LocalTextStyle.current.copy(color = Surface.ink, fontSize = 16.sp, lineHeight = 24.sp).asWritten(),
             cursorBrush = SolidColor(Surface.ink),
             modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("chat-edit-field"),
         )
@@ -258,47 +302,34 @@ private fun ChatLinkKey(label: String, tag: String, color: Color, enabled: Boole
 }
 
 @Composable
-private fun ChatMessageMenu(message: RoomChatMessage, env: ChatEnv, menu: ChatMenuState) {
-    val context = LocalContext.current
-    val canRead = env.reader.ready && !env.dictating && message.text.length <= TextToSpeech.getMaxSpeechInputLength()
-    val reading = env.reader.key == message.key
-    val entries = chatMenu(message, canRead, reading)
-    KitMenu(expanded = menu.open && entries.isNotEmpty(), onDismissRequest = { menu.open = false }) {
-        entries.forEach { entry ->
-            val (label, icon) = when (entry) {
-                is ChatMenuEntry.Core -> entry.action.label to entry.action.icon
-                is ChatMenuEntry.SelectText -> entry.label to "Lines"
-                is ChatMenuEntry.ReadAloud -> entry.label to if (entry.reading) "Stop" else "Volume"
-                is ChatMenuEntry.Share -> entry.label to "Share"
+private fun ChatMessageMenu(message: RoomChatMessage, menu: ChatMenu) {
+    val held = menu.held
+    KitMenu(expanded = held.open && menu.entries.isNotEmpty(), onDismissRequest = { held.open = false }) {
+        menu.entries.forEach { entry ->
+            val icon = when (entry) {
+                is ChatMenuEntry.Core -> entry.action.icon
+                is ChatMenuEntry.SelectText -> "Lines"
+                is ChatMenuEntry.ReadAloud -> if (entry.reading) "Stop" else "Volume"
+                is ChatMenuEntry.Share -> "Share"
             }
             KitMenuItem(
-                text = { Text(label) },
+                text = { Text(entry.label) },
                 leadingIcon = if (icon.isNotEmpty()) {
                     { CentraidIcon(iconKey = icon, tint = Surface.ink, size = 18.dp) }
                 } else {
                     null
                 },
-                enabled = (entry as? ChatMenuEntry.Core)?.action?.enabled ?: true,
+                enabled = entry.enabled,
                 modifier = Modifier.testTag("chat-menu-" + entry::class.simpleName),
                 onClick = {
-                    menu.open = false
-                    when (entry) {
-                        is ChatMenuEntry.Core -> env.onTap(entry.action.selector_id)
-                        is ChatMenuEntry.SelectText -> menu.selecting = true
-                        is ChatMenuEntry.ReadAloud -> env.reader.toggle(message)
-                        is ChatMenuEntry.Share -> context.startActivity(
-                            Intent.createChooser(
-                                Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, message.text),
-                                null,
-                            ),
-                        )
-                    }
+                    held.open = false
+                    menu.choose(entry)
                 },
             )
         }
     }
-    if (menu.selecting) {
-        SheetRoom(title = message.select_text_label, onDismiss = { menu.selecting = false }, expanded = true) {
+    if (held.selecting) {
+        SheetRoom(title = message.select_text_label, onDismiss = { held.selecting = false }, expanded = true) {
             SelectionContainer {
                 Text(
                     message.text,

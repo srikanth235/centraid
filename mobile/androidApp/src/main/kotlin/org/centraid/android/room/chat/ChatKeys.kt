@@ -78,7 +78,7 @@ internal fun ChatGlyphKey(
 /** Read in the direction of its own words, at the side the layout starts from: "7 h 12" is never "h 12 7". */
 @Composable
 internal fun TextStyle.asWritten(): TextStyle = copy(
-    textDirection = TextDirection.Content,
+    textDirection = TextDirection.ContentOrLtr,
     textAlign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left,
 )
 
