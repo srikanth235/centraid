@@ -103,6 +103,64 @@ impl Phone {
     }
 }
 
+/// The phone's own core: it holds no vault and sends what is about one to the vault in front.
+struct InFront(Handle);
+
+impl centraid_core::vaults::Vaults for InFront {
+    fn foreground_id(&self) -> Option<String> {
+        Some("fill".to_owned())
+    }
+
+    fn foreground_core(&self) -> Option<Handle> {
+        Some(self.0.clone())
+    }
+
+    fn held(&self) -> Vec<centraid_core::vaults::HeldVault> {
+        Vec::new()
+    }
+
+    fn core_of(&self, _: &str) -> Option<Handle> {
+        None
+    }
+
+    fn awake(&self) -> Vec<Handle> {
+        vec![self.0.clone()]
+    }
+
+    fn holdings(&self) -> wire::Holdings {
+        wire::Holdings::default()
+    }
+
+    fn bring_to_front(&self, _: &str) -> bool {
+        false
+    }
+
+    fn freeze(&self, _: &str, _: &str, _: u64) {}
+
+    fn close_all(&self) {}
+}
+
+#[test]
+fn the_phones_own_core_fills_from_the_vault_in_front() {
+    let mut phone = Phone::with_logins();
+    let shelf = tempfile::tempdir().expect("a directory");
+    let front = centraid_core::Core::open(centraid_core::CoreConfig::fronting(
+        centraid_core::ShelfConfig::new(shelf.path().join("shelf")),
+    ))
+    .expect("the phone's core opens");
+    front.attach_vaults(std::sync::Arc::new(InFront(phone.handle.clone())));
+    centraid_screens::attach(&front);
+    phone.handle = front;
+    let offered = phone.ask(Ask::Offered(wire::LockerFillOffered {
+        place: at(HERE),
+        boxes: vec![Box_::Password as i32],
+        passkey: false,
+    }));
+    assert_eq!(offered.suggestion.expect("a suggestion").title, "Locker");
+    let page = phone.page(fill_at(HERE, false));
+    assert!(page.room.starts_with("fill/"));
+}
+
 struct Page<'a> {
     phone: &'a Phone,
     room: String,

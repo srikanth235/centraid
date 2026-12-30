@@ -1560,9 +1560,15 @@ impl HandleState {
         use wire::request::Kind as K;
         self.vaults.get()?;
         match &request.kind {
-            None | Some(K::Hello(_) | K::Screen(_) | K::Room(_) | K::Phrase(_) | K::Restore(_)) => {
-                None
-            }
+            None
+            | Some(
+                K::Hello(_)
+                | K::Screen(_)
+                | K::Room(_)
+                | K::LockerFill(_)
+                | K::Phrase(_)
+                | K::Restore(_),
+            ) => None,
             Some(K::Stage(stage)) if !stage.owner_vault_id.is_empty() => {
                 self.vaults.get()?.core_of(&stage.owner_vault_id)
             }
