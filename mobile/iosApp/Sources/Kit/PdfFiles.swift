@@ -5,11 +5,21 @@ import SwiftUI
 @MainActor
 final class PdfFiles {
     private static let work = BlockingIO("pdf-pages")
+    private var paths: [String: Task<String?, Never>] = [:]
     private var open: [String: OpenPdf] = [:]
     private let images = NSCache<NSString, UIImage>()
 
     init() {
         images.totalCostLimit = 48 << 20
+    }
+
+    func path(for hash: String, using resolve: (@MainActor (String) async -> String?)?) async -> String? {
+        guard !Task.isCancelled, let resolve else { return nil }
+        let request = paths[hash] ?? Task { await resolve(hash) }
+        paths[hash] = request
+        let path = await request.value
+        if path == nil, paths[hash] == request { paths[hash] = nil }
+        return Task.isCancelled ? nil : path
     }
 
     func image(path: String, page: Int, longest: CGFloat) async -> UIImage? {

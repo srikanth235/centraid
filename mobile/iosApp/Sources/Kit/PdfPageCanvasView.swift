@@ -7,7 +7,6 @@ struct PdfPageCanvasView: View {
     let callbacks: RoomCallbacks
 
     @State private var files = PdfFiles()
-    @State private var path: String?
     @State private var picture: Picture?
     @State private var ownSize: CGSize = .zero
     @State private var view: CGSize = .zero
@@ -69,10 +68,9 @@ struct PdfPageCanvasView: View {
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { view = $0 }
             PdfPageFoot(page: page, bare: keyboardRaised, onTap: callbacks.tap)
         }
-        .task(id: page.file.contentHash) { path = await callbacks.documentFile?(page.file.contentHash) }
-        .task(id: PictureKey(path: path, source: source, longest: longest)) { await draw() }
-        .task(id: FindKey(path: path, page: page.page, find: page.find)) { await find() }
-        .task(id: LinesKey(path: path, page: page.page, wanted: voiceOver && page.tool == .highlight)) { await readLines() }
+        .task(id: PictureKey(source: source, longest: longest)) { await draw() }
+        .task(id: FindKey(source: source, find: page.find)) { await find() }
+        .task(id: LinesKey(source: source, wanted: voiceOver && page.tool == .highlight)) { await readLines() }
         .onChange(of: page.marks) { _, _ in settle() }
         .task(id: released) { await letGo() }
         .onChange(of: page.page) { _, _ in
@@ -369,8 +367,12 @@ struct PdfPageCanvasView: View {
         return nearest?.0
     }
 
+    private func path() async -> String? {
+        await files.path(for: source.hash, using: callbacks.documentFile)
+    }
+
     private func words(_ use: @Sendable @escaping (PdfPageWords) -> PdfWords) async -> PdfWords {
-        guard let path else { return PdfWords() }
+        guard let path = await path() else { return PdfWords() }
         let index = Int(page.page) - 1
         return await files.read(path) { $0.page(at: index).map { use(PdfPageWords($0)) } } ?? PdfWords()
     }
@@ -393,10 +395,8 @@ struct PdfPageCanvasView: View {
     }
 
     private func find() async {
-        guard let path, !page.find.isEmpty else {
-            found = []
-            return
-        }
+        found = []
+        guard !page.find.isEmpty, let path = await path() else { return }
         let index = Int(page.page) - 1
         let asked = page.find
         let places = await files.read(path) { $0.page(at: index).map { PdfPageWords($0).find(asked) } } ?? []
@@ -412,12 +412,12 @@ struct PdfPageCanvasView: View {
     }
 
     private func readLines() async {
-        guard let path, voiceOver, page.tool == .highlight else {
-            lines = []
-            return
-        }
+        lines = []
+        guard voiceOver, page.tool == .highlight, let path = await path() else { return }
         let index = Int(page.page) - 1
-        lines = await files.read(path) { $0.page(at: index).map { PdfPageWords($0).lines() } } ?? []
+        let read = await files.read(path) { $0.page(at: index).map { PdfPageWords($0).lines() } }
+        guard !Task.isCancelled else { return }
+        lines = read ?? []
     }
 
     private var longest: Int {
@@ -428,13 +428,16 @@ struct PdfPageCanvasView: View {
     }
 
     private func draw() async {
-        guard let path, longest > 0 else { return }
+        let longest = longest
+        guard longest > 0, let path = await path() else { return }
         let source = source
         if picture?.source == source { try? await Task.sleep(for: .milliseconds(150)) }
         guard !Task.isCancelled else { return }
         if page.width == 0 {
             let index = Int(page.page) - 1
-            ownSize = await files.read(path) { $0.page(at: index).map(PdfFiles.size(of:)) } ?? .zero
+            let measured = await files.read(path) { $0.page(at: index).map(PdfFiles.size(of:)) }
+            guard !Task.isCancelled else { return }
+            ownSize = measured ?? .zero
         }
         guard let image = await files.image(path: path, page: Int(source.page), longest: CGFloat(longest)), !Task.isCancelled else { return }
         picture = Picture(source: source, image: image)
@@ -513,20 +516,17 @@ struct PdfPageCanvasView: View {
     }
 
     private struct PictureKey: Hashable {
-        let path: String?
         let source: Source
         let longest: Int
     }
 
     private struct FindKey: Hashable {
-        let path: String?
-        let page: UInt32
+        let source: Source
         let find: String
     }
 
     private struct LinesKey: Hashable {
-        let path: String?
-        let page: UInt32
+        let source: Source
         let wanted: Bool
     }
 }

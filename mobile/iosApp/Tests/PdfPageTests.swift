@@ -1,4 +1,5 @@
 import PDFKit
+import SwiftUI
 import XCTest
 @testable import CentraidApp
 
@@ -84,5 +85,67 @@ final class PdfPageTests: XCTestCase {
         let place = sight.place(paper, in: view)
         XCTAssertGreaterThanOrEqual(place.scale * 9, 15.9)
         XCTAssertTrue(CGRect(origin: .zero, size: view).contains(place.screen(field)))
+    }
+
+    @MainActor
+    func testLateDocumentCannotReplaceTheCurrentPage() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        for name in ["prior", "current"] {
+            let sheet = try page([(name, CGPoint(x: 40, y: 100))])
+            try XCTUnwrap(sheet.dataRepresentation).write(to: directory.appendingPathComponent(name))
+        }
+
+        let (started, request) = AsyncStream<Void>.makeStream()
+        var finish: CheckedContinuation<Void, Never>?
+        let (results, report) = AsyncStream<Centraid_Core_V1_RoomPdfFound>.makeStream()
+        var requests = started.makeAsyncIterator()
+        var counts = results.makeAsyncIterator()
+        let callbacks = RoomCallbacks(
+            tap: { _ in }, send: { _, _, _ in }, change: { _, _, _ in },
+            canvas: { report.yield($0.pdfFound) },
+            photoPaths: nil, photoTilePaths: nil, videoSource: nil,
+            documentFile: { hash in
+                if hash == "prior" {
+                    await withCheckedContinuation { continuation in
+                        finish = continuation
+                        request.yield()
+                    }
+                    request.yield()
+                }
+                return directory.appendingPathComponent(hash).path
+            }, photoScope: ""
+        )
+        func canvas(_ file: String, _ query: String) -> PdfPageCanvasView {
+            let page = PdfPageMessage.with {
+                $0.file.contentHash = file
+                $0.page = 1
+                $0.width = paper.width
+                $0.height = paper.height
+                $0.find = query
+            }
+            return PdfPageCanvasView(page: page, callbacks: callbacks)
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: canvas("prior", ""))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        _ = await requests.next()
+        host.rootView = canvas("current", "current")
+        let first = await counts.next()
+        XCTAssertEqual(first?.find, "current")
+        XCTAssertEqual(first?.count, 1)
+        finish?.resume()
+        _ = await requests.next()
+        host.rootView = canvas("current", "prior")
+        let second = await counts.next()
+        XCTAssertEqual(second?.find, "prior")
+        XCTAssertEqual(second?.count, 0)
     }
 }
