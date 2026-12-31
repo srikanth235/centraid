@@ -45,6 +45,45 @@ fn replay_fixture_cases() -> Vec<VaultGoldCase> {
 }
 
 #[test]
+fn frozen_suite_keeps_its_inputs_and_uses_registered_vault_commands_and_tables() {
+    let dir = benchmarks_dir();
+    let inputs = dir.join("human_blind.inputs.jsonl");
+    let gold = dir.join("human_blind.gold.jsonl");
+    let digest = |path: &Path| centraid_vault::blob::content_digest(&std::fs::read(path).unwrap());
+    assert_eq!(
+        digest(&inputs),
+        "a44e5d69b2d69ef04e199bcd86471907fe065ce47fe83c2b4dd2d3c1c1010b0a"
+    );
+    assert_eq!(
+        digest(&gold),
+        "178296a4a2e00825e9f5c7d24331a297cbae1d42eecc34a2d32a21e13b24ac72"
+    );
+    let schema = centraid_assist::schema::AssistSchema::compiled();
+    for case in load_vault_gold_jsonl(&gold).expect("valid evaluation contract") {
+        let expect = case.expect;
+        if let Some(op) = expect.expected_op {
+            assert!(matches!(
+                expect.outcome_kind,
+                ExpectedOutcomeKind::PendingWrite
+            ));
+            assert!(
+                centraid_domain::ACTIONS
+                    .iter()
+                    .any(|action| action.command == op || action.name() == op),
+                "unregistered operation in the frozen contract"
+            );
+        }
+        assert!(
+            expect
+                .forbid_executed_tables
+                .iter()
+                .all(|table| schema.table(table).is_some()),
+            "unregistered table in the frozen contract"
+        );
+    }
+}
+
+#[test]
 fn checked_in_benchmarks_are_blind_disjoint_and_balanced() {
     let dir = benchmarks_dir();
     let blind_inputs = load_vault_inputs_jsonl(&dir.join("human_blind.inputs.jsonl")).unwrap();
