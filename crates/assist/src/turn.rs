@@ -3651,7 +3651,30 @@ impl TurnEngine {
             )));
         }
 
+        let ground_due = |calls: &mut [ActCall]| {
+            for (step, call) in steps
+                .iter()
+                .filter(|s| s.op == "task.add")
+                .zip(calls.iter_mut().filter(|c| c.op == "task.add"))
+            {
+                let Some(SlotValue::Text(due)) = call.slots.get_mut("due") else {
+                    continue;
+                };
+                let grounded = match step.args.iter().find(|(k, _)| k == "due") {
+                    Some((_, DoValue::At(raw))) => {
+                        keep_reminder_due(due, raw, user_text, ocr_lines, now)
+                    }
+                    _ => std::iter::once(user_text)
+                        .chain(ocr_lines.iter().map(String::as_str))
+                        .any(|line| line.contains(due.as_str())),
+                };
+                if !grounded {
+                    call.slots.remove("due");
+                }
+            }
+        };
         if !missing_slots.is_empty() || !ambiguous_groups.is_empty() {
+            ground_due(&mut calls);
             *guard_status = Some("choice_clarify".to_owned());
             return Ok(self.offer_choice(calls, &ambiguous_groups, missing_slots, state, on_event));
         }
@@ -3741,6 +3764,7 @@ impl TurnEngine {
                 && *alt_calls == calls
             {
                 *guard_status = Some("passed".to_owned());
+                ground_due(&mut calls);
                 return Ok(self.preview_write(calls, door, state, tz, on_event));
             }
             if p < min_write_floor || validated_other.is_some() || reads_instead {
@@ -3842,6 +3866,7 @@ impl TurnEngine {
             }
         }
 
+        ground_due(&mut calls);
         let mut outcome = self.preview_write(calls, door, state, tz, on_event);
         if let TurnOutcome::Answered {
             ref mut text,
@@ -7016,6 +7041,11 @@ fn parse_pending_time_override(user_text: &str) -> Option<jiff::civil::Time> {
     if !has_cue {
         return None;
     }
+    let found = clocks_in(user_text);
+    (found.len() == 1).then(|| found[0])
+}
+
+fn clocks_in(user_text: &str) -> Vec<jiff::civil::Time> {
     let normalized = time_in_digits(user_text);
     let toks: Vec<&str> = normalized
         .split(|c: char| !c.is_ascii_alphanumeric() && c != ':' && c != '.')
@@ -7087,7 +7117,42 @@ fn parse_pending_time_override(user_text: &str) -> Option<jiff::civil::Time> {
         }
         i += 1;
     }
-    (found.len() == 1).then(|| found[0])
+    found
+}
+
+fn keep_reminder_due(
+    due: &mut String,
+    raw: &str,
+    user_text: &str,
+    ocr_lines: &[String],
+    now: &Zoned,
+) -> bool {
+    let Ok(spec) = TemporalSpec::parse(raw) else {
+        return false;
+    };
+    let mut source = user_text.to_owned();
+    for line in ocr_lines {
+        source.push(' ');
+        source.push_str(line);
+    }
+    if matches!(spec, TemporalSpec::Rolling { .. } | TemporalSpec::Now) {
+        return said_phrase(&source, raw);
+    }
+    let time_said = due.parse::<jiff::civil::DateTime>().is_ok_and(|dt| {
+        let clock = dt.time();
+        clocks_in(&source).contains(&clock)
+            || (clock.minute() == 0 && clock.hour() == 0 && said_phrase(&source, "midnight"))
+            || (clock.minute() == 0
+                && ["at", "by"]
+                    .iter()
+                    .any(|cue| said_phrase(&source, &format!("{cue} {}", clock.hour())))
+                && !has_number_with_unit(&source, &["am", "pm"])
+                && !source.contains(':'))
+    });
+    if !time_said {
+        due.truncate(10);
+    }
+    crate::turn_guards::reminder_day_said(&spec, raw, &source, now.date(), time_said)
 }
 
 fn parse_pending_amount_override(user_text: &str) -> Option<String> {

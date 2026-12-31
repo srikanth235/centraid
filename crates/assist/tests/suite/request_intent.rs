@@ -609,3 +609,64 @@ fn a_date_that_was_said_survives_being_written_out_in_full() {
     );
     assert!(ops(&vault).is_empty());
 }
+
+#[test]
+fn a_reminder_only_keeps_the_date_and_clock_the_member_said() {
+    for (said, proposed, wanted) in [
+        ("remind me to buy 9 pots", "tomorrow", None),
+        ("remind me to buy 9 pots", "today 09:00", None),
+        ("remind me to buy 9 pots", "yesterday 09:00", None),
+        ("remind me to buy 9 pots", "this week", None),
+        (
+            "remind me to buy 9 pots tomorrow",
+            "tomorrow 09:00",
+            text("2026-12-24"),
+        ),
+        (
+            "remind me to buy plants tomorrow",
+            "tomorrow",
+            text("2026-12-24"),
+        ),
+        (
+            "remind me to buy plants tomorrow at 9",
+            "tomorrow 09:00",
+            text("2026-12-24T09:00"),
+        ),
+        (
+            "remind me to buy plants tomorrow at 6pm",
+            "tomorrow 18:00",
+            text("2026-12-24T18:00"),
+        ),
+        (
+            "remind me to buy plants tomorrow at 6pm",
+            "tomorrow 06:00",
+            text("2026-12-24"),
+        ),
+    ] {
+        let vault = Vault::default();
+        run(
+            &vault,
+            said,
+            format!("do(task.add(title='Buy plants', due=at('{proposed}')))"),
+        );
+        assert_eq!(ops(&vault), ["task.add"], "{said}");
+        assert_eq!(slot(&vault, "due"), wanted, "{said}");
+    }
+}
+
+#[test]
+fn a_raw_due_date_in_a_reminder_still_needs_a_source() {
+    for (said, wanted) in [
+        ("remind me to buy plants", None),
+        ("remind me to buy plants on 2030-03-05", text("2030-03-05")),
+    ] {
+        let vault = Vault::default();
+        run(
+            &vault,
+            said,
+            "do(task.add(title='Buy plants', due='2030-03-05'))",
+        );
+        assert_eq!(ops(&vault), ["task.add"], "{said}");
+        assert_eq!(slot(&vault, "due"), wanted, "{said}");
+    }
+}

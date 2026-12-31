@@ -1329,6 +1329,47 @@ fn fuzzy_month_num(word: &str) -> Option<i8> {
         .map(|(_, m)| *m)
 }
 
+pub(crate) fn reminder_day_said(
+    spec: &TemporalSpec,
+    raw: &str,
+    source: &str,
+    today: Date,
+    time_said: bool,
+) -> bool {
+    use crate::temporal::DayBase;
+
+    let words = normalized_words(source);
+    let spaced = normalize_spaced_words(source);
+    let has = |name: &str| words.iter().any(|word| fuzzy_word_eq(word, name));
+    match spec {
+        TemporalSpec::Today
+        | TemporalSpec::DayNamedWithSuffix {
+            base: DayBase::Today,
+            ..
+        } => has("today") || has("tonight") || (time_said && !user_mentions_explicit_date(source)),
+        TemporalSpec::Tomorrow
+        | TemporalSpec::DayNamedWithSuffix {
+            base: DayBase::Tomorrow,
+            ..
+        } => has("tomorrow") && !spaced.contains(" day after tomorrow "),
+        TemporalSpec::DayNamedWithSuffix { .. } => raw
+            .rsplit_once(' ')
+            .is_some_and(|(day, _)| said_phrase(source, day)),
+        TemporalSpec::Period { .. }
+        | TemporalSpec::DayBeforeYesterday
+        | TemporalSpec::DayAfterTomorrow
+        | TemporalSpec::Yesterday => said_phrase(source, raw),
+        TemporalSpec::Overdue | TemporalSpec::Since(_) | TemporalSpec::Focus => false,
+        TemporalSpec::TimeOnly(_) => time_said,
+        TemporalSpec::ExactDate(d) | TemporalSpec::ExactDateWithTime(d, _) if *d == today => {
+            has("today")
+                || source.contains(&d.to_string())
+                || (has_month_num(&words, d.month()) && has_day_num(&words, &spaced, d.day()))
+        }
+        _ => temporal_is_grounded(spec, &words, &spaced, today),
+    }
+}
+
 fn temporal_is_grounded(spec: &TemporalSpec, words: &[String], spaced: &str, today: Date) -> bool {
     let has = |needle: &str| spaced.contains(needle);
     let has_word = |w: &str| words.iter().any(|x| fuzzy_word_eq(x, w));
