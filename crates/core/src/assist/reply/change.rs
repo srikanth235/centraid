@@ -2,7 +2,10 @@ use std::collections::BTreeSet;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_assist::exec::{ActCall, Handle, SlotValue};
-use centraid_domain::apps::cards;
+use centraid_domain::apps::{cards, money};
+use centraid_domain::read::Args;
+
+use crate::assist::said::Said;
 
 use super::lists::noun;
 use super::say::{self, Context};
@@ -48,14 +51,33 @@ const DATES: [&str; 2] = ["due", "starts"];
 
 #[must_use]
 pub fn moved(changes: &str) -> Vec<(&str, &str, &str)> {
-    changes
-        .lines()
-        .filter_map(|line| {
-            let (name, values) = line.split_once(": ")?;
-            let (from, to) = values.split_once(" → ")?;
-            Some((name, from, to))
-        })
-        .collect()
+    let mut pairs = Vec::new();
+    let mut rest = changes;
+    while let Some(line) = rest.lines().next() {
+        let Some((name, _)) = line
+            .split_once(": ")
+            .filter(|(_, values)| values.contains(" → "))
+        else {
+            rest = rest.get(line.len() + 1..).unwrap_or_default();
+            continue;
+        };
+        let tail = &rest[name.len() + 2..];
+        let end = tail
+            .match_indices('\n')
+            .find_map(|(pos, _)| {
+                tail[pos + 1..]
+                    .lines()
+                    .next()?
+                    .contains(": ")
+                    .then_some(pos)
+            })
+            .unwrap_or(tail.len());
+        if let Some((from, to)) = tail[..end].split_once(" → ") {
+            pairs.push((name, from, to));
+        }
+        rest = tail.get(end + 1..).unwrap_or_default();
+    }
+    pairs
 }
 
 impl Step {
@@ -64,7 +86,7 @@ impl Step {
         let seen: BTreeSet<&str> = moved(&step.changes)
             .into_iter()
             .map(|(name, ..)| name)
-            .filter(|name| !BOOKKEEPING.contains(name))
+            .filter(|name| !BOOKKEEPING.contains(name) && !UNSAID.contains(name))
             .collect();
         let moves = seen.iter().any(|name| DATES.contains(name))
             && seen
@@ -110,7 +132,13 @@ pub const BOOKKEEPING: [&str; 12] = [
     "order",
 ];
 
-const UNSAID: [&str; 4] = ["due timing", "manual value", "stated", "origin id"];
+const UNSAID: [&str; 5] = [
+    "due timing",
+    "timing",
+    "manual value",
+    "stated",
+    "origin id",
+];
 const EMPTY: &str = "empty";
 
 /// What one step does to its item, as the card draws it.
@@ -135,15 +163,113 @@ pub fn row(reads: &mut impl Reads, cx: &Context, step: &wire::AssistPendingStep)
         after: String::new(),
         details: Vec::new(),
     };
+    let lines = moved(&step.changes);
+    let current = |field: &str| {
+        lines
+            .iter()
+            .find(|(name, ..)| *name == field)
+            .map(|(_, _, to)| *to)
+    };
+    let said = || Said::new(cx.zone.name(), cx.twelve, cx.now_ms);
+    if act == Act::Add {
+        let mut parts = Vec::new();
+        if kind == "txn" {
+            let account = current("account id").unwrap_or_default();
+            if let Some(minor) = current("amount minor").and_then(|raw| raw.parse::<i64>().ok())
+                && let Some(unit) = reads
+                    .rows(
+                        &money::CURRENCY_OF,
+                        &Args::new().text("account", account).text("id", ""),
+                    )
+                    .first()
+            {
+                parts.push(super::super::changes::money_text(minor, &unit.currency));
+            }
+            parts.extend(current("posted on").and_then(|day| said()?.when(day)));
+            if !account.is_empty() {
+                parts.extend(facts::name_of(reads, account));
+            }
+        } else if kind == "event" {
+            parts.extend(said().and_then(|s| s.event_span(&step.when, current("ends"))));
+        } else if matches!(kind.as_str(), "task" | "workout") {
+            parts.extend(said().and_then(|s| s.when(&step.when)));
+            parts.extend(current("rule").and_then(Said::human_rule));
+            parts.extend(
+                current("moving s")
+                    .and_then(|n| n.parse().ok())
+                    .and_then(Said::human_duration_s),
+            );
+        }
+        if !parts.is_empty() {
+            row.details.push(parts.join(" · "));
+        }
+        return row;
+    }
+    let first = || {
+        step.changes
+            .lines()
+            .next()
+            .filter(|line| *line != step.title)
+    };
+    match step.verb.as_str() {
+        "cancel" | "purge" | "empty_trash" | "trash" => {
+            if step.verb == "cancel" {
+                if step
+                    .changes
+                    .lines()
+                    .any(|line| line == super::super::door::CANCEL_SERIES)
+                {
+                    row.details
+                        .push(super::super::door::CANCEL_SERIES.to_owned());
+                }
+            } else if let Some(line) = first().filter(|line| !line.contains(" → ")) {
+                row.details.push(line.to_owned());
+            }
+            return row;
+        }
+        "merge" => {
+            row.details
+                .extend(step.changes.lines().take(2).map(str::to_owned));
+            return row;
+        }
+        "add_note" | "save_contact_point" | "add_date" => {
+            let shown = if step.verb == "add_note" {
+                step.changes
+                    .lines()
+                    .find(|line| line.starts_with("Note: "))
+                    .map(str::to_owned)
+            } else {
+                person_detail(&lines)
+            };
+            row.details.extend(shown);
+            return row;
+        }
+        "edit" if kind == "note" && lines.is_empty() => {
+            row.details.extend(first().map(str::to_owned));
+            return row;
+        }
+        _ => {}
+    }
     if !matches!(act, Act::Move | Act::Edit | Act::Other) {
         return row;
     }
-    let lines = moved(&step.changes);
     if let Some((_, from, to)) = lines.iter().find(|(name, ..)| DATES.contains(name)) {
-        let (from, to) = (Moment::of(cx, from), Moment::of(cx, to));
-        let clock = from.time != to.time;
-        row.before = from.said(cx, &to, clock);
-        row.after = to.said(cx, &from, clock);
+        if kind == "event"
+            && let Some(said) = said()
+        {
+            let ends = lines.iter().find(|(key, ..)| *key == "ends");
+            row.before = said
+                .event_span(from, ends.map(|(_, old, _)| *old))
+                .unwrap_or_default();
+            row.after = said
+                .event_span(to, ends.map(|(_, _, new)| *new))
+                .unwrap_or_default();
+        } else {
+            let (from, to) = (Moment::of(cx, from), Moment::of(cx, to));
+            let clock = from.time.is_some() || to.time.is_some();
+            row.before = from.said(cx, &to, clock);
+            row.after = to.said(cx, &from, clock);
+        }
     }
     let dated = !row.after.is_empty() || !row.before.is_empty();
     for (name, from, to) in lines {
@@ -177,6 +303,46 @@ pub fn row(reads: &mut impl Reads, cx: &Context, step: &wire::AssistPendingStep)
         });
     }
     row
+}
+
+fn person_detail(lines: &[(&str, &str, &str)]) -> Option<String> {
+    let field = |key: &str| {
+        lines
+            .iter()
+            .find(|(name, ..)| *name == key)
+            .map(|(_, _, to)| *to)
+    };
+    let mut label = say::opening(field("detail kind")?);
+    if let Some(extra) = field("detail label") {
+        label.push_str(&format!(" ({extra})"));
+    }
+    let value = field("detail value")?;
+    let said = if let Some(day) = value.strip_prefix("--") {
+        let (month, date) = day.split_once('-')?;
+        format!(
+            "{} {}",
+            date.trim_start_matches('0'),
+            words::said_month(month.parse().ok()?)?
+        )
+    } else {
+        Said::human_iso_date(value).unwrap_or_else(|| value.to_owned())
+    };
+    Some(fill(
+        words::reply_now(),
+        &[("label", &label), ("to", &said)],
+    ))
+}
+
+#[cfg(test)]
+pub(in crate::assist) fn test_row(
+    core: &crate::Handle,
+    zone: &str,
+    step: &wire::AssistPendingStep,
+) -> Row {
+    let now = centraid_vault::clock::parse_iso_ms("2026-10-28T05:00:00.000Z").unwrap();
+    let cx = Context::new(zone, now, false, false).unwrap();
+    core.with_vault(|v| Ok(v.read(|conn| Ok(row(&mut super::On(conn), &cx, step)))?))
+        .unwrap()
 }
 
 struct Moment {

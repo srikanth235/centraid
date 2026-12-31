@@ -409,7 +409,7 @@ impl Auxiliary {
     }
 }
 
-fn money_text(minor: i64, code: &str) -> String {
+pub(super) fn money_text(minor: i64, code: &str) -> String {
     let exponent = u32::from(centraid_domain::money::minor_units(code));
     centraid_domain::money::format(
         &centraid_domain::money::Amount::new(minor, code, exponent),

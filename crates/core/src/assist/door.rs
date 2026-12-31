@@ -24,6 +24,7 @@ use serde_json::{Map, Value};
 use crate::events::{ChangeFeed, EventQueue};
 
 const MAX_ATOMIC_STEPS: usize = 512;
+pub(super) const CANCEL_SERIES: &str = "Cancels all repeating occurrences of this series";
 
 #[derive(Debug, Clone)]
 pub struct DetailedPreview {
@@ -1232,6 +1233,26 @@ impl CoreDoor {
                             row_changes.push(format!("Toggles on note: \"{}\"", item.trim()));
                         }
                     }
+                    if matches!(
+                        command.as_str(),
+                        "person.save_contact_point" | "person.add_date"
+                    ) {
+                        for (name, field) in [
+                            ("kind", "kind"),
+                            ("label", "label"),
+                            ("value", "value"),
+                            ("value", "date"),
+                        ] {
+                            if let Some(value) = input_map
+                                .get(field)
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                            {
+                                row_changes.push(format!("detail {name}: empty → {value}"));
+                            }
+                        }
+                    }
                     if command == "person.add_note"
                         && let Some(body) = input_map
                             .get("body")
@@ -1265,8 +1286,7 @@ impl CoreDoor {
                         row_changes.push(format!("Relationship: {name} ({rel_kind})"));
                     }
                     if cancels_whole_series {
-                        row_changes
-                            .push("Cancels all repeating occurrences of this series".to_owned());
+                        row_changes.push(CANCEL_SERIES.to_owned());
                     }
                     if let Some(line) = trash_preview {
                         row_changes.insert(0, line);
@@ -3847,6 +3867,7 @@ fn resolve_handle(handle: &Handle, chain_ids: &[String]) -> Result<Value, String
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assist::reply::change::test_row;
 
     fn open_test_core() -> (tempfile::TempDir, crate::Handle) {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -4338,7 +4359,9 @@ mod tests {
             .dry_run_savepoint_detailed(&calls, "Asia/Kolkata")
             .unwrap();
         assert!(detailed.preview.proposal.ready);
-        let when = &detailed.steps[0].when;
+        let when = test_row(&handle, "Asia/Kolkata", &detailed.steps[0])
+            .details
+            .join(" ");
         assert!(when.contains("at 09:00"), "unexpected when: {when}");
         assert!(
             when.contains("Repeats weekly on Mon"),
@@ -4369,7 +4392,9 @@ mod tests {
             .dry_run_savepoint_detailed(&calls, "Asia/Kolkata")
             .unwrap();
         assert!(detailed.preview.proposal.ready);
-        let when = &detailed.steps[0].when;
+        let when = test_row(&handle, "Asia/Kolkata", &detailed.steps[0])
+            .details
+            .join(" ");
         assert!(when.contains("09:00"), "unexpected when: {when}");
         assert!(when.contains("30 min"), "unexpected when: {when}");
 
@@ -4425,7 +4450,9 @@ mod tests {
             .dry_run_savepoint_detailed(&calls, "Asia/Kolkata")
             .unwrap();
         assert!(detailed.preview.proposal.ready);
-        let when = &detailed.steps[0].when;
+        let when = test_row(&handle, "Asia/Kolkata", &detailed.steps[0])
+            .details
+            .join(" ");
         assert!(when.contains("15:00–16:00"), "unexpected when: {when}");
         assert!(!when.contains('T'), "raw ISO leaked in when: {when}");
     }
@@ -4619,11 +4646,8 @@ mod tests {
             .dry_run_savepoint_detailed(&move_ev, "Asia/Kolkata")
             .unwrap();
         assert!(detailed_ev.preview.proposal.ready);
-        assert!(
-            detailed_ev.steps[0].when.contains("17:30"),
-            "expected preserved 17:30 in when, got: {}",
-            detailed_ev.steps[0].when
-        );
+        let event_row = test_row(&handle, "Asia/Kolkata", &detailed_ev.steps[0]);
+        assert!(event_row.after.contains("17:30"), "{event_row:?}");
 
         let create_task = vec![ActCall {
             op: "task.add".to_owned(),
@@ -4660,15 +4684,11 @@ mod tests {
         let detailed_task = door
             .dry_run_savepoint_detailed(&move_task, "Asia/Kolkata")
             .unwrap();
+        let task_row = test_row(&handle, "Asia/Kolkata", &detailed_task.steps[0]);
+        assert!(task_row.after.contains("09:00"), "{task_row:?}");
         assert!(
-            detailed_task.steps[0].when.contains("09:00"),
-            "expected preserved 09:00 in task when, got: {}",
-            detailed_task.steps[0].when
-        );
-        assert!(
-            !detailed_task.steps[0].changes.contains("timing"),
-            "must not leak internal timing field in diff: {}",
-            detailed_task.steps[0].changes
+            !task_row.details.join(" ").contains("timing"),
+            "{task_row:?}"
         );
 
         let dateless_dur = vec![ActCall {
@@ -4761,10 +4781,10 @@ mod tests {
         let timed_preview = door
             .dry_run_savepoint_detailed(&timed_dur, "Asia/Kolkata")
             .unwrap();
+        let timed_row = test_row(&handle, "Asia/Kolkata", &timed_preview.steps[0]);
         assert!(
-            timed_preview.steps[0].when.contains("10:00–11:00"),
-            "expected time+duration span in when, got: {}",
-            timed_preview.steps[0].when
+            timed_row.details.join(" ").contains("10:00–11:00"),
+            "{timed_row:?}"
         );
         assert!(
             timed_preview.preview.summary_lines[0].contains("10:00–11:00"),
@@ -4794,7 +4814,10 @@ mod tests {
             note_prev.preview.summary_lines[0]
         );
         assert!(
-            note_prev.steps[0].changes.contains("sunglasses"),
+            test_row(&handle, "Asia/Kolkata", &note_prev.steps[0])
+                .details
+                .join(" ")
+                .contains("sunglasses"),
             "expected appended item in step changes: {}",
             note_prev.steps[0].changes
         );
@@ -4865,11 +4888,9 @@ mod tests {
         let detailed = door
             .dry_run_savepoint_detailed(&calls, "Asia/Kolkata")
             .unwrap();
-        assert!(
-            detailed.steps[0].when.contains("₹450.00"),
-            "expected formatted txn amount in step when: {:?}",
-            detailed.steps[0].when
-        );
+        let row = test_row(&handle, "Asia/Kolkata", &detailed.steps[0]);
+        assert!(row.details.join(" ").contains("₹450.00"), "{row:?}");
+        assert!(row.details.join(" ").contains("HDFC Bank"), "{row:?}");
         let committed = door
             .commit_pending(&preview.proposal, "Asia/Kolkata")
             .unwrap();
@@ -6660,8 +6681,9 @@ mod tests {
             "merge \"Hana Old\" into \"Hana Sato\" (keeps Hana Sato)"
         );
         assert!(
-            merge_preview.steps[0]
-                .changes
+            test_row(&handle, "UTC", &merge_preview.steps[0])
+                .details
+                .join("\n")
                 .starts_with("Keeps: Hana Sato\nMerges and removes: Hana Old"),
             "{:?}",
             merge_preview.steps[0]
@@ -6688,8 +6710,9 @@ mod tests {
             .unwrap();
         assert_eq!(note_preview.steps[0].title, "Hana Sato");
         assert!(
-            note_preview.steps[0]
-                .changes
+            test_row(&handle, "UTC", &note_preview.steps[0])
+                .details
+                .join("\n")
                 .contains("Note: \"Prefers sencha\""),
             "{:?}",
             note_preview.steps[0]
@@ -6712,8 +6735,9 @@ mod tests {
             )
             .unwrap();
         assert!(
-            cp_preview.steps[0]
-                .changes
+            test_row(&handle, "UTC", &cp_preview.steps[0])
+                .details
+                .join("\n")
                 .contains("Phone (mobile): 99450 77812"),
             "{:?}",
             cp_preview.steps[0]
@@ -6733,8 +6757,9 @@ mod tests {
             )
             .unwrap();
         assert!(
-            date_preview.steps[0]
-                .changes
+            test_row(&handle, "UTC", &date_preview.steps[0])
+                .details
+                .join("\n")
                 .contains("Anniversary (Wedding): 14 Feb"),
             "{:?}",
             date_preview.steps[0]
@@ -6775,8 +6800,9 @@ mod tests {
             "edit the catch-up with Hana Sato"
         );
         assert!(
-            touch_preview.steps[0]
-                .changes
+            test_row(&handle, "UTC", &touch_preview.steps[0])
+                .details
+                .join("\n")
                 .contains("Notes: First call → First call\nFollow-up sent"),
             "{:?}",
             touch_preview.steps[0]
@@ -6840,8 +6866,9 @@ mod tests {
             )
             .unwrap();
         assert!(
-            trash_txn.steps[0]
-                .changes
+            test_row(&handle, "UTC", &trash_txn.steps[0])
+                .details
+                .join("\n")
                 .contains("13 Nov 2026 · HDFC Bank"),
             "{:?}",
             trash_txn.steps[0]
@@ -6952,8 +6979,9 @@ mod tests {
             )
             .unwrap();
         assert!(
-            cancel_all.steps[0]
-                .changes
+            test_row(&handle, "UTC", &cancel_all.steps[0])
+                .details
+                .join("\n")
                 .contains("Cancels all repeating occurrences of this series"),
             "{:?}",
             cancel_all.steps[0]
@@ -7509,9 +7537,12 @@ mod tests {
         assert_eq!(prop.calls[0].op, "touch.edit");
         let preview = door.dry_run_savepoint_detailed(&prop.calls, "UTC").unwrap();
         assert!(
-            preview.steps[0].changes.contains(
-                "Notes: Caught up over tea → Caught up over tea\nwe talked about the wedding"
-            ),
+            test_row(&handle, "UTC", &preview.steps[0])
+                .details
+                .join("\n")
+                .contains(
+                    "Notes: Caught up over tea → Caught up over tea\nwe talked about the wedding"
+                ),
             "{:?}",
             preview.steps[0]
         );

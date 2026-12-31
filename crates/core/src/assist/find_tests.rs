@@ -409,6 +409,7 @@ fn cards_name_balances_accounts_and_changes_in_words() {
         }];
         door.dry_run_savepoint_detailed(&calls, ZONE).unwrap()
     };
+    let render = |step| super::reply::change::test_row(&vault.core, ZONE, step);
     let spent = preview(
         "txn.add",
         &[
@@ -417,11 +418,9 @@ fn cards_name_balances_accounts_and_changes_in_words() {
             ("posted_on", "2026-10-28"),
         ],
     );
-    assert!(
-        spent.steps[0].when.ends_with("· HDFC Savings"),
-        "{}",
-        spent.steps[0].when
-    );
+    let row = render(&spent.steps[0]);
+    assert!(row.details.join(" ").ends_with("· HDFC Savings"), "{row:?}");
+    assert!(row.details.join(" ").contains("₹450.00"), "{row:?}");
     assert!(!account.is_empty());
 
     let event = vault.made(
@@ -437,17 +436,15 @@ fn cards_name_balances_accounts_and_changes_in_words() {
             ("ends", "2026-10-30T16:45"),
         ],
     );
-    let lines: Vec<&str> = moved.steps[0].changes.lines().skip(1).collect();
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    assert!(
-        lines[0].starts_with("When: ") && lines[0].contains("17:30–18:15 → Fri 30 Oct"),
-        "{lines:?}"
-    );
+    let row = render(&moved.steps[0]);
+    assert!(row.before.contains("17:30–18:15"), "{row:?}");
+    assert!(row.after.contains("Fri 30 Oct 16:00–16:45"), "{row:?}");
+    assert!(row.details.is_empty(), "{row:?}");
     let cancelled = preview("event.cancel", &[("id", &event)]);
+    let row = render(&cancelled.steps[0]);
     assert!(
-        !cancelled.steps[0].changes.to_lowercase().contains("status"),
-        "{}",
-        cancelled.steps[0].changes
+        !format!("{row:?}").to_lowercase().contains("status"),
+        "{row:?}"
     );
     let logged = preview(
         "measurement.log",
@@ -457,11 +454,9 @@ fn cards_name_balances_accounts_and_changes_in_words() {
             ("value", "420"),
         ],
     );
-    let step = &logged.steps[0];
-    assert!(
-        !format!("{} {} {}", step.summary, step.title, step.changes).contains("sleep_min"),
-        "{step:?}"
-    );
+    let row = render(&logged.steps[0]);
+    assert_eq!(row.title, "Sleep");
+    assert!(!format!("{row:?}").contains("sleep_min"), "{row:?}");
 }
 
 #[test]

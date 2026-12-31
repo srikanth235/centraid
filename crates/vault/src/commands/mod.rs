@@ -731,8 +731,8 @@ const CALLER_MINTED_ID_COMMANDS: &[&str] = &[
 ];
 
 fn caller_minted_id_refusal(command: &str, input: &serde_json::Value) -> Option<String> {
-    if !CALLER_MINTED_ID_COMMANDS.contains(&command)
-        && !(command == "person.save" && input.get("create")?.as_bool()?)
+    if !(CALLER_MINTED_ID_COMMANDS.contains(&command)
+        || command == "person.save" && input.get("create")?.as_bool()?)
     {
         return None;
     }
