@@ -71,7 +71,7 @@ impl AssistSchema {
             "during(t), [NOT] about('text'|@mN), [NOT] ref('name'|@mN|it). Ignore unrelated MATCHES.".to_owned(),
             centraid_domain::chat_dialect::WRITES_SYNTAX_GUIDE.to_owned(),
             "MORE() CHAT() UNDO() CANCEL()".to_owned(),
-            "kind R=read A=do(<kind>.add(...)) E=do(<kind>.edit(id=..., ...)) *=required on add or explicit op. d=date m=money in major units n=number b=bool id/r=ref. task=reminder.".to_owned(),
+            "kind R=read A=do(<kind>.add(...)) E=do(<kind>.edit(id=..., ...)) *=required on add or explicit op. d=date m=money in major units n=number b=bool id/r=ref. task=reminder. split={category_id=ref, amount=m, flow=in|out, ?memo=text}.".to_owned(),
         ];
         let mut ordinary = BTreeSet::new();
         for kind in kinds() {
@@ -191,7 +191,9 @@ fn render_field(name: &str, ty: &FieldType, required: bool) -> String {
         FieldType::Bool => ":b",
         FieldType::EntityRef if name == "id" || name.ends_with("_id") => "",
         FieldType::EntityRef => ":r",
-        FieldType::Set if name == "items" => ":list",
+        FieldType::TextList(_) => ":list",
+        FieldType::RefList(_) => ":[ref]",
+        FieldType::Splits(_) => ":[split]",
         FieldType::Set => ":set",
         FieldType::Phone => ":phone",
         FieldType::Email => ":email",

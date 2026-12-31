@@ -6109,7 +6109,57 @@ fn lower_do_step(
             DoValue::Interval(raw) => SlotValue::Text(raw.clone()),
             DoValue::Str(s) | DoValue::Ident(s) | DoValue::Number(s) => SlotValue::Text(s.clone()),
             DoValue::Bool(b) => SlotValue::Bool(*b),
-            DoValue::StrList(list) => SlotValue::Text(list.join("\n")),
+            DoValue::StrList(list) => SlotValue::Json(serde_json::json!(list)),
+            DoValue::RefList(targets) => {
+                let mut handles = Vec::with_capacity(targets.len());
+                for target in targets {
+                    let SlotValue::Handle(handle) = resolve_ref_slot(
+                        step_idx,
+                        &step.op,
+                        k,
+                        target,
+                        user_text,
+                        ground_matches,
+                        now.date(),
+                        door,
+                        state,
+                        ambiguous,
+                        missing,
+                    ) else {
+                        return Err("Choose a person for each entry.".into());
+                    };
+                    handles.push(handle);
+                }
+                SlotValue::HandleList(handles)
+            }
+            DoValue::Splits(parts) => {
+                let mut rows = Vec::with_capacity(parts.len());
+                for part in parts {
+                    let SlotValue::Handle(Handle::Entity(id)) = resolve_ref_slot(
+                        step_idx,
+                        &step.op,
+                        "category_id",
+                        &part.category_id,
+                        user_text,
+                        ground_matches,
+                        now.date(),
+                        door,
+                        state,
+                        ambiguous,
+                        missing,
+                    ) else {
+                        return Err(
+                            "Choose one matching category for each part of the split.".into()
+                        );
+                    };
+                    let mut row = serde_json::json!({"category_id":id,"amount":part.amount,"flow":part.flow.code()});
+                    if let Some(memo) = &part.memo {
+                        row["memo"] = serde_json::Value::String(memo.clone());
+                    }
+                    rows.push(row);
+                }
+                SlotValue::Json(serde_json::Value::Array(rows))
+            }
         };
         slots.insert(k.clone(), val);
     }
@@ -7298,13 +7348,16 @@ fn rewrite_future_touch_to_event(
     for (key, value) in step.args {
         match key.as_str() {
             "people" => {
-                let name = match value {
-                    DoValue::Ref(RefTarget::Match(n)) => ground_matches
-                        .get(usize::from(n).checked_sub(1)?)
+                let DoValue::RefList(targets) = value else {
+                    return None;
+                };
+                let name = match targets.as_slice() {
+                    [RefTarget::Match(n)] => ground_matches
+                        .get(usize::from(*n).checked_sub(1)?)
                         .filter(|m| m.kind == "person")?
                         .title
                         .clone(),
-                    DoValue::Ref(RefTarget::Name(name)) | DoValue::Str(name) => name,
+                    [RefTarget::Name(name)] => name.clone(),
                     _ => return None,
                 };
                 if name.trim().is_empty() {
@@ -9918,7 +9971,7 @@ mod tests {
             args: vec![
                 (
                     "people".into(),
-                    DoValue::Ref(RefTarget::Name("Rohan".into())),
+                    DoValue::RefList(vec![RefTarget::Name("Rohan".into())]),
                 ),
                 ("kind".into(), DoValue::Ident("in_person".into())),
                 ("starts".into(), DoValue::At("tomorrow 11:00".into())),

@@ -578,6 +578,9 @@ pub enum SemanticType {
     Bool,
     EntityRef,
     SetRef,
+    TextList(usize),
+    RefList(usize),
+    Splits(usize),
     Enum(&'static [&'static str]),
 }
 
@@ -592,15 +595,15 @@ pub fn semantic_type(decl: &ActionDecl, field: &Field) -> SemanticType {
         Ty::OneOf(vals) | Ty::NullableOneOf(vals) => SemanticType::Enum(vals),
         Ty::Bool => SemanticType::Bool,
         Ty::Int | Ty::Num => SemanticType::Number,
-        Ty::List => {
-            if name == "ids" {
-                SemanticType::SetRef
-            } else if matches!(name, "people" | "guests" | "tags") {
-                SemanticType::EntityRef
-            } else {
-                SemanticType::Text
-            }
-        }
+        Ty::List => match (decl.kind, name) {
+            (_, "ids") => SemanticType::SetRef,
+            ("note", "items") => SemanticType::TextList(512),
+            ("workout", "people") => SemanticType::RefList(50),
+            ("touch", "people") | ("event", "guests") => SemanticType::RefList(100),
+            ("transaction", "splits") => SemanticType::Splits(50),
+            (_, "tags") => SemanticType::EntityRef,
+            _ => SemanticType::Text,
+        },
         Ty::Text | Ty::NullableText | Ty::Object => {
             if decl.command == "person.save_contact_point" && name == "value" {
                 SemanticType::ContactValue

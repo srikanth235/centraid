@@ -18,6 +18,9 @@ pub enum FieldType {
     Bool,
     EntityRef,
     Set,
+    TextList(usize),
+    RefList(usize),
+    Splits(usize),
     Enum(Vec<String>),
 }
 
@@ -34,6 +37,9 @@ impl From<SemanticType> for FieldType {
             SemanticType::ContactValue => Self::ContactValue,
             SemanticType::EntityRef => Self::EntityRef,
             SemanticType::SetRef => Self::Set,
+            SemanticType::TextList(n) => Self::TextList(n),
+            SemanticType::RefList(n) => Self::RefList(n),
+            SemanticType::Splits(n) => Self::Splits(n),
             SemanticType::Enum(values) => {
                 Self::Enum(values.iter().copied().map(str::to_owned).collect())
             }
@@ -80,6 +86,9 @@ impl FieldCard {
             FieldType::Bool => "bool".to_owned(),
             FieldType::EntityRef => "ref".to_owned(),
             FieldType::Set => "set".to_owned(),
+            FieldType::TextList(_) => "list".to_owned(),
+            FieldType::RefList(_) => "[ref]".to_owned(),
+            FieldType::Splits(_) => "[{category_id:ref,amount:m,flow:in|out,?memo}]".to_owned(),
             FieldType::Enum(values) => {
                 if let Some(cue) = &self.cue {
                     format!("enum[{cue}]")

@@ -114,7 +114,15 @@ pub(super) fn emit_call(
         }
         call.push_str(arg.field());
         call.push('=');
-        call.push_str(&value);
+        if write_field(op, arg.field())
+            .is_some_and(|f| matches!(f.ty, centraid_domain::action::SemanticType::RefList(_)))
+        {
+            call.push('[');
+            call.push_str(&value);
+            call.push(']');
+        } else {
+            call.push_str(&value);
+        }
     }
     call.push(')');
     Ok(call)
@@ -328,7 +336,7 @@ mod tests {
     #[test]
     fn generated_targets_satisfy_the_runtime_parser_and_grammar() {
         let schema = AssistSchema::compiled();
-        let lexed = LexedTurn::extract("today 10 march", &[], None);
+        let lexed = LexedTurn::extract("today 10 march 7 Food 3 Coffee", &[], None);
         let grammar = compile_gbnf(schema, &lexed, &[], None, &[]);
         for target in [
             write(schema, "task.add", [("due", "at('today')".into())]),
@@ -370,7 +378,7 @@ mod tests {
                 schema,
                 "transaction.split",
                 [
-                    ("splits", "'Food: 7 out, Coffee: 3 out'".into()),
+                    ("splits", "[{category_id=ref('Food'), amount=7, flow=out}, {category_id=ref('Coffee'), amount=3, flow=out}]".into()),
                     ("id", "ref('Lunch')".into()),
                 ],
             ),

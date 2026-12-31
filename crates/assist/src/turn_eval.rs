@@ -68,6 +68,14 @@ pub(crate) fn check_number_provenance(stmt: &Statement, lexed: &LexedTurn) -> Op
         Statement::Do(steps) => {
             for s in steps {
                 for (field, val) in &s.args {
+                    if let DoValue::Splits(parts) = val {
+                        bad.extend(
+                            parts
+                                .iter()
+                                .filter(|p| !lexed.allows_number("amount", &p.amount))
+                                .map(|p| p.amount.clone()),
+                        );
+                    }
                     if let DoValue::Number(n) = val
                         && !lexed.allows_number(field, n)
                     {

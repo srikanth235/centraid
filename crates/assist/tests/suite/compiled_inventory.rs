@@ -85,7 +85,9 @@ fn every_write_validates_with_its_exact_command_and_field_names() {
                 FieldType::Bool => "true",
                 FieldType::Number | FieldType::Money => "1",
                 FieldType::Enum(values) => values[0].as_str(),
-                FieldType::Set if field.name == "items" => "['Example']",
+                FieldType::TextList(_) => "['Example']",
+                FieldType::RefList(_) => "[ref('Sample')]",
+                FieldType::Splits(_) => "[{category_id=ref('Sample'), amount=1, flow=out}]",
                 FieldType::Set | FieldType::EntityRef => "ref('Sample')",
                 _ => "'Example'",
             };

@@ -2698,33 +2698,15 @@ fn resolve_slots(
             out.insert(fixed_key.to_owned(), parsed);
         }
         if matches!(command, "event.add" | "event.edit")
-            && let Some(raw_guests) = out.remove("guests")
+            && let Some(guests) = out.get_mut("guests")
         {
-            let guest_obj = |s: &str| -> Value {
-                let trimmed = s.trim();
-                if centraid_vault::id::parse_uuid_bytes(trimmed).is_some() {
-                    serde_json::json!({ "person_id": trimmed })
-                } else if trimmed.contains('@') {
-                    serde_json::json!({ "address": trimmed })
-                } else {
-                    serde_json::json!({ "name": trimmed })
-                }
-            };
-            let normalized: Vec<Value> = match raw_guests {
-                Value::String(s) if !s.trim().is_empty() => vec![guest_obj(&s)],
-                Value::Array(items) => items
-                    .into_iter()
-                    .filter_map(|item| match item {
-                        obj @ Value::Object(_) => Some(obj),
-                        Value::String(s) if !s.trim().is_empty() => Some(guest_obj(&s)),
-                        _ => None,
-                    })
-                    .collect(),
-                obj @ Value::Object(_) => vec![obj],
-                _ => Vec::new(),
-            };
-            if !normalized.is_empty() {
-                out.insert("guests".to_owned(), Value::Array(normalized));
+            let invalid = || CheckError::Other("Choose a person for each guest.".to_owned());
+            for guest in guests.as_array_mut().ok_or_else(invalid)? {
+                let id = guest
+                    .as_str()
+                    .filter(|id| centraid_vault::id::parse_uuid_bytes(id).is_some())
+                    .ok_or_else(invalid)?;
+                *guest = serde_json::json!({"person_id":id});
             }
         }
         let args = |id: &str| centraid_domain::read::Args::new().text("id", id);
@@ -2860,23 +2842,6 @@ fn resolve_slots(
                 ItemError::Missing(item) => CheckError::MissingItem { item },
                 other => CheckError::Other(other.to_string()),
             })?;
-        }
-        if matches!(
-            command,
-            "workout.add" | "workout.edit" | "touch.add" | "touch.edit"
-        ) && let Some(raw_people) = out.remove("people")
-        {
-            let ids: Vec<Value> = match raw_people {
-                Value::String(s) if !s.trim().is_empty() => vec![Value::String(s)],
-                Value::Array(arr) => arr
-                    .into_iter()
-                    .filter(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))
-                    .collect(),
-                _ => Vec::new(),
-            };
-            if !ids.is_empty() {
-                out.insert("people".to_owned(), Value::Array(ids));
-            }
         }
         if command == "event.add_guest"
             && !out.contains_key("person_id")
@@ -3121,12 +3086,6 @@ fn resolve_slots(
         {
             out.insert("ids".to_owned(), Value::Array(vec![Value::String(id)]));
         }
-        if command == "transaction.split"
-            && let Some(raw_parts) = out.get("splits").and_then(Value::as_str)
-        {
-            let parsed = parse_txn_split_parts(conn, raw_parts)?;
-            out.insert("splits".to_owned(), Value::Array(parsed));
-        }
         if command == "entity.empty_trash" {
             let invalid = || CheckError::Other("Choose which Trash to empty.".to_owned());
             if out.contains_key("kinds") || out.contains_key("with_kind") {
@@ -3259,98 +3218,6 @@ fn resolve_slots(
         }
     }
     Ok(out)
-}
-
-fn parse_txn_split_parts(
-    conn: &centraid_vault::rusqlite::Connection,
-    raw: &str,
-) -> Result<Vec<Value>, CheckError> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err(CheckError::Other(
-            "Give each category and amount for the split.".to_owned(),
-        ));
-    }
-    let q = centraid_domain::chat_query::live_categories(500);
-    let mut stmt = conn
-        .prepare_cached(&q.sql)
-        .map_err(|e| CheckError::Other(e.to_string()))?;
-    let categories: Vec<(String, String)> = stmt
-        .query_map(
-            centraid_vault::rusqlite::params_from_iter(super::query::values(&q.binds)),
-            |r| {
-                let raw_id: Vec<u8> = r.get(0)?;
-                let title: String = r.get(1)?;
-                Ok((raw_id, title))
-            },
-        )
-        .map_err(|e| CheckError::Other(e.to_string()))?
-        .map(|row| {
-            let (raw_id, title) = row.map_err(|e| CheckError::Other(e.to_string()))?;
-            let id = centraid_vault::id::format_id_bytes(&raw_id)
-                .map_err(|e| CheckError::Other(e.to_string()))?;
-            Ok((id, title))
-        })
-        .collect::<Result<Vec<_>, CheckError>>()?;
-
-    let resolve_cat = |name: &str| -> Result<String, CheckError> {
-        let cat_trim = name.trim();
-        if cat_trim.is_empty() {
-            return Err(CheckError::Other(
-                "Each split part needs a category.".to_owned(),
-            ));
-        }
-        if let Some((id, _)) = categories.iter().find(|(id, _)| id == cat_trim) {
-            return Ok(id.clone());
-        }
-        let target = centraid_ontology::text::fold_like_index(cat_trim);
-        if let Some((id, _)) = categories
-            .iter()
-            .find(|(_, title)| centraid_ontology::text::fold_like_index(title) == target)
-        {
-            return Ok(id.clone());
-        }
-        let partial: Vec<&(String, String)> = categories
-            .iter()
-            .filter(|(_, title)| {
-                let f = centraid_ontology::text::fold_like_index(title);
-                !target.is_empty() && (f.contains(&target) || target.contains(&f))
-            })
-            .collect();
-        match partial.as_slice() {
-            [(id, _)] => Ok(id.clone()),
-            [] => Err(CheckError::Other(format!(
-                "I couldn't find a category named \"{cat_trim}\"."
-            ))),
-            many => {
-                let names: Vec<&str> = many.iter().take(4).map(|(_, t)| t.as_str()).collect();
-                Err(CheckError::Other(format!(
-                    "Multiple categories match \"{cat_trim}\" ({}).",
-                    names.join(", ")
-                )))
-            }
-        }
-    };
-
-    let invalid = || {
-        CheckError::Other(
-            "Give each category, amount and direction, like Groceries: 400 out.".to_owned(),
-        )
-    };
-    trimmed
-        .split(',')
-        .map(|segment| {
-            let (category, amount_flow) = segment.rsplit_once(':').ok_or_else(invalid)?;
-            let mut terms = amount_flow.split_whitespace();
-            let (Some(amount), Some(flow @ ("in" | "out")), None) =
-                (terms.next(), terms.next(), terms.next())
-            else {
-                return Err(invalid());
-            };
-            let category_id = resolve_cat(category)?;
-            Ok(serde_json::json!({ "category_id": category_id, "amount": amount, "flow": flow }))
-        })
-        .collect()
 }
 
 fn split_qty_unit(raw: &str) -> Option<(f64, String)> {
@@ -4227,7 +4094,7 @@ mod tests {
                 ),
                 (
                     "guests".to_owned(),
-                    SlotValue::Handle(Handle::Entity(ana_id)),
+                    SlotValue::HandleList(vec![Handle::Entity(ana_id)]),
                 ),
             ]),
         }];
@@ -4827,7 +4694,7 @@ mod tests {
     }
 
     #[test]
-    fn touch_log_accepts_scalar_person_id_and_flag_set_humanizes_archive() {
+    fn touch_log_accepts_people_and_flag_set_humanizes_archive() {
         let (_dir, handle) = open_test_core();
         let person = handle
             .command(
@@ -4852,7 +4719,7 @@ mod tests {
             slots: BTreeMap::from([
                 (
                     "people".to_owned(),
-                    SlotValue::Handle(Handle::Entity(person_id)),
+                    SlotValue::HandleList(vec![Handle::Entity(person_id)]),
                 ),
                 ("kind".to_owned(), SlotValue::Text("call".to_owned())),
             ]),
@@ -6378,7 +6245,7 @@ mod tests {
             &mut SessionState::default(),
             prompt,
             &format!(
-                "do(transaction.split(id=ref(@m{txn_idx}), splits='Groceries: 400 out, Eating out: 200 out'))"
+                "do(transaction.split(id=ref(@m{txn_idx}), splits=[{{category_id=ref('Groceries'), amount=400, flow=out}}, {{category_id=ref('Eating out'), amount=200, flow=out}}]))"
             ),
             "UTC",
         );

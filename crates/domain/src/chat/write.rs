@@ -146,13 +146,11 @@ fn write_slot(decl: &ActionDecl, field: &Field, required: bool) -> WriteField {
         ("person.merge" | "place.merge", "into") => EntityRef,
         ("event.add_guest" | "event.respond", "address") => Email,
         ("workout.add" | "workout.edit", "moving_s" | "distance_m") => Number,
-        ("transaction.split", "splits") => Text,
         ("measurement.add" | "measurement.clear", "metric") => {
             Enum(&centraid_vault::lookups::DAILY_HEALTH_METRICS)
         }
         ("reading.add", "metric") => Enum(&["weight_kg"]),
         ("reading.add", "at") => SemanticType::DateTime,
-        ("note.append" | "note.remove_item" | "note.toggle_item", "items") => SemanticType::SetRef,
         _ => match semantic_type(decl, field) {
             Text if !super::enum_cues_for(decl.kind, input).is_empty() => {
                 Enum(super::model::enum_values(decl.kind, input))

@@ -814,9 +814,6 @@ fn do_field_value_rule(
     if centraid_domain::chat::accepts_interval(op, &field.name) {
         return "(at-expr | interval-lit)".to_owned();
     }
-    if field.name == "items" && matches!(field.field_type, FieldType::Set) {
-        return "str-list".to_owned();
-    }
     if op == "person.save_contact_point" && field.name == "kind" {
         return "contact-point-kind".to_owned();
     }
@@ -856,6 +853,27 @@ fn do_field_value_rule(
                 alts.push("email-lit");
             }
             format!("({})", alts.join(" | "))
+        }
+        FieldType::TextList(_) => "str-list".to_owned(),
+        FieldType::RefList(_) | FieldType::Splits(_) => {
+            let key = if matches!(field.field_type, FieldType::Splits(_)) {
+                "category_id"
+            } else {
+                &field.name
+            };
+            let handles = matching_handles_with_prev(matches, prev_results, |kind| {
+                reference_accepts(op, key, kind)
+            });
+            let allow_it = focus_kind.is_some_and(|kind| reference_accepts(op, key, kind));
+            let reference = pools.intern_ref(handles, allow_it);
+            let row = if matches!(field.field_type, FieldType::Splits(_)) {
+                format!(
+                    r#""{{category_id=" {reference} ", amount=" num-lit ", flow=" ("in" | "out") (", memo=" sql-str)? "}}""#
+                )
+            } else {
+                reference
+            };
+            format!(r#""[" {row} (", " {row})* "]""#)
         }
         FieldType::EntityRef | FieldType::Set => {
             let handles = matching_handles_with_prev(matches, prev_results, |mk| {
@@ -949,7 +967,10 @@ mod tests {
             "{gbnf}"
         );
         assert!(gbnf.contains(r#""kind" "=" contact-point-kind"#), "{gbnf}");
-        assert!(gbnf.contains(r#""splits" "=" sql-str"#), "{gbnf}");
+        assert!(
+            gbnf.contains(r#""splits" "=" "[" "{category_id=""#),
+            "{gbnf}"
+        );
     }
 
     #[test]

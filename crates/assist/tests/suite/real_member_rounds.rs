@@ -5583,7 +5583,7 @@ fn round19_phase1_and_phase2_semantic_invariants() {
     let out_future = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(touch.add(people=ref(@m1), kind=in_person, starts=at('tuesday 11:00')))",
+                "do(touch.add(people=[ref(@m1)], kind=in_person, starts=at('tuesday 11:00')))",
             ),
             &future_door,
             &mut st_future,
@@ -6156,7 +6156,7 @@ fn round19_gap_fixes() {
     let out_twin = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(touch.add(people=ref(@m1), kind=in_person, starts=at('yesterday')))",
+                "do(touch.add(people=[ref(@m1)], kind=in_person, starts=at('yesterday')))",
             ),
             &twin_door,
             &mut st_twin_write,
@@ -6657,7 +6657,7 @@ fn wave1_round21_fixes() {
     let out_twin = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(event.add(title='Dinner', starts=at('friday 20:00'), guests=ref(@m1)))",
+                "do(event.add(title='Dinner', starts=at('friday 20:00'), guests=[ref(@m1)]))",
             ),
             &twin_door,
             &mut SessionState::default(),

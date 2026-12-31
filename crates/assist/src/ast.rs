@@ -159,6 +159,30 @@ pub struct DoStep {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Split {
+    pub category_id: RefTarget,
+    pub amount: String,
+    pub flow: Flow,
+    pub memo: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Flow {
+    In,
+    Out,
+}
+
+impl Flow {
+    #[must_use]
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::In => "in",
+            Self::Out => "out",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DoValue {
     Ref(RefTarget),
     SelectIds(Box<TableSelect>),
@@ -166,6 +190,8 @@ pub enum DoValue {
     Interval(String),
     Str(String),
     StrList(Vec<String>),
+    RefList(Vec<RefTarget>),
+    Splits(Vec<Split>),
     Number(String),
     Bool(bool),
     Ident(String),
@@ -415,6 +441,33 @@ impl fmt::Display for DoStep {
     }
 }
 
+impl fmt::Display for Split {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{{category_id={}, amount={}, flow={}",
+            self.category_id,
+            self.amount,
+            self.flow.code()
+        )?;
+        if let Some(memo) = &self.memo {
+            write!(f, ", memo={}", fmt_sql_str(memo))?;
+        }
+        write!(f, "}}")
+    }
+}
+
+fn list(f: &mut fmt::Formatter<'_>, items: impl Iterator<Item = impl fmt::Display>) -> fmt::Result {
+    write!(f, "[")?;
+    for (i, item) in items.enumerate() {
+        if i != 0 {
+            write!(f, ", ")?;
+        }
+        write!(f, "{item}")?;
+    }
+    write!(f, "]")
+}
+
 impl fmt::Display for DoValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -423,16 +476,9 @@ impl fmt::Display for DoValue {
             Self::At(t) => write!(f, "at({})", fmt_sql_str(t)),
             Self::Interval(iv) => write!(f, "interval {}", fmt_sql_str(iv)),
             Self::Str(s) => f.write_str(&fmt_sql_str(s)),
-            Self::StrList(items) => {
-                write!(f, "[")?;
-                for (i, item) in items.iter().enumerate() {
-                    if i > 0 {
-                        write!(f, ", ")?;
-                    }
-                    f.write_str(&fmt_sql_str(item))?;
-                }
-                write!(f, "]")
-            }
+            Self::StrList(items) => list(f, items.iter().map(|s| fmt_sql_str(s))),
+            Self::RefList(items) => list(f, items.iter()),
+            Self::Splits(items) => list(f, items.iter()),
             Self::Number(n) => f.write_str(n),
             Self::Bool(b) => write!(f, "{b}"),
             Self::Ident(s) => f.write_str(s),

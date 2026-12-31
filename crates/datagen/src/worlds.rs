@@ -445,10 +445,18 @@ pub struct SplitTxnSeed {
 
 impl SplitTxnSeed {
     pub(crate) fn splits(&self) -> String {
-        format!(
-            "{}: {} out, {}: {} out",
-            self.cat1_title, self.amt1, self.cat2_title, self.amt2
-        )
+        use centraid_assist::ast::{DoValue, Flow, RefTarget, Split};
+        let part = |name: &String, amount: &String| Split {
+            category_id: RefTarget::Name(name.clone()),
+            amount: amount.clone(),
+            flow: Flow::Out,
+            memo: None,
+        };
+        DoValue::Splits(vec![
+            part(&self.cat1_title, &self.amt1),
+            part(&self.cat2_title, &self.amt2),
+        ])
+        .to_string()
     }
 }
 

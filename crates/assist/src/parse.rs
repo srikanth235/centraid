@@ -832,6 +832,37 @@ fn validate_do_step(
                 card.op
             )));
         };
+        use crate::manifest::FieldType;
+        let valid_ref = |target: &RefTarget| match target {
+            RefTarget::Name(title) => !title.trim().is_empty(),
+            RefTarget::Match(n) => (1..=8).contains(n),
+            RefTarget::Result(n) => (1..=5).contains(n),
+            RefTarget::It => true,
+            RefTarget::Step(_) => false,
+        };
+        let valid = match (&field.field_type, val) {
+            (FieldType::TextList(max), DoValue::StrList(rows)) => {
+                (1..=*max).contains(&rows.len()) && rows.iter().all(|s| !s.trim().is_empty())
+            }
+            (FieldType::RefList(max), DoValue::RefList(rows)) => {
+                (1..=*max).contains(&rows.len()) && rows.iter().all(valid_ref)
+            }
+            (FieldType::Splits(max), DoValue::Splits(rows)) => {
+                (1..=*max).contains(&rows.len())
+                    && rows
+                        .iter()
+                        .all(|row| valid_ref(&row.category_id) && !row.amount.starts_with('-'))
+            }
+            (FieldType::TextList(_) | FieldType::RefList(_) | FieldType::Splits(_), _)
+            | (_, DoValue::StrList(_) | DoValue::RefList(_) | DoValue::Splits(_)) => false,
+            _ => true,
+        };
+        if !valid {
+            return Err(ParseError::Schema(format!(
+                "invalid list for {}.{arg_name}",
+                card.op
+            )));
+        }
         if card.op.starts_with("task.")
             && arg_name == "priority"
             && !matches!(val, DoValue::Number(n) if matches!(n.as_bytes(), [b'0'..=b'9']))
@@ -1578,6 +1609,53 @@ impl<'a> Parser<'a> {
         Ok(DoStep { op, args })
     }
 
+    fn parse_split(&mut self) -> Result<crate::ast::Split, ParseError> {
+        use crate::ast::{Flow, Split};
+        self.expect_char('{')?;
+        self.expect_kw("category_id")?;
+        self.expect_char('=')?;
+        let category_id = self.parse_ref_target()?;
+        self.expect_char(',')?;
+        self.expect_kw("amount")?;
+        self.expect_char('=')?;
+        let amount = self.parse_number_lit()?;
+        self.expect_char(',')?;
+        self.expect_kw("flow")?;
+        self.expect_char('=')?;
+        let flow = if self.eat_kw("out") {
+            Flow::Out
+        } else {
+            self.expect_kw("in")?;
+            Flow::In
+        };
+        let memo = if self.eat_char(',') {
+            self.expect_kw("memo")?;
+            self.expect_char('=')?;
+            Some(self.parse_single_str()?)
+        } else {
+            None
+        };
+        self.expect_char('}')?;
+        Ok(Split {
+            category_id,
+            amount,
+            flow,
+            memo,
+        })
+    }
+
+    fn list<T>(
+        &mut self,
+        read: fn(&mut Self) -> Result<T, ParseError>,
+    ) -> Result<Vec<T>, ParseError> {
+        let mut items = vec![read(self)?];
+        while self.eat_char(',') {
+            items.push(read(self)?);
+        }
+        self.expect_char(']')?;
+        Ok(items)
+    }
+
     fn parse_do_value(&mut self) -> Result<DoValue, ParseError> {
         self.skip_ws();
         if self.starts_with_ci_kw("ref") {
@@ -1608,18 +1686,14 @@ impl<'a> Parser<'a> {
             return Ok(DoValue::Interval(iv));
         }
         if self.eat_char('[') {
-            let mut items = Vec::new();
             self.skip_ws();
-            if !self.rest().starts_with(']') {
-                loop {
-                    items.push(self.parse_single_str()?);
-                    if !self.eat_char(',') {
-                        break;
-                    }
-                }
-            }
-            self.expect_char(']')?;
-            return Ok(DoValue::StrList(items));
+            return if self.rest().starts_with('{') {
+                self.list(Self::parse_split).map(DoValue::Splits)
+            } else if self.starts_with_ci_kw("ref") {
+                self.list(Self::parse_ref_target).map(DoValue::RefList)
+            } else {
+                self.list(Self::parse_single_str).map(DoValue::StrList)
+            };
         }
         if self.rest().starts_with('\'') {
             return Ok(DoValue::Str(self.parse_single_str()?));
@@ -1905,6 +1979,54 @@ mod tests {
             let reparsed =
                 parse_statement(&roundtrip).unwrap_or_else(|e| panic!("reparse {roundtrip}: {e}"));
             assert_eq!(parsed, reparsed, "{raw}");
+        }
+    }
+
+    #[test]
+    fn structured_inputs_are_typed_bounded_and_lossless() {
+        let schema = AssistSchema::compiled();
+        let valid = |ir: &str| {
+            parse_statement(ir)
+                .and_then(|s| validate_statement(&s, schema))
+                .is_ok()
+        };
+        let split = |rows: &str| format!("do(transaction.split(id=ref('Cash'), splits=[{rows}]))");
+        let part =
+            "{category_id=ref('Food: café, Joe''s'), amount=7.53, flow=out, memo='bread, milk'}";
+        let call = split(&format!(
+            "{part}, {{category_id=ref(@m1), amount=2, flow=in}}"
+        ));
+        assert!(valid(&call));
+        assert_eq!(parse_statement(&call).unwrap().to_string(), call);
+        for bad in [
+            "do(transaction.split(id=ref('Cash'), splits='Food: 7 out'))",
+            "do(transaction.split(id=ref('Cash'), splits=[{category_id=ref('Food'), amount=7, flow=bad}]))",
+            "do(event.add(title='Meet', starts=at('today'), guests=ref(@m1)))",
+            "do(touch.add(people=[ref(@m9)]))",
+            "do(note.append(id=ref('Trip'), items=['a', ' ']))",
+            "do(note.append(id=ref('Trip'), items=[ref('a')]))",
+            "do(task.add(title=['a']))",
+        ] {
+            assert!(!valid(bad), "{bad}");
+        }
+        for (before, item, after, n) in [
+            (
+                "do(transaction.split(id=ref('Cash'), splits=[",
+                part,
+                "]))",
+                50usize,
+            ),
+            (
+                "do(event.add(title='Meet', starts=at('today'), guests=[",
+                "ref('P')",
+                "]))",
+                100,
+            ),
+            ("do(note.append(id=ref('Trip'), items=[", "'x'", "]))", 512),
+        ] {
+            let at = |count| format!("{before}{}{after}", vec![item; count].join(", "));
+            assert!(valid(&at(n)), "{before}");
+            assert!(!valid(&at(n + 1)), "{before}");
         }
     }
 

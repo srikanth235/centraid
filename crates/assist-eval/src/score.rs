@@ -514,6 +514,28 @@ fn canonical_do_val(val: &DoValue, exec_mode: bool) -> String {
         DoValue::At(t) => format!("at({})", t.trim().to_ascii_lowercase()),
         DoValue::Interval(iv) => format!("interval({})", iv.trim().to_ascii_lowercase()),
         DoValue::Str(s) => format!("str({})", s.trim().to_ascii_lowercase()),
+        DoValue::RefList(targets) => {
+            let mut names = targets.iter().map(canonical_ref).collect::<Vec<_>>();
+            if exec_mode {
+                names.sort();
+            }
+            format!("[{}]", names.join(","))
+        }
+        DoValue::Splits(rows) => {
+            let parts = rows
+                .iter()
+                .map(|part| {
+                    format!(
+                        "({},{},{},{:?})",
+                        canonical_ref(&part.category_id),
+                        part.amount,
+                        part.flow.code(),
+                        part.memo
+                    )
+                })
+                .collect::<Vec<_>>();
+            format!("[{}]", parts.join(","))
+        }
         DoValue::StrList(list) => {
             let mut norm: Vec<String> =
                 list.iter().map(|s| s.trim().to_ascii_lowercase()).collect();
