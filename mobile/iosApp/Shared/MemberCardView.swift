@@ -374,14 +374,55 @@ private struct MemberTile: View {
             } else if !card.answer.isEmpty {
                 words(card.answer, small ? 21 : 24, tight: -0.3, lines: 4)
             }
-            Spacer(minLength: 4 * k)
-            if let action = card.button, action.icon != "Plus" || card.drawing == .level {
+            if !small, !card.rows.isEmpty {
+                if !card.note.isEmpty { words(card.note, 14, soft: true, strong: false, lines: 2) }
+                mostRows.frame(maxHeight: .infinity, alignment: .bottomLeading).padding(.top, 8 * k)
+            } else {
+                Spacer(minLength: 4 * k)
+            }
+            if !small, !card.rows.isEmpty {
+                EmptyView()
+            } else if let action = card.button, action.icon != "Plus" || card.drawing == .level {
                 button(action, height: 44)
             } else if let first = card.rows.first(where: \.main) ?? card.rows.first {
                 words(first.text, 15, lines: 2)
             } else if !card.note.isEmpty {
                 words(card.note, 14, soft: true, strong: false, lines: 2)
             }
+        }
+    }
+
+    /// As many whole rows as there is room for.
+    private var mostRows: some View {
+        ViewThatFits(in: .vertical) {
+            ForEach(Array((1...card.rows.count).reversed()), id: \.self) { count in
+                VStack(alignment: .leading, spacing: 10 * k) {
+                    ForEach(0..<count, id: \.self) { bigRow(card.rows[$0]) }
+                }
+            }
+            words(card.rows[0].text, 15, lines: 2)
+        }
+    }
+
+    private func bigRow(_ row: MemberCard.Row) -> some View {
+        VStack(alignment: .leading, spacing: 8 * k) {
+            HStack(spacing: 10 * k) {
+                if !row.main, let action = row.button, action.icon == "Check" {
+                    press(action, item: row.open) {
+                        ring(26, 2.2, paint.accent).widgetAccentable()
+                            .padding(9 * k).contentShape(Rectangle())
+                    }
+                    .padding(-9 * k)
+                }
+                opens(row) {
+                    VStack(alignment: .leading, spacing: k) {
+                        words(row.text, 15, lines: 2)
+                        if !row.detail.isEmpty { words(row.detail, 13, soft: true, strong: false) }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            if row.main { button(row.button, height: 44) }
         }
     }
 
@@ -652,7 +693,11 @@ private struct MemberTile: View {
         padded {
             HStack(spacing: 10 * k) {
                 if let picture = card.picture { face(picture, 42, on: paint.panel) }
-                words(card.label, 20)
+                ViewThatFits(in: .horizontal) {
+                    words(card.label, 20)
+                    words(card.label, 17)
+                    words(card.label, 17, lines: 2)
+                }
             }
             words(card.note, 14, soft: true, strong: false, lines: 2).padding(.top, 6 * k)
             Spacer(minLength: 0)

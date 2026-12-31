@@ -505,11 +505,49 @@ private class MemberTile(
         } else {
             y = words(card.answer, 14f, y, room, if (small) 21f else 24f, lines = 4)
         }
+        if (!small && card.rows.isNotEmpty()) return mostRows(words(card.note, 14f, y, room, 14f, Ink.Soft, false, 2) + 8)
         val action = card.button?.takeIf { it.icon != "Plus" || card.drawing == MemberWidgetDrawing.MEMBER_WIDGET_DRAWING_LEVEL }
         val first = card.rows.firstOrNull { it.main } ?: card.rows.firstOrNull()
         if (action != null) button(action, 14f, h - 13 - 44, room, 44f)
         else if (first != null) above(first.text, 14f, h - 13, room, 15f, lines = 2)
         else if (y < h - 40) above(card.note, 14f, h - 13, room, 14f, Ink.Soft, false, 2)
+    }
+
+    private class Big(val row: MemberWidgetRow, val tick: Boolean, val text: Fit, val under: Fit?, val high: Float)
+
+    private fun big(row: MemberWidgetRow, whole: Boolean): Big {
+        val tick = !row.main && row.button?.icon == "Check"
+        val room = w - 28 - if (tick) 36 else 0
+        val text = fit(row.text, room, 15f, lines = 2)
+        val under = if (whole && row.detail.isNotEmpty()) fit(row.detail, room, 13f, false) else null
+        val high = text.high + (under?.let { it.high + 1 } ?: 0f) + if (row.main && row.button != null) 52 else 0
+        return Big(row, tick, text, under, if (tick) max(high, 26f) else high)
+    }
+
+    /** As many whole rows as there is room for under [top]. */
+    private fun mostRows(top: Float) {
+        var left = h - 13 - top
+        val rows = card.rows.map { big(it, true) }.takeWhile { row ->
+            left -= row.high
+            (left >= 0).also { left -= 10 }
+        }.ifEmpty { listOf(big(card.rows[0], false)) }
+        var y = h - 13 - rows.sumOf { it.high.toDouble() }.toFloat() - 10 * (rows.size - 1)
+        for (shown in rows) {
+            val row = shown.row
+            val x = if (shown.tick) 50f else 14f
+            if (shown.tick) ring(27f, y + shown.high / 2, 26f, 2.2f) { it.accent }
+            val from = put(shown.text, x, y)
+            val words = shown.under?.let { put(it, x, from + 1, Ink.Soft) } ?: from
+            opens(row, x - 4, y - 4, w - x, words - y + 8)
+            row.button?.let {
+                if (shown.tick) {
+                    spot(0f, y + shown.high / 2 - finger / 2, max(46f, finger), finger, it.spoken, it.token, row.open_token, it.opens_app)
+                } else if (row.main) {
+                    button(it, 14f, y + shown.high - 44, w - 28, 44f, row.open_token)
+                }
+            }
+            y += shown.high + 10
+        }
     }
 
     // Drawings
@@ -723,7 +761,8 @@ private class MemberTile(
 
     private fun touch() {
         card.picture?.let { face(it, 16f, 16f, 42f) }
-        val name = fit(card.label, w - 84, 20f)
+        val whole = fit(card.label, w - 84, 20f, least = 0.8f)
+        val name = if (whole.lines.getEllipsisCount(0) == 0) whole else fit(card.label, w - 84, 17f, lines = 2)
         put(name, 68f, 37 - name.high / 2)
         words(card.note, 16f, 64f, w - 32, 14f, Ink.Soft, false, 2)
         button(card.button, 16f, h - 52, w - 32, 36f)
