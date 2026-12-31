@@ -538,7 +538,12 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
             let reopened =
                 store::reopen(handle, &asked.thread_id)?.ok_or_else(|| invalid("no such chat"))?;
             let scope_app = reopened.scope.clone().unwrap_or_default();
-            let session_id = hub.start_with(reopened.state, Some(asked.thread_id.clone()), Vec::new(), None)?;
+            let session_id = hub.start_with(
+                reopened.state,
+                Some(asked.thread_id.clone()),
+                Vec::new(),
+                None,
+            )?;
             Ok(response(wire::assist_response::Kind::Started(
                 wire::AssistStarted {
                     session_id,
@@ -1088,8 +1093,16 @@ fn run_turn(handle: &Handle, asked: &wire::AssistSendRequest, running: &Running)
             guide,
             pending,
         }) => {
-            let answered =
-                answer_of(handle, &tz, &text, engine_text, &cards, &ran, shape, &read_apps);
+            let answered = answer_of(
+                handle,
+                &tz,
+                &text,
+                engine_text,
+                &cards,
+                &ran,
+                shape,
+                &read_apps,
+            );
             let answered_state = branch.as_mut().unwrap_or(&mut state);
             answered_state.replace_recent_reply(&answered.text);
             let pending = pending.map(|p| *p);

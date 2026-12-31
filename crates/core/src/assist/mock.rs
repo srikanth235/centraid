@@ -183,7 +183,8 @@ fn route(typed: &str) -> String {
             "do(task.edit(id=(SELECT id FROM tasks WHERE status = 'open'), due=at('{when}')))"
         );
     }
-    let Some((_, cols, table, base_where)) = COMMANDS.iter().find(|(held, ..)| asked.contains(held))
+    let Some((_, cols, table, base_where)) =
+        COMMANDS.iter().find(|(held, ..)| asked.contains(held))
     else {
         return "CHAT()".to_owned();
     };
@@ -192,9 +193,11 @@ fn route(typed: &str) -> String {
         (true, None) => centraid_domain::chat_dialect::select_cols(cols, table),
         (true, Some(d)) => centraid_domain::chat_dialect::select_where(cols, table, &d),
         (false, None) => centraid_domain::chat_dialect::select_where(cols, table, base_where),
-        (false, Some(d)) => {
-            centraid_domain::chat_dialect::select_where(cols, table, &format!("{base_where} AND {d}"))
-        }
+        (false, Some(d)) => centraid_domain::chat_dialect::select_where(
+            cols,
+            table,
+            &format!("{base_where} AND {d}"),
+        ),
     }
 }
 

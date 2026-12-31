@@ -993,17 +993,13 @@ impl AssistChatState {
             }
             P::Unsupported => {
                 setup.title = words::empty_title(EN);
-                setup.body = if self
-                    .plan
-                    .as_ref()
-                    .is_some_and(|plan| {
-                        matches!(
-                            plan.refusal(),
-                            wire::AssistPlanRefusal::NoMemory
-                                | wire::AssistPlanRefusal::UnsupportedPhone
-                        )
-                    })
-                {
+                setup.body = if self.plan.as_ref().is_some_and(|plan| {
+                    matches!(
+                        plan.refusal(),
+                        wire::AssistPlanRefusal::NoMemory
+                            | wire::AssistPlanRefusal::UnsupportedPhone
+                    )
+                }) {
                     words::memory_body(EN)
                 } else {
                     words::empty_body(EN)
@@ -2091,7 +2087,14 @@ impl AssistChatState {
                 self.in_place = false;
                 let attachments = std::mem::take(&mut self.picked);
                 let retry = self.editing.take();
-                return Some(self.send(door, thread, Question::Typed(text), attachments, retry, &e.ui.chat_origin));
+                return Some(self.send(
+                    door,
+                    thread,
+                    Question::Typed(text),
+                    attachments,
+                    retry,
+                    &e.ui.chat_origin,
+                ));
             }
             "chat:send" => {
                 if self.streaming() {
@@ -2113,7 +2116,14 @@ impl AssistChatState {
                 set_draft(&mut e.ui.fields, "");
                 let attachments = std::mem::take(&mut self.picked);
                 let retry = self.editing.take();
-                return Some(self.send(door, thread, Question::Typed(text), attachments, retry, &e.ui.chat_origin));
+                return Some(self.send(
+                    door,
+                    thread,
+                    Question::Typed(text),
+                    attachments,
+                    retry,
+                    &e.ui.chat_origin,
+                ));
             }
             _ => {}
         }
@@ -2127,7 +2137,14 @@ impl AssistChatState {
                 .get(i.parse::<usize>().ok()?)?
                 .question
                 .clone();
-            return Some(self.send(door, thread, Question::Starter(question), Vec::new(), None, &e.ui.chat_origin));
+            return Some(self.send(
+                door,
+                thread,
+                Question::Starter(question),
+                Vec::new(),
+                None,
+                &e.ui.chat_origin,
+            ));
         }
         if let Some(rest) = tag.strip_prefix("chat:copy:") {
             let (which, id) = rest.split_once(':')?;

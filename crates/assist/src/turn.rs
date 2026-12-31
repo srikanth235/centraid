@@ -57,8 +57,8 @@ use crate::turn_input::{Ordinal, ordinal_reference, pointed_ordinal, time_in_dig
 use crate::turn_plan::ReadSniffer;
 use crate::turn_render::{
     capitalised, clean_excerpt, finalize_trace, format_checklist_summary, format_query_summary,
-    kind_label, plain_date_label, prob_to_bps, record_trace,
-    requested_person_details, singular_count, spoken_date, summarize_card, with_header,
+    kind_label, plain_date_label, prob_to_bps, record_trace, requested_person_details,
+    singular_count, spoken_date, summarize_card, with_header,
 };
 use centraid_domain::fold_like_index;
 
@@ -320,7 +320,6 @@ pub trait VaultDoor: Send + Sync {
     ) -> Result<Vec<Card>, String> {
         Err("The referenced items are unavailable.".to_owned())
     }
-
 
     /// Revalidates entity handles in the salience ring against SQLite at turn start, marking
     /// deleted/trashed rows with `deleted = true`.

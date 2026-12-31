@@ -6111,15 +6111,16 @@ mod tests {
             let preview = door.dry_run_savepoint(&call, "UTC").unwrap();
             door.commit_pending(&preview.proposal, "UTC").unwrap();
         }
-        let ask = |query: ReadPlan, state: &SessionState| {
-            handle
-                .with_vault(|vault| {
-                    Ok(vault
-                        .read(|conn| Ok(super::run(conn, &query, state, "UTC", false, NOW)))?)
-                })
-                .unwrap()
-                .unwrap()
-        };
+        let ask =
+            |query: ReadPlan, state: &SessionState| {
+                handle
+                    .with_vault(|vault| {
+                        Ok(vault
+                            .read(|conn| Ok(super::run(conn, &query, state, "UTC", false, NOW)))?)
+                    })
+                    .unwrap()
+                    .unwrap()
+            };
         let mut state = SessionState::default();
         let first = ask(
             ReadPlan {

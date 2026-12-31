@@ -2535,14 +2535,15 @@ fn expand_bulk_calls(
                         .map_err(CheckError::Other)?;
                     Some(entities(extract_query_ids(&res))?)
                 }
-                Some(SlotValue::Handle(Handle::Set(set))) => {
-                    Some(entities(resolve_set_ids(conn, set, sets, tz, twelve, now_ms)?)?)
-                }
+                Some(SlotValue::Handle(Handle::Set(set))) => Some(entities(resolve_set_ids(
+                    conn, set, sets, tz, twelve, now_ms,
+                )?)?),
                 _ => None,
             };
             if let Some(found) = found {
                 if keep_as_ids {
-                    call.slots.insert("ids".to_owned(), SlotValue::HandleList(found));
+                    call.slots
+                        .insert("ids".to_owned(), SlotValue::HandleList(found));
                     out.push(call);
                     continue;
                 }
