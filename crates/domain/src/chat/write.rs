@@ -140,7 +140,6 @@ fn write_slot(decl: &ActionDecl, field: &Field, required: bool) -> WriteField {
         ("person.save_contact_point", "kind") => {
             Enum(&["phone", "email", "address", "url", "handle", "social", "im"])
         }
-        ("task.add" | "task.edit", "priority") => Enum(&["high", "medium", "low", "none"]),
         ("account.add" | "account.edit", "type") => {
             Enum(&centraid_vault::lookups::AccountType::CODES)
         }

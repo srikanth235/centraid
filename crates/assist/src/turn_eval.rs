@@ -117,11 +117,10 @@ pub(crate) fn collect_unproven_filter_numbers(
             op,
             value: PredValue::Number(n),
         } => {
-            let named_level = column == "priority" && lexed.names_priority;
             let sign_boundary = matches!(column.as_str(), "remaining" | "balance")
                 && n == "0"
                 && matches!(op, CmpOp::Lt | CmpOp::Le | CmpOp::Gt | CmpOp::Ge);
-            if !named_level && !sign_boundary && !lexed.allows_number(column, n) {
+            if !sign_boundary && !lexed.allows_number(column, n) {
                 bad.push(n.clone());
             }
         }

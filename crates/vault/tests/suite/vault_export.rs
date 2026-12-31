@@ -1130,10 +1130,7 @@ fn duplicate_owner_titles_keep_separate_originals_and_only_live_owners_are_expor
 fn widget_recipes_have_history_and_export_only_the_live_choices() {
     let w = World::new();
     let recipe = json!({"size":"small","layout":"single","look":"own","parts":[{"source":"water","button":true}]});
-    let id = w.id(
-        "widget.add",
-        json!({"title":"My water","recipe":recipe}),
-    );
+    let id = w.id("widget.add", json!({"title":"My water","recipe":recipe}));
     let version = || w.one::<i64>("SELECT edit_version FROM entity WHERE id=?1", &[&id]);
     let saved = version();
     let mut changed = recipe.clone();

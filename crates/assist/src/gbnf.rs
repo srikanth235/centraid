@@ -593,6 +593,9 @@ fn push_eval_expr_rules(suffix: &str, regs: &[&str], rules: &mut Vec<String>) {
 }
 
 fn field_numbers(lexed: &LexedTurn, name: &str) -> String {
+    if name == "priority" {
+        return "[0-9]".to_owned();
+    }
     let values: Vec<_> = lexed.converted_numbers(name).map(gbnf_str).collect();
     if values.is_empty() {
         "num-lit".to_owned()

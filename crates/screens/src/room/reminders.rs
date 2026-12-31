@@ -3719,20 +3719,24 @@ impl RoomScreen for TaskChoiceSheet {
 }
 
 fn priority_choices(current: i64) -> [(i64, bool); 4] {
+    use reads::Priority;
+    let selected = Priority::group(current);
     [
-        (0, current == 0),
-        (7, (7..=9).contains(&current)),
-        (5, (4..=6).contains(&current)),
-        (1, (1..=3).contains(&current)),
+        Priority::None,
+        Priority::Low,
+        Priority::Medium,
+        Priority::High,
     ]
+    .map(|level| (level.value(), level == selected))
 }
 
 pub(super) fn priority_label(p: i64) -> String {
-    match p {
-        1..=3 => words::priority_high(EN),
-        4..=6 => words::priority_medium(EN),
-        7..=9 => words::priority_low(EN),
-        _ => words::priority_none(EN),
+    use reads::Priority;
+    match Priority::group(p) {
+        Priority::High => words::priority_high(EN),
+        Priority::Medium => words::priority_medium(EN),
+        Priority::Low => words::priority_low(EN),
+        Priority::None => words::priority_none(EN),
     }
 }
 

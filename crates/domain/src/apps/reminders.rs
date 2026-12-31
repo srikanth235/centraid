@@ -11,6 +11,47 @@ use crate::read::{
 use super::calendar::{AlertRow, SnoozeRow};
 use super::{Trashed, id, instant, instant_or_text, opt_id, opt_instant, trash};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Priority {
+    None,
+    Low,
+    Medium,
+    High,
+}
+
+impl Priority {
+    #[must_use]
+    pub const fn group(value: i64) -> Self {
+        match value {
+            1..=3 => Self::High,
+            4..=6 => Self::Medium,
+            7..=9 => Self::Low,
+            _ => Self::None,
+        }
+    }
+
+    #[must_use]
+    pub const fn value(self) -> i64 {
+        match self {
+            Self::None => 0,
+            Self::Low => 7,
+            Self::Medium => 5,
+            Self::High => 1,
+        }
+    }
+
+    #[must_use]
+    pub fn named(word: &str) -> Option<Self> {
+        match word {
+            "high" | "highest" | "top" | "important" | "urgent" | "critical" => Some(Self::High),
+            "medium" | "normal" => Some(Self::Medium),
+            "low" => Some(Self::Low),
+            "none" => Some(Self::None),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct TaskSummary {
     pub id: String,

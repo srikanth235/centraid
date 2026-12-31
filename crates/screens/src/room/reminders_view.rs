@@ -225,11 +225,12 @@ pub(super) fn sort(door: &dyn Door, tasks: &mut [&reads::TaskSummary], sort: Sor
 
 /// "!!" before a title: one, two or three marks for low, medium and high.
 pub(super) fn priority_mark(priority: i64) -> String {
-    match priority {
-        1..=3 => words::priority_mark_high(EN),
-        4..=6 => words::priority_mark_medium(EN),
-        7..=9 => words::priority_mark_low(EN),
-        _ => String::new(),
+    use reads::Priority;
+    match Priority::group(priority) {
+        Priority::High => words::priority_mark_high(EN),
+        Priority::Medium => words::priority_mark_medium(EN),
+        Priority::Low => words::priority_mark_low(EN),
+        Priority::None => String::new(),
     }
 }
 

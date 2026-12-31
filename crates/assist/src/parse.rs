@@ -832,6 +832,14 @@ fn validate_do_step(
                 card.op
             )));
         };
+        if card.op.starts_with("task.")
+            && arg_name == "priority"
+            && !matches!(val, DoValue::Number(n) if matches!(n.as_bytes(), [b'0'..=b'9']))
+        {
+            return Err(ParseError::Schema(
+                "priority must be an integer from 0 to 9".into(),
+            ));
+        }
         if arg_name == "metric"
             && let crate::manifest::FieldType::Enum(options) = &field.field_type
             && !matches!(val, DoValue::Ident(metric) if options.contains(metric))
@@ -1897,6 +1905,25 @@ mod tests {
             let reparsed =
                 parse_statement(&roundtrip).unwrap_or_else(|e| panic!("reparse {roundtrip}: {e}"));
             assert_eq!(parsed, reparsed, "{raw}");
+        }
+    }
+
+    #[test]
+    fn task_priority_is_a_single_digit_for_add_and_edit() {
+        for op in ["task.add(title='Test'", "task.edit(id=ref('Test')"] {
+            for value in ["high", "low", "none", "10", "1.5", "'3'", "false"] {
+                let bad = format!("do({op}, priority={value}))");
+                assert!(
+                    parse_statement(&bad)
+                        .and_then(|s| validate_statement(&s, AssistSchema::compiled()))
+                        .is_err(),
+                    "{bad}"
+                );
+            }
+            for n in 0..=9 {
+                let parsed = parse_statement(&format!("do({op}, priority={n}))")).unwrap();
+                validate_statement(&parsed, AssistSchema::compiled()).unwrap();
+            }
         }
     }
 

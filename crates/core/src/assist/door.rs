@@ -3225,18 +3225,6 @@ fn resolve_slots(
             };
             use centraid_domain::action::Ty;
             let typed = match field.ty {
-                Ty::Int if action.kind == "task" && field.name == "priority" => {
-                    Value::from(match text.trim().to_ascii_lowercase().as_str() {
-                        "high" | "urgent" | "important" => 1i64,
-                        "medium" | "normal" => 5i64,
-                        "low" => 7i64,
-                        "none" => 0i64,
-                        other => other.parse::<i64>().map_err(|_| CheckError::TypeMismatch {
-                            field: field.name.to_owned(),
-                            kind: action.kind.to_owned(),
-                        })?,
-                    })
-                }
                 Ty::Int if field.name == "moving_s" => {
                     Value::from(parse_duration_s(text, field.name).map_err(CheckError::Other)?)
                 }
@@ -4101,7 +4089,7 @@ mod tests {
     }
 
     #[test]
-    fn injects_chat_fixed_fields_and_maps_task_priority_enum() {
+    fn injects_chat_fixed_fields_and_preserves_each_task_priority() {
         let (_dir, handle) = open_test_core();
         let door = handle.assist_door();
         let note_preview = door
@@ -4170,35 +4158,37 @@ mod tests {
             "flag.set/archived must archive without flag= slot"
         );
 
-        let task_call = vec![ActCall {
-            op: "task.add".to_owned(),
-            slots: BTreeMap::from([
-                ("title".to_owned(), SlotValue::Text("Call vet".to_owned())),
-                ("priority".to_owned(), SlotValue::Enum("high".to_owned())),
-            ]),
-        }];
-        let t_preview = door.dry_run_savepoint(&task_call, "UTC").unwrap();
-        let CommitOutcome::Applied {
-            committed_entities, ..
-        } = door.commit_pending(&t_preview.proposal, "UTC").unwrap()
-        else {
-            panic!("expected task commit");
-        };
-        let task_id = &committed_entities[0].entity_id;
-        let prio = handle
-            .with_vault(|vault| {
-                Ok(vault.read(|conn| {
-                    let ans = centraid_domain::read::door::run_on(
-                        conn,
-                        &centraid_domain::apps::reminders::BY_ID,
-                        &centraid_domain::read::Args::new().text("id", task_id),
-                    )
-                    .unwrap();
-                    Ok(ans.rows.first().map(|r| r.priority))
-                })?)
-            })
-            .unwrap();
-        assert_eq!(prio, Some(1));
+        for priority in 0..=9 {
+            let task_call = vec![ActCall {
+                op: "task.add".to_owned(),
+                slots: BTreeMap::from([
+                    ("title".to_owned(), SlotValue::Text("Call vet".to_owned())),
+                    ("priority".to_owned(), SlotValue::Text(priority.to_string())),
+                ]),
+            }];
+            let t_preview = door.dry_run_savepoint(&task_call, "UTC").unwrap();
+            let CommitOutcome::Applied {
+                committed_entities, ..
+            } = door.commit_pending(&t_preview.proposal, "UTC").unwrap()
+            else {
+                panic!("expected task commit");
+            };
+            let task_id = &committed_entities[0].entity_id;
+            let prio = handle
+                .with_vault(|vault| {
+                    Ok(vault.read(|conn| {
+                        let ans = centraid_domain::read::door::run_on(
+                            conn,
+                            &centraid_domain::apps::reminders::BY_ID,
+                            &centraid_domain::read::Args::new().text("id", task_id),
+                        )
+                        .unwrap();
+                        Ok(ans.rows.first().map(|r| r.priority))
+                    })?)
+                })
+                .unwrap();
+            assert_eq!(prio, Some(priority));
+        }
     }
 
     #[test]

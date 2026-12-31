@@ -52,7 +52,6 @@ pub(super) fn from_domain() -> CatalogManifest {
 fn action_field(kind: &str, field: &WriteField) -> FieldCard {
     let field_type = FieldType::from(field.ty);
     let cue = match (kind, field.name) {
-        ("task", "priority") => Some("high(urgent,important)|medium(normal)|low|none".to_owned()),
         ("workout", "moving_s" | "distance_m") => field.unit.map(str::to_owned),
         (_, "items") => Some("list".to_owned()),
         _ => match &field_type {

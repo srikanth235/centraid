@@ -14,7 +14,6 @@ pub struct LexedTurn {
     pub month_years: Vec<u16>,
     pub other_time_words: bool,
     pub has_since: bool,
-    pub names_priority: bool,
 }
 
 impl LexedTurn {
@@ -56,6 +55,18 @@ impl LexedTurn {
             .collect();
         let month_years: BTreeSet<u16> = typed.iter().filter_map(|n| year_number(n)).collect();
         let words = date_words(user_text);
+        let priority = words.iter().any(|word| word == "priority");
+        for word in &words {
+            if !priority && matches!(word.as_str(), "highest" | "top" | "normal" | "none") {
+                continue;
+            }
+            if let Some(level) = centraid_domain::apps::reminders::Priority::named(word) {
+                unit_numbers
+                    .entry("priority")
+                    .or_default()
+                    .insert(level.value().to_string());
+            }
+        }
 
         Self {
             numbers: nums.into_iter().collect(),
@@ -75,9 +86,6 @@ impl LexedTurn {
                     && words
                         .iter()
                         .any(|w| matches!(w.as_str(), "till" | "until" | "to" | "onwards"))),
-            names_priority: words
-                .iter()
-                .any(|w| matches!(w.as_str(), "priority" | "important" | "urgent" | "critical")),
         }
     }
 

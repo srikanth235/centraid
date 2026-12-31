@@ -2463,7 +2463,13 @@ pub fn generate_split(
         let text = fill(tmpl, &[("t", t), ("when", when_txt)]);
         let mut args = vec![
             ArgSpec::Raw("title", sq(t)),
-            ArgSpec::Raw("priority", prio.to_owned()),
+            ArgSpec::Raw(
+                "priority",
+                centraid_domain::apps::reminders::Priority::named(prio)
+                    .expect("named priority")
+                    .value()
+                    .to_string(),
+            ),
         ];
         if tmpl.contains("{when}") {
             args.push(ArgSpec::Raw("due", format!("at('{when_ir}')")));
@@ -13522,7 +13528,13 @@ pub fn generate_split(
                         item,
                         fallback_name: Some(tk.title.clone()),
                     },
-                    ArgSpec::Raw("priority", prio_val.to_owned()),
+                    ArgSpec::Raw(
+                        "priority",
+                        centraid_domain::apps::reminders::Priority::named(prio_val)
+                            .expect("named priority")
+                            .value()
+                            .to_string(),
+                    ),
                 ],
             },
             false,
@@ -14756,7 +14768,13 @@ pub fn generate_split(
                     [
                         ("title", sq(tk)),
                         ("due", "at('tomorrow')".to_owned()),
-                        ("priority", prio.to_string()),
+                        (
+                            "priority",
+                            centraid_domain::apps::reminders::Priority::named(prio)
+                                .expect("named priority")
+                                .value()
+                                .to_string(),
+                        ),
                     ],
                 )?,
             )
