@@ -63,14 +63,12 @@ struct MemberCardView: View {
     @Environment(\.widgetRenderingMode) private var mode
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var type
-    @Environment(\.layoutDirection) private var direction
 
     var body: some View {
         GeometryReader { space in
             MemberTile(
                 card: card, pictures: pictures, paint: paint, flat: mode != .fullColor,
-                k: space.size.width / (card.size == 1 ? 158 : 338), type: type,
-                way: direction == .rightToLeft ? -1 : 1
+                k: space.size.width / (card.size == 1 ? 158 : 338), type: type
             )
         }
         .privacySensitive(!card.selection.isEmpty)
@@ -89,8 +87,6 @@ private struct MemberTile: View {
     /// The tile is drawn for a 158 or 338 point width; other phones have it a little larger or smaller.
     let k: CGFloat
     let type: DynamicTypeSize
-    /// -1 where the phone reads right to left.
-    let way: CGFloat
 
     private var live: Bool { !card.selection.isEmpty }
     private var small: Bool { card.size == 1 }
@@ -545,7 +541,7 @@ private struct MemberTile: View {
             if let picture = card.picture {
                 Group {
                     if has(picture) {
-                        face(picture, 92, on: paint.panel).offset(x: 10 * k * way, y: 10 * k)
+                        face(picture, 92, on: paint.panel).offset(x: 10 * k, y: 10 * k)
                     } else {
                         Text(picture.initials).font(font(78)).tracking(-3 * k).foregroundStyle(paint.dim)
                             .fixedSize().frame(height: 78 * k).padding(inset(0, 0, 8, 14))
@@ -733,7 +729,9 @@ private struct MemberTile: View {
     }
 
     private var photo: some View {
-        ZStack(alignment: .bottom) {
+        let over = AnyLayout(ZStackLayout(alignment: .bottom))
+        let above = AnyLayout(VStackLayout(spacing: 0))
+        return (flat ? above : over) {
             if let picture = card.picture { image(picture).accessibilityHidden(true) }
             if !card.label.isEmpty {
                 named(15, strong: true)
@@ -853,7 +851,7 @@ private struct MemberTile: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4 * k)
                 if let ribbon = card.ribbon {
-                    DayRibbon(ribbon: ribbon, paint: paint, font: font(12, false), k: k, way: way)
+                    DayRibbon(ribbon: ribbon, paint: paint, font: font(12, false), k: k)
                         .frame(height: 40 * k).padding(.bottom, 8 * k)
                 }
                 ForEach(card.rows.indices, id: \.self) { i in
@@ -981,7 +979,6 @@ private struct DayRibbon: View {
     let paint: WidgetPaint
     let font: Font
     let k: CGFloat
-    let way: CGFloat
 
     var body: some View {
         GeometryReader { space in
@@ -992,16 +989,16 @@ private struct DayRibbon: View {
                     let start = at(ribbon.events[i][0], width)
                     let long = at(ribbon.events[i][1], width) - start
                     Capsule().fill(paint.soft).frame(width: max(10 * k, long), height: 10 * k)
-                        .offset(x: start * way, y: 8 * k)
+                        .offset(x: start, y: 8 * k)
                 }
                 if let now = ribbon.now {
                     Capsule().fill(paint.accent).frame(width: 4 * k, height: 22 * k)
-                        .offset(x: (at(now, width) - 2 * k) * way, y: 2 * k).widgetAccentable()
+                        .offset(x: at(now, width) - 2 * k, y: 2 * k).widgetAccentable()
                 }
                 ForEach(ribbon.hours.indices, id: \.self) { i in
                     Text(ribbon.hours[i]).font(font).foregroundStyle(paint.soft).fixedSize()
                         .frame(width: 24 * k, height: 14 * k)
-                        .offset(x: (at(125 + 250 * i, width) - 12 * k) * way, y: 25 * k)
+                        .offset(x: at(125 + 250 * i, width) - 12 * k, y: 25 * k)
                 }
             }
         }
