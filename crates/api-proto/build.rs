@@ -133,6 +133,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .boxed(".centraid.core.v1.Response.kind.screen")
         .boxed(".centraid.core.v1.ShellEffect.kind.store_read")
         .boxed(".centraid.core.v1.ShellEffect.kind.render_edit")
+        .boxed(".centraid.core.v1.ShellEffect.kind.pin_widget")
         .boxed(".centraid.core.v1.Event.kind.screen")
         .boxed(".centraid.core.v1.Event.kind.room")
         .boxed(".centraid.core.v1.Event.kind.notify")

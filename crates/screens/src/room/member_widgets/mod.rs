@@ -299,14 +299,14 @@ fn pin(
     size: Size,
     card: &wire::MemberWidgetCard,
 ) -> wire::shell_effect::Kind {
-    wire::shell_effect::Kind::PinWidget(wire::PinMemberWidget {
+    wire::shell_effect::Kind::PinWidget(Box::new(wire::PinMemberWidget {
         owner_vault_id: e.door.vault_id(),
         id: id.to_owned(),
         card: Some(wire::MemberWidgetCard {
             size: device::size(size).into(),
             ..card.clone()
         }),
-    })
+    }))
 }
 
 /// How to put a saved widget on the Home Screen, where the phone will not do it when asked.
