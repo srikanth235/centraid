@@ -2805,6 +2805,8 @@ fn frozen_with_unsent(
     let refused = try_drain(&a, quietly()).expect_err("superseded");
     assert_eq!(refused.code(), wire::ErrorCode::VaultMoved, "{refused}");
     assert!(status(&a).frozen);
+    a.close_file()
+        .expect("finish the local files before taking their snapshot");
     drop(a);
     (a_path, b)
 }
@@ -2897,6 +2899,8 @@ fn a_permission_for_what_was_shown_is_void_once_the_phone_or_the_backup_differs(
     let a = reopen(&a_path);
     a.with_vault(|vault| Ok(centraid_vault::testdoor::seed_backup_notes(vault, 1, 8)?))
         .expect("a write that got in");
+    a.close_file()
+        .expect("finish the local files before taking their snapshot");
     drop(a);
     let before = dir_bytes(a_dir.path());
     let again =
@@ -2930,6 +2934,9 @@ fn a_permission_is_ignored_by_a_phone_nothing_took_the_vault_from() {
     let held = PathBuf::from(&restored.vaults[0].path);
     let phone_now = reopen(&held);
     note(&phone_now, "Unsent", "written since the last backup");
+    phone_now
+        .close_file()
+        .expect("finish the local files before taking their snapshot");
     drop(phone_now);
     let before = dir_bytes(here.path());
     let forged = wire::UnsentConsent {
