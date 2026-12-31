@@ -139,6 +139,26 @@ final class MemberWidgetTests: XCTestCase {
         XCTAssertEqual(said(), KitWords.OPEN_DAY_PROMPT, "A vault that does not open says nothing")
     }
 
+    func testSiriIsToldNothingOfAVaultThatIsGone() async throws {
+        let home = try XCTUnwrap(WidgetBook.home())
+        defer { WidgetSession.front(nil, in: home) { _ in } }
+        func told() async throws -> String {
+            var text = ""
+            dump(try await WhatsNextIntent().perform(), to: &text)
+            return text
+        }
+        let next = try card(ReadyWidget.next, spoken: "Dentist at 15:00")
+        for owner in ["two", nil] {
+            try WidgetSession.publish(.init(owner: "one", choices: [], cards: [next]), in: home) { _ in }
+            let before = try await told()
+            XCTAssertTrue(before.contains("Dentist at 15:00"), before)
+            WidgetSession.front(owner, in: home) { _ in }
+            let after = try await told()
+            XCTAssertFalse(after.contains("Dentist"), after)
+            XCTAssertTrue(after.contains(KitWords.OPEN_DAY_PROMPT), after)
+        }
+    }
+
     func testWhatsNextSaysTheCardThatIsTrueNowAndNothingOnceTheyRunOut() throws {
         let cards = [
             try card(ReadyWidget.next, spoken: "Dentist at 15:00", refresh: [2_000]),
