@@ -228,7 +228,7 @@ private struct ChatKeepMark: View {
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
     var body: some View {
-        let side = 22 * min(max(scale, 1), 1.75)
+        let side: CGFloat = 22 * min(max(scale, 1), 1.75)
         ZStack {
             if on {
                 Circle().fill(Surface.ink)

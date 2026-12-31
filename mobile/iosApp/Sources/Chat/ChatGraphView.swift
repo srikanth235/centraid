@@ -17,13 +17,18 @@ struct ChatGraphView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             head
-            bars.frame(height: (large ? 72 : 124) + Self.labelsHeight)
+            bars.frame(height: barsHeight)
             if !graph.spans.isEmpty { spans }
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(paint.ground, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .accessibilityElement(children: .contain)
+    }
+
+    private var barsHeight: CGFloat {
+        let drawn: CGFloat = large ? 72 : 124
+        return drawn + Self.labelsHeight
     }
 
     private var head: some View {
@@ -73,8 +78,9 @@ struct ChatGraphView: View {
     }
 
     private var bars: some View {
-        let drawn = graph.bars.map { bar in
-            DayBar(value: bar.absent ? nil : Double(bar.heightMilli) / 1000, label: bar.label, now: bar.bright)
+        let drawn: [DayBar] = graph.bars.map { bar in
+            let height: Double? = bar.absent ? nil : Double(bar.heightMilli) / 1000
+            return DayBar(value: height, label: bar.label, now: bar.bright)
         }
         let average: Double? = graph.averageMilli == 0 ? nil : Double(graph.averageMilli) / 1000
         return DayBars(

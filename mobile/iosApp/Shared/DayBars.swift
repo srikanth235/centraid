@@ -44,7 +44,8 @@ struct DayBars: View {
     /// A label wider than its bar stays over the bars at both ends.
     private func labelSide(_ i: Int, wide: CGFloat) -> Alignment {
         guard wide < 10 else { return .bottom }
-        return i == 0 ? .bottomLeading : i == bars.count - 1 ? .bottomTrailing : .bottom
+        if i == 0 { return .bottomLeading }
+        return i == bars.count - 1 ? .bottomTrailing : .bottom
     }
 
     private func column(_ bar: DayBar, wide: CGFloat, height: CGFloat, label side: Alignment) -> some View {

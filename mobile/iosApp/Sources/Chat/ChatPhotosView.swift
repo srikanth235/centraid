@@ -15,7 +15,7 @@ struct ChatPhotosView: View {
 
     var body: some View {
         GeometryReader { space in
-            let side = (space.size.width - 2 * Self.gap) / 3
+            let side: CGFloat = (space.size.width - 2 * Self.gap) / 3
             grid(width: space.size.width, side: side)
         }
         .aspectRatio(layout.under > 0 ? 1 : 1.5, contentMode: .fit)
@@ -31,20 +31,24 @@ struct ChatPhotosView: View {
     private var layout: ChatPhotoLayout { ChatPhotoLayout(count: tiles.count) }
 
     private func grid(width: CGFloat, side: CGFloat) -> some View {
-        let big = side * 2 + Self.gap
+        let big: CGFloat = side * 2 + Self.gap
         let beside = layout.beside
         let under = layout.under
+        let first: CGFloat = beside == 0 ? width : big
+        let next: CGFloat = beside == 1 ? big : side
         return VStack(spacing: Self.gap) {
             HStack(spacing: Self.gap) {
-                ForEach(tiles.prefix(1), id: \.selectorID) { cell($0, beside == 0 ? width : big, big) }
+                ForEach(tiles.prefix(1), id: \.selectorID) { cell($0, first, big) }
                 if beside > 0 {
                     VStack(spacing: Self.gap) {
-                        ForEach(tiles.dropFirst().prefix(beside), id: \.selectorID) { cell($0, side, beside == 1 ? big : side) }
+                        ForEach(tiles.dropFirst().prefix(beside), id: \.selectorID) { cell($0, side, next) }
                     }
                 }
             }
             if under > 0 {
-                line(Array(tiles.suffix(under)), width: (width - Self.gap * CGFloat(under - 1)) / CGFloat(under), height: side)
+                let gaps: CGFloat = Self.gap * CGFloat(under - 1)
+                let each: CGFloat = (width - gaps) / CGFloat(under)
+                line(Array(tiles.suffix(under)), width: each, height: side)
             }
         }
     }
