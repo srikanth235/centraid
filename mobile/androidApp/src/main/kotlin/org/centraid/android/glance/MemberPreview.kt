@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -120,18 +121,12 @@ private fun rememberPictures(cards: List<MemberWidgetCard>): Map<String, Bitmap>
 /** One widget as it will stand on the Home Screen. Nothing in it can be tapped yet. */
 @Composable
 private fun StillWidget(card: MemberWidgetCard, pictures: Map<String, Bitmap>, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    AndroidView(
-        factory = { FrameLayout(it) },
-        modifier = modifier
-            .size(if (card.size.value == 1) 158.dp else 338.dp, if (card.size.value == 3) 354.dp else 158.dp),
-    ) { host ->
-        val shown = card to pictures
-        if (host.tag != shown) {
-            host.tag = shown
-            host.removeAllViews()
-            host.addView(MemberViews.draw(context, card, pictures, "", 0).apply(context, host))
-        }
+    key(card, pictures) {
+        AndroidView(
+            factory = { MemberViews.draw(it, card, pictures, "", 0).apply(it, FrameLayout(it)) },
+            modifier = modifier
+                .size(if (card.size.value == 1) 158.dp else 338.dp, if (card.size.value == 3) 354.dp else 158.dp),
+        )
     }
 }
 
