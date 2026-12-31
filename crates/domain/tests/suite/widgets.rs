@@ -206,7 +206,7 @@ fn list_and_filter_keep_their_order_and_do_not_leak_deleted_items() {
     let mut draft = sized(Source::List, Some(&list), Size::Medium);
     draft.recipe.parts[0].order = Some(Order::Name);
     let id = w.made(
-        "vault.add_item",
+        "widget.add",
         json!({"title":"Errands","recipe":draft.recipe}),
     );
     let reader = w.reader();
@@ -734,7 +734,7 @@ fn cards_made_ahead_cover_today_and_tomorrow_without_repeating_one() {
     let w = World::new("widget-ahead");
     w.ok("event.add", json!({"title":"Dentist","timing":"floating","starts":"2026-06-15T15:00","ends":"2026-06-15T15:30"}));
     let id = w.made(
-        "vault.add_item",
+        "widget.add",
         json!({"title":"Next","recipe":one(Source::Events, None).recipe}),
     );
     let clock = utc("10:00");

@@ -91,7 +91,7 @@ fn two_vaults_restore_in_reverse_order_and_revoking_one_leaves_the_other_writabl
             }}),
         );
         let widget = make(
-            "vault.add_item",
+            "widget.add",
             json!({"title":"Trip","recipe":{
                 "size":"small","layout":"single","look":"own","parts":[{"source":"note","item_id":note}]
             }}),

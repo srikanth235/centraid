@@ -409,11 +409,11 @@ impl Editor {
         let new = original.id.is_empty();
         let mut input = json!({"title":title,"recipe":recipe});
         let command = if new {
-            "vault.add_item/widget"
+            "widget.add"
         } else {
             input["id"] = json!(original.id);
             input["expected_rev"] = json!(original.rev);
-            "vault.edit_item/widget"
+            "widget.edit"
         };
         let done = match e.door.act(&Act::new(command, input)) {
             Ok(done) => done,

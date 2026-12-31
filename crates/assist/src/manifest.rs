@@ -194,7 +194,8 @@ mod tests {
             "document.add/pdf",
             "document.add/file",
             "transaction.restore_repeat/add",
-            "vault.add_item/widget",
+            "widget.add",
+            "widget.edit",
         ] {
             assert!(
                 catalog.action(excluded).is_none(),

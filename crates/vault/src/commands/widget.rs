@@ -336,16 +336,16 @@ pub fn definitions() -> Vec<CommandDefinition> {
     };
     vec![
         CommandDefinition::plain(
-            "vault.add_item",
-            "vault",
+            "widget.add",
+            "widget",
             input!("", ""),
             Idempotency::Once,
             &[VALID],
             save,
         ),
         CommandDefinition::plain(
-            "vault.edit_item",
-            "vault",
+            "widget.edit",
+            "widget",
             input!(
                 r#","id","expected_rev""#,
                 r#","expected_rev":{"type":"integer","minimum":0}"#

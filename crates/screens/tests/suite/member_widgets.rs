@@ -58,7 +58,7 @@ fn tap(h: &Handle, id: &str, token: &str) -> wire::MemberWidgetResult {
 fn create(h: &Handle, title: &str, part: Value) -> String {
     command(
         h,
-        "vault.add_item",
+        "widget.add",
         json!({"title":title,"recipe":{"layout":"single","size":"small","look":"own","parts":[part]}}),
         title,
     )["id"]
@@ -124,7 +124,7 @@ fn tick_replaces_the_row_and_quick_add_opens_the_right_list() {
     assert!(place(&h, &[&small])[0].button.is_none());
     let id = command(
         &h,
-        "vault.add_item",
+        "widget.add",
         json!({"title":"Errands","recipe":{"layout":"single","size":"medium","look":"blue","parts":[part]}}),
         "medium",
     )["id"]

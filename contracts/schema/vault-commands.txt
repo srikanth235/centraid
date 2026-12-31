@@ -188,13 +188,13 @@ transaction.stop_repeat
 transaction.transfer
 transaction.undo_loan_payment
 transaction.unlink_transfer
-vault.add_item
-vault.edit_item
 vault.export_all
 vault.rename
 water.add
 water.remove
 water.restore
+widget.add
+widget.edit
 workout.add
 workout.edit
 workout_kind.add

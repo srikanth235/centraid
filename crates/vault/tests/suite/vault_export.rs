@@ -1131,7 +1131,7 @@ fn widget_recipes_have_history_and_export_only_the_live_choices() {
     let w = World::new();
     let recipe = json!({"size":"small","layout":"single","look":"own","parts":[{"source":"water","button":true}]});
     let id = w.id(
-        "vault.add_item",
+        "widget.add",
         json!({"title":"My water","recipe":recipe}),
     );
     let version = || w.one::<i64>("SELECT edit_version FROM entity WHERE id=?1", &[&id]);
@@ -1139,11 +1139,11 @@ fn widget_recipes_have_history_and_export_only_the_live_choices() {
     let mut changed = recipe.clone();
     changed["look"] = json!("quiet");
     w.ok(
-        "vault.edit_item",
+        "widget.edit",
         json!({"id":id,"expected_rev":saved,"title":"Renamed","recipe":changed}),
     );
     w.refused(
-        "vault.edit_item",
+        "widget.edit",
         json!({"id":id,"expected_rev":saved,"title":"Stale","recipe":recipe}),
     );
     let archive =
@@ -1197,11 +1197,11 @@ fn widget_recipes_refuse_fake_sources_code_dead_items_and_undrawable_parts() {
             json!({"source":"note","item_id":note,"countdown":{"dots":true,"date":true}}),
         ),
     ] {
-        w.refused("vault.add_item", attempt(size, look, part));
+        w.refused("widget.add", attempt(size, look, part));
     }
     assert_eq!(w.one::<i64>("SELECT count(*) FROM widget", &[]), 0);
     let valid = attempt("medium", "blue", json!({"source":"note","item_id":note}));
-    w.ok("vault.add_item", valid.clone());
+    w.ok("widget.add", valid.clone());
     w.ok("entity.trash", json!({"id":note}));
-    w.refused("vault.add_item", valid);
+    w.refused("widget.add", valid);
 }
