@@ -404,7 +404,10 @@ impl Pen<'_, '_> {
             Vec::new()
         };
         let open = doses.iter().filter(|dose| dose.status.is_none());
-        let mut left = i64::try_from(open.clone().count()).unwrap_or_default();
+        let count = |n: usize| i64::try_from(n).unwrap_or_default();
+        let taking = count(open.clone().count());
+        let mut paying = 0;
+        let mut doing = 0;
         rows.extend(due.or_else(|| {
             open.clone().next().map(|dose| {
                 Row::new(
@@ -416,31 +419,12 @@ impl Pen<'_, '_> {
             })
         }));
         if self.part(Source::Payments).is_some() {
-            left += i64::try_from(
-                self.bills()
-                    .iter()
-                    .filter(|bill| bill.day == self.times.day)
-                    .count(),
-            )
-            .unwrap_or_default();
+            let bills = self.bills();
+            paying = count(bills.iter().filter(|b| b.day == self.times.day).count());
         }
         if self.part(Source::Reminders).is_some() {
             let tasks = self.tasks(Source::Reminders);
-            let ticked = self
-                .facts
-                .iter()
-                .find_map(|fact| match fact {
-                    Fact::Ticked(count) => Some(*count),
-                    _ => None,
-                })
-                .unwrap_or_default();
-            left += tasks.total;
-            if ticked + tasks.total > 0 {
-                self.view.note = format!(
-                    "{ticked} of {} ticked",
-                    number(ticked + tasks.total, "reminder")
-                );
-            }
+            doing = tasks.total;
             for (id, title, rev, due) in tasks.rows.iter().take(2) {
                 let due = self.due(*due);
                 let detail = if due.is_empty() { "Today" } else { &due };
@@ -448,11 +432,16 @@ impl Pen<'_, '_> {
             }
         }
         rows.extend(self.bill_row(true));
-        self.view.answer = if left == 0 {
-            "All done".into()
-        } else {
-            format!("{left} left today")
+        self.view.answer = match doing + taking + paying {
+            0 => "All done".into(),
+            left => format!("{left} left today"),
         };
+        self.view.note = [(doing, "reminder"), (taking, "dose"), (paying, "payment")]
+            .into_iter()
+            .filter(|(left, _)| *left > 0)
+            .map(|(left, kind)| number(left, kind))
+            .collect::<Vec<_>>()
+            .join(", ");
         self.settle(rows);
     }
 

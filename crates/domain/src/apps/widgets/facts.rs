@@ -121,7 +121,6 @@ pub(super) enum Fact {
     Memory(String, Option<String>, i64),
     Event(Event),
     Exception(Exception),
-    Ticked(i64),
     Contact(Contact),
     Task(Source, String, String, i64, Option<String>),
     Total(Source, i64),
@@ -244,7 +243,6 @@ fn fact(r: &rusqlite::Row<'_>) -> rusqlite::Result<Fact> {
                 },
             })
         }
-        "ticked" => Fact::Ticked(r.get(3)?),
         "touch" => Fact::Contact(Contact {
             id: id()?,
             name: title()?,
@@ -354,8 +352,6 @@ pub(super) const FEED: Read<Fact> = read(
             param("end", ParamTy::Text),
             param("week_end", ParamTy::Text),
             param("month_end", ParamTy::Text),
-            param("start_ms", ParamTy::Int),
-            param("end_ms", ParamTy::Int),
             param("now", ParamTy::Int),
             param("now_utc", ParamTy::Text),
             param("now_text", ParamTy::Text),

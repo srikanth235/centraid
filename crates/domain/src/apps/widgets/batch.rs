@@ -5,7 +5,6 @@ use super::{
 };
 use crate::{
     civil::{civil_minute, day_start, shift_day},
-    glance::instant_ms,
     read::Args,
 };
 use centraid_vault::{
@@ -135,8 +134,6 @@ impl<'a> Batch<'a> {
             .text("end", start(&tomorrow)?)
             .text("week_end", start(&week)?)
             .text("month_end", start(&month)?)
-            .int("start_ms", instant_ms(&day, clock.zone).ok()?)
-            .int("end_ms", instant_ms(&tomorrow, clock.zone).ok()?)
             .int("now", clock.now)
             .text("now_utc", format_iso_ms(clock.now))
             .text("now_text", civil_minute(clock.zone.zoned_parts(clock.now)))

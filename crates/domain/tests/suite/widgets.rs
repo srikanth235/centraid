@@ -87,7 +87,7 @@ fn my_day_changes_with_the_day_and_never_shows_a_figure_that_is_off() {
         "task.add",
         json!({"title":"Pay the electricity bill","due":"2026-06-15"}),
     );
-    w.ok("task.add", json!({"title":"Old one","due":"2026-06-10"}));
+    let old = w.made("task.add", json!({"title":"Old one","due":"2026-06-10"}));
     let mut saved = Saved::preview("My day".into(), widgets::my_day());
 
     let morning = drawn(&w, &utc("08:10"), &saved);
@@ -122,11 +122,15 @@ fn my_day_changes_with_the_day_and_never_shows_a_figure_that_is_off() {
     let evening = drawn(&w, &utc("20:40"), &saved);
     assert_eq!(evening.ground, "night");
     assert_eq!(evening.answer, "5 left today");
-    assert_eq!(evening.note, "0 of 2 reminders ticked");
+    assert_eq!(evening.note, "2 reminders, 2 doses, 1 payment");
     assert_eq!(evening.rows[0].text, "Tomorrow starts at 09:30");
     w.ok("task.complete", json!({"id":bill}));
     let ticked = drawn(&w, &utc("20:40"), &saved);
     assert!(ticked.answer.starts_with("4 left"), "{ticked:?}");
+    w.ok("task.complete", json!({"id":old}));
+    let done = drawn(&w, &utc("20:40"), &saved);
+    assert_eq!(done.answer, "3 left today");
+    assert_eq!(done.note, "2 doses, 1 payment");
 
     saved.recipe.show_amounts = true;
     saved.recipe.parts.retain(|p| p.source == Source::Payments);
@@ -548,8 +552,14 @@ fn spending_says_no_figure_until_amounts_are_on() {
     );
     let mut saved = one(Source::Spending, None);
     assert_eq!(drawn(&w, &utc("10:00"), &saved).answer, "Nothing spent yet");
+    w.ok(
+        "txn.add",
+        json!({"account_id":account,"posted_on":"2026-06-15","amount_minor":-20_000,"title":"Shop"}),
+    );
+    let first = drawn(&w, &utc("10:00"), &saved);
+    assert_eq!(first.note, "Nothing spent the week before");
     for (day, minor) in [
-        ("2026-06-15", -40_000),
+        ("2026-06-15", -20_000),
         ("2026-06-10", -100_000),
         ("2026-06-04", -230_000),
         ("2026-06-11", 990_000),

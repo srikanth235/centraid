@@ -1023,7 +1023,11 @@ impl<'f> Pen<'f, '_> {
         };
         self.view.drawing = Drawing::Bars;
         self.view.label = "Last 7 days".into();
-        self.view.note = self.spending_words(week, before, currency);
+        self.view.note = if before == 0 {
+            "Nothing spent the week before".into()
+        } else {
+            self.spending_words(week, before, currency)
+        };
         if self.recipe.show_amounts {
             self.view.answer = money(week, currency);
         }

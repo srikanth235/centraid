@@ -152,7 +152,3 @@ SELECT * FROM (
  WHERE :events AND o.starts>=date(:day,'-8 days') AND o.starts<date(:until,'+1 day')
  AND t.status<>'cancelled' AND e.deleted_at IS NULL AND (e.parent_id IS NULL OR instr(:hidden,e.parent_id)=0) LIMIT 64
 )
-UNION ALL
-SELECT 'ticked',NULL,NULL,count(*),NULL,NULL,NULL,NULL,NULL,NULL,NULL
-FROM task t INDEXED BY task_by_done CROSS JOIN entity e ON e.id=t.id
-WHERE :reminders AND t.status='done' AND t.done_at>=:start_ms AND t.done_at<:end_ms AND e.deleted_at IS NULL
