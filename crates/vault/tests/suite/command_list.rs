@@ -33,7 +33,7 @@ fn the_command_list_is_the_registry() {
 
 /// The groups a command is named under besides an entity kind: the shared verbs' own, the tables
 /// a command writes with no kind of their own, and the followed stores.
-const GROUPS: [&str; 21] = [
+const GROUPS: [&str; 22] = [
     "alert",
     "blob",
     "budget",
@@ -55,11 +55,12 @@ const GROUPS: [&str; 21] = [
     "tag",
     "transaction",
     "vault",
+    "water",
 ];
 
 /// The closed list of verbs. A new verb is a decision of its own: it is added here, in the change
 /// that adds the command.
-const VERBS: [&str; 129] = [
+const VERBS: [&str; 128] = [
     "add",
     "add_date",
     "add_guest",
@@ -121,7 +122,6 @@ const VERBS: [&str; 129] = [
     "locate",
     "mark_gone",
     "mark_read",
-    "log",
     "mark_unlock_failed",
     "mark_unlocked",
     "mark_used",
