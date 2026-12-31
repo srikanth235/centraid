@@ -668,11 +668,8 @@ fn build_where_rules(
                     gbnf_str(&col.name)
                 ));
             }
-            ColType::LinkRef(target_kind) => {
-                let accepts = |kind: &str| {
-                    kind == target_kind
-                        || (table.name == "task" && col.name == "parent_id" && kind == "task_list")
-                };
+            ColType::LinkRef(targets) => {
+                let accepts = |kind: &str| targets.contains(&kind);
                 let link_handles = matching_handles_with_prev(matches, prev_results, accepts);
                 let link_allow_it = focus_kind.is_some_and(accepts);
                 let link_ref_rule = pools.intern_ref(link_handles, link_allow_it);
@@ -876,6 +873,9 @@ fn do_field_value_rule(
             format!(r#""[" {row} (", " {row})* "]""#)
         }
         FieldType::EntityRef | FieldType::Set => {
+            if field.name == "section_id" {
+                return "ref-str".to_owned();
+            }
             let handles = matching_handles_with_prev(matches, prev_results, |mk| {
                 reference_accepts(op, &field.name, mk)
             });

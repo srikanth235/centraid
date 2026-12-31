@@ -1490,7 +1490,7 @@ mod tests {
             "do(task.add(title='Pay rent', rule='FREQ=WEEKLY"
         ));
         assert!(!in_quoted_string(
-            "do(workout.add(starts=at('today'), type='run"
+            "do(workout.add(starts=at('today'), kind='run"
         ));
         assert!(!in_quoted_string("OPEN(\"locker.wall"));
         assert!(in_quoted_string("do(task.add(title='Pay rent"));

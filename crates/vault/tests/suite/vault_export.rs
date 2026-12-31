@@ -122,7 +122,7 @@ fn seeded() -> (World, Vec<u8>, Vec<u8>) {
     );
     w.ok(
         "note.add",
-        json!({ "title": "Boat", "body": "Plans for a boat #sea", "notebook_id": book }),
+        json!({ "title": "Boat", "body": "Plans for a boat #sea", "parent_id": book }),
     );
     w.ok("note.add", json!({ "title": "Loose", "body": "No book" }));
     w.ok(
@@ -152,7 +152,7 @@ fn seeded() -> (World, Vec<u8>, Vec<u8>) {
     );
     w.ok(
         "workout.add",
-        json!({ "type": "run", "starts": "2026-03-04", "moving_s": 1_800 }),
+        json!({ "kind": "run", "starts": "2026-03-04", "moving_s": 1_800 }),
     );
     w.ok(
         "reading.add",
@@ -168,7 +168,7 @@ fn seeded() -> (World, Vec<u8>, Vec<u8>) {
     w.ok(
         "document.add",
         json!({ "title": "Receipt.pdf", "blob": hash, "media_type": "application/pdf",
-                "folder_id": folder }),
+                "parent_id": folder }),
     );
     let jpg: Vec<u8> = (0..70_000_u32).map(|n| (n % 241) as u8).collect();
     let hash = w.stage(&jpg);
@@ -923,7 +923,7 @@ fn notebook_paths_cannot_replace_a_markdown_file_or_its_attachment_directory() {
         let nested = || {
             w.id(
                 "note.add",
-                json!({"title":"Week","body":"Weekend","notebook_id":notebook}),
+                json!({"title":"Week","body":"Weekend","parent_id":notebook}),
             )
         };
         let root = || {
@@ -941,7 +941,7 @@ fn notebook_paths_cannot_replace_a_markdown_file_or_its_attachment_directory() {
         w.ok("link.add", json!({"a":first,"b":second}));
         w.id(
             "note.add",
-            json!({"title":"Friday","body":"Review","notebook_id":notebook}),
+            json!({"title":"Friday","body":"Review","parent_id":notebook}),
         );
         let assets = w.id(
             "container.add",
@@ -949,7 +949,7 @@ fn notebook_paths_cannot_replace_a_markdown_file_or_its_attachment_directory() {
         );
         w.id(
             "note.add",
-            json!({"title":"Day","body":"Walk","notebook_id":assets}),
+            json!({"title":"Day","body":"Walk","parent_id":assets}),
         );
         w.note_with_asset("Trip", "view.png", b"the image");
         let (file, folder) = if root_first {
@@ -1004,7 +1004,7 @@ fn document_directories_and_missing_files_report_have_separate_paths() {
         let blob = w.stage(data);
         w.id(
             "document.add",
-            json!({"title":title,"folder_id":folder,"blob":blob,"media_type":"text/plain"}),
+            json!({"title":title,"parent_id":folder,"blob":blob,"media_type":"text/plain"}),
         );
         blob
     };
@@ -1049,7 +1049,7 @@ fn files_held_by_each_allowed_owner_are_in_the_full_archive_only() {
         let blob = w.stage(format!("held by {kind}").as_bytes());
         w.id(
             "document.add",
-            json!({"title":"Cycle.m4a","blob":blob,"media_type":"audio/mp4","home":owner}),
+            json!({"title":"Cycle.m4a","blob":blob,"media_type":"audio/mp4","parent_id":owner}),
         );
     }
     let writes = w.writes();
@@ -1087,7 +1087,7 @@ fn duplicate_owner_titles_keep_separate_originals_and_only_live_owners_are_expor
         let blob = w.stage(contents);
         w.id(
             "document.add",
-            json!({"title":"Cycle.m4a","blob":blob,"media_type":"audio/mp4","home":home}),
+            json!({"title":"Cycle.m4a","blob":blob,"media_type":"audio/mp4","parent_id":home}),
         );
         blob
     };

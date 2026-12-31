@@ -113,6 +113,61 @@ pub const KIND_SPECS: [KindSpec; Kind::ALL.len()] = [
     KindSpec::new(Kind::TaskFilter, KindGroup::Own, false, true, true, false),
     KindSpec::new(Kind::Widget, KindGroup::Own, false, true, true, false),
 ];
+impl Kind {
+    #[must_use]
+    pub const fn parent_kinds(self) -> &'static [&'static str] {
+        match self {
+            Self::Category => &["category"],
+            Self::Document => &[
+                "transaction",
+                "event",
+                "workout",
+                "note",
+                "task",
+                "person",
+                "folder",
+            ],
+            Self::Event => &["calendar"],
+            Self::Folder => &["folder"],
+            Self::Goal => &["account"],
+            Self::Note => &["notebook"],
+            Self::Notebook => &["notebook"],
+            Self::Photo => &["transaction", "event", "workout", "note", "task", "person"],
+            Self::Tag => &["tag"],
+            Self::Task => &["task_list", "task"],
+            Self::TouchKind => &["touch_kind"],
+            Self::WorkoutKind => &["workout_kind"],
+            _ => &[],
+        }
+    }
+    #[must_use]
+    pub const fn shallow_parent_kinds(self) -> &'static [&'static str] {
+        match self {
+            Self::Task => &["task"],
+            _ => &[],
+        }
+    }
+}
+
+pub const PARENT_KINDS: [&str; 15] = [
+    "account",
+    "calendar",
+    "category",
+    "event",
+    "folder",
+    "note",
+    "notebook",
+    "person",
+    "tag",
+    "task",
+    "task_list",
+    "touch_kind",
+    "transaction",
+    "workout",
+    "workout_kind",
+];
+
+pub const CONTAINER_PARENT_KINDS: [&str; 2] = ["folder", "notebook"];
 
 codes! { Rel, 8;
     Contains => "contains",

@@ -902,13 +902,12 @@ pub const READS: &[ReadDecl] = &[
 
 pub const KINDS: &[KindDecl] = &[
     KindDecl::new(
-        "task",
+        centraid_vault::model::Kind::Task,
         "reminders",
         "task",
         "tasks",
         Trash::Listed("reminders.trash"),
     )
-    .sits_in(&["task_list", "task"])
     .takes_captures()
     .holds(&["task", "photo", "document"], &["entity.held_counts"])
     .footers(&[
@@ -924,7 +923,7 @@ pub const KINDS: &[KindDecl] = &[
     })
     .shares(Share::Payload(plain)),
     KindDecl::new(
-        "task_list",
+        centraid_vault::model::Kind::TaskList,
         "reminders",
         "task list",
         "task lists",
@@ -933,7 +932,7 @@ pub const KINDS: &[KindDecl] = &[
     .holds(&["task"], &["entity.held_counts"])
     .exports(Export::Within("task")),
     KindDecl::new(
-        "task_filter",
+        centraid_vault::model::Kind::TaskFilter,
         "reminders",
         "filter",
         "filters",

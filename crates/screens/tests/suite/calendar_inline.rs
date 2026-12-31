@@ -552,7 +552,7 @@ fn only_a_members_own_solo_event_can_be_changed_inline() {
     let solo = event(
         &h,
         "solo",
-        json!({"calendar_id":own["id"],"guests":[{"person_id":me,"organizer":true}]}),
+        json!({"parent_id":own["id"],"guests":[{"person_id":me,"organizer":true}]}),
     );
     let shown = page(&h, &solo);
     let before = read(&h, &calendar::GUESTS, &Args::new().text("event_id", &solo));
@@ -691,7 +691,7 @@ fn imports_phone_events_and_local_events_in_followed_calendars_keep_the_full_for
         json!({"title":"Public holiday","starts":"2027-01-02T09:00","timing":"floating"}),
     );
     assert_form_only(&h, &page(&h, &source));
-    let id = event(&h, "local", json!({"calendar_id":calendar}));
+    let id = event(&h, "local", json!({"parent_id":calendar}));
     assert_form_only(&h, &page(&h, &id));
 }
 
@@ -745,7 +745,7 @@ fn losing_eligibility_refuses_an_open_edit_and_keeps_the_draft_while_discard_is_
             json!({"kind":"calendar","title":"Personal"}),
             "calendar",
         );
-        let id = event(&h, "solo", json!({"calendar_id":cal["id"]}));
+        let id = event(&h, "solo", json!({"parent_id":cal["id"]}));
         let shown = page(&h, &id);
         let typed = last(send(&h, &shown, field(&shown, key, 1, "Keep my draft")));
         let revision = || {

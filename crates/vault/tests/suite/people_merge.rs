@@ -302,7 +302,7 @@ fn every_link_edge_and_mention_goes_to_the_survivor_with_no_duplicate_either_way
         id_of(
             &w.ok(
                 "note.add",
-                json!({ "title": title, "body": body, "notebook_id": notebook }),
+                json!({ "title": title, "body": body, "parent_id": notebook }),
             ),
             "id",
         )

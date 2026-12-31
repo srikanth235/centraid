@@ -11,7 +11,7 @@ pub enum ColType {
     Date,
     Bool,
     Enum(&'static [&'static str]),
-    LinkRef(&'static str),
+    LinkRef(&'static [&'static str]),
 }
 
 impl ColType {
@@ -33,7 +33,7 @@ impl ColType {
                 | Self::Bool
                 | Self::Date
                 | Self::Text
-                | Self::LinkRef("account" | "category")
+                | Self::LinkRef(["account" | "category"])
         )
     }
 
@@ -90,9 +90,11 @@ pub fn table_from_kind(kind: &View) -> TableDef {
 
     match kind.name_source {
         ("entity", "title") => push_col("title".to_owned(), ColType::Text, None),
-        ("budget", "category_id") => {
-            push_col("category_id".to_owned(), ColType::LinkRef("category"), None)
-        }
+        ("budget", "category_id") => push_col(
+            "category_id".to_owned(),
+            ColType::LinkRef(&["category"]),
+            None,
+        ),
         ("rule", "match_text") => push_col("match_text".to_owned(), ColType::Text, None),
         _ => {}
     }
@@ -133,12 +135,13 @@ pub fn table_from_kind(kind: &View) -> TableDef {
 
     for field in kind.fields {
         let ty = match field.kind {
-            "text" if field.name == "category_id" => ColType::LinkRef("category"),
-            "text" if field.name == "account_id" => ColType::LinkRef("account"),
-            "text" if field.name == "parent_id" && kind.id == "category" => {
-                ColType::LinkRef("category")
+            "text" if field.name == "category_id" => ColType::LinkRef(&["category"]),
+            "text" if field.name == "account_id" => ColType::LinkRef(&["account"]),
+            "text" if field.name == "parent_id" => {
+                let child =
+                    crate::model::Kind::parse(kind.id).expect("owner fields belong to entities");
+                ColType::LinkRef(child.parent_kinds())
             }
-            "text" if field.name == "parent_id" => ColType::LinkRef("area"),
             "number" => ColType::Number,
             "money" => ColType::Money,
             "bool" => ColType::Bool,
@@ -151,11 +154,15 @@ pub fn table_from_kind(kind: &View) -> TableDef {
 
     for link in kind.links {
         if let Some(col_name) = link.column {
-            push_col(col_name.to_owned(), ColType::LinkRef(link.kind), None);
+            push_col(
+                col_name.to_owned(),
+                ColType::LinkRef(std::slice::from_ref(&link.kind)),
+                None,
+            );
         }
     }
     if matches!(kind.id, "photo" | "event") {
-        push_col("place_id".to_owned(), ColType::LinkRef("place"), None);
+        push_col("place_id".to_owned(), ColType::LinkRef(&["place"]), None);
     }
 
     let searchable = kind.id != "measurement";

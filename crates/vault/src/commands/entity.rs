@@ -401,13 +401,10 @@ pub(crate) fn home_refusal(
         if kind.spec().may_be_top {
             return Ok(None);
         }
-        let homes: Vec<String> = connection
-            .prepare_cached("SELECT home_kind FROM home_shape WHERE kind = ?1 ORDER BY home_kind")?
-            .query_map([kind.as_str()], |row| row.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        let homes: Vec<String> = homes
+        let homes: Vec<String> = kind
+            .parent_kinds()
             .iter()
-            .map(|home| Kind::parse(home).map_or_else(|| home.clone(), Kind::noun))
+            .map(|home| Kind::parse(home).map_or_else(|| home.to_string(), Kind::noun))
             .collect();
         return Ok(Some(format!(
             "That {} has to go in a {}.",
@@ -420,12 +417,7 @@ pub(crate) fn home_refusal(
         Err(sentence) => return Ok(Some(sentence)),
     };
     let parent_bytes = crate::id::parse_id_bytes(parent_id)?;
-    let allowed: bool = connection.query_row(
-        "SELECT EXISTS (SELECT 1 FROM home_shape WHERE kind = ?1 AND home_kind = ?2)",
-        [kind.as_str(), parent.kind.as_str()],
-        |row| row.get(0),
-    )?;
-    if !allowed {
+    if !kind.parent_kinds().contains(&parent.kind.as_str()) {
         return Ok(Some(format!(
             "That {} can’t go inside a {}.",
             kind.noun(),
@@ -447,14 +439,7 @@ pub(crate) fn home_refusal(
             ));
         }
     }
-    let shallow = |kind: &str, home: &str| -> Result<bool> {
-        Ok(connection.query_row(
-            "SELECT EXISTS (SELECT 1 FROM home_shape WHERE kind = ?1 AND home_kind = ?2 AND shallow = 1)",
-            [kind, home],
-            |row| row.get(0),
-        )?)
-    };
-    if shallow(kind.as_str(), parent.kind.as_str())? {
+    if kind.shallow_parent_kinds().contains(&parent.kind.as_str()) {
         let parent_is_nested: bool = connection.query_row(
             "SELECT EXISTS (SELECT 1 FROM entity p JOIN home_shape h
                               ON h.kind = p.kind AND h.home_kind = p.parent_kind AND h.shallow = 1

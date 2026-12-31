@@ -48,6 +48,14 @@ pub struct View {
     pub search: Option<&'static str>,
 }
 
+const PARENT: ViewField = ViewField {
+    name: "parent_id",
+    kind: "text",
+    source: ("entity", "parent_id"),
+    unit: None,
+    values: &[],
+};
+
 /// The combined record views in display order.
 pub const KINDS: &[View] = &[
     View {
@@ -138,6 +146,7 @@ pub const KINDS: &[View] = &[
         name_source: ("entity", "title"),
         date: Some(("starts", ("event", "starts"))),
         fields: &[
+            PARENT,
             ViewField {
                 name: "status",
                 kind: "enum",
@@ -188,6 +197,7 @@ pub const KINDS: &[View] = &[
         name_source: ("entity", "title"),
         date: Some(("due", ("task", "due"))),
         fields: &[
+            PARENT,
             ViewField {
                 name: "status",
                 kind: "enum",
@@ -228,7 +238,7 @@ pub const KINDS: &[View] = &[
             ViewLink {
                 kind: "task",
                 label: "subtasks",
-                column: Some("parent_id"),
+                column: None,
                 via: "subtask",
             },
             ViewLink {
@@ -259,6 +269,7 @@ pub const KINDS: &[View] = &[
         name_source: ("entity", "title"),
         date: Some(("created_at", ("entity", "created_at"))),
         fields: &[
+            PARENT,
             ViewField {
                 name: "body",
                 kind: "text",
@@ -285,7 +296,7 @@ pub const KINDS: &[View] = &[
             ViewLink {
                 kind: "notebook",
                 label: "notebook",
-                column: Some("notebook_id"),
+                column: None,
                 via: "entry",
             },
             ViewLink {
@@ -310,6 +321,7 @@ pub const KINDS: &[View] = &[
         name_source: ("entity", "title"),
         date: Some(("created_at", ("entity", "created_at"))),
         fields: &[
+            PARENT,
             ViewField {
                 name: "expires_on",
                 kind: "date",
@@ -328,7 +340,7 @@ pub const KINDS: &[View] = &[
         links: &[ViewLink {
             kind: "folder",
             label: "folder",
-            column: Some("folder_id"),
+            column: None,
             via: "folder_column",
         }],
         trash: true,
@@ -345,13 +357,16 @@ pub const KINDS: &[View] = &[
         pk: "id",
         name_source: ("entity", "title"),
         date: Some(("taken_at", ("photo", "taken_at"))),
-        fields: &[ViewField {
-            name: "starred",
-            kind: "bool",
-            source: ("entity", "starred_at"),
-            unit: None,
-            values: &[],
-        }],
+        fields: &[
+            PARENT,
+            ViewField {
+                name: "starred",
+                kind: "bool",
+                source: ("entity", "starred_at"),
+                unit: None,
+                values: &[],
+            },
+        ],
         links: &[
             ViewLink {
                 kind: "album",
@@ -453,7 +468,7 @@ pub const KINDS: &[View] = &[
         pk: "id",
         name_source: ("entity", "title"),
         date: None,
-        fields: &[],
+        fields: &[PARENT],
         links: &[ViewLink {
             kind: "note",
             label: "notes",
@@ -474,7 +489,7 @@ pub const KINDS: &[View] = &[
         pk: "id",
         name_source: ("entity", "title"),
         date: None,
-        fields: &[],
+        fields: &[PARENT],
         links: &[ViewLink {
             kind: "document",
             label: "documents",
@@ -495,13 +510,7 @@ pub const KINDS: &[View] = &[
         pk: "id",
         name_source: ("entity", "title"),
         date: None,
-        fields: &[ViewField {
-            name: "parent_id",
-            kind: "text",
-            source: ("entity", "parent_id"),
-            unit: None,
-            values: &[],
-        }],
+        fields: &[],
         links: &[ViewLink {
             kind: "task",
             label: "tasks",
@@ -614,6 +623,13 @@ pub const KINDS: &[View] = &[
         date: Some(("starts", ("activity", "starts"))),
         fields: &[
             ViewField {
+                name: "kind",
+                kind: "text",
+                source: ("activity", "type_id"),
+                unit: None,
+                values: &[],
+            },
+            ViewField {
                 name: "moving_s",
                 kind: "number",
                 source: ("activity", "moving_s"),
@@ -724,13 +740,7 @@ pub const KINDS: &[View] = &[
                 unit: None,
                 values: &[],
             },
-            ViewField {
-                name: "parent_id",
-                kind: "text",
-                source: ("entity", "parent_id"),
-                unit: None,
-                values: &[],
-            },
+            PARENT,
         ],
         links: &[],
         trash: false,

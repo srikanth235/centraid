@@ -306,7 +306,7 @@ pub struct RecentTouch {
     pub id: String,
     pub starts: String,
     pub notes: Option<String>,
-    pub kind_title: Option<String>,
+    pub kind: Option<String>,
     pub person_id: String,
     pub person_name: String,
 }
@@ -317,7 +317,7 @@ impl RecentTouch {
             id: id(row, "id")?,
             starts: instant(row, "starts")?,
             notes: row.get("notes")?,
-            kind_title: row.get("kind_title")?,
+            kind: row.get("kind")?,
             person_id: id(row, "person_id")?,
             person_name: row.get("person_name")?,
         })
@@ -671,7 +671,7 @@ pub const RECENT_TOUCHES: Read<RecentTouch> = read(
     ReadDecl {
         name: "people.recent_touches",
         shape: Shape::PagedList,
-        sql: "SELECT t.id AS id, t.starts AS starts, t.notes AS notes, k.title AS kind_title, \
+        sql: "SELECT t.id AS id, t.starts AS starts, t.notes AS notes, k.title AS kind, \
                      x.to_id AS person_id, pe.title AS person_name \
               FROM activity t INDEXED BY activity_by_start \
               CROSS JOIN edge x ON x.from_id = t.id AND x.rel = 'with' \
@@ -699,7 +699,7 @@ pub const TOUCH_BY_ID: Read<RecentTouch> = read(
     ReadDecl {
         name: "people.touch_by_id",
         shape: Shape::PagedList,
-        sql: "SELECT t.id AS id, t.starts AS starts, t.notes AS notes, k.title AS kind_title, \
+        sql: "SELECT t.id AS id, t.starts AS starts, t.notes AS notes, k.title AS kind, \
                      x.to_id AS person_id, pe.title AS person_name \
               FROM activity t \
               CROSS JOIN edge x ON x.from_id = t.id AND x.rel = 'with' \
@@ -1414,7 +1414,7 @@ pub const READS: &[ReadDecl] = &[
 
 pub const KINDS: &[KindDecl] = &[
     KindDecl::new(
-        "person",
+        centraid_vault::model::Kind::Person,
         "people",
         "person",
         "people",
@@ -1438,7 +1438,7 @@ pub const KINDS: &[KindDecl] = &[
     })
     .shares(Share::Payload(plain)),
     KindDecl::new(
-        "touch",
+        centraid_vault::model::Kind::Touch,
         "people",
         "catch-up",
         "catch-ups",
@@ -1447,22 +1447,21 @@ pub const KINDS: &[KindDecl] = &[
     .footers(&[Footer::Linked, Footer::MentionedIn])
     .shares(Share::Payload(plain)),
     KindDecl::new(
-        "list",
+        centraid_vault::model::Kind::List,
         "people",
         "list",
         "lists",
         Trash::Listed("people.trash"),
     ),
     KindDecl::new(
-        "touch_kind",
+        centraid_vault::model::Kind::TouchKind,
         "people",
         "catch-up type",
         "catch-up types",
         Trash::Purged("a type is purged outright; a catch-up cannot sit on one that is gone"),
-    )
-    .sits_in(&["touch_kind"]),
+    ),
     KindDecl::new(
-        "relation",
+        centraid_vault::model::Kind::Relation,
         "people",
         "relationship",
         "relationships",

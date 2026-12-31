@@ -159,7 +159,7 @@ fn next_event(
         .filter(|event| event.item.at.len() > 10)
         .filter(|event| {
             event
-                .calendar_id
+                .parent_id
                 .as_ref()
                 .is_none_or(|id| !hidden_calendars.contains(id))
         })

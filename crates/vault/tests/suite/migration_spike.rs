@@ -242,14 +242,14 @@ fn entity_table_rebuild_preserves_all_children_edges_revisions_and_schema_digest
             "title": "Receipt",
             "blob": &doc_hash,
             "media_type": "application/pdf",
-            "home": &txn
+            "parent_id": &txn
         }),
     );
     let img_hash = store.put(b"jpeg-bytes").expect("img bytes");
     sv.ok("blob.stage", json!({ "hash": &img_hash, "size": 10 }));
     sv.ok(
         "photo.add",
-        json!({ "blob": &img_hash, "media_type": "image/jpeg", "home": &txn }),
+        json!({ "blob": &img_hash, "media_type": "image/jpeg", "parent_id": &txn }),
     );
     sv.ok(
         "locker.add_item",

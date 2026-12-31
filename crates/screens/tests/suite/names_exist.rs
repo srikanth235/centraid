@@ -129,7 +129,7 @@ fn renaming_to_a_name_that_exists_offers_to_merge_the_two() {
     let note = made(
         &handle,
         "note.add",
-        json!({ "title": "Lisbon", "body": "Pack", "notebook_id": trips }),
+        json!({ "title": "Lisbon", "body": "Pack", "parent_id": trips }),
     );
     let form = open(&handle, &format!("rename/{trips}"));
     assert!(!rendered(&form).contains("already exists"));
@@ -159,7 +159,7 @@ fn every_kind_picked_by_name_is_merged_from_its_rename_sheet() {
             made(
                 &handle,
                 "workout.add",
-                json!({ "type": title, "starts": "2026-11-24T10:00:00.000Z" }),
+                json!({ "kind": title, "starts": "2026-11-24T10:00:00.000Z" }),
             );
             named(&handle, kind, title).remove(0)
         }

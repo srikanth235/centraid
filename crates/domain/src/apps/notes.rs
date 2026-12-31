@@ -717,13 +717,12 @@ pub const READS: &[ReadDecl] = &[
 
 pub const KINDS: &[KindDecl] = &[
     KindDecl::new(
-        "note",
+        centraid_vault::model::Kind::Note,
         "notes",
         "note",
         "notes",
         Trash::Listed("notes.trash"),
     )
-    .sits_in(&["notebook"])
     .takes_captures()
     .holds(&["photo", "document"], &["entity.held_counts"])
     .footers(&[
@@ -738,13 +737,12 @@ pub const KINDS: &[KindDecl] = &[
     })
     .shares(Share::Payload(plain)),
     KindDecl::new(
-        "notebook",
+        centraid_vault::model::Kind::Notebook,
         "notes",
         "notebook",
         "notebooks",
         Trash::Listed("notes.trash"),
     )
-    .sits_in(&["notebook"])
     .holds(&["note", "notebook"], &["entity.held_counts"])
     .exports(Export::Within("note")),
 ];

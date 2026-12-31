@@ -110,7 +110,7 @@ fn document(w: &World, title: &str, seed: &str, folder: Option<&str>) -> String 
     id_of(&w.ok(
         "document.add",
         json!({ "title": title, "blob": bytes(w, seed), "media_type": "application/pdf",
-                 "folder_id": folder }),
+                 "parent_id": folder }),
     ))
 }
 
@@ -206,7 +206,7 @@ fn a_document_is_refused_with_a_sentence_and_an_upload_is_an_arrival() {
     let sentence = w.refused(
         "document.add",
         json!({ "title": "Late", "blob": bytes(&w, "x"), "media_type": "text/plain",
-                 "folder_id": taxes }),
+                 "parent_id": taxes }),
     );
     assert!(
         sentence.contains("Restore “Taxes” from Trash first."),
@@ -224,9 +224,12 @@ fn a_document_is_refused_with_a_sentence_and_an_upload_is_an_arrival() {
     let sentence = w.refused(
         "document.add",
         json!({ "title": "Wrong", "blob": bytes(&w, "x"), "media_type": "text/plain",
-                 "folder_id": list }),
+                 "parent_id": list }),
     );
-    assert!(sentence.contains("does not go inside"), "{sentence}");
+    assert!(
+        sentence.contains("That document can’t go inside"),
+        "{sentence}"
+    );
     // An upload says where it came from, in both columns or neither, and makes no origin.
     let id = id_of(&w.ok(
         "document.add",
@@ -1713,7 +1716,7 @@ fn captures_use_one_home_and_preserve_provenance_when_filed_or_albumed() {
             "title": "Coffee Invoice",
             "blob": bytes(&w, "invoice-pdf"),
             "media_type": "application/pdf",
-            "home": &txn,
+            "parent_id": &txn,
         }),
     ));
     let captured_photo = id_of(&w.ok(
@@ -1721,7 +1724,7 @@ fn captures_use_one_home_and_preserve_provenance_when_filed_or_albumed() {
         json!({
             "blob": bytes(&w, "receipt-jpg"),
             "media_type": "image/jpeg",
-            "home": &txn,
+            "parent_id": &txn,
         }),
     ));
 
@@ -2218,7 +2221,7 @@ fn an_undo_brings_a_holder_and_what_it_held_back_in_any_order() {
     let calendar = w.container("calendar", "Family");
     let event = id_of(&w.ok(
         "event.add",
-        json!({ "title": "Birthday", "starts": "2026-03-05", "calendar_id": calendar }),
+        json!({ "title": "Birthday", "starts": "2026-03-05", "parent_id": calendar }),
     ));
     trash_then_undo_backwards(&w, &calendar, &[event]);
 
@@ -2230,7 +2233,7 @@ fn an_undo_brings_a_holder_and_what_it_held_back_in_any_order() {
     let notebook = w.container("notebook", "Ideas");
     let note = id_of(&w.ok(
         "note.add",
-        json!({ "title": "One", "body": "text", "notebook_id": notebook }),
+        json!({ "title": "One", "body": "text", "parent_id": notebook }),
     ));
     trash_then_undo_backwards(&w, &notebook, &[note]);
 
@@ -2266,7 +2269,7 @@ fn what_is_held_by_a_trashed_holder_is_still_not_restored_without_it() {
     let calendar = w.container("calendar", "Family");
     let event = id_of(&w.ok(
         "event.add",
-        json!({ "title": "Birthday", "starts": "2026-03-05", "calendar_id": calendar }),
+        json!({ "title": "Birthday", "starts": "2026-03-05", "parent_id": calendar }),
     ));
     w.ok("entity.trash", json!({ "id": calendar }));
     for input in [json!({ "id": event }), json!({ "ids": [event] })] {

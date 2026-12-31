@@ -1177,10 +1177,7 @@ impl RoomScreen for TouchPage {
             .iter()
             .take(30)
             .map(|touch| {
-                let kind = touch
-                    .kind_title
-                    .clone()
-                    .unwrap_or_else(|| words::touch_kind(EN));
+                let kind = touch.kind.clone().unwrap_or_else(|| words::touch_kind(EN));
                 let meta = match touch.notes.as_deref().filter(|n| !n.is_empty()) {
                     Some(notes) => format!("{kind} · {notes}"),
                     None => kind,
@@ -2812,7 +2809,7 @@ impl TouchForm {
             .rows
             .first()
             .map_or(0, |head| head.seq);
-        self.was_kind = touch.kind_title.unwrap_or_default();
+        self.was_kind = touch.kind.unwrap_or_default();
         self.kind.clone_from(&self.was_kind);
         self.was_when = b.door.wall_time(&touch.starts).unwrap_or(touch.starts);
         self.was_note = touch.notes.unwrap_or_default();

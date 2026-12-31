@@ -151,7 +151,7 @@ fn a_new_event_shows_the_alert_it_starts_with_until_the_member_sets_another() {
     let shown = form("2026-12-11");
     let to = |calendar: &str| {
         change(
-            "field/calendar_id/choice",
+            "field/parent_id/choice",
             wire::room_change::Value::Option(calendar.to_owned()),
         )
     };

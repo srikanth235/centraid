@@ -370,7 +370,7 @@ impl Pages {
             json!({
                 "id": super::super::mint_uuid_v7(e.door.now_ms()),
                 "title": title,
-                "folder_id": open.file.parent_id,
+                "parent_id": open.file.parent_id,
                 "sources": sources,
             }),
         );

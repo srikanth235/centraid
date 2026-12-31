@@ -372,7 +372,7 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
     cmd(
         &handle,
         "workout.add",
-        json!({ "type": "run", "starts": "2026-11-26T07:00:00.000Z", "ends": "2026-11-26T07:30:00.000Z", "title": "Morning loop" }),
+        json!({ "kind": "run", "starts": "2026-11-26T07:00:00.000Z", "ends": "2026-11-26T07:30:00.000Z", "title": "Morning loop" }),
     );
     let health_txt = assert_ready(&open_root(&handle, "health"), "health");
     assert!(

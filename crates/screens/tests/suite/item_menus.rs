@@ -126,7 +126,7 @@ fn a_thing_has_one_menu_on_its_row_and_on_its_page() {
     let workout = made(
         &handle,
         "workout.add",
-        json!({ "title": "Morning run", "starts": "2026-11-24T07:00:00.000Z", "type": "Run" }),
+        json!({ "title": "Morning run", "starts": "2026-11-24T07:00:00.000Z", "kind": "Run" }),
     );
     let mut wrong = Vec::new();
     for (list, id, page) in [

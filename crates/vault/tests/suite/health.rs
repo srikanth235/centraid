@@ -132,7 +132,7 @@ fn a_member_names_a_new_kind_and_deletes_it_while_no_workout_uses_it() {
     let id = id_of(
         &w.ok(
             "workout.add",
-            json!({ "type": "aqua fit", "starts": "2026-03-04" }),
+            json!({ "kind": "aqua fit", "starts": "2026-03-04" }),
         ),
         "id",
     );
@@ -165,7 +165,7 @@ fn a_member_logs_a_workout_with_its_kind_place_notes_and_people_and_changes_it()
         &w.ok(
             "workout.add",
             json!({
-                "type": "run", "starts": "2026-03-04", "moving_s": 1_800, "distance_m": 5_000,
+                "kind": "run", "starts": "2026-03-04", "moving_s": 1_800, "distance_m": 5_000,
                 "place_id": park, "notes": "felt good", "people": [ada]
             }),
         ),
@@ -202,7 +202,7 @@ fn a_member_logs_a_workout_with_its_kind_place_notes_and_people_and_changes_it()
     w.ok(
         "workout.edit",
         json!({"id": id, "title": "Morning run", "distance_m": 5_500, "moving_s": null,
-               "people": [bo], "notes": null, "type": "pilates"}),
+               "people": [bo], "notes": null, "kind": "pilates"}),
     );
     assert_eq!(
         w.one::<String>(
@@ -274,7 +274,7 @@ fn whole_measures_take_integer_valued_floats_on_log_and_edit() {
     let w = World::new("health_whole");
     for (moving, heart) in [(json!(1800), json!(142)), (json!(1800.0), json!(142.0))] {
         let id = id_of(
-            &w.ok("workout.add", json!({"type": "run", "starts": "2026-03-04", "moving_s": moving, "heart_bpm": heart})),
+            &w.ok("workout.add", json!({"kind": "run", "starts": "2026-03-04", "moving_s": moving, "heart_bpm": heart})),
             "workout_id",
         );
         let read = |id: &str| -> (Option<i64>, Option<i64>) {
@@ -295,21 +295,52 @@ fn whole_measures_take_integer_valued_floats_on_log_and_edit() {
 }
 
 #[test]
+fn matching_custom_activity_kinds_stay_in_their_own_namespaces() {
+    let w = World::new("activity_kind_namespaces");
+    let ada = person(&w, "Ada");
+    let mut ids = Vec::new();
+    for kind in ["workout", "touch"] {
+        let result = w.ok(
+            &format!("{kind}.add"),
+            json!({
+                "kind": "Dance class", "starts": "2026-03-04T08:00:00Z", "people": [&ada]
+            }),
+        );
+        let id = id_of(&result, "id");
+        let check = |label: &str| {
+            let stored = w.one::<String>(
+                "SELECT a.kind || '|' || k.kind || '|' || k.title FROM activity a JOIN entity k ON k.id=a.type_id WHERE a.id=?1",
+                &[&id],
+            );
+            assert_eq!(stored, format!("{kind}|{kind}_kind|{label}"));
+        };
+        check("Dance class");
+        w.ok(
+            &format!("{kind}.edit"),
+            json!({"id": id, "kind": "Morning practice"}),
+        );
+        check("Morning practice");
+        ids.push(w.one::<String>("SELECT hex(type_id) FROM activity WHERE id=?1", &[&id]));
+    }
+    assert_ne!(ids[0], ids[1]);
+}
+
+#[test]
 fn what_happened_on_a_day_spans_workouts_and_touches_by_an_index_walk() {
     let w = World::new("health_day");
     let ada = person(&w, "Ada");
     w.ok(
         "workout.add",
-        json!({"type": "run", "starts": "2026-03-04T07:00:00Z", "distance_m": 5_300}),
+        json!({"kind": "run", "starts": "2026-03-04T07:00:00Z", "distance_m": 5_300}),
     );
     w.ok(
         "workout.add",
-        json!({"type": "walk", "starts": "2026-03-05T07:00:00Z"}),
+        json!({"kind": "walk", "starts": "2026-03-05T07:00:00Z"}),
     );
     let gone = id_of(
         &w.ok(
             "workout.add",
-            json!({"type": "swim", "starts": "2026-03-04T09:00:00Z"}),
+            json!({"kind": "swim", "starts": "2026-03-04T09:00:00Z"}),
         ),
         "id",
     );
@@ -1083,7 +1114,7 @@ fn a_watch_sync_adopts_the_workout_the_member_logged_and_keeps_their_figure() {
     let id = id_of(
         &w.ok(
             "workout.add",
-            json!({"type": "run", "starts": "2026-03-04T07:00:00Z", "distance_m": 4_000}),
+            json!({"kind": "run", "starts": "2026-03-04T07:00:00Z", "distance_m": 4_000}),
         ),
         "id",
     );
@@ -1291,11 +1322,11 @@ fn health_exports_totals_readings_and_workouts_as_csv_and_leaves_the_trash_out()
         )
         .contains("not a figure")
     );
-    let walk = id_of(&w.ok("workout.add", json!({"type": "run", "title": "=Run, fast", "starts": "2026-03-04T07:00:00Z", "ends": "2026-03-04T07:45:00Z", "distance_m": 5300, "people": [ada], "notes": "good"})), "id");
+    let walk = id_of(&w.ok("workout.add", json!({"kind": "run", "title": "=Run, fast", "starts": "2026-03-04T07:00:00Z", "ends": "2026-03-04T07:45:00Z", "distance_m": 5300, "people": [ada], "notes": "good"})), "id");
     let gone = id_of(
         &w.ok(
             "workout.add",
-            json!({"type": "walk", "starts": "2026-03-05T07:00:00Z"}),
+            json!({"kind": "walk", "starts": "2026-03-05T07:00:00Z"}),
         ),
         "id",
     );
@@ -1320,7 +1351,7 @@ fn health_exports_totals_readings_and_workouts_as_csv_and_leaves_the_trash_out()
     let early = id_of(
         &w.ok(
             "workout.add",
-            json!({"type": "run", "starts": "2026-03-05T22:00:00Z", "offset_min": 330}),
+            json!({"kind": "run", "starts": "2026-03-05T22:00:00Z", "offset_min": 330}),
         ),
         "id",
     );
@@ -1343,7 +1374,7 @@ fn health_exports_totals_readings_and_workouts_as_csv_and_leaves_the_trash_out()
 #[test]
 fn a_workout_keeps_its_earlier_versions_and_gives_one_back() {
     let w = World::new("health_versions");
-    let id = id_of(&w.ok("workout.add", json!({"type": "run", "starts": "2026-03-04T07:00:00Z", "distance_m": 5_000, "notes": "first"})), "id");
+    let id = id_of(&w.ok("workout.add", json!({"kind": "run", "starts": "2026-03-04T07:00:00Z", "distance_m": 5_000, "notes": "first"})), "id");
     w.ok(
         "workout.edit",
         json!({"id": id, "distance_m": 6_000, "notes": "second"}),
@@ -1776,7 +1807,7 @@ fn offset_min_and_sleep_on_persist_and_csv_uses_stored_offset() {
     w.ok(
         "workout.add",
         json!({
-            "type": "run",
+            "kind": "run",
             "starts": "2026-03-04T08:00:00Z",
             "offset_min": -300
         }),

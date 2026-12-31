@@ -3569,7 +3569,7 @@ fn automatic_cleanup_keeps_live_and_newly_retrashed_payments() {
 fn goal_savings_are_undoable_and_scale_once_on_correcting_the_account_currency() {
     let w = world("goal-history");
     let account = account_in(&w, "Wallet", "checking", "USD");
-    let goal=w.ok("goal.add",json!({"id":w.scratch.vault.ids().next(),"account_id":account,"currency":"USD","title":"Paris","target": "250.00","monthly": "8.00","starting": "50.00"}))["id"].as_str().unwrap().to_owned();
+    let goal=w.ok("goal.add",json!({"id":w.scratch.vault.ids().next(),"parent_id":account,"currency":"USD","title":"Paris","target": "250.00","monthly": "8.00","starting": "50.00"}))["id"].as_str().unwrap().to_owned();
     let entry = json!({"id":goal,"entry_id":w.scratch.vault.ids().next(),"day":"2026-10-23","amount": "20.00", "flow": "in"});
     w.ok("goal.record", entry.clone());
     let seq = w.one::<i64>("SELECT MAX(seq) FROM revision WHERE entity_id=?1", &[&goal]);

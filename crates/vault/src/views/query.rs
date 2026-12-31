@@ -187,7 +187,7 @@ impl Source {
                 "ltrim(coalesce(nullif(t.role,''),'') || coalesce(' · ' || coalesce(nullif(t.org,''), (SELECT group_concat(CASE WHEN nullif(po.role,'') IS NOT NULL AND nullif(po.org,'') IS NOT NULL THEN po.role || ' at ' || po.org ELSE coalesce(nullif(po.org,''), nullif(po.role,'')) END, ', ') FROM person_org po WHERE po.person_id=t.id)),'') || coalesce(' · met: ' || nullif(t.met,''),'') || coalesce(' · ' || (SELECT group_concat(CASE WHEN cp.label IS NOT NULL AND cp.label!='' THEN cp.kind || ' (' || cp.label || '): ' || cp.value ELSE cp.kind || ': ' || cp.value END, ', ') FROM contact_point cp WHERE cp.person_id=t.id),'') || coalesce(' · ' || (SELECT group_concat(coalesce(pd.label,pd.kind) || ': ' || pd.date, ', ') FROM person_date pd WHERE pd.person_id=t.id),'') || coalesce(' · last contact: ' || strftime('%Y-%m-%dT%H:%M:%fZ',t.contacted_at/1000.0,'unixepoch'),''),' ·')"
             }
             "workout" => {
-                "t.starts || ' · ' || coalesce(t.moving_s,0) || ' seconds' || CASE WHEN coalesce(t.distance_m,0)>0 THEN ' · ' || round(t.distance_m, 0) || ' m' ELSE '' END || CASE WHEN coalesce(t.energy_kcal,0)>0 THEN ' · ' || round(t.energy_kcal, 0) || ' kcal' ELSE '' END"
+                "(SELECT k.title FROM entity k WHERE k.id=t.type_id AND k.kind='workout_kind') || ' · ' || t.starts || ' · ' || coalesce(t.moving_s,0) || ' seconds' || CASE WHEN coalesce(t.distance_m,0)>0 THEN ' · ' || round(t.distance_m, 0) || ' m' ELSE '' END || CASE WHEN coalesce(t.energy_kcal,0)>0 THEN ' · ' || round(t.energy_kcal, 0) || ' kcal' ELSE '' END"
             }
             "account" => "t.currency || ' · ' || t.type",
             _ => "''",
@@ -376,6 +376,7 @@ fn field(kind: &View, key: &str, source: &Source) -> Result<Field> {
         (f.source.0, f.source.1, f.kind, f.unit)
     };
     let expr = match (kind.id, key, table, col) {
+        ("workout","kind","activity","type_id") => "(SELECT k.title FROM entity k WHERE k.id=t.type_id AND k.kind='workout_kind' AND k.deleted_at IS NULL)".into(),
         ("event","duration_min",_,_) => "(julianday(t.ends)-julianday(t.starts))*1440".into(),
         ("person",_,_,"last_touch_at") => "t.contacted_at".into(),
         ("person","org",_,_) => "coalesce(nullif(t.org,''), (SELECT group_concat(po.org, ' ') FROM person_org po WHERE po.person_id=t.id))".into(),
@@ -698,12 +699,24 @@ fn predicate_sql(
             ));
             continue;
         }
-        if name == "parent_id"
-            && kind.id == "task"
-            && let Some(id) = crate::id::parse_uuid_bytes(val)
-        {
-            let p = bind(values, Bind::Blob(id.to_vec()));
-            clauses.push(format!("e.parent_id={p} AND EXISTS (SELECT 1 FROM entity pe WHERE pe.id=e.parent_id AND pe.deleted_at IS NULL)"));
+        if name == "parent_id" {
+            field(kind, name, source)?;
+            if val.trim().is_empty() {
+                return Err("Choose a parent.".into());
+            }
+            if let Some(id) = crate::id::parse_uuid_bytes(val).or_else(|| {
+                crate::id::SEEDED_IDS
+                    .contains(&val.as_str())
+                    .then(|| crate::id::derive_id_bytes(val))
+            }) {
+                let p = bind(values, Bind::Blob(id.to_vec()));
+                clauses.push(format!("e.parent_id={p} AND EXISTS (SELECT 1 FROM entity pe WHERE pe.id=e.parent_id AND pe.deleted_at IS NULL)"));
+            } else {
+                let p = bind(values, Bind::Text(val.clone()));
+                clauses.push(format!(
+                    "EXISTS (SELECT 1 FROM entity pe WHERE pe.id=e.parent_id AND pe.deleted_at IS NULL AND replace(replace(pe.title,'’',''''),'‘','''')=replace(replace({p},'’',''''),'‘','''') COLLATE NOCASE)"
+                ));
+            }
             continue;
         }
         if name == "tag" && source.entity {
@@ -723,29 +736,6 @@ fn predicate_sql(
                 let p = bind(values, Bind::Text(val.clone()));
                 clauses.push(format!(
                     "EXISTS (SELECT 1 FROM edge ax INDEXED BY edge_reverse JOIN entity ae ON ae.id=ax.from_id AND ae.deleted_at IS NULL JOIN grouping ag ON ag.id=ae.id AND ag.kind='album' WHERE ax.to_id=e.id AND ax.rel='contains' AND instr(lower(replace(replace(ae.title,'’',''''),'‘','''')),lower(replace(replace({p},'’',''''),'‘','''')))>0)"
-                ));
-            }
-            continue;
-        }
-        if matches!(
-            (kind.id, name.as_str()),
-            ("note", "notebook_id") | ("document", "folder_id") | ("task", "parent_id")
-        ) {
-            let parent_kind = match (kind.id, name.as_str()) {
-                ("note", "notebook_id") => "pe.kind='notebook'",
-                ("document", "folder_id") => "pe.kind='folder'",
-                ("task", "parent_id") => "pe.kind IN ('task_list','task')",
-                _ => unreachable!(),
-            };
-            if let Some(id) = crate::id::parse_uuid_bytes(val) {
-                let p = bind(values, Bind::Blob(id.to_vec()));
-                clauses.push(format!(
-                    "EXISTS (SELECT 1 FROM entity pe WHERE pe.id=e.parent_id AND {parent_kind} AND pe.deleted_at IS NULL AND pe.id={p})"
-                ));
-            } else {
-                let p = bind(values, Bind::Text(val.clone()));
-                clauses.push(format!(
-                    "EXISTS (SELECT 1 FROM entity pe WHERE pe.id=e.parent_id AND {parent_kind} AND pe.deleted_at IS NULL AND instr(lower(replace(replace(pe.title,'’',''''),'‘','''')),lower(replace(replace({p},'’',''''),'‘','''')))>0)"
                 ));
             }
             continue;
@@ -822,7 +812,8 @@ fn predicate_sql(
             let clause = match (kind.id, stem) {
                 ("task", "due") => format!("t.due {is_kw}"),
                 ("task", "done_at") => format!("t.done_at {is_kw}"),
-                ("task", "parent_id") | ("document", "folder_id") | ("note", "notebook_id") => {
+                (_, "parent_id") => {
+                    field(kind, stem, source)?;
                     format!("e.parent_id {is_kw}")
                 }
                 ("photo" | "event", "place_id") => format!("t.place_id {is_kw}"),
@@ -950,17 +941,14 @@ fn predicate_sql(
         }
         if matches!(
             (kind.id, name.as_str()),
-            ("transaction", "account_id")
-                | ("budget" | "rule", "category_id")
-                | ("task_list" | "category", "parent_id")
+            ("transaction", "account_id") | ("budget" | "rule", "category_id")
         ) && let Some(id) = crate::id::parse_uuid_bytes(val).or_else(|| {
             val.strip_prefix("category:")
                 .filter(|s| !s.is_empty() && name == "category_id")
                 .map(|_| crate::id::derive_id_bytes(val))
         }) {
             let p = bind(values, Bind::Blob(id.to_vec()));
-            let table = if name == "parent_id" { "e" } else { "t" };
-            clauses.push(format!("{table}.{name}={p}"));
+            clauses.push(format!("t.{name}={p}"));
             continue;
         }
         if name == "category_id"
@@ -1453,6 +1441,9 @@ fn predicate_sql(
                     centraid_ontology::money::minor_units(code),
                 )?)
             }
+            "text" if kind.id == "workout" && base_name == "kind" => {
+                Bind::Text(crate::model::fold_label(mapped))
+            }
             "text" => Bind::Text(
                 mapped
                     .replace(['\u{2019}', '\u{2018}'], "'")
@@ -1470,6 +1461,11 @@ fn predicate_sql(
             _ => "=",
         };
         let cond = match f.ty {
+            "text" if kind.id == "workout" && base_name == "kind" => {
+                format!(
+                    "(SELECT k.key FROM grouping k WHERE k.id=t.type_id AND k.kind='workout_kind'){op}{p}"
+                )
+            }
             "text" => {
                 let needle = format!(
                     "lower(replace(replace(replace(replace({expr}, '’', ''''), '‘', ''''), '”', '\"'), '“', '\"'))"
@@ -2099,6 +2095,13 @@ pub fn card(name: &str, key: Vec<u8>, as_of_ms: Option<i64>) -> Result<(&'static
         sql.push_str(&format!(" AND e.kind={kind_slot} AND e.deleted_at IS NULL"));
     }
     Ok((kind, Compiled { sql, binds }))
+}
+
+pub fn named_section(list_id: Vec<u8>, title: &str) -> Compiled {
+    Compiled {
+        sql: "SELECT id FROM task_section INDEXED BY task_section_by_list WHERE list_id = ?1 AND title = ?2 COLLATE NOCASE LIMIT 2".to_owned(),
+        binds: vec![Bind::Blob(list_id), Bind::Text(title.trim().to_owned())],
+    }
 }
 
 pub fn named_chat_items(titles: &[String], trashed: bool) -> Compiled {

@@ -1126,19 +1126,19 @@ impl RoomScreen for StarredList {
 }
 
 struct AddDocSheet {
-    folder_id: Option<String>,
+    parent_id: Option<String>,
 }
 
 impl RoomScreen for AddDocSheet {
     fn key(&self) -> String {
-        match &self.folder_id {
+        match &self.parent_id {
             Some(id) => format!("docs/add/in/{id}"),
             None => ADD_SHEET.to_owned(),
         }
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let text_route = match &self.folder_id {
+        let text_route = match &self.parent_id {
             Some(id) => format!("docs/new-text/in/{id}"),
             None => NEW_TEXT.to_owned(),
         };
@@ -1211,11 +1211,11 @@ impl RoomScreen for AddDocSheet {
             return outcome;
         }
         match tag {
-            "scan" => super::attachments::ask("scan", self.folder_id.as_deref().unwrap_or("")),
-            "file" => super::attachments::ask("file", self.folder_id.as_deref().unwrap_or("")),
+            "scan" => super::attachments::ask("scan", self.parent_id.as_deref().unwrap_or("")),
+            "file" => super::attachments::ask("file", self.parent_id.as_deref().unwrap_or("")),
             "connect-folder" => super::follow::ask(e.door, wire::FollowVerb::Enrol, "files")
                 .map_or_else(|refused| Outcome::refuse(&refused.0), |()| Outcome::pop()),
-            "folder" => Outcome::swap(&match &self.folder_id {
+            "folder" => Outcome::swap(&match &self.parent_id {
                 Some(id) => format!("docs/folders/new/in/{id}"),
                 None => NEW_FOLDER.to_owned(),
             }),
@@ -1594,7 +1594,7 @@ pub fn registry() -> Registry {
         })
         .exact(STARRED, || Box::new(StarredList { loaded: 50 }))
         .exact(FOLLOWED, || Box::new(FollowedFoldersPage { loaded: 50 }))
-        .exact(ADD_SHEET, || Box::new(AddDocSheet { folder_id: None }))
+        .exact(ADD_SHEET, || Box::new(AddDocSheet { parent_id: None }))
         .exact(NEW_FOLDER, || Box::new(NewFolderForm::new(None)))
         .exact(NEW_TEXT, || Box::new(TextDocForm::new_doc(None)))
         .with(Box::new(|key| {
@@ -1603,7 +1603,7 @@ pub fn registry() -> Registry {
             }
             if let Some(id) = key.strip_prefix("docs/add/in/") {
                 return Some(Box::new(AddDocSheet {
-                    folder_id: Some(id.to_owned()),
+                    parent_id: Some(id.to_owned()),
                 }));
             }
             if let Some(id) = key.strip_prefix("docs/folders/new/in/") {
@@ -1787,7 +1787,7 @@ impl RoomScreen for NewFolderForm {
 /// A new text document: a name and words, kept as a draft until Save. An existing one is edited
 /// in place on its page ([`DocDetail`]).
 struct TextDocForm {
-    folder_id: Option<String>,
+    parent_id: Option<String>,
     initialized: bool,
     error: Option<String>,
     dirty: bool,
@@ -1795,9 +1795,9 @@ struct TextDocForm {
 }
 
 impl TextDocForm {
-    fn new_doc(folder_id: Option<String>) -> Self {
+    fn new_doc(parent_id: Option<String>) -> Self {
         Self {
-            folder_id,
+            parent_id,
             initialized: false,
             error: None,
             dirty: false,
@@ -1808,7 +1808,7 @@ impl TextDocForm {
 
 impl RoomScreen for TextDocForm {
     fn key(&self) -> String {
-        match &self.folder_id {
+        match &self.parent_id {
             Some(folder) => format!("docs/new-text/in/{folder}"),
             None => NEW_TEXT.to_owned(),
         }
@@ -1924,8 +1924,8 @@ impl RoomScreen for TextDocForm {
                 "media_type": "text/plain",
                 "mentions": e.ui.fields.pins("body"),
             });
-            if let Some(folder) = &self.folder_id {
-                input["folder_id"] = json!(folder);
+            if let Some(folder) = &self.parent_id {
+                input["parent_id"] = json!(folder);
             }
             return match e.door.act(&Act::new("document.add", input)) {
                 Ok(done) => {

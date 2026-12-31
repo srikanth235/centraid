@@ -44,7 +44,7 @@ fn a_row_menus_select_picks_that_row_on_every_list_page() {
     );
     let note = id_of(
         "note.add",
-        json!({ "title": "Packing", "body": "Boots", "notebook_id": notebook }),
+        json!({ "title": "Packing", "body": "Boots", "parent_id": notebook }),
         "note",
     );
     let entry = id_of(
@@ -54,7 +54,7 @@ fn a_row_menus_select_picks_that_row_on_every_list_page() {
     );
     let lease = id_of(
         "document.add",
-        json!({ "title": "Lease", "folder_id": folder }),
+        json!({ "title": "Lease", "parent_id": folder }),
         "lease",
     );
     let loose = id_of("document.add", json!({ "title": "Deed" }), "loose");
@@ -72,7 +72,7 @@ fn a_row_menus_select_picks_that_row_on_every_list_page() {
     let person = id_of("person.add", json!({ "title": "Ana" }), "person");
     let workout = id_of(
         "workout.add",
-        json!({ "type": "run", "starts": "2026-11-26T07:00:00Z", "moving_s": 1800 }),
+        json!({ "kind": "run", "starts": "2026-11-26T07:00:00Z", "moving_s": 1800 }),
         "workout",
     );
     for (page, row) in [

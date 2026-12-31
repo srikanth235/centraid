@@ -178,7 +178,7 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         ctx.connection(),
         Kind::Photo,
         None,
-        ctx.optional_str("home"),
+        ctx.optional_str("parent_id"),
     )? {
         return Ok(Some(sentence));
     }
@@ -186,8 +186,11 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         return Ok(Some(sentence));
     }
     if ctx.optional_str("attach_to").is_some()
-        && let Some((_, true)) =
-            photograph_over(ctx, ctx.required_str("blob")?, ctx.optional_str("home"))?
+        && let Some((_, true)) = photograph_over(
+            ctx,
+            ctx.required_str("blob")?,
+            ctx.optional_str("parent_id"),
+        )?
     {
         return Ok(Some(
             "This photo is in the trash. Restore it, then add it here.".to_owned(),
@@ -318,7 +321,7 @@ struct AddPhotoInput {
     lat: Option<f64>,
     lon: Option<f64>,
     place_id: Option<String>,
-    home: Option<String>,
+    parent_id: Option<String>,
     attach_to: Option<String>,
     motion_blob: Option<String>,
     motion_duration_s: Option<f64>,
@@ -335,7 +338,7 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     claim(ctx, "blob", "size")?;
     claim(ctx, "motion_blob", "motion_size")?;
     claim(ctx, "companion_blob", "companion_size")?;
-    if let Some((id, trashed)) = photograph_over(ctx, &input.blob, input.home.as_deref())? {
+    if let Some((id, trashed)) = photograph_over(ctx, &input.blob, input.parent_id.as_deref())? {
         // The burst the bytes now say they belong to, on a photograph that has none yet; a
         // photograph in the trash is left exactly as the member left it.
         if let (Some(burst), false) = (input.burst.as_deref(), trashed) {
@@ -359,10 +362,10 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let title = input.title.as_deref().unwrap_or(&source.title).trim();
     let id = match input.id.as_deref() {
         Some(id) => {
-            ctx.insert_entity_in(id, Kind::Photo, title, input.home.as_deref())?;
+            ctx.insert_entity_in(id, Kind::Photo, title, input.parent_id.as_deref())?;
             id.to_owned()
         }
-        None => ctx.insert_entity_under(Kind::Photo, title, input.home.as_deref())?,
+        None => ctx.insert_entity_under(Kind::Photo, title, input.parent_id.as_deref())?,
     };
     let form = input
         .form
@@ -1159,7 +1162,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "lat": { "type": ["number", "null"], "minimum": -90, "maximum": 90 },
                 "lon": { "type": ["number", "null"], "minimum": -180, "maximum": 180 },
                 "place_id": { "type": ["string", "null"] },
-                "home": { "type": ["string", "null"],
+                "parent_id": { "type": ["string", "null"],
                   "description": "The item a capture is filed inside (a payment, an event, a workout, a note, a task, a person): it stays out of the library and goes with the item." },
                 "attach_to": { "type": ["string", "null"],
                   "description": "The item it is attached to while it stays in the library." },

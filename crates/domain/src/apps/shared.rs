@@ -196,15 +196,14 @@ pub const READS: &[ReadDecl] = &[
 
 pub const KINDS: &[KindDecl] = &[
     KindDecl::new(
-        "tag",
+        centraid_vault::model::Kind::Tag,
         "shared",
         "tag",
         "tags",
         Trash::Purged("a tag is purged outright; the items that wore it keep everything else"),
-    )
-    .sits_in(&["tag"]),
+    ),
     KindDecl::new(
-        "thread",
+        centraid_vault::model::Kind::Thread,
         "shared",
         "chat",
         "chats",

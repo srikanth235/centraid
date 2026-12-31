@@ -566,7 +566,7 @@ fn pdf_actions_require_docs_and_never_offer_chat_the_document_payload() {
         .collect();
     assert_eq!(
         text,
-        BTreeSet::from(["title", "body_text", "media_type", "folder_id"])
+        BTreeSet::from(["title", "body_text", "media_type", "parent_id"])
     );
     for name in ["document.add/file", "document.add/pdf"] {
         assert!(chat::write_fields(name).is_empty());

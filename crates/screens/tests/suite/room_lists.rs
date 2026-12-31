@@ -143,7 +143,7 @@ fn notes_docs_and_photos_draw_every_variant() {
     cmd(
         &handle,
         "note.add",
-        json!({ "id": id(1020), "title": "Trip Plan", "body": "Pack boots, map, and call [[Priya Nair]].", "notebook_id": id(1010) }),
+        json!({ "id": id(1020), "title": "Trip Plan", "body": "Pack boots, map, and call [[Priya Nair]].", "parent_id": id(1010) }),
     );
     cmd(
         &handle,
@@ -153,7 +153,7 @@ fn notes_docs_and_photos_draw_every_variant() {
     cmd(
         &handle,
         "note.add",
-        json!({ "id": id(1030), "title": "Reading List", "body": "See [[Trip Plan]] for travel books.", "notebook_id": id(1010) }),
+        json!({ "id": id(1030), "title": "Reading List", "body": "See [[Trip Plan]] for travel books.", "parent_id": id(1010) }),
     );
     cmd(
         &handle,
@@ -218,7 +218,7 @@ fn notes_docs_and_photos_draw_every_variant() {
             "document.add",
             json!({
                 "id": id(n), "title": title, "blob": blob.content_hash.as_str(),
-                "size": blob.byte_size, "media_type": media_type, "folder_id": folder,
+                "size": blob.byte_size, "media_type": media_type, "parent_id": folder,
             }),
         );
     }
@@ -491,7 +491,7 @@ fn a_list_of_the_members_items_has_square_marks_no_chevron_and_ink_day_headings(
         cmd(
             &handle,
             "workout.add",
-            json!({ "type": kind, "starts": format!("2026-11-2{n}T07:00:00.000Z"), "ends": format!("2026-11-2{n}T07:30:00.000Z"), "title": format!("{kind} session") }),
+            json!({ "kind": kind, "starts": format!("2026-11-2{n}T07:00:00.000Z"), "ends": format!("2026-11-2{n}T07:30:00.000Z"), "title": format!("{kind} session") }),
         );
     }
     cmd(

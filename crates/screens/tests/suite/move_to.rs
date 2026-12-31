@@ -46,7 +46,7 @@ fn the_sheet_marks_the_present_place_and_counts_what_each_one_holds() {
     let note = made(
         &handle,
         "note.add",
-        json!({ "title": "Lisbon trip", "notebook_id": travel }),
+        json!({ "title": "Lisbon trip", "parent_id": travel }),
     );
     let text = rendered(&open(&handle, &format!("move-to/{note}")));
     assert!(text.contains("\"Move to\""), "{text}");
@@ -69,7 +69,7 @@ fn moving_names_the_item_and_the_place_and_one_undo_puts_it_back() {
     let note = made(
         &handle,
         "note.add",
-        json!({ "title": "Lisbon trip", "notebook_id": travel }),
+        json!({ "title": "Lisbon trip", "parent_id": travel }),
     );
     let go = |to: &str| {
         open(&handle, &format!("notes/note/{note}"));
@@ -172,7 +172,7 @@ fn several_items_from_different_places_move_together() {
     let one = made(
         &handle,
         "note.add",
-        json!({ "title": "One", "notebook_id": travel }),
+        json!({ "title": "One", "parent_id": travel }),
     );
     let two = made(&handle, "note.add", json!({ "title": "Two" }));
     open(&handle, "notes");
@@ -200,7 +200,7 @@ fn the_items_own_menu_offers_move_to() {
     let event = made(
         &handle,
         "event.add",
-        json!({ "title": "Dinner", "calendar_id": home, "timing": "floating",
+        json!({ "title": "Dinner", "parent_id": home, "timing": "floating",
                 "starts": "2026-11-25T18:00", "ends": "2026-11-25T19:00" }),
     );
     for (route, selector) in [

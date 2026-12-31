@@ -50,7 +50,7 @@ fn a_duplicate_is_a_week_later_with_its_details_and_without_its_guests_links_or_
             "title": "Dentist", "starts": "2026-11-11T10:00", "ends": "2026-11-11T10:45",
             "timing": "floating", "location": "Smile Clinic", "lat": 12.97, "lon": 77.64,
             "description": "Bring the scan.", "url": "https://smile.example/visit",
-            "calendar_id": work, "busy": false, "travel_min": 15, "reminders": [60, 10],
+            "parent_id": work, "busy": false, "travel_min": 15, "reminders": [60, 10],
             "guests": [{ "address": "ana@example.org" }],
             "attachments": [{ "url": "https://smile.example/form.pdf", "title": "Form" }],
         }),
@@ -93,7 +93,7 @@ fn a_duplicate_is_a_week_later_with_its_details_and_without_its_guests_links_or_
     assert_eq!((copy.lat, copy.lon), (first.lat, first.lon));
     assert_eq!(copy.description, first.description);
     assert_eq!(copy.url, first.url);
-    assert_eq!(copy.calendar_id, first.calendar_id);
+    assert_eq!(copy.parent_id, first.parent_id);
     assert_eq!((copy.busy, copy.travel_min), (false, Some(15)));
     let mut alerts: Vec<i64> = read(
         &handle,
@@ -196,14 +196,14 @@ fn a_followed_event_is_copied_into_the_members_own_calendar() {
     );
     let theirs = titled(&handle, "Board meeting").remove(0);
     assert_ne!(
-        event(&handle, &theirs).calendar_id.as_deref(),
+        event(&handle, &theirs).parent_id.as_deref(),
         Some(home.as_str())
     );
     open(&handle, "calendar");
     let form = push(&handle, &format!("calendar/event/{theirs}/duplicate"));
     send(&handle, &form, tap("form/save"));
     let copy = event(&handle, &titled(&handle, "Board meeting")[1]);
-    assert_eq!(copy.calendar_id, Some(home));
+    assert_eq!(copy.parent_id, Some(home));
     assert_eq!(copy.starts, "2026-12-09T09:00");
 }
 

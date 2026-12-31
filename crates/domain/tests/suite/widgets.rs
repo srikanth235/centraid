@@ -265,7 +265,7 @@ fn a_goal_shows_its_share_and_money_only_when_amounts_are_on() {
         "account.add",
         json!({"title":"Savings","type":"checking","currency":"USD"}),
     );
-    let goal = w.made("goal.add", json!({"id":new_id(&w),"account_id":account,"title":"Trip 2027","target": "80000.00","currency":"USD","starting": "42000.00","by_day":"2026-07-03"}));
+    let goal = w.made("goal.add", json!({"id":new_id(&w),"parent_id":account,"title":"Trip 2027","target": "80000.00","currency":"USD","starting": "42000.00","by_day":"2026-07-03"}));
     let mut saved = one(Source::Goal, Some(&goal));
     let a = drawn(&w, &utc("10:00"), &saved);
     assert_eq!(a.drawing, Drawing::Ring);
@@ -760,7 +760,7 @@ fn week_hides_unselected_calendars_and_skips_past_events() {
             json!({"title":title,"timing":"all-day","starts":day}),
         );
     }
-    w.ok("event.add", json!({"title":"Hidden","timing":"floating","starts":"2026-06-15T13:30","calendar_id":hidden}));
+    w.ok("event.add", json!({"title":"Hidden","timing":"floating","starts":"2026-06-15T13:30","parent_id":hidden}));
     let result = drawn(
         &w,
         &clock,

@@ -233,7 +233,7 @@ fn a_health_card_with_nothing_of_today_says_so() {
     command(
         &handle,
         "workout.add",
-        json!({ "type": "run", "starts": "2026-11-20T08:00:00.000Z",
+        json!({ "kind": "run", "starts": "2026-11-20T08:00:00.000Z",
             "ends": "2026-11-20T08:30:00.000Z" }),
         "run",
     );
@@ -264,7 +264,7 @@ fn health_shows_the_latest_workout_on_the_members_day_until_steps_are_available(
         command(
             &handle,
             "workout.add",
-            json!({ "type": "run", "starts": starts, "moving_s": 1_500 }),
+            json!({ "kind": "run", "starts": starts, "moving_s": 1_500 }),
             starts,
         );
     };
@@ -306,7 +306,7 @@ fn a_document_in_a_folder_is_on_the_docs_card() {
     made(
         &handle,
         "document.add",
-        json!({ "title": "Lease", "folder_id": folder, "blob": staged.content_hash,
+        json!({ "title": "Lease", "parent_id": folder, "blob": staged.content_hash,
             "size": staged.byte_size, "media_type": "text/plain" }),
         "lease",
     );
@@ -339,7 +339,7 @@ fn home_previews_only_the_documents_and_photos_in_their_libraries() {
     made(
         &handle,
         "document.add",
-        json!({ "title": "Ticket", "home": note, "blob": attachment.content_hash,
+        json!({ "title": "Ticket", "parent_id": note, "blob": attachment.content_hash,
             "size": attachment.byte_size, "media_type": "text/plain" }),
         "ticket",
     );

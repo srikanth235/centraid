@@ -676,7 +676,7 @@ fn every_item_menu_opens_an_inert_preview_and_save_the_right_source() {
     );
     let goal = make(
         "goal.add",
-        json!({"id":h.with_vault(|v|Ok(v.ids().next())).unwrap(),"account_id":account,"title":"Travel","target": "100.00","currency":"USD","starting": "35.00"}),
+        json!({"id":h.with_vault(|v|Ok(v.ids().next())).unwrap(),"parent_id":account,"title":"Travel","target": "100.00","currency":"USD","starting": "35.00"}),
         "goal",
     );
     let album = make(

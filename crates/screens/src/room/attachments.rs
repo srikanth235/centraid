@@ -422,7 +422,7 @@ fn place_in(e: &Event<'_>, item: &str, command: &str) -> &'static str {
     });
     match kind {
         Some(kind) if !homes.contains(&kind.as_str()) => "attach_to",
-        _ => "home",
+        _ => "parent_id",
     }
 }
 

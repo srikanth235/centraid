@@ -966,13 +966,13 @@ pub(super) fn workout_look(
     let title = workout_name(
         door,
         &workout.title,
-        &workout.type_title,
+        &workout.kind,
         &workout.starts,
         workout.offset_min,
     );
     let row = blocks::row(sel, key, &title, tap)
         .meta(&workout_meta(door, units, workout))
-        .mark(kind_badge(&workout.type_title));
+        .mark(kind_badge(&workout.kind));
     if workout.starred_at.is_some() {
         row.starred()
     } else {
@@ -2885,20 +2885,10 @@ pub(super) fn name_of(door: &dyn Door, id: &str) -> Option<String> {
         .rows
         .into_iter()
         .next()?;
-    let kind = reader
-        .run(
-            &centraid_domain::apps::entity::META_BY_ID,
-            &Args::new().text("id", &found.type_id),
-        )
-        .ok()?
-        .rows
-        .into_iter()
-        .next()?
-        .title;
     Some(workout_name(
         door,
         &found.title,
-        &kind,
+        &found.kind,
         &found.starts,
         found.offset_min,
     ))
@@ -2919,12 +2909,14 @@ fn trashed_words(door: &dyn Door, row: &reads::TrashedHealth) -> (String, &'stat
             metric_icon(metric),
         );
     }
-    let title = match (&row.workout_kind, &row.starts) {
+    let title = match (&row.kind, &row.starts) {
         (Some(kind), Some(starts)) => workout_name(door, &row.title, kind, starts, row.offset_min),
-        _ if row.kind == "cycle_day" => crate::kit::civil::short(EN, &row.title, &door.today()),
+        _ if row.entity_kind == "cycle_day" => {
+            crate::kit::civil::short(EN, &row.title, &door.today())
+        }
         _ => row.title.clone(),
     };
-    let icon = match row.kind.as_str() {
+    let icon = match row.entity_kind.as_str() {
         "food_entry" => "Bowl",
         "medicine" => "Pill",
         "cycle_day" => "Moon",
@@ -3019,19 +3011,11 @@ impl RoomScreen for WorkoutDetailRoom {
                     .build();
             }
         };
-        let type_title = b
-            .run(
-                &entity_reads::META_BY_ID,
-                &Args::new().text("id", &detail.type_id),
-            )
-            .ok()
-            .and_then(|a| a.rows.into_iter().next())
-            .map(|m| m.title)
-            .unwrap_or_else(|| detail.type_id.clone());
+        let kind = detail.kind.clone();
         let title = workout_name(
             b.door,
             &detail.title,
-            &type_title,
+            &kind,
             &detail.starts,
             detail.offset_min,
         );
@@ -3118,8 +3102,8 @@ impl RoomScreen for WorkoutDetailRoom {
             ));
         }
 
-        let mut kind_chip = blocks::chip(&type_title, wire::RoomTone::Accent);
-        kind_chip.icon = kind_mark(&type_title).to_owned();
+        let mut kind_chip = blocks::chip(&kind, wire::RoomTone::Accent);
+        kind_chip.icon = kind_mark(&kind).to_owned();
         let mut blocks_out = vec![
             blocks::hero(&title)
                 .leading()
@@ -3304,19 +3288,10 @@ pub(super) fn share(e: &mut Event<'_>, id: &str) -> Outcome {
     else {
         return Outcome::refuse(&words::workout_gone(EN));
     };
-    let kind = reader
-        .run(
-            &entity_reads::META_BY_ID,
-            &Args::new().text("id", &detail.type_id),
-        )
-        .ok()
-        .and_then(|answer| answer.rows.into_iter().next())
-        .map(|meta| meta.title)
-        .unwrap_or_default();
     let title = workout_name(
         e.door,
         &detail.title,
-        &kind,
+        &detail.kind,
         &detail.starts,
         detail.offset_min,
     );
@@ -3379,7 +3354,7 @@ struct WorkoutForm {
     dirty: bool,
     default_start: Option<String>,
     expected_rev: Option<i64>,
-    selected_type: String,
+    selected_kind: String,
     original_fields: BTreeMap<String, String>,
 }
 
@@ -3392,7 +3367,7 @@ impl WorkoutForm {
             dirty: false,
             expected_rev: None,
             default_start: None,
-            selected_type: "run".to_owned(),
+            selected_kind: "run".to_owned(),
             original_fields: BTreeMap::new(),
         }
     }
@@ -3405,7 +3380,7 @@ impl WorkoutForm {
             dirty: false,
             expected_rev: None,
             default_start: None,
-            selected_type: "run".to_owned(),
+            selected_kind: "run".to_owned(),
             original_fields: BTreeMap::new(),
         }
     }
@@ -3421,7 +3396,7 @@ impl WorkoutForm {
             "v": 1,
             "kind": "workout",
             "fields": {
-                "type": self.selected_type,
+                "kind": self.selected_kind,
                 "title": e.ui.fields.value("title").unwrap_or_default(),
                 "starts": e.ui.fields.value("starts").unwrap_or_default(),
                 "duration": e.ui.fields.value("duration").unwrap_or_default(),
@@ -3497,17 +3472,10 @@ impl RoomScreen for WorkoutForm {
                         .failed(&mut b.sel, &words::workout_gone(EN), &shared::kit_retry(EN))
                         .build();
                 };
-                let kind_title = kinds.iter().find(|k| k.id == w.type_id).map(|k| {
-                    self.selected_type.clone_from(&k.key);
-                    k.title.clone()
-                });
-                let name = workout_name(
-                    b.door,
-                    &w.title,
-                    kind_title.as_deref().unwrap_or(&w.title),
-                    &w.starts,
-                    w.offset_min,
-                );
+                if let Some(k) = kinds.iter().find(|k| k.id == w.type_id) {
+                    self.selected_kind.clone_from(&k.key);
+                }
+                let name = workout_name(b.door, &w.title, &w.kind, &w.starts, w.offset_min);
                 b.ui.fields.get_or("title", &name);
                 let starts =
                     crate::kit::civil::editor_wall(&w.starts, "zoned", None, b.door.time_zone())
@@ -3534,8 +3502,8 @@ impl RoomScreen for WorkoutForm {
                 && let Ok(parsed) = serde_json::from_str::<Value>(&raw)
                 && let Some(fields) = parsed.get("fields").and_then(Value::as_object)
             {
-                if let Some(t) = fields.get("type").and_then(Value::as_str) {
-                    self.selected_type = t.to_owned();
+                if let Some(t) = fields.get("kind").and_then(Value::as_str) {
+                    self.selected_kind = t.to_owned();
                 }
                 for name in [
                     "title", "starts", "duration", "distance", "energy", "heart", "notes",
@@ -3565,7 +3533,7 @@ impl RoomScreen for WorkoutForm {
 
         let type_options: Vec<wire::RoomOption> = kinds
             .iter()
-            .map(|k| blocks::option(&k.key, &k.title, k.key == self.selected_type))
+            .map(|k| blocks::option(&k.key, &k.title, k.key == self.selected_kind))
             .collect();
         let type_choice = blocks::choice_block(blocks::choice(
             &mut b.sel,
@@ -3698,7 +3666,7 @@ impl RoomScreen for WorkoutForm {
         }
         if tag == "workout:type" {
             if let Input::Option(key) = input {
-                self.selected_type = key.clone();
+                self.selected_kind = key.clone();
                 self.dirty = true;
                 self.save_draft(e);
             }
@@ -3752,7 +3720,7 @@ impl RoomScreen for WorkoutForm {
             ));
         }
         let mut obj = Map::new();
-        obj.insert("type".to_owned(), Value::String(self.selected_type.clone()));
+        obj.insert("kind".to_owned(), Value::String(self.selected_kind.clone()));
         if changed("starts", &starts_typed)
             && let Some(offset) = e.door.offset_min(&starts)
         {

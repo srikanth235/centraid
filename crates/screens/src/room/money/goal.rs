@@ -286,7 +286,7 @@ impl GoalRoom {
         let account = b
             .run(
                 &reads::ACCOUNT_BY_ID,
-                &Args::new().text("id", &goal.account_id),
+                &Args::new().text("id", &goal.parent_id),
             )
             .map_err(|refused| refused.0)?
             .rows
@@ -572,7 +572,7 @@ impl RoomScreen for EntrySheet {
                     json!({
                         "id": self.id,
                         "entry_id": mint_uuid_v7(e.door.now_ms()),
-                        "expected_rev": goal.rev,
+                        "expected_rev": goal.edit_version,
                         "day": self.day,
                         "amount": money_input::magnitude(minor, &goal.currency),
                         "flow": money_input::flow(minor),
@@ -600,7 +600,7 @@ impl RoomScreen for EntrySheet {
 #[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct Typed {
     title: String,
-    account_id: String,
+    parent_id: String,
     target: TypedMoney,
     by_day: String,
     starting: TypedMoney,
@@ -631,7 +631,7 @@ impl GoalForm {
     fn currency(&self) -> &str {
         self.accounts
             .iter()
-            .find(|account| account.id == self.typed.account_id)
+            .find(|account| account.id == self.typed.parent_id)
             .or(self.accounts.first())
             .map_or("", |account| account.currency.as_str())
     }
@@ -647,12 +647,12 @@ impl GoalForm {
             if !self
                 .accounts
                 .iter()
-                .any(|account| account.id == goal.account_id)
+                .any(|account| account.id == goal.parent_id)
             {
                 self.accounts.extend(
                     b.run(
                         &reads::ACCOUNT_BY_ID,
-                        &Args::new().text("id", &goal.account_id),
+                        &Args::new().text("id", &goal.parent_id),
                     )
                     .map_err(|refused| refused.0)?
                     .rows,
@@ -664,7 +664,7 @@ impl GoalForm {
                 let money = |minor| TypedMoney::of(minor, &goal.currency);
                 self.typed = Typed {
                     title: goal.title.clone(),
-                    account_id: goal.account_id.clone(),
+                    parent_id: goal.parent_id.clone(),
                     target: money(goal.target_minor),
                     by_day: goal.by_day.clone().unwrap_or_default(),
                     starting: money(goal.starting_minor),
@@ -689,9 +689,9 @@ impl GoalForm {
             && !self
                 .accounts
                 .iter()
-                .any(|account| account.id == self.typed.account_id)
+                .any(|account| account.id == self.typed.parent_id)
         {
-            self.typed.account_id = match &*self.accounts {
+            self.typed.parent_id = match &*self.accounts {
                 [only] => only.id.clone(),
                 several => last_used_account(b.door)
                     .filter(|last| several.iter().any(|account| account.id == *last))
@@ -737,13 +737,13 @@ impl GoalForm {
             .goal
             .as_ref()
             .map_or(0, |goal| goal.saved_minor - goal.starting_minor);
-        let kept = !self.typed.account_id.is_empty();
+        let kept = !self.typed.parent_id.is_empty();
         (!title.is_empty() && kept && starting_minor >= 0).then(|| Goal {
             id: self.editing.clone().unwrap_or_default(),
             title: title.to_owned(),
-            account_id: self.typed.account_id.clone(),
+            parent_id: self.typed.parent_id.clone(),
             currency: currency.to_owned(),
-            rev: self.goal.as_ref().map_or(0, |goal| goal.rev),
+            edit_version: self.goal.as_ref().map_or(0, |goal| goal.edit_version),
             target_minor,
             by_day: Some(self.typed.by_day.clone()).filter(|day| !day.is_empty()),
             starting_minor,
@@ -777,7 +777,7 @@ impl GoalForm {
             return;
         };
         let bare = Typed {
-            account_id: self.typed.account_id.clone(),
+            parent_id: self.typed.parent_id.clone(),
             ..Typed::default()
         };
         if self.typed == bare {
@@ -847,7 +847,7 @@ impl GoalForm {
                         blocks::option(
                             &account.id,
                             &account.title,
-                            account.id == self.typed.account_id,
+                            account.id == self.typed.parent_id,
                         )
                     })
                     .collect(),
@@ -952,7 +952,7 @@ impl RoomScreen for GoalForm {
             ("starting", input) => self.typed.starting.take(input, &currency),
             ("monthly", input) => self.typed.monthly.take(input, &currency),
             ("by", Input::Moment(day)) => self.typed.by_day.clone_from(day),
-            ("account", Input::Option(id)) => self.typed.account_id.clone_from(id),
+            ("account", Input::Option(id)) => self.typed.parent_id.clone_from(id),
             ("cancel", _) => {
                 self.drop_draft(e.door);
                 return Outcome::pop();
@@ -977,7 +977,7 @@ impl GoalForm {
         let mut input = json!({
             "id": id,
             "title": goal.title,
-            "account_id": goal.account_id,
+            "parent_id": goal.parent_id,
             "currency": goal.currency,
             "target": money_input::decimal(goal.target_minor, &goal.currency),
             "by_day": goal.by_day,
@@ -987,7 +987,7 @@ impl GoalForm {
             input["monthly"] = json!(money_input::decimal(monthly, &goal.currency));
         }
         let act = if self.editing.is_some() {
-            input["expected_rev"] = json!(goal.rev);
+            input["expected_rev"] = json!(goal.edit_version);
             Act::new("goal.edit", input)
         } else {
             Act::new("goal.add", input)

@@ -15,14 +15,14 @@ fn event(uid: &str, title: &str, description: &str) -> Value {
     })
 }
 
-fn file(events: Vec<Value>, calendar_id: Option<&str>) -> Value {
+fn file(events: Vec<Value>, parent_id: Option<&str>) -> Value {
     let mut input = json!({
         "events": events,
         "arrived_label": "calendar.ics",
         "arrived_via": "ics"
     });
-    if let Some(calendar_id) = calendar_id {
-        input["calendar_id"] = json!(calendar_id);
+    if let Some(parent_id) = parent_id {
+        input["parent_id"] = json!(parent_id);
     }
     input
 }

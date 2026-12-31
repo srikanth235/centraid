@@ -3,7 +3,7 @@
 //!
 //! A note is an entity of kind `note` whose words live on its kind row. Where it sits (its
 //! notebook, or the top level) is its home, `entity.parent_id`, like every kind's: a note is made
-//! in one (`notebook_id` at create) and moved with the shared `entity.move`. Everything a member
+//! in one (`parent_id` at create) and moved with the shared `entity.move`. Everything a member
 //! does to a note that is not about its words goes through a shared verb: the trash
 //! (`entity.trash`, `entity.restore`), a pin or star (`entity.star`/`pin`), a tag (`tag.add`), a
 //! rename (`entity.retitle`), a link made by hand or an `about` (`link.add`, `edge.add`). What is
@@ -149,7 +149,7 @@ fn pre_create(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         ctx.connection(),
         Kind::Note,
         None,
-        ctx.optional_str("notebook_id"),
+        ctx.optional_str("parent_id"),
     )
 }
 
@@ -196,7 +196,7 @@ pub struct Founding<'a> {
     /// `markdown` (the default) or `plain`.
     pub format: Option<&'a str>,
     /// The notebook it is made in; none: the top level.
-    pub notebook: Option<&'a str>,
+    pub parent_id: Option<&'a str>,
     /// Its day when it is a journal entry.
     pub journal_on: Option<&'a str>,
     /// An entry's mood, the member's own word; only with `journal_on`.
@@ -252,10 +252,10 @@ pub fn found(ctx: &CommandCtx<'_, '_>, new: &Founding<'_>) -> Result<String> {
     let title = new.title.trim();
     let id = match new.id {
         Some(id) => {
-            ctx.insert_entity_in(id, Kind::Note, title, new.notebook)?;
+            ctx.insert_entity_in(id, Kind::Note, title, new.parent_id)?;
             id.to_owned()
         }
-        None => ctx.insert_entity_under(Kind::Note, title, new.notebook)?,
+        None => ctx.insert_entity_under(Kind::Note, title, new.parent_id)?,
     };
     let id_bytes = crate::id::parse_id_bytes(&id)?;
     let sort_title = compute_sort_title(title, new.body);
@@ -297,7 +297,7 @@ struct CreateInput {
     title: String,
     body: Option<String>,
     format: Option<String>,
-    notebook_id: Option<String>,
+    parent_id: Option<String>,
     journal_on: Option<String>,
     mood: Option<String>,
     properties: Option<serde_json::Value>,
@@ -312,7 +312,7 @@ fn create(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             title: &input.title,
             body: input.body.as_deref().unwrap_or_default(),
             format: input.format.as_deref(),
-            notebook: input.notebook_id.as_deref(),
+            parent_id: input.parent_id.as_deref(),
             journal_on: input.journal_on.as_deref(),
             mood: input.mood.as_deref(),
             properties: input.properties.as_ref(),
@@ -1294,7 +1294,7 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             &Founding {
                 title: &note.title,
                 body: &body,
-                notebook: notebook.as_deref(),
+                parent_id: notebook.as_deref(),
                 journal_on: day,
                 mood: day.and(note.mood.as_deref().map(str::trim)),
                 import_key: import_key.as_deref(),
@@ -1656,7 +1656,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "format": { "type": "string", "enum": "#,
                 crate::lookups::vocab_json!(note_format),
                 r#" },
-                "notebook_id": { "type": ["string", "null"] },
+                "parent_id": { "type": ["string", "null"] },
                 "journal_on": { "type": ["string", "null"] },
                 "mood": { "type": ["string", "null"], "maxLength": 100 },
                 "properties": { "type": ["object", "null"] }

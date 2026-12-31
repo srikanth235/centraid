@@ -86,7 +86,7 @@ pub const PLACED: Read<Saved> = read(
 pub const TRASH: Read<super::Trashed> = super::trash!("widgets.trash", "'widget'");
 
 pub const KINDS: &[KindDecl] = &[KindDecl::new(
-    "widget",
+    centraid_vault::model::Kind::Widget,
     "shared",
     "widget",
     "widgets",

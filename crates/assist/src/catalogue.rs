@@ -20,6 +20,12 @@ pub(super) fn from_domain() -> CatalogManifest {
                         FieldType::Enum(values) => {
                             format_enum_with_cues(&table.name, &column.name, values)
                         }
+                        FieldType::EntityRef => match column.ty {
+                            centraid_domain::chat::ColType::LinkRef(targets) => {
+                                Some(targets.join("|"))
+                            }
+                            _ => None,
+                        },
                         _ => column.unit.map(str::to_owned),
                     };
                     FieldCard {
@@ -52,6 +58,15 @@ pub(super) fn from_domain() -> CatalogManifest {
 fn action_field(kind: &str, field: &WriteField) -> FieldCard {
     let field_type = FieldType::from(field.ty);
     let cue = match (kind, field.name) {
+        ("touch", "kind") => Some(
+            enum_cues_for(kind, field.name)
+                .iter()
+                .map(|cue| format!("{}({})", cue.value, cue.cues.join(",")))
+                .collect::<Vec<_>>()
+                .join("|"),
+        ),
+        (_, "parent_id" | "section_id") => centraid_domain::action::reference(kind, field.name)
+            .map(|reference| reference.targets.join("|")),
         ("workout", "moving_s" | "distance_m") => field.unit.map(str::to_owned),
         (_, "items") => Some("list".to_owned()),
         _ => match &field_type {

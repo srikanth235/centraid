@@ -673,21 +673,12 @@ pub const READS: &[ReadDecl] = &[
 
 pub const KINDS: &[KindDecl] = &[
     KindDecl::new(
-        "document",
+        centraid_vault::model::Kind::Document,
         "docs",
         "document",
         "documents",
         Trash::Listed("docs.trash"),
     )
-    .sits_in(&[
-        "folder",
-        "transaction",
-        "event",
-        "workout",
-        "note",
-        "task",
-        "person",
-    ])
     .footers(&[
         Footer::Linked,
         Footer::MentionedIn,
@@ -700,13 +691,12 @@ pub const KINDS: &[KindDecl] = &[
     })
     .shares(Share::Payload(plain)),
     KindDecl::new(
-        "folder",
+        centraid_vault::model::Kind::Folder,
         "docs",
         "folder",
         "folders",
         Trash::Listed("docs.trash"),
     )
-    .sits_in(&["folder"])
     .holds(&["document", "folder"], &["entity.held_counts"])
     .exports(Export::Within("document")),
 ];

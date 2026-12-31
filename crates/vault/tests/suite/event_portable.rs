@@ -209,12 +209,12 @@ fn a_calendar_is_its_own_file_one_event_is_named_for_it_and_the_trash_is_left_ou
     let kept = id(
         &w,
         "event.add",
-        json!({ "title": "Review", "starts": "2026-03-03T10:00", "calendar_id": work }),
+        json!({ "title": "Review", "starts": "2026-03-03T10:00", "parent_id": work }),
     );
     let gone = id(
         &w,
         "event.add",
-        json!({ "title": "Cancelled plans", "starts": "2026-03-03T14:00", "calendar_id": work }),
+        json!({ "title": "Cancelled plans", "starts": "2026-03-03T14:00", "parent_id": work }),
     );
     w.ok(
         "event.add",

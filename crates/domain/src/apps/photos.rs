@@ -933,7 +933,7 @@ pub const ATTACHED_BY_ID: Read<(PhotoTile, Option<String>)> = read(
               ) SELECT photo.id, capture.title, photo.effective_at AS at, capture.starred_at IS NOT NULL AS starred, \
                        photo.blob, photo.form, photo.taken_at, photo.offset_min, photo.width, photo.height, photo.duration_s, \
                        photo.motion_blob IS NOT NULL AS live, \
-                       CASE WHEN entity.kind = 'event' THEN entity.parent_id END AS calendar_id \
+                       CASE WHEN entity.kind = 'event' THEN entity.parent_id END AS parent_id \
                 FROM capture JOIN photo ON photo.id = capture.id \
                 JOIN entity ON entity.id = capture.parent_id AND entity.kind = capture.parent_kind \
                 WHERE entity.deleted_at IS NULL AND entity.archived_at IS NULL \
@@ -945,7 +945,7 @@ pub const ATTACHED_BY_ID: Read<(PhotoTile, Option<String>)> = read(
         bound: 1,
         cursor: &[],
     },
-    |row| Ok((PhotoTile::of(row)?, opt_id(row, "calendar_id")?)),
+    |row| Ok((PhotoTile::of(row)?, opt_id(row, "parent_id")?)),
 );
 
 pub const BY_ID: Read<PhotoDetail> = read(
@@ -1374,13 +1374,12 @@ pub const READS: &[ReadDecl] = &[
 
 pub const KINDS: &[KindDecl] = &[
     KindDecl::new(
-        "photo",
+        centraid_vault::model::Kind::Photo,
         "photos",
         "photo",
         "photos",
         Trash::Listed("photos.trash"),
     )
-    .sits_in(&["transaction", "event", "workout", "note", "task", "person"])
     .footers(&[
         Footer::Linked,
         Footer::MentionedIn,
@@ -1393,7 +1392,7 @@ pub const KINDS: &[KindDecl] = &[
     })
     .shares(Share::Payload(plain)),
     KindDecl::new(
-        "album",
+        centraid_vault::model::Kind::Album,
         "photos",
         "album",
         "albums",
@@ -1401,7 +1400,7 @@ pub const KINDS: &[KindDecl] = &[
     )
     .exports(Export::Within("photo")),
     KindDecl::new(
-        "place",
+        centraid_vault::model::Kind::Place,
         "photos",
         "place",
         "places",

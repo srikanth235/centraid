@@ -325,7 +325,7 @@ pub fn row(reads: &mut impl Reads, cx: &Context, step: &wire::AssistPendingStep)
             .unwrap_or(name)
             .replace(' ', "_");
         let field = fields.iter().find(|field| field.name == input);
-        let label = card::label(&input);
+        let label = card::label(&kind, &input);
         let currency = if field.is_some_and(|field| field.unit == Some("major"))
             && [from, to].iter().any(|raw| raw.parse::<i64>().is_ok())
         {

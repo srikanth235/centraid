@@ -1171,7 +1171,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
             "timing": if ev.all_day { "all-day" } else { "floating" },
             "starts": ev.starts,
             "ends": ev.ends,
-            "calendar_id": if ev.work_cal { &cal_work_id } else { &cal_personal_id },
+            "parent_id": if ev.work_cal { &cal_work_id } else { &cal_personal_id },
             "status": "confirmed",
         });
         if !ev.location.is_empty() {
@@ -1244,7 +1244,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
                     "timing": "floating",
                     "starts": format!("2026-06-{day:02}T11:00"),
                     "ends": format!("2026-06-{day:02}T11:30"),
-                    "calendar_id": &cal_work_id,
+                    "parent_id": &cal_work_id,
                     "status": "confirmed",
                 }),
             )?;
@@ -1268,7 +1268,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
             "timing": "floating",
             "starts": spec.diary_event_starts,
             "ends": spec.diary_event_ends,
-            "calendar_id": &cal_personal_id,
+            "parent_id": &cal_personal_id,
             "status": "confirmed",
         }),
     )?;
@@ -1375,7 +1375,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
             "title": note.title,
             "body": note.body,
             "format": "markdown",
-            "notebook_id": entities.notebook_ids[note.notebook_idx % entities.notebook_ids.len()].id,
+            "parent_id": entities.notebook_ids[note.notebook_idx % entities.notebook_ids.len()].id,
         });
         if let Some(j) = &note.journal_on {
             payload["journal_on"] = json!(j);
@@ -1411,7 +1411,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
             "title": spec.ambiguous_topic_note_title,
             "body": format!("Notes regarding {} setup and upkeep in {}.", spec.ambiguous_topic, spec.city),
             "format": "markdown",
-            "notebook_id": entities.notebook_ids[0].id,
+            "parent_id": entities.notebook_ids[0].id,
         }),
     )?;
     entities.bg_note_ids.push(ResolvedItem {
@@ -1428,7 +1428,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
             "title": spec.cafe_menu_title,
             "media_type": "text/plain",
             "body_text": spec.cafe_menu_body,
-            "folder_id": entities.folder_ids[3].id,
+            "parent_id": entities.folder_ids[3].id,
         }),
     )?;
     entities.by_key.insert(
@@ -1449,7 +1449,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
                 "title": doc.title,
                 "media_type": "text/markdown",
                 "body_text": doc.body,
-                "folder_id": entities.folder_ids[doc.folder_idx % entities.folder_ids.len()].id,
+                "parent_id": entities.folder_ids[doc.folder_idx % entities.folder_ids.len()].id,
             }),
         )?;
         if let Some(exp) = &doc.expires_on {
@@ -1482,7 +1482,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
             "title": spec.ambiguous_topic_doc_title,
             "media_type": "text/markdown",
             "body_text": format!("Reference guide covering {} checks and details.", spec.ambiguous_topic),
-            "folder_id": entities.folder_ids[0].id,
+            "parent_id": entities.folder_ids[0].id,
         }),
     )?;
     entities.by_key.insert(
@@ -2019,7 +2019,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
             "workout.add",
             json!({
                 "id": id,
-                "type": w.kind,
+                "kind": w.kind,
                 "title": w.title,
                 "starts": w.starts,
                 "moving_s": w.moving_s,
@@ -2079,7 +2079,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
         let nb_id = &entities.notebook_ids[(idx + world_idx) % entities.notebook_ids.len()].id;
         run(
             "note.add",
-            json!({"id": id, "title": title, "body": body, "format": "markdown", "notebook_id": nb_id}),
+            json!({"id": id, "title": title, "body": body, "format": "markdown", "parent_id": nb_id}),
         )?;
         entities.bg_note_ids.push(ResolvedItem {
             id,
@@ -2125,7 +2125,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
             let nid = mint();
             run(
                 "note.add",
-                json!({"id": nid, "title": n_title, "body": n_body, "format": "markdown", "notebook_id": nb_id}),
+                json!({"id": nid, "title": n_title, "body": n_body, "format": "markdown", "parent_id": nb_id}),
             )?;
             if k == 0
                 && let Some(person) = entities.by_key.get(&p.key)
@@ -2186,7 +2186,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
         let nb_id = &entities.notebook_ids[(ei + world_idx) % entities.notebook_ids.len()].id;
         run(
             "note.add",
-            json!({"id": nid, "title": etitle, "body": ebody, "format": "markdown", "notebook_id": nb_id}),
+            json!({"id": nid, "title": etitle, "body": ebody, "format": "markdown", "parent_id": nb_id}),
         )?;
         entities.bg_note_ids.push(ResolvedItem {
             id: nid,

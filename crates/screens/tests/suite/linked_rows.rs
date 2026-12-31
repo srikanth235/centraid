@@ -79,7 +79,7 @@ fn one_of_each(handle: &Handle) -> Vec<(Kind, String, &'static str)> {
             Kind::Workout,
             make(
                 "workout.add",
-                json!({ "type": "run", "title": "Long run", "starts": format!("{DAY}T07:00:00.000Z") }),
+                json!({ "kind": "run", "title": "Long run", "starts": format!("{DAY}T07:00:00.000Z") }),
             ),
             "Long run",
         ),
@@ -234,7 +234,7 @@ fn a_persons_attached_files_open_their_own_document_or_photo() {
     ] {
         let staged = stage_bytes(&handle, media, title.as_bytes());
         let mut fields = json!({
-            "home":person, "title":title, "media_type":media,
+            "parent_id":person, "title":title, "media_type":media,
             "blob":staged.content_hash, "size":staged.byte_size,
         });
         if command == "photo.add" {
@@ -347,7 +347,7 @@ fn an_events_media_opens_alone_while_the_file_and_its_owner_are_visible() {
         &handle,
         "photo.add",
         json!({
-            "title":"Walk", "home":event, "form":"video","media_type":media,
+            "title":"Walk", "parent_id":event, "form":"video","media_type":media,
             "blob":staged.content_hash, "size":staged.byte_size,
         }),
     );

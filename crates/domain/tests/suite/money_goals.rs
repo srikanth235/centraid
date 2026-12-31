@@ -10,7 +10,7 @@ fn account(world: &World, currency: &str) -> String {
 }
 
 fn plan(world: &World, account: &str) -> Value {
-    json!({"id":world.vault.ids().next(),"account_id":account,"title":"Road trip","currency":"USD","by_day":"2027-03-01","target": "800.00","starting": "420.00","monthly": "50.00"})
+    json!({"id":world.vault.ids().next(),"parent_id":account,"title":"Road trip","currency":"USD","by_day":"2027-03-01","target": "800.00","starting": "420.00","monthly": "50.00"})
 }
 
 fn held(world: &World, account: &str) -> Option<i64> {
@@ -37,7 +37,7 @@ fn holds_more_than_the_balance_and_keeps_goals_separate_from_payments() {
     assert_eq!(row.still_to_go_minor(), 38000);
     assert_eq!(row.monthly_minor, Some(5000));
     assert_eq!(held(&w, &home), Some(42000));
-    let entry = json!({"id":id,"entry_id":w.vault.ids().next(),"day":"2026-11-21","amount": "30.00", "flow": "in","expected_rev":row.rev});
+    let entry = json!({"id":id,"entry_id":w.vault.ids().next(),"day":"2026-11-21","amount": "30.00", "flow": "in","expected_rev":row.edit_version});
     w.ok("goal.record", entry.clone());
     assert!(w.run("goal.record", entry).reason.is_some());
     let mut second = plan(&w, &home);
@@ -66,11 +66,11 @@ fn holds_more_than_the_balance_and_keeps_goals_separate_from_payments() {
             .expect("transaction count"),
         0
     );
-    data["account_id"] = json!(other);
+    data["parent_id"] = json!(other);
     data["target"] = json!("400.00");
     data["by_day"] = Value::Null;
     data.as_object_mut().unwrap().remove("monthly");
-    data["expected_rev"] = json!(row.rev);
+    data["expected_rev"] = json!(row.edit_version);
     w.ok("goal.edit", data.clone());
     assert!(w.run("goal.edit", data).reason.is_some());
     let changed = reader.all(&GOALS, &Args::new()).expect("changed").remove(1);
@@ -107,7 +107,7 @@ fn invalid_dates_currency_and_overdraw_cannot_change_a_goal() {
     }
     let mut saved = plan(&w, &home);
     let id = w.made("goal.add", saved.clone());
-    saved["account_id"] = json!(foreign);
+    saved["parent_id"] = json!(foreign);
     saved["currency"] = json!("EUR");
     assert!(w.run("goal.edit", saved).reason.is_some());
     for value in [0, -42001, i64::MAX] {

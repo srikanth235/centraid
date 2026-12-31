@@ -4849,9 +4849,12 @@ impl FilterContext<'_> {
             ("photo", "album") => Some("album_id"),
             ("photo" | "event", "place") => Some("place_id"),
             ("photo" | "event", "person") => Some("with_person"),
-            ("note", "notebook") => Some("notebook_id"),
-            ("document", "folder") => Some("folder_id"),
-            ("task", "task_list" | "task") => Some("parent_id"),
+            (child, owner)
+                if matches!(child, "note" | "document" | "task" | "event")
+                    && reference_accepts(child, "parent_id", owner) =>
+            {
+                Some("parent_id")
+            }
             ("transaction", "account") => Some("account_id"),
             ("transaction" | "budget" | "rule", "category") => Some("category_id"),
             ("task" | "note", "person") => Some("about_person"),
@@ -4890,30 +4893,19 @@ impl FilterContext<'_> {
     fn link_filter<'k>(
         &self,
         column: &'k str,
-        target_kind: &str,
+        targets: &[&str],
         (kind, entity_id, title): (&str, &str, &str),
     ) -> Result<(&'k str, String), String> {
-        let is_target = |kind: &str| {
-            kind == target_kind
-                || (column == "parent_id" && self.table.name == "task" && kind == "task_list")
-        };
-        if is_target(kind) && !entity_id.is_empty() {
+        if !targets.contains(&kind) {
+            return Err(WHICH_RECORD.to_owned());
+        }
+        if !entity_id.is_empty() {
             return Ok((column, entity_id.to_owned()));
         }
-        if is_target(kind)
-            || self
-                .matches
-                .iter()
-                .any(|m| is_target(&m.kind) && m.title == title)
-        {
-            return Ok((column, title.to_owned()));
+        if title.trim().is_empty() {
+            return Err(WHICH_RECORD.to_owned());
         }
-        match named_hits(self.door, self.state, target_kind, title).as_slice() {
-            [] => {}
-            [hit] => return Ok((column, hit.entity_id.clone())),
-            _ => return Ok((column, title.to_owned())),
-        }
-        Err(WHICH_RECORD.to_owned())
+        Ok((column, title.to_owned()))
     }
 
     fn branch_label(&self, expr: &BoolExpr) -> Result<String, String> {
@@ -5181,21 +5173,21 @@ impl FilterContext<'_> {
                     .iter()
                     .find(|c| c.name == *column)
                     .map(|c| c.ty);
-                if let Some(crate::schema::ColType::LinkRef(target_kind)) = column_type {
+                if let Some(crate::schema::ColType::LinkRef(targets)) = column_type {
                     if *op != CmpOp::Eq {
                         return Err(FILTER_CONFLICT.to_owned());
                     }
                     let (key, resolved, label) = match value {
                         PredValue::Ref(RefTarget::Match(n)) => {
                             let m = self.match_by_num(*n)?;
-                            if target_kind == "person"
+                            if targets == ["person"]
                                 && let Some((_, word)) = self.homonym_persons(m, user_text)
                             {
                                 (column.as_str(), word.clone(), capitalised(&word))
                             } else {
                                 let (key, val) = self.link_filter(
                                     column,
-                                    target_kind,
+                                    targets,
                                     (&m.kind, &m.entity_id, &m.title),
                                 )?;
                                 (key, val, m.title.clone())
@@ -5205,7 +5197,7 @@ impl FilterContext<'_> {
                             let m = self.result_by_num(*n)?;
                             let (key, val) = self.link_filter(
                                 column,
-                                target_kind,
+                                targets,
                                 (&m.kind, &m.entity_id, &m.title),
                             )?;
                             (key, val, m.title)
@@ -5214,7 +5206,7 @@ impl FilterContext<'_> {
                             let focus = self.live_focus()?;
                             let (key, val) = self.link_filter(
                                 column,
-                                target_kind,
+                                targets,
                                 (&focus.kind, &focus.entity_id, &focus.title),
                             )?;
                             (key, val, focus.title)
@@ -5222,17 +5214,18 @@ impl FilterContext<'_> {
                         PredValue::Ref(RefTarget::Name(n)) => {
                             let trimmed = n.trim();
                             if trimmed.is_empty() {
-                                return Ok(());
+                                return Err(WHICH_RECORD.to_owned());
                             }
-                            let mut hits = named_hits(door, state, target_kind, trimmed);
-                            if column == "parent_id"
-                                && table.name == "task"
-                                && target_kind == "task"
-                            {
-                                hits.extend(named_hits(door, state, "task_list", trimmed));
+                            let hits = named_targets(door, state, targets, trimmed);
+                            if column == "parent_id" && hits.len() > 1 {
+                                return Err(centraid_domain::action::slot_prompt(
+                                    &table.name,
+                                    column,
+                                )
+                                .to_owned());
                             }
                             let (val, label) = if table.name == "budget"
-                                && target_kind == "category"
+                                && targets == ["category"]
                                 && let Some(cat) = canonical_budget_category_title(trimmed)
                             {
                                 (cat.clone(), cat)
@@ -5385,11 +5378,20 @@ fn canonical_budget_category_title(raw: &str) -> Option<String> {
 }
 
 fn named_hits(door: &dyn VaultDoor, state: &SessionState, kind: &str, name: &str) -> Vec<CeixHit> {
+    named_targets(door, state, &[kind], name)
+}
+
+pub(crate) fn named_targets(
+    door: &dyn VaultDoor,
+    state: &SessionState,
+    targets: &[&str],
+    name: &str,
+) -> Vec<CeixHit> {
     let name_folded = fold_like_index(name);
-    let hits = door.resolve_mention(name, &[kind], state);
+    let hits = door.resolve_mention(name, targets, state);
     let exact: Vec<CeixHit> = hits
         .iter()
-        .filter(|h| h.kind == kind && h.exact && h.line.is_none())
+        .filter(|h| targets.contains(&h.kind.as_str()) && h.exact && h.line.is_none())
         .cloned()
         .collect();
     if !exact.is_empty() {
@@ -5398,7 +5400,7 @@ fn named_hits(door: &dyn VaultDoor, state: &SessionState, kind: &str, name: &str
     let name_words: Vec<&str> = name_folded.split_whitespace().collect();
     hits.into_iter()
         .filter(|h| {
-            if h.kind != kind || name_words.is_empty() {
+            if !targets.contains(&h.kind.as_str()) || name_words.is_empty() {
                 return false;
             }
             let title_folded = fold_like_index(&h.title);
@@ -6022,6 +6024,10 @@ fn lower_do_step(
             continue;
         }
         let val = match v {
+            DoValue::Ref(RefTarget::Name(name)) if k == "section_id" => {
+                SlotValue::Text(name.clone())
+            }
+            DoValue::Ref(_) if k == "section_id" => return Err("Which section?".to_owned()),
             DoValue::Ref(RefTarget::Name(surface)) if points_at_the_list(surface, user_text) => {
                 visible_item(&step.op, k, user_text, state)?
             }
@@ -6558,6 +6564,16 @@ fn resolve_ref_slot(
                         }
                     }
                     return SlotValue::Handle(Handle::Entity(m.entity_id.clone()));
+                }
+                if field == "parent_id" && !m.entity_id.is_empty() {
+                    let handle = format!("@a{}", ambiguous.len() + 1);
+                    missing.push(format!("{step_idx}:{field}"));
+                    ambiguous.push(AmbiguousGroup {
+                        handle: handle.clone(),
+                        surface: m.title.clone(),
+                        candidates: Vec::new(),
+                    });
+                    return SlotValue::Handle(Handle::Ambiguous(handle));
                 }
                 return resolve_ref_slot(
                     step_idx,
@@ -7394,7 +7410,7 @@ fn rewrite_future_touch_to_event(
         "Catch-up"
     } else {
         kind.as_deref()
-            .filter(|k| !matches!(*k, "in_person" | "meeting"))
+            .filter(|k| !matches!(*k, "met-up" | "meeting"))
             .unwrap_or("Meeting")
     };
     let title = match person {
@@ -7968,8 +7984,6 @@ fn plans_equivalent(
                     | "place_id"
                     | "with_person"
                     | "about_person"
-                    | "folder_id"
-                    | "notebook_id"
                     | "parent_id"
             ) && let SlotValue::Text(ref mut s) = new_val
             {
@@ -7995,22 +8009,11 @@ fn plans_equivalent(
                     && matched_kind == Some("person")
                 {
                     new_key = "person_ref".to_owned();
-                } else if matches!(
-                    (k.as_str(), matched_kind),
-                    ("folder_id", _) | ("query", Some("folder"))
-                ) && out.kind == "document"
-                {
-                    new_key = "folder_id".to_owned();
-                } else if matches!(
-                    (k.as_str(), matched_kind),
-                    ("notebook_id", _) | ("query", Some("notebook"))
-                ) && out.kind == "note"
-                {
-                    new_key = "notebook_id".to_owned();
-                } else if matches!(
-                    (k.as_str(), matched_kind),
-                    ("parent_id", _) | ("query", Some("task_list"))
-                ) && out.kind == "task"
+                } else if k == "query"
+                    && matched_kind.is_some_and(|kind| {
+                        matches!(kind, "folder" | "notebook" | "task_list" | "calendar")
+                            && reference_accepts(&out.kind, "parent_id", kind)
+                    })
                 {
                     new_key = "parent_id".to_owned();
                 }
@@ -9973,7 +9976,7 @@ mod tests {
                     "people".into(),
                     DoValue::RefList(vec![RefTarget::Name("Rohan".into())]),
                 ),
-                ("kind".into(), DoValue::Ident("in_person".into())),
+                ("kind".into(), DoValue::Str("met-up".into())),
                 ("starts".into(), DoValue::At("tomorrow 11:00".into())),
                 (
                     "place_id".into(),

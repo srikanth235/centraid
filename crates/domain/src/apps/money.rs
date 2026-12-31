@@ -2228,18 +2228,16 @@ pub const READS: &[ReadDecl] = &[
 
 pub const KINDS: &[KindDecl] = &[
     KindDecl::new(
-        "goal",
+        centraid_vault::model::Kind::Goal,
         "money",
         "goal",
         "goals",
         Trash::Listed("money.trash"),
     )
-    .sits_in(&["account"])
-    .not_top()
     .exports(Export::Within("transaction"))
     .shares(Share::Never("a savings goal stays on the phone")),
     KindDecl::new(
-        "account",
+        centraid_vault::model::Kind::Account,
         "money",
         "account",
         "accounts",
@@ -2253,7 +2251,7 @@ pub const KINDS: &[KindDecl] = &[
     .exports(Export::Within("transaction"))
     .shares(Share::Never("an account's balances stay on the phone")),
     KindDecl::new(
-        "transaction",
+        centraid_vault::model::Kind::Transaction,
         "money",
         "transaction",
         "transactions",
@@ -2274,13 +2272,12 @@ pub const KINDS: &[KindDecl] = &[
     })
     .shares(Share::Payload(plain)),
     KindDecl::new(
-        "category",
+        centraid_vault::model::Kind::Category,
         "money",
         "category",
         "categories",
         Trash::Purged("a category is purged outright; its lines are filed under its group"),
-    )
-    .sits_in(&["category"]),
+    ),
 ];
 
 #[cfg(test)]

@@ -1270,7 +1270,7 @@ fn round7_month_parsing_guards_fallbacks_and_write_lowering() {
         "{out39:?}"
     );
 
-    // Case 17: notebook_id maps to note search query cleanly
+    // Case 17: parent_id maps to note search query cleanly
     let door17 = Round5Door::new();
     door17.results.lock().unwrap().insert(
         "note".to_owned(),
@@ -1293,7 +1293,7 @@ fn round7_month_parsing_guards_fallbacks_and_write_lowering() {
     let m17 = ScriptedModel::stmt(select_where(
         "*",
         "note",
-        "notebook_id = ref('trip') AND notebook_id = ref('trip')",
+        "parent_id = ref('trip') AND parent_id = ref('trip')",
     ));
     let out17 = engine
         .run_turn(
@@ -3277,18 +3277,14 @@ fn no_condition_is_silently_dropped() {
 
     let notebook = run_stmt(
         "soup in my cooking notebook",
-        select_where(
-            "*",
-            "note",
-            "about('soup') AND notebook_id = ref('Cooking')",
-        ),
+        select_where("*", "note", "about('soup') AND parent_id = ref('Cooking')"),
     );
     assert_eq!(text_filter(&notebook.queries[0], "query"), "soup");
-    assert_eq!(text_filter(&notebook.queries[0], "notebook_id"), "Cooking");
+    assert_eq!(text_filter(&notebook.queries[0], "parent_id"), "Cooking");
 
     for stmt in [
         select_where("*", "task", "ref(it)"),
-        select_where("*", "note", "notebook_id = ref(it)"),
+        select_where("*", "note", "parent_id = ref(it)"),
     ] {
         let unfocused = run_stmt("show that one", stmt.clone());
         assert!(
@@ -5583,7 +5579,7 @@ fn round19_phase1_and_phase2_semantic_invariants() {
     let out_future = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(touch.add(people=[ref(@m1)], kind=in_person, starts=at('tuesday 11:00')))",
+                "do(touch.add(people=[ref(@m1)], kind='met-up', starts=at('tuesday 11:00')))",
             ),
             &future_door,
             &mut st_future,
@@ -5746,7 +5742,7 @@ fn round19_phase1_and_phase2_semantic_invariants() {
     assert_eq!(cqs[1].kind, "document");
     assert_eq!(cqs[1].aggregate.as_deref(), Some("count"));
     assert_eq!(
-        cqs[1].filters.get("folder_id"),
+        cqs[1].filters.get("parent_id"),
         Some(&SlotValue::Text(
             "55555555555555555555555555555555".to_owned()
         ))
@@ -5822,7 +5818,7 @@ fn round19_phase1_and_phase2_semantic_invariants() {
     let out_run = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(workout.add(type='run', starts=at('today morning'), distance_m=5000))",
+                "do(workout.add(kind='run', starts=at('today morning'), distance_m=5000))",
             ),
             &prov_door,
             &mut st_run,
@@ -6156,7 +6152,7 @@ fn round19_gap_fixes() {
     let out_twin = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(touch.add(people=[ref(@m1)], kind=in_person, starts=at('yesterday')))",
+                "do(touch.add(people=[ref(@m1)], kind='met-up', starts=at('yesterday')))",
             ),
             &twin_door,
             &mut st_twin_write,
@@ -6179,7 +6175,7 @@ fn round19_gap_fixes() {
     let out_glued = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(workout.add(type='run', starts=at('today morning'), distance_m=5000))",
+                "do(workout.add(kind='run', starts=at('today morning'), distance_m=5000))",
             ),
             &free_door,
             &mut st_glued,

@@ -67,7 +67,7 @@ fn a_goal_is_planned_filled_and_emptied_without_moving_any_money() {
         assert!(shown.contains(part), "no {part}: {shown}");
     }
     let goal = goals(&handle).remove(0);
-    assert_eq!(goal.account_id, savings);
+    assert_eq!(goal.parent_id, savings);
     assert_eq!(goal.by_day.as_deref(), Some("2027-03-26"));
 
     let page = first(tap(&handle, listed.instance, &format!("goal/{}", goal.id)));
@@ -137,7 +137,7 @@ fn a_goal_says_what_its_dates_and_entries_allow() {
         command(
             &handle,
             "goal.add",
-            json!({"id": id, "title": title, "account_id": savings, "currency": "INR",
+            json!({"id": id, "title": title, "parent_id": savings, "currency": "INR",
                    "target": "120000.00", "by_day": by, "starting": centraid_vault::commands::money::decimal(start, "USD")}),
             title,
         );
@@ -200,7 +200,7 @@ fn a_goal_is_edited_trashed_and_brought_back() {
     command(
         &handle,
         "goal.add",
-        json!({"id": id, "title": "Camera", "account_id": savings, "currency": "INR",
+        json!({"id": id, "title": "Camera", "parent_id": savings, "currency": "INR",
                "target": "120000.00", "by_day": "2027-06-01", "starting": "0.00"}),
         "camera",
     );
@@ -213,11 +213,11 @@ fn a_goal_is_edited_trashed_and_brought_back() {
         &format!("money/goal/{id}"),
     );
     let goal = goals(&handle).remove(0);
-    assert_eq!((goal.by_day, goal.account_id), (None, other));
+    assert_eq!((goal.by_day, goal.parent_id), (None, other));
     undo(&handle, &saved);
     let goal = goals(&handle).remove(0);
     assert_eq!(goal.by_day.as_deref(), Some("2027-06-01"));
-    assert_eq!(goal.account_id, savings);
+    assert_eq!(goal.parent_id, savings);
 
     tap(&handle, saved.instance, "menu/trash");
     assert!(goals(&handle).is_empty());

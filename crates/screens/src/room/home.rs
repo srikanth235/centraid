@@ -708,7 +708,7 @@ impl Home {
                 let Some(start) = b.door.wall_time(&workout.starts) else {
                     return self.unknown(widget);
                 };
-                glance = Some((b.door.clock_at(&start), workout.type_title));
+                glance = Some((b.door.clock_at(&start), workout.kind));
             }
         }
         let (figure, caption) = glance.unwrap_or_default();

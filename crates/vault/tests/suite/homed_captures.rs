@@ -30,7 +30,7 @@ fn bytes(w: &World, seed: &str) -> String {
 fn receipt(w: &World, seed: &str, home: &str) -> String {
     w.ok(
         "photo.add",
-        json!({ "blob": bytes(w, seed), "media_type": "image/jpeg", "home": home }),
+        json!({ "blob": bytes(w, seed), "media_type": "image/jpeg", "parent_id": home }),
     )["id"]
         .as_str()
         .expect("an id")
@@ -67,7 +67,7 @@ fn a_capture_is_homed_in_its_item_and_goes_to_the_trash_and_comes_back_with_it()
     let scan = w.ok(
         "document.add",
         json!({ "title": "Receipt scan", "blob": bytes(&w, "scan"),
-                "media_type": "application/pdf", "home": &payment }),
+                "media_type": "application/pdf", "parent_id": &payment }),
     )["id"]
         .as_str()
         .expect("an id")
@@ -186,7 +186,7 @@ fn a_capture_is_never_filed_in_a_locker_item_a_reading_or_a_folder_and_an_item_a
     let photo = |home: &str| {
         w.refused(
             "photo.add",
-            json!({ "blob": bytes(&w, "x"), "media_type": "image/jpeg", "home": home }),
+            json!({ "blob": bytes(&w, "x"), "media_type": "image/jpeg", "parent_id": home }),
         )
     };
     assert!(photo(&locker).contains("can’t go inside"));
@@ -194,13 +194,18 @@ fn a_capture_is_never_filed_in_a_locker_item_a_reading_or_a_folder_and_an_item_a
     let sentence = w.refused(
         "document.add",
         json!({ "title": "D", "blob": bytes(&w, "y"), "media_type": "application/pdf",
-                "home": &note, "folder_id": &folder }),
+                "parent_id": &note, "folder_id": &folder }),
     );
-    assert!(sentence.contains("not both"), "{sentence}");
+    assert!(sentence.contains("folder_id"), "{sentence}");
+    let sentence = w.refused(
+        "document.add",
+        json!({"title":"Authored", "body_text":"Text", "parent_id":note}),
+    );
+    assert!(sentence.contains("as a folder"), "{sentence}");
     let in_locker = w.refused(
         "document.add",
         json!({ "title": "D", "blob": bytes(&w, "y"), "media_type": "application/pdf",
-                "home": &locker }),
+                "parent_id": &locker }),
     );
     assert!(
         in_locker.contains("That document can’t go inside a locker item."),

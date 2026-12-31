@@ -164,7 +164,7 @@ fn note_import_undo_refuses_when_a_created_child_was_edited_or_added() {
 
     let added = w.ok(
         "note.add",
-        json!({ "title": "Later note", "body": "Created after the import", "notebook_id": book }),
+        json!({ "title": "Later note", "body": "Created after the import", "parent_id": book }),
     );
     let new_child = added["id"].as_str().unwrap();
     let mut current_guards = imported["created_items"].clone();
@@ -232,7 +232,7 @@ fn a_note_is_made_at_the_top_or_in_a_notebook_edited_and_moved_through_entity_mo
     let top = note(&w, "Loose", "words");
     let filed = w.ok(
         "note.add",
-        json!({ "title": "Filed", "body": "b", "notebook_id": first }),
+        json!({ "title": "Filed", "body": "b", "parent_id": first }),
     )["id"]
         .as_str()
         .unwrap()
@@ -311,7 +311,7 @@ fn a_note_is_refused_in_what_is_not_a_notebook_and_a_bad_edit_is_refused_in_a_se
         (missing, format!("there is nothing with the id `{missing}`")),
     ] {
         assert_eq!(
-            w.refused("note.add", json!({ "title": "T", "notebook_id": holder }),),
+            w.refused("note.add", json!({ "title": "T", "parent_id": holder }),),
             expected
         );
     }

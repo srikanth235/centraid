@@ -32,7 +32,7 @@ const FIELDS: &[&str] = &[
 struct Input {
     events: Vec<Json>,
     #[serde(default)]
-    calendar_id: Option<String>,
+    parent_id: Option<String>,
     arrived_label: String,
     arrived_via: String,
     #[serde(default)]
@@ -47,7 +47,7 @@ struct Prepared {
 }
 
 fn home_id(input: &Input) -> &str {
-    input.calendar_id.as_deref().unwrap_or(DEFAULT_CALENDAR_ID)
+    input.parent_id.as_deref().unwrap_or(DEFAULT_CALENDAR_ID)
 }
 
 fn live_calendar(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<bool> {
@@ -198,7 +198,7 @@ fn create_event(ctx: &CommandCtx<'_, '_>, prepared: &Prepared, home: &str) -> Re
             timing,
             zone: text("zone"),
             rule: text("rule"),
-            calendar_id: Some(home),
+            parent_id: Some(home),
             reminders: &reminders,
             description: text("description"),
             location: text("location"),
@@ -297,7 +297,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
           "type":"object","required":["events","arrived_label","arrived_via"],"additionalProperties":false,
           "properties":{
             "events":{"type":"array","maxItems":10000,"items":{"type":"object","additionalProperties":true}},
-            "calendar_id":{"type":"string","minLength":1,"maxLength":96},
+            "parent_id":{"type":"string","minLength":1,"maxLength":96},
             "arrived_label":{"type":"string","minLength":1,"maxLength":200},
             "arrived_via":{"type":"string","const":"ics"},
             "rejected":{"type":"integer","minimum":0,"maximum":10000},

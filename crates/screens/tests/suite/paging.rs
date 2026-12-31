@@ -333,7 +333,7 @@ fn a_workout_page_is_consumed_once_even_when_the_last_month_changes() {
             command(
                 &handle,
                 "workout.add",
-                json!({ "type": "run", "starts": starts, "moving_s": 30 }),
+                json!({ "kind": "run", "starts": starts, "moving_s": 30 }),
                 &starts,
             );
         }

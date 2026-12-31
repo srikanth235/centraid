@@ -202,7 +202,7 @@ impl Combine {
             .collect();
         let act = Act::new(
             "document.add",
-            json!({ "id": id, "title": name, "folder_id": self.folder, "sources": sources }),
+            json!({ "id": id, "title": name, "parent_id": self.folder, "sources": sources }),
         );
         match e.door.act(&act) {
             Ok(done) => Outcome {

@@ -2618,7 +2618,7 @@ pub(super) fn full_record_text(
             &Args::new().text("id", id),
         )?
         .map(|w| {
-            let mut lines = vec![w.title];
+            let mut lines = vec![w.title, format!("Kind: {}", w.kind)];
             let when = said
                 .as_ref()
                 .and_then(|s| s.when(&w.starts))
@@ -3561,6 +3561,38 @@ pub(super) fn normalize_entity_kind(kind: &str) -> Option<String> {
     stored_kind(kind).map(|cat| cat.id.to_owned())
 }
 
+pub(super) fn named_section(
+    conn: &Connection,
+    list_id: Option<&str>,
+    task_id: Option<&str>,
+    title: &str,
+) -> Result<String, String> {
+    let list = match (list_id, task_id) {
+        (Some(id), _) => Some(id.to_owned()),
+        (_, Some(task)) => one(conn, &reminders::BY_ID, &Args::new().text("id", task))?
+            .and_then(|row| row.parent_id),
+        _ => None,
+    };
+    let id = list
+        .as_deref()
+        .and_then(centraid_vault::id::try_parse_id_bytes)
+        .ok_or("Choose the list containing that section.")?;
+    let q = compile::named_section(id.to_vec(), title);
+    let mut statement = conn.prepare_cached(&q.sql).map_err(|err| err.to_string())?;
+    let rows = statement
+        .query_map(params_from_iter(values(&q.binds)), |row| {
+            centraid_vault::id::get_id(row, 0)
+        })
+        .map_err(|err| err.to_string())?
+        .collect::<centraid_vault::rusqlite::Result<Vec<_>>>()
+        .map_err(|err| err.to_string())?;
+    match rows.as_slice() {
+        [id] => Ok(id.clone()),
+        [] => Err("I couldn’t find that section in this list.".to_owned()),
+        _ => Err("More than one section in this list has that name.".to_owned()),
+    }
+}
+
 pub(super) fn trusted_entity(conn: &Connection, id: &str) -> Result<Option<EntityHandle>, String> {
     if centraid_vault::id::try_parse_id_bytes(id).is_none() {
         return Ok(None);
@@ -3635,8 +3667,10 @@ pub(super) fn resolve_mentions(
         .collect();
     let wants_kind = |k: &str| allowed_kinds.is_empty() || allowed_kinds.contains(&k);
     let wants_category = wants_kind("category");
-    let wants_grouping_fallback =
-        wants_kind("album") || wants_kind("notebook") || wants_kind("task_list");
+    let wants_grouping_fallback = wants_kind("album")
+        || wants_kind("notebook")
+        || wants_kind("task_list")
+        || wants_kind("calendar");
     let wants_entity_fallback =
         wants_kind("folder") || wants_kind("account") || wants_kind("place");
     let wants_rule = wants_kind("rule");
@@ -3921,7 +3955,7 @@ pub(super) fn resolve_mentions(
     };
 
     if !surface_folded.is_empty() && hits.len() < 8 {
-        for gkind in ["album", "notebook", "task_list"] {
+        for gkind in ["album", "notebook", "task_list", "calendar"] {
             if !wants_kind(gkind) || hits.len() >= 8 {
                 continue;
             }
@@ -5265,7 +5299,7 @@ pub(super) fn ground_matches(
         }
     }
 
-    for gkind in ["album", "notebook", "task_list"] {
+    for gkind in ["album", "notebook", "task_list", "calendar"] {
         let q = compile::live_groupings(gkind, 200);
         let mut stmt = conn.prepare_cached(&q.sql).map_err(|e| e.to_string())?;
         let rows = stmt
@@ -7089,7 +7123,7 @@ mod tests {
                 "workout.add",
                 &serde_json::json!({
                     "title": "Short run",
-                    "type": "run",
+                    "kind": "run",
                     "starts": "2026-12-15T07:00",
                     "moving_s": 1200,
                     "distance_m": 3000.0
@@ -7102,7 +7136,7 @@ mod tests {
                 "workout.add",
                 &serde_json::json!({
                     "title": "Long run",
-                    "type": "run",
+                    "kind": "run",
                     "starts": "2026-12-16T07:00",
                     "moving_s": 3600,
                     "distance_m": 10000.0
@@ -8466,7 +8500,7 @@ mod tests {
                     "title": "Policy PDF",
                     "blob": bh,
                     "media_type": "application/pdf",
-                    "folder_id": folder_id
+                    "parent_id": folder_id
                 }),
                 "d-pol",
             )

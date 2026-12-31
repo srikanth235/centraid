@@ -106,11 +106,11 @@ fn predicates(kind: &ChatKind) -> Vec<(String, Predicate)> {
     if kind.id == "note" {
         out.push((
             "in_notebook id".into(),
-            filter(kind, "notebook_id", "01890000-0000-7000-8000-000000000001"),
+            filter(kind, "parent_id", "01890000-0000-7000-8000-000000000001"),
         ));
         out.push((
             "in_notebook title".into(),
-            filter(kind, "notebook_id", "Travel"),
+            filter(kind, "parent_id", "Travel"),
         ));
         out.push((
             "about_person id".into(),
@@ -124,9 +124,9 @@ fn predicates(kind: &ChatKind) -> Vec<(String, Predicate)> {
     if kind.id == "document" {
         out.push((
             "in_folder id".into(),
-            filter(kind, "folder_id", "01890000-0000-7000-8000-000000000001"),
+            filter(kind, "parent_id", "01890000-0000-7000-8000-000000000001"),
         ));
-        out.push(("in_folder title".into(), filter(kind, "folder_id", "Tax")));
+        out.push(("in_folder title".into(), filter(kind, "parent_id", "Tax")));
     }
     if kind.id == "event" {
         out.push((

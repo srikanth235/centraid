@@ -13,7 +13,7 @@ use super::{Item, Trashed, id, instant, opt_id, opt_instant, photos, trash};
 pub struct EventSummary {
     pub id: String,
     pub title: String,
-    pub calendar_id: Option<String>,
+    pub parent_id: Option<String>,
     pub starts: String,
     pub ends: Option<String>,
     pub timing: String,
@@ -30,7 +30,7 @@ impl EventSummary {
         Ok(Self {
             id: id(row, "id")?,
             title: row.get("title")?,
-            calendar_id: opt_id(row, "calendar_id")?,
+            parent_id: opt_id(row, "parent_id")?,
             starts: row.get("starts")?,
             ends: row.get("ends")?,
             timing: row.get("timing")?,
@@ -48,7 +48,7 @@ impl EventSummary {
 pub struct EventDetail {
     pub id: String,
     pub title: String,
-    pub calendar_id: Option<String>,
+    pub parent_id: Option<String>,
     pub starts: String,
     pub ends: Option<String>,
     pub timing: String,
@@ -120,7 +120,7 @@ impl EventDetail {
         Ok(Self {
             id: id(row, "id")?,
             title: row.get("title")?,
-            calendar_id: opt_id(row, "calendar_id")?,
+            parent_id: opt_id(row, "parent_id")?,
             starts: row.get("starts")?,
             ends: row.get("ends")?,
             timing: row.get("timing")?,
@@ -351,14 +351,14 @@ pub const EVENT_START: Read<String> = read(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TodayEvent {
     pub item: Item,
-    pub calendar_id: Option<String>,
+    pub parent_id: Option<String>,
 }
 
 impl TodayEvent {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             item: Item::of(row)?,
-            calendar_id: opt_id(row, "calendar_id")?,
+            parent_id: opt_id(row, "parent_id")?,
         })
     }
 }
@@ -367,7 +367,7 @@ pub const TODAY_SHORT: Read<TodayEvent> = read(
     ReadDecl {
         name: "calendar.today_short",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, n.title, e.starts AS at, n.parent_id AS calendar_id \
+        sql: "SELECT e.id, n.title, e.starts AS at, n.parent_id \
               FROM event e INDEXED BY event_by_start CROSS JOIN entity n ON n.id = e.id \
               WHERE n.deleted_at IS NULL AND e.status <> 'cancelled' AND e.rule IS NULL \
                 AND e.starts >= :low AND e.starts <= :high \
@@ -397,7 +397,7 @@ pub const RANGE_SHORT: Read<EventSummary> = read(
     ReadDecl {
         name: "calendar.range_short",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, n.title, n.parent_id AS calendar_id, e.starts, e.ends, e.timing, \
+        sql: "SELECT e.id, n.title, n.parent_id, e.starts, e.ends, e.timing, \
                 e.zone, e.rule, e.status, e.busy, e.location, n.starred_at \
               FROM event e INDEXED BY event_by_start CROSS JOIN entity n ON n.id = e.id \
               WHERE n.deleted_at IS NULL AND e.status <> 'cancelled' AND e.rule IS NULL \
@@ -417,7 +417,7 @@ pub const RANGE_LONG: Read<EventSummary> = read(
     ReadDecl {
         name: "calendar.range_long",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, n.title, n.parent_id AS calendar_id, e.starts, e.ends, e.timing, \
+        sql: "SELECT e.id, n.title, n.parent_id, e.starts, e.ends, e.timing, \
                 e.zone, e.rule, e.status, e.busy, e.location, n.starred_at \
               FROM event e INDEXED BY event_long CROSS JOIN entity n ON n.id = e.id \
               WHERE e.long = 1 AND n.deleted_at IS NULL AND e.status <> 'cancelled' AND e.rule IS NULL \
@@ -437,7 +437,7 @@ pub const RECURRING: Read<EventSummary> = read(
     ReadDecl {
         name: "calendar.recurring",
         shape: Shape::PagedList,
-        sql: "SELECT e.id, n.title, n.parent_id AS calendar_id, e.starts, e.ends, e.timing, \
+        sql: "SELECT e.id, n.title, n.parent_id, e.starts, e.ends, e.timing, \
                 e.zone, e.rule, e.status, e.busy, e.location, n.starred_at \
               FROM event e INDEXED BY event_by_rule CROSS JOIN entity n ON n.id = e.id \
               WHERE e.rule IS NOT NULL AND n.deleted_at IS NULL AND e.status <> 'cancelled' \
@@ -574,7 +574,7 @@ pub const BY_ID: Read<EventDetail> = read(
     ReadDecl {
         name: "calendar.by_id",
         shape: Shape::ByKey,
-        sql: "SELECT event.id AS id, entity.title AS title, entity.parent_id AS calendar_id, \
+        sql: "SELECT event.id AS id, entity.title AS title, entity.parent_id, \
                 event.starts AS starts, event.ends AS ends, event.timing AS timing, \
                 event.zone AS zone, event.rule AS rule, event.status AS status, \
                 event.busy AS busy, event.location AS location, event.lat AS lat, \
@@ -822,14 +822,12 @@ pub const READS: &[ReadDecl] = &[
 
 pub const KINDS: &[KindDecl] = &[
     KindDecl::new(
-        "event",
+        centraid_vault::model::Kind::Event,
         "calendar",
         "event",
         "events",
         Trash::Listed("calendar.trash"),
     )
-    .sits_in(&["calendar"])
-    .not_top()
     .takes_captures()
     .holds(&["photo", "document"], &["entity.held_counts"])
     .footers(&[
@@ -845,7 +843,7 @@ pub const KINDS: &[KindDecl] = &[
     })
     .shares(Share::Payload(plain)),
     KindDecl::new(
-        "calendar",
+        centraid_vault::model::Kind::Calendar,
         "calendar",
         "calendar",
         "calendars",

@@ -41,11 +41,17 @@ pub(super) struct Change {
     rows: Option<(String, Vec<change::Row>, ReadContext)>,
 }
 
-fn icon(field: &wire::AssistProposalField) -> &'static str {
+fn icon(field: &wire::AssistProposalField, owner: &str) -> &'static str {
     let name = field.name.split_once(':').map_or("", |(_, name)| name);
     match name {
-        "parent_id" => "List",
-        "calendar_id" => "CalendarBlank",
+        "parent_id" => match owner {
+            "task" => "List",
+            "event" => "CalendarBlank",
+            "note" => "Notebook",
+            "document" => "Folder",
+            "category" => "Tag",
+            _ => "",
+        },
         "account_id" => "Coin",
         "category_id" => "Tag",
         "location" | "location_name" | "place_id" => "MapPin",
@@ -60,6 +66,7 @@ fn field(
     turn: u64,
     at: usize,
     field: &wire::AssistProposalField,
+    owner: &str,
 ) -> wire::RoomChatChangeField {
     use wire::AssistFieldKind as K;
     let id = format!("{key}/field/{at}");
@@ -70,7 +77,7 @@ fn field(
             field.display_value.clone()
         },
         a11y_label: field.label.clone(),
-        icon: icon(field).to_owned(),
+        icon: icon(field, owner).to_owned(),
         missing: field.missing,
         ..Default::default()
     };
@@ -226,7 +233,15 @@ impl Change {
             .fields
             .iter()
             .enumerate()
-            .map(|(at, one)| field(sel, key, turn, at, one))
+            .map(|(at, one)| {
+                let owner = one
+                    .name
+                    .split_once(':')
+                    .and_then(|(step, _)| step.parse::<usize>().ok())
+                    .and_then(|i| pending.steps.get(i))
+                    .map_or("", |step| step.kind.as_str());
+                field(sel, key, turn, at, one, owner)
+            })
             .collect();
         let card = wire::RoomChatChange {
             rows: drawn,

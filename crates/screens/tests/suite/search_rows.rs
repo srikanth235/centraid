@@ -400,19 +400,19 @@ fn a_workout_is_found_by_the_name_on_screen_its_kind_and_its_own_title() {
     command(
         &handle,
         "workout.add",
-        json!({ "type": "run", "starts": "2026-11-25T23:10:00.000Z", "offset_min": 840 }),
+        json!({ "kind": "run", "starts": "2026-11-25T23:10:00.000Z", "offset_min": 840 }),
         "unnamed",
     );
     command(
         &handle,
         "workout.add",
-        json!({ "type": "ride", "starts": "2026-11-24T07:00:00.000Z", "title": "Race day" }),
+        json!({ "kind": "ride", "starts": "2026-11-24T07:00:00.000Z", "title": "Race day" }),
         "named",
     );
     command(
         &handle,
         "workout.add",
-        json!({ "type": "walk", "starts": "2026-11-22T12:00:00.000Z", "offset_min": -300 }),
+        json!({ "kind": "walk", "starts": "2026-11-22T12:00:00.000Z", "offset_min": -300 }),
         "abroad",
     );
     let list = rendered(&open(&handle, "health/workouts"));

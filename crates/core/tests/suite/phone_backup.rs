@@ -69,7 +69,7 @@ fn two_vaults_restore_in_reverse_order_and_revoking_one_leaves_the_other_writabl
         );
         make(
             "goal.add",
-            json!({"id":mint(),"account_id":account,"title":"Trip",
+            json!({"id":mint(),"parent_id":account,"title":"Trip",
                 "target": "100.00","currency":"USD","starting": "35.00"}),
         );
         let repeat = mint();

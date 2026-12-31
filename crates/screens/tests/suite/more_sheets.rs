@@ -101,7 +101,7 @@ fn move_to_is_not_offered_to_a_record_that_has_nowhere_to_go() {
     promise_command(
         &handle,
         "workout.add",
-        json!({ "title": "Run", "starts": "2026-11-25T07:00", "type": "running" }),
+        json!({ "title": "Run", "starts": "2026-11-25T07:00", "kind": "running" }),
         "run",
     );
     let account = promise_command(

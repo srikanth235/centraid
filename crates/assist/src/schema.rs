@@ -125,9 +125,13 @@ fn render_kind(kind: &KindSchema, add: bool, edit: bool) -> String {
         if field.name == "id" {
             continue;
         }
-        let mut types: Vec<(String, FieldType)> = Vec::new();
+        let mut types: Vec<(String, FieldType, &[&str])> = Vec::new();
         if let Some(c) = field.read {
-            types.push(("R".to_owned(), FieldType::from(c.ty)));
+            let targets = match c.ty {
+                ColType::LinkRef(targets) if field.name == "parent_id" => targets,
+                _ => &[][..],
+            };
+            types.push(("R".to_owned(), FieldType::from(c.ty), targets));
         }
         for (tag, slot) in [
             ('A', field.add.filter(|_| add)),
@@ -135,16 +139,28 @@ fn render_kind(kind: &KindSchema, add: bool, edit: bool) -> String {
         ] {
             if let Some(slot) = slot {
                 let ty = FieldType::from(slot.ty);
-                if let Some((tags, _)) = types.iter_mut().find(|(_, t)| *t == ty) {
+                let targets = if matches!(field.name, "parent_id" | "section_id") {
+                    centraid_domain::action::reference(kind.id, field.name)
+                        .map_or(&[][..], |reference| reference.targets)
+                } else {
+                    &[][..]
+                };
+                if let Some((tags, _, _)) = types
+                    .iter_mut()
+                    .find(|(_, t, kinds)| *t == ty && *kinds == targets)
+                {
                     tags.push(tag);
                 } else {
-                    types.push((tag.to_string(), ty));
+                    types.push((tag.to_string(), ty, targets));
                 }
             }
         }
-        for (tags, ty) in types {
+        for (tags, ty, targets) in types {
             let required = tags.contains('A') && field.required_on_add();
             let mut slot = render_field(field.name, &ty, required);
+            if !targets.is_empty() {
+                slot.push_str(&format!(":r[{}]", targets.join("|")));
+            }
             if ty == FieldType::Number
                 && let Some(unit) = field
                     .read

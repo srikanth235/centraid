@@ -71,7 +71,7 @@ impl World {
         self.id(
             "document.add",
             json!({ "title": title, "blob": hash, "media_type": "application/pdf",
-                     "folder_id": folder }),
+                     "parent_id": folder }),
         )
     }
 
@@ -144,7 +144,7 @@ fn a_whole_vault_archive_names_documents_homed_inside_items_instead_of_dropping_
             "title": "Scan.pdf",
             "blob": hash,
             "media_type": "application/pdf",
-            "home": person
+            "parent_id": person
         }),
     );
 

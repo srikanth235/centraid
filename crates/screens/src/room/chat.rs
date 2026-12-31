@@ -164,7 +164,7 @@ pub(super) fn app_words(app: &str) -> String {
 
 fn event_visible(door: &dyn Door, event: &centraid_domain::apps::calendar::EventDetail) -> bool {
     event
-        .calendar_id
+        .parent_id
         .as_deref()
         .is_none_or(|id| !super::calendar::hidden_calendars(door).contains(id))
 }

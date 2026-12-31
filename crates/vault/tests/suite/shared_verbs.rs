@@ -439,6 +439,33 @@ fn moving_a_note_a_container_a_task_and_a_concept_is_one_command_and_one_path() 
 }
 
 #[test]
+fn heterogeneous_moves_validate_every_item_before_changing_any_owner() {
+    let w = World::new();
+    let book = w.container("notebook", "Plans", None);
+    let list = w.container("task_list", "Plans", None);
+    let note = w.note("N", None);
+    let task = w.task(None);
+    for (ids, parent) in [([&note, &task], &book), ([&task, &note], &list)] {
+        let refused = w.refused("entity.move", json!({"ids": ids, "parent_id": parent}));
+        assert!(refused.contains("can’t go inside"), "{refused}");
+        assert_eq!(w.home(&note), None);
+        assert_eq!(w.home(&task), None);
+    }
+    assert!(
+        w.refused("entity.move", json!({"id": list, "parent_id": task}))
+            .contains("can’t go inside")
+    );
+    w.ok("entity.move", json!({"id": task, "parent_id": list}));
+    let child = w.task(Some(&task));
+    let deep = w.task(None);
+    w.refused("entity.move", json!({"id": deep, "parent_id": child}));
+    w.refused("entity.move", json!({"id": task, "parent_id": child}));
+    assert_eq!(w.home(&deep), None);
+    assert_eq!(w.home(&child), Some(task.clone()));
+    assert_eq!(w.home(&task), Some(list));
+}
+
+#[test]
 fn a_home_of_the_wrong_kind_a_loop_and_a_missing_home_are_refused_in_a_sentence() {
     let w = World::new();
     let book = w.container("notebook", "Book", None);

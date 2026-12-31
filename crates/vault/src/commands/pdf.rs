@@ -150,7 +150,7 @@ pub(super) fn pre_create(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 struct Create {
     id: String,
     title: String,
-    folder_id: Option<String>,
+    parent_id: Option<String>,
     sources: Vec<Source>,
 }
 
@@ -175,7 +175,7 @@ pub(super) fn create(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
         &input.title,
         &hash,
         PDF,
-        input.folder_id.as_deref(),
+        input.parent_id.as_deref(),
     )?;
     Ok(json!({"id":input.id,"blob":hash}))
 }

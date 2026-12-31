@@ -36,7 +36,7 @@ fn attachment_reads_union_homed_captures_and_library_edges_once() {
             "size": 1,
             "media_type": "image/png",
             "title": "Receipt capture",
-            "home": txn,
+            "parent_id": txn,
         }),
     );
     let home_document = world.made(
@@ -46,7 +46,7 @@ fn attachment_reads_union_homed_captures_and_library_edges_once() {
             "size": 2,
             "media_type": "application/pdf",
             "title": "Statement capture",
-            "home": txn,
+            "parent_id": txn,
         }),
     );
     let library_photo = world.made(
@@ -87,7 +87,7 @@ fn attachment_reads_union_homed_captures_and_library_edges_once() {
             "size": 4,
             "media_type": "image/png",
             "title": "Contact capture",
-            "home": person,
+            "parent_id": person,
         }),
     );
     let person_library_photo = world.made(
@@ -138,7 +138,7 @@ fn attachment_pages_cross_from_homed_files_to_references_without_repeating_any_f
             "media_type":"image/png",
         });
         if index <= 43 {
-            input["home"] = json!(person);
+            input["parent_id"] = json!(person);
         }
         let id = world.made("photo.add", input);
         if index >= 40 {

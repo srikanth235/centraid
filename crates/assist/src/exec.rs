@@ -196,7 +196,7 @@ pub fn build_proposal_fields(
                 fields.push(ProposalField {
                     step_idx,
                     name: fc.name.clone(),
-                    label: human_field_label(&fc.name),
+                    label: human_field_label(kind, &fc.name),
                     display_value,
                     missing,
                     ambiguous: amb,
@@ -213,7 +213,7 @@ pub fn build_proposal_fields(
             fields.push(ProposalField {
                 step_idx,
                 name: key.clone(),
-                label: human_field_label(key),
+                label: human_field_label(kind, key),
                 display_value: display_slot_value(val, state),
                 missing: false,
                 ambiguous: false,
@@ -225,8 +225,8 @@ pub fn build_proposal_fields(
     fields
 }
 
-fn human_field_label(name: &str) -> String {
-    let label = field_label(name);
+fn human_field_label(kind: &str, name: &str) -> String {
+    let label = field_label(kind, name);
     if label != "Field" {
         return label.to_owned();
     }
@@ -378,39 +378,6 @@ pub fn reference_accepts(kind: &str, field: &str, candidate: &str) -> bool {
     if candidate.is_empty() {
         return true;
     }
-    let op_kind = kind.split('.').next().unwrap_or(kind);
-    let expected = match (op_kind, field) {
-        ("task", "parent_id") => return matches!(candidate, "task" | "task_list"),
-        ("task", "next_id") => "task",
-        ("category", "parent_id") => "category",
-        ("transaction", "other_id") => "transaction",
-        ("person", "from" | "into") => "person",
-        ("place", "from" | "into") => "place",
-        _ => match field {
-            "account_id" | "from_account_id" | "to_account_id" => "account",
-            "category_id" => "category",
-            "person_id" | "people" | "target" | "guests" | "related_id" => "person",
-            "place_id" => "place",
-            "note_id" => "note",
-            "photo_id" => "photo",
-            "calendar_id" => "calendar",
-            "list_id" => "task_list",
-            "notebook_id" => "notebook",
-            "folder_id" => "folder",
-            "album_id" => "album",
-            "parent_id" => match op_kind {
-                "note" => "notebook",
-                "document" => "folder",
-                "event" => "calendar",
-                _ => return true,
-            },
-            "id" | "ids" if !matches!(op_kind, "entity" | "tag" | "flag") => match op_kind {
-                k @ ("task" | "event" | "note" | "document" | "person" | "place" | "photo"
-                | "album" | "account" | "transaction" | "rule" | "workout") => k,
-                _ => return true,
-            },
-            _ => return true,
-        },
-    };
-    candidate == expected
+    centraid_domain::action::reference(kind, field)
+        .is_none_or(|reference| reference.targets.contains(&candidate))
 }

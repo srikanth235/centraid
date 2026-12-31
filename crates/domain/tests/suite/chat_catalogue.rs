@@ -72,6 +72,55 @@ fn allowed(connection: &Connection, table: &str, column: &str) -> Option<BTreeSe
 }
 
 #[test]
+fn owner_targets_match_the_vault_and_non_owning_links_keep_their_roles() {
+    use centraid_domain::action::{ReferenceRole, reference, slot_prompt};
+    use centraid_vault::lookups::Kind;
+    use centraid_vault::views::{ColType, table_from_kind};
+
+    for view in CHAT_KINDS {
+        let Some(kind) = Kind::parse(view.id) else {
+            continue;
+        };
+        let table = table_from_kind(view);
+        let owner = table.columns.iter().find(|c| c.name == "parent_id");
+        if kind.parent_kinds().is_empty() {
+            assert!(owner.is_none(), "{}", view.id);
+        } else {
+            assert_eq!(
+                owner.unwrap().ty,
+                ColType::LinkRef(kind.parent_kinds()),
+                "{}",
+                view.id
+            );
+        }
+    }
+    let targets = |op, field| reference(op, field).unwrap().targets;
+    assert_eq!(targets("task.add", "parent_id"), ["task_list", "task"]);
+    assert_eq!(targets("note.add", "parent_id"), ["notebook"]);
+    assert_eq!(targets("document.add", "parent_id"), ["folder"]);
+    assert_eq!(
+        targets("document.add/file", "parent_id"),
+        Kind::Document.parent_kinds()
+    );
+    assert_eq!(targets("goal.add", "parent_id"), ["account"]);
+    assert_eq!(targets("event.add", "parent_id"), ["calendar"]);
+    assert_eq!(targets("transaction.split", "category_id"), ["category"]);
+    assert_eq!(targets("task", "list_id"), ["task_list"]);
+    assert_eq!(targets("person", "list_id"), ["list"]);
+    assert_eq!(slot_prompt("note", "parent_id"), "Which notebook?");
+    for (op, field, role) in [
+        ("note.add", "parent_id", ReferenceRole::Owner),
+        ("task.add", "section_id", ReferenceRole::Section),
+        ("person", "list_id", ReferenceRole::Edge),
+        ("touch.add", "people", ReferenceRole::Members),
+        ("transaction.add", "account_id", ReferenceRole::ForeignKey),
+    ] {
+        assert_eq!(reference(op, field).unwrap().role, role);
+    }
+    assert!(reference("task.add", "title").is_none());
+}
+
+#[test]
 fn every_table_and_column_a_chat_kind_names_is_in_the_founded_vault() {
     let world = World::new("chat-sources");
     let connection = connection(&world);

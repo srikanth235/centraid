@@ -19,7 +19,7 @@ fn live_home_counts_cover_all_parents_and_exclude_the_actual_owner_starters_and_
             json!({
                 "title": format!("Ordinary note {index:02}"),
                 "body": "fixture body",
-                "notebook_id": (index < 20).then_some(notebook.as_str())
+                "parent_id": (index < 20).then_some(notebook.as_str())
             }),
         );
     }
@@ -43,7 +43,7 @@ fn live_home_counts_cover_all_parents_and_exclude_the_actual_owner_starters_and_
             json!({
                 "title": title,
                 "body": "A trusted teaching note",
-                "notebook_id": notebook.as_str()
+                "parent_id": notebook.as_str()
             }),
         );
     }

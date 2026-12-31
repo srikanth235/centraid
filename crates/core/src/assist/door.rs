@@ -855,6 +855,34 @@ impl CoreDoor {
                 Err(err) => return Ok(Some(err)),
             };
 
+            if let Some(parent_id) = input_map.get("parent_id").and_then(Value::as_str) {
+                let parent = super::query::trusted_entity(outer.connection(), parent_id)
+                    .ok()
+                    .flatten();
+                let child = match command.as_str() {
+                    "container.add" => input_map.get("kind").and_then(Value::as_str),
+                    "entity.move" => pre_entity.as_ref().map(|e| e.kind.as_str()),
+                    _ => None,
+                };
+                let valid = parent.as_ref().is_some_and(|parent| {
+                    if let Some(kind) = child.and_then(centraid_vault::model::Kind::parse) {
+                        kind.parent_kinds().contains(&parent.kind.as_str())
+                    } else {
+                        centraid_assist::exec::reference_accepts(
+                            &call.op,
+                            "parent_id",
+                            &parent.kind,
+                        )
+                    }
+                });
+                if !valid {
+                    return Ok(Some(CheckError::Other(
+                        centraid_domain::action::slot_prompt(child.unwrap_or(op_kind), "parent_id")
+                            .to_owned(),
+                    )));
+                }
+            }
+
             if matches!(mode, ExecutionMode::Commit { .. })
                 && command == "reading.add"
                 && slot_text(&call.slots, "at").as_deref()
@@ -926,17 +954,20 @@ impl CoreDoor {
                 return Ok(Some(CheckError::Other(reason)));
             }
 
-            if let ExecutionMode::Preview { pre_images, .. } = mode
-                && let Some(target_id) = input_map.get("id").and_then(Value::as_str)
-                && !target_id.is_empty()
-                && !created_in_chain.contains(target_id)
-                && !pre_images.contains_key(target_id)
-            {
-                let digest = super::changes::digest(&super::changes::snapshot(
-                    outer.connection(),
-                    target_id,
-                )?);
-                pre_images.insert(target_id.to_owned(), digest);
+            if let ExecutionMode::Preview { pre_images, .. } = mode {
+                for field in ["id", "parent_id"] {
+                    if let Some(target_id) = input_map.get(field).and_then(Value::as_str)
+                        && !target_id.is_empty()
+                        && !created_in_chain.contains(target_id)
+                        && !pre_images.contains_key(target_id)
+                    {
+                        let digest = super::changes::digest(&super::changes::snapshot(
+                            outer.connection(),
+                            target_id,
+                        )?);
+                        pre_images.insert(target_id.to_owned(), digest);
+                    }
+                }
             }
 
             let is_create = mints_id(&action_name);
@@ -945,6 +976,12 @@ impl CoreDoor {
             }
             let mut resolved_call = call.clone();
             if matches!(mode, ExecutionMode::Preview { .. }) {
+                if let Some(section) = input_map.get("section_id").and_then(Value::as_str) {
+                    resolved_call.slots.insert(
+                        "section_id".to_owned(),
+                        SlotValue::Handle(Handle::Entity(section.to_owned())),
+                    );
+                }
                 if command == "touch.edit"
                     && input_map.get("append").and_then(Value::as_bool) == Some(true)
                     && !input_map.contains_key("expected_rev")
@@ -2824,6 +2861,18 @@ fn resolve_slots(
                 }
             }
         }
+        if matches!(command, "task.add" | "task.edit")
+            && let Some(SlotValue::Text(name)) = slots.get("section_id")
+        {
+            let id = super::query::named_section(
+                conn,
+                out.get("parent_id").and_then(Value::as_str),
+                out.get("id").and_then(Value::as_str),
+                name,
+            )
+            .map_err(CheckError::Other)?;
+            out.insert("section_id".to_owned(), Value::String(id));
+        }
         if command == "note.edit" && out.contains_key("body") {
             return Err(CheckError::WholeNoteReplace);
         }
@@ -3762,6 +3811,137 @@ mod tests {
             door.commit_pending(&preview.proposal, "UTC").expect("save"),
             CommitOutcome::Applied { .. }
         ));
+    }
+
+    #[test]
+    fn owners_and_sections_resolve_in_scope_and_a_changed_parent_invalidates_preview() {
+        let (_dir, handle) = open_test_core();
+        let door = handle.assist_door();
+        let make = |kind: &str, title: &str| {
+            handle
+                .command(
+                    "container.add",
+                    &serde_json::json!({"kind": kind, "title": title}),
+                    &format!("create-{kind}-{title}"),
+                )
+                .unwrap()
+                .output["id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let list = make("task_list", "Plans");
+        let folder = make("folder", "Plans");
+        let book = make("notebook", "Plans");
+        for (kind, id) in [
+            ("task_list", &list),
+            ("folder", &folder),
+            ("notebook", &book),
+        ] {
+            let hits = door.resolve_mention("Plans", &[kind], &SessionState::default());
+            assert!(
+                hits.iter()
+                    .any(|hit| &hit.entity_id == id && hit.kind == kind),
+                "{kind} {hits:?}"
+            );
+        }
+        let add = |kind: &str, parent: &str| ActCall {
+            op: format!("{kind}.add"),
+            slots: BTreeMap::from([
+                ("title".into(), SlotValue::Text("Check".into())),
+                (
+                    "parent_id".into(),
+                    SlotValue::Handle(Handle::Entity(parent.to_owned())),
+                ),
+            ]),
+        };
+        assert!(
+            door.dry_run_savepoint(&[add("note", &folder)], "UTC")
+                .is_err()
+        );
+        let note = door
+            .dry_run_savepoint(&[add("note", &book)], "UTC")
+            .unwrap();
+        assert!(note.proposal.pre_images.contains_key(&book));
+        handle
+            .command(
+                "container.edit",
+                &serde_json::json!({"id": book, "title": "Renamed"}),
+                "rename-book",
+            )
+            .unwrap();
+        assert!(!matches!(
+            door.commit_pending(&note.proposal, "UTC").unwrap(),
+            CommitOutcome::Applied { .. }
+        ));
+
+        let other = make("task_list", "Other");
+        let section = |list: &str| {
+            handle
+                .command(
+                    "task_list.section_add",
+                    &serde_json::json!({"id": list, "title": "Today"}),
+                    &format!("section-{list}"),
+                )
+                .unwrap()
+                .output["section_id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        section(&other);
+        let mut task = add("task", &list);
+        task.slots
+            .insert("section_id".into(), SlotValue::Text("today".into()));
+        assert!(
+            door.dry_run_savepoint(std::slice::from_ref(&task), "UTC")
+                .is_err()
+        );
+        let correct = section(&list);
+        let preview = door.dry_run_savepoint(&[task], "UTC").unwrap();
+        assert!(
+            matches!(&preview.proposal.calls[0].slots["section_id"], SlotValue::Handle(Handle::Entity(id)) if id == &correct)
+        );
+        assert!(matches!(
+            door.commit_pending(&preview.proposal, "UTC").unwrap(),
+            CommitOutcome::Applied { .. }
+        ));
+    }
+
+    #[test]
+    fn workout_kind_filters_the_activity_concept_independently_of_the_title() {
+        let (_dir, handle) = open_test_core();
+        let door = handle.assist_door();
+        let call = ActCall {
+            op: "workout.add".into(),
+            slots: BTreeMap::from([
+                ("title".into(), SlotValue::Text("Evening walk".into())),
+                ("starts".into(), SlotValue::Text("2026-12-15T09:00".into())),
+                ("kind".into(), SlotValue::Text("Run".into())),
+            ]),
+        };
+        let preview = door.dry_run_savepoint(&[call], "UTC").unwrap();
+        assert!(matches!(
+            door.commit_pending(&preview.proposal, "UTC").unwrap(),
+            CommitOutcome::Applied { .. }
+        ));
+        let cards = |kind: &str| {
+            door.execute_query(
+                &ReadPlan {
+                    kind: "workout".to_owned(),
+                    filters: BTreeMap::from([(
+                        "kind".to_owned(),
+                        SlotValue::Text(kind.to_owned()),
+                    )]),
+                    ..Default::default()
+                },
+                "UTC",
+            )
+            .unwrap()
+            .cards
+        };
+        assert_eq!(cards("run").len(), 1);
+        assert!(cards("walk").is_empty());
     }
 
     #[test]
@@ -6802,7 +6982,7 @@ mod tests {
                     "ends": "2026-12-28T09:30",
                     "timing": "floating",
                     "rule": "FREQ=DAILY",
-                    "calendar_id": "calendar:default"
+                    "parent_id": "calendar:default"
                 }),
                 "cc-ev",
             )
@@ -6954,7 +7134,7 @@ mod tests {
                     "starts": format!("{tomorrow_s}T10:00"),
                     "ends": format!("{tomorrow_s}T11:00"),
                     "timing": "floating",
-                    "calendar_id": "calendar:default"
+                    "parent_id": "calendar:default"
                 }),
                 "p1b-ev",
             )
@@ -8112,7 +8292,7 @@ mod tests {
                     "starts": "2026-12-28T12:00",
                     "ends": "2026-12-28T13:00",
                     "timing": "floating",
-                    "calendar_id": "calendar:default"
+                    "parent_id": "calendar:default"
                 }),
                 "c12-ev1",
             )
@@ -8152,7 +8332,7 @@ mod tests {
                     "starts": "2026-12-29T15:00",
                     "ends": "2026-12-29T16:00",
                     "timing": "floating",
-                    "calendar_id": "calendar:default"
+                    "parent_id": "calendar:default"
                 }),
                 "c12-ev2",
             )
@@ -8180,7 +8360,7 @@ mod tests {
                     "starts": "2026-12-30T15:00",
                     "ends": "2026-12-30T16:00",
                     "timing": "floating",
-                    "calendar_id": "calendar:default"
+                    "parent_id": "calendar:default"
                 }),
                 "c12-ev3",
             )

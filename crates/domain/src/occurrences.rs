@@ -198,7 +198,7 @@ fn summary_of(connection: &Connection, id: &str) -> rusqlite::Result<Option<Even
         .map(|detail| EventSummary {
             id: detail.id,
             title: detail.title,
-            calendar_id: detail.calendar_id,
+            parent_id: detail.parent_id,
             starts: detail.starts,
             ends: detail.ends,
             timing: detail.timing,

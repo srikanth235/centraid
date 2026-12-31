@@ -417,14 +417,14 @@ fn money_and_health_export_unusual_text_as_csv_that_reads_back() {
         );
         w.ok(
             "workout.add",
-            json!({ "type": "run", "title": title, "starts": format!("2026-03-{:02}T07:00:00Z", i + 1),
+            json!({ "kind": "run", "title": title, "starts": format!("2026-03-{:02}T07:00:00Z", i + 1),
                     "ends": format!("2026-03-{:02}T07:30:00Z", i + 1), "moving_s": 1800 }),
         );
         made.push(title);
     }
     w.run(
         "workout.add",
-        json!({ "type": "run", "title": controls(), "starts": "2026-03-20" }),
+        json!({ "kind": "run", "title": controls(), "starts": "2026-03-20" }),
     );
 
     let money = String::from_utf8(w.content("transaction.export_csv", json!({}))).expect("utf-8");
@@ -477,7 +477,7 @@ fn documents_photos_and_the_whole_archive_name_unusual_titles_safely() {
         w.ok("blob.stage", json!({ "hash": hash, "size": bytes.len() }));
         w.ok(
             "document.add",
-            json!({ "title": title, "blob": hash, "media_type": "application/pdf", "folder_id": folder }),
+            json!({ "title": title, "blob": hash, "media_type": "application/pdf", "parent_id": folder }),
         );
         bodies.push(bytes);
     }

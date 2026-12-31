@@ -7,11 +7,36 @@ use centraid_assist::parse::{parse_statement, validate_statement};
 use centraid_assist::prompt::render_static_prefix;
 use centraid_assist::schema::AssistSchema;
 use centraid_domain::chat::{kinds, writes};
-use centraid_domain::chat_dialect::select_cols;
+use centraid_domain::chat_dialect::{select_cols, select_where};
 
 fn accepted(text: &str) -> bool {
     let statement = parse_statement(text).unwrap_or_else(|err| panic!("{text}: {err}"));
     validate_statement(&statement, AssistSchema::compiled()).is_ok()
+}
+
+#[test]
+fn owners_are_typed_and_activity_kinds_are_filterable() {
+    assert!(!accepted(&select_where(
+        "*",
+        "task_list",
+        "parent_id IS NOT NULL"
+    )));
+    for child in [
+        "task", "note", "document", "event", "photo", "folder", "notebook", "category",
+    ] {
+        assert!(
+            accepted(&select_where("*", child, "parent_id IS NOT NULL")),
+            "{child}"
+        );
+    }
+    assert!(accepted(&select_where("*", "workout", "kind = 'Run'")));
+    assert!(!accepted(&select_where("*", "workout", "type = 'Run'")));
+    assert!(accepted(
+        "do(note.add(title='Check', parent_id=ref('Plans')))"
+    ));
+    assert!(!accepted(
+        "do(note.add(title='Check', notebook_id=ref('Plans')))"
+    ));
 }
 
 #[test]

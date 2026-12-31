@@ -240,6 +240,47 @@ fn render_lookups(db: &Connection) -> Result<String> {
         )?;
     }
     writeln!(out, "];")?;
+    writeln!(out, "impl Kind {{")?;
+    for (method, condition) in [
+        ("parent_kinds", "1"),
+        ("shallow_parent_kinds", "shallow = 1"),
+    ] {
+        writeln!(
+            out,
+            "#[must_use] pub const fn {method}(self) -> &'static [&'static str] {{ match self {{"
+        )?;
+        for child in column(
+            db,
+            &format!("SELECT DISTINCT kind FROM home_shape WHERE {condition} ORDER BY kind"),
+        )? {
+            let parents = column_with(
+                db,
+                &format!(
+                    "SELECT home_kind FROM home_shape WHERE kind = ?1 AND {condition} ORDER BY rowid"
+                ),
+                [&child],
+            )?;
+            writeln!(out, "Self::{} => &{parents:?},", variant(&child))?;
+        }
+        writeln!(out, "_ => &[], }} }}")?;
+    }
+    writeln!(out, "}}")?;
+    strings(
+        &mut out,
+        "PARENT_KINDS",
+        &column(
+            db,
+            "SELECT DISTINCT home_kind FROM home_shape ORDER BY home_kind",
+        )?,
+    )?;
+    strings(
+        &mut out,
+        "CONTAINER_PARENT_KINDS",
+        &column(
+            db,
+            "SELECT DISTINCT home_kind FROM home_shape WHERE kind IN (SELECT code FROM vocab WHERE domain='container_kind') ORDER BY home_kind",
+        )?,
+    )?;
     codes(
         &mut out,
         "Rel",

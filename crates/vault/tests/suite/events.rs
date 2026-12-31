@@ -186,7 +186,7 @@ fn the_calendar_is_the_events_home_and_a_move_is_the_shared_verb() {
     let work = w.container("calendar", "Work");
     let id = event(
         &w,
-        json!({ "title": "Review", "starts": "2026-03-05T10:00", "timing": "floating", "calendar_id": work }),
+        json!({ "title": "Review", "starts": "2026-03-05T10:00", "timing": "floating", "parent_id": work }),
     );
     assert_eq!(
         text(&w, "SELECT parent_id FROM entity WHERE id = ?1", &[&id]).as_deref(),
@@ -209,7 +209,7 @@ fn the_calendar_is_the_events_home_and_a_move_is_the_shared_verb() {
         Some(home.as_str())
     );
     assert!(
-        w.run("event.edit", json!({ "id": &id, "calendar_id": &home }))
+        w.run("event.edit", json!({ "id": &id, "parent_id": &home }))
             .status
             != centraid_vault::CommandStatus::Executed
     );
@@ -224,7 +224,7 @@ fn the_calendar_is_the_events_home_and_a_move_is_the_shared_verb() {
     );
     let sentence = w.refused(
         "event.add",
-        json!({ "title": "Lost", "starts": "2026-03-05", "calendar_id": &project }),
+        json!({ "title": "Lost", "starts": "2026-03-05", "parent_id": &project }),
     );
     assert!(
         sentence.contains("That event can’t go inside a task list."),
@@ -1126,7 +1126,7 @@ fn a_new_event_starts_with_the_alert_chosen_for_its_kind_or_its_calendar() {
     let timed = json!({ "title": "Call", "starts": "2099-03-05T10:00", "timing": "floating" });
     let day = json!({ "title": "Fair", "starts": "2099-03-05", "timing": "all-day" });
     let on = |mut input: Value, calendar: &str| {
-        input["calendar_id"] = json!(calendar);
+        input["parent_id"] = json!(calendar);
         input
     };
     let before = event(&w, timed.clone());

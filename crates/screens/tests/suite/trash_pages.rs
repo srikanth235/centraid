@@ -515,7 +515,7 @@ fn empty_trash_counts_a_contacts_file_with_the_person_and_leaves_it_out_of_docs(
         &h,
         "document.add",
         json!({"title":"Attached","media_type":"application/pdf","blob":file.content_hash,
-               "size":file.byte_size,"home":person}),
+               "size":file.byte_size,"parent_id":person}),
         "attached",
     );
     let other = seeded(&h, "document.add", json!({"title":"Solo"}), "solo");

@@ -239,7 +239,7 @@ pub(super) fn split(ctx: &crate::commands::CommandCtx<'_, '_>, input: &EditInput
             timing: after.timing,
             zone: after.zone.as_deref(),
             rule: new_rule.as_deref(),
-            calendar_id: Some(&old.calendar),
+            parent_id: Some(&old.calendar),
             reminders: &leads,
             description: description.as_deref(),
             location: location.as_deref(),

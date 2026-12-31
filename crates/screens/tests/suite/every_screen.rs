@@ -1038,7 +1038,7 @@ fn unseeded(phone: &Phone, routes: &[String]) -> Vec<String> {
     for (n, (name, input)) in [
         (
             "workout.add",
-            json!({ "type": "run", "starts": "2026-11-26T07:00:00.000Z", "ends": "2026-11-26T07:30:00.000Z", "title": "Morning loop" }),
+            json!({ "kind": "run", "starts": "2026-11-26T07:00:00.000Z", "ends": "2026-11-26T07:30:00.000Z", "title": "Morning loop" }),
         ),
         (
             "measurement.add",

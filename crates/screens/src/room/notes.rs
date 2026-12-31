@@ -1952,7 +1952,7 @@ fn editor_when(b: &mut Build<'_>, note: &reads::NoteDetail) -> Option<String> {
 
 struct NoteEditor {
     id: Option<String>,
-    notebook_id: Option<String>,
+    parent_id: Option<String>,
     journal_on: Option<String>,
     writing: Writing,
     rev: u64,
@@ -1971,10 +1971,10 @@ struct NoteEditor {
 }
 
 impl NoteEditor {
-    fn new_note(notebook_id: Option<String>) -> Self {
+    fn new_note(parent_id: Option<String>) -> Self {
         Self {
             id: None,
-            notebook_id,
+            parent_id,
             journal_on: None,
             writing: Writing::new(String::new(), String::new(), false),
             rev: 0,
@@ -1992,7 +1992,7 @@ impl NoteEditor {
     fn existing(id: String) -> Self {
         Self {
             id: Some(id),
-            notebook_id: None,
+            parent_id: None,
             journal_on: None,
             writing: Writing::new(String::new(), String::new(), false),
             rev: 0,
@@ -2061,7 +2061,7 @@ impl RoomScreen for NoteEditor {
                 self.writing = Writing::new(note.title.clone(), note.body.clone(), plain);
                 self.writing.accepted_seq = seq;
                 self.journal_on = note.journal_on.clone();
-                self.notebook_id = note.parent_id.clone();
+                self.parent_id = note.parent_id.clone();
                 self.loaded = true;
             }
             starred = note.starred;
@@ -2528,8 +2528,8 @@ impl NoteEditor {
                 "body": self.writing.body(),
                 "mentions": self.pin_input(),
             });
-            if let Some(book) = &self.notebook_id {
-                input["notebook_id"] = json!(book);
+            if let Some(book) = &self.parent_id {
+                input["parent_id"] = json!(book);
             }
             if let Some(day) = &self.journal_on {
                 input["journal_on"] = json!(day);

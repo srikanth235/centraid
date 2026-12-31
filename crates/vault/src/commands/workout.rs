@@ -259,8 +259,7 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 #[derive(serde::Deserialize)]
 struct AddWorkoutInput {
     id: Option<String>,
-    #[serde(rename = "type")]
-    workout_type: Option<String>,
+    kind: Option<String>,
     title: Option<String>,
     starts: String,
     ends: Option<String>,
@@ -306,7 +305,7 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let word = if input.exercises.is_some() {
         "Strength"
     } else {
-        input.workout_type.as_deref().unwrap_or("workout")
+        input.kind.as_deref().unwrap_or("workout")
     };
     let kind = ensure_concept(ctx, Kind::WorkoutKind, word)?;
     let kind_bytes = crate::id::parse_id_bytes(&kind)?;
@@ -444,8 +443,7 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 #[derive(serde::Deserialize)]
 struct EditWorkoutInput {
     id: String,
-    #[serde(rename = "type")]
-    workout_type: Option<String>,
+    kind: Option<String>,
     title: Option<String>,
     starts: Option<String>,
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
@@ -480,7 +478,7 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         entity::rename(ctx, &input.id, title)?;
     }
     let mut sets: Vec<(&str, Sql)> = Vec::new();
-    if let Some(word) = input.workout_type.as_deref() {
+    if let Some(word) = input.kind.as_deref() {
         let kind = ensure_concept(ctx, Kind::WorkoutKind, word)?;
         sets.push((
             "type_id",
@@ -848,7 +846,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
               "additionalProperties": false,
               "properties": {
                 "id": { "type": "string", "minLength": 1 },
-                "type": { "type": "string", "minLength": 1, "maxLength": 40 },
+                "kind": { "type": "string", "minLength": 1, "maxLength": 40 },
                 "title": { "type": "string", "minLength": 1, "maxLength": 200 },
                 "starts": { "type": "string", "minLength": 1 },
                 "ends": { "type": "string", "minLength": 1 },
@@ -890,7 +888,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
               "additionalProperties": false,
               "properties": {
                 "id": { "type": "string", "minLength": 1 },
-                "type": { "type": "string", "minLength": 1, "maxLength": 40 },
+                "kind": { "type": "string", "minLength": 1, "maxLength": 40 },
                 "title": { "type": "string", "maxLength": 200 },
                 "starts": { "type": "string", "minLength": 1 },
                 "ends": { "type": ["string", "null"], "minLength": 1 },

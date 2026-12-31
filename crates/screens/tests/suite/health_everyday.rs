@@ -52,7 +52,7 @@ fn workout(handle: &Handle, title: &str, kind: &str, starts: &str) -> String {
     command(
         handle,
         "workout.add",
-        json!({ "type": kind, "title": title, "starts": starts, "moving_s": 1_800 }),
+        json!({ "kind": kind, "title": title, "starts": starts, "moving_s": 1_800 }),
         title,
     )["id"]
         .as_str()

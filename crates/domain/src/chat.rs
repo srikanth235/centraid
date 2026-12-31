@@ -25,7 +25,7 @@ pub const ENUM_CUES: &[(&str, &str, &[EnumCue])] = &[
         "kind",
         &[
             EnumCue {
-                value: "in_person",
+                value: "met-up",
                 cues: &["coffee", "lunch", "dinner", "met"],
             },
             EnumCue {

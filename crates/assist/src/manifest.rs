@@ -234,8 +234,8 @@ mod tests {
         let touch = catalog.action("touch.add").expect("touch.add action");
         let rendered = touch.render_micro_card();
         assert!(
-            rendered.contains("in_person(coffee,lunch,dinner,met)"),
-            "expected enum cue in micro-card: {rendered}"
+            rendered.contains("met-up(coffee,lunch,dinner,met)"),
+            "expected touch cue in micro-card: {rendered}"
         );
 
         let full = crate::prompt::render_static_prefix();

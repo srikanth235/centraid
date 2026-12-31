@@ -431,7 +431,7 @@ fn stream_goals<W: Write>(
     let mut rows = stmt.query(rusqlite::params![account, trashed])?;
     while let Some(row) = rows.next()? {
         let currency: String = row.get(3)?;
-        let mut item = json!({"id":get_id(row,0)?,"title":row.get::<_,String>(1)?,"account_id":get_id(row,2)?,
+        let mut item = json!({"id":get_id(row,0)?,"title":row.get::<_,String>(1)?,"parent_id":get_id(row,2)?,
             "currency":currency,"target":decimal(row.get(4)?, &currency),"by_day":row.get::<_,Option<String>>(5)?,
             "starting":decimal(row.get(6)?, &currency)});
         if let Some(amount) = row.get::<_, Option<i64>>(7)? {

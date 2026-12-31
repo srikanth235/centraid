@@ -4,7 +4,7 @@
 //! A document is an entity of kind `document` over one blob: the bytes' hash and what they are
 //! (`media_type`) are columns of its row. **A folder is a place** (C2): a document sits in exactly
 //! one folder or at the top level, and that is its home, `entity.parent_id`, like every kind's. A
-//! document is made in a folder (`folder_id` at add) and moved with the shared `entity.move`; a
+//! document is made in a folder (`parent_id` at add) and moved with the shared `entity.move`; a
 //! folder sits in a folder the same way; trashing a folder takes everything in it to the trash
 //! (`trashed_by`) and restoring it brings back exactly that, and a document restored out of a
 //! trashed folder lands at the top level. A document that belongs in two places gets a tag. Two
@@ -58,18 +58,12 @@ use crate::commands::{
 use crate::error::{Result, VaultError};
 use crate::model::{Kind, fold_label};
 
-/// A sentence when the home the command names (`folder_id`, or `home` for a capture inside an item)
-/// cannot hold a document: it is not there, it is in the trash, or it is not a folder or an item a
-/// capture may be filed in.
+pub const AUTHORED_PARENTS: &[&str] = &["folder"];
+
 pub(crate) fn folder_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
-    if ctx.optional_str("folder_id").is_some() && ctx.optional_str("home").is_some() {
-        return Ok(Some(
-            "a document is in a folder or inside an item, not both".to_owned(),
-        ));
-    }
-    if let Some(folder_id) = ctx.optional_str("folder_id") {
+    if let Some(folder_id) = ctx.optional_str("parent_id") {
         match lookup_live(ctx.connection(), folder_id)? {
-            Ok(folder) if folder.kind != Kind::Folder => {
+            Ok(folder) if !AUTHORED_PARENTS.contains(&folder.kind.as_str()) => {
                 return Ok(Some(format!(
                     "a document does not go inside a {} as a folder",
                     folder.kind.noun()
@@ -79,13 +73,7 @@ pub(crate) fn folder_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>>
             _ => {}
         }
     }
-    home_refusal(
-        ctx.connection(),
-        Kind::Document,
-        None,
-        ctx.optional_str("folder_id")
-            .or_else(|| ctx.optional_str("home")),
-    )
+    Ok(None)
 }
 
 /// A sentence when the bytes `key` names cannot be claimed: they are not claimed yet and the
@@ -266,7 +254,12 @@ fn pre_file(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(sentence) = edge::attach_refusal(ctx, Kind::Document)? {
         return Ok(Some(sentence));
     }
-    folder_refusal(ctx)
+    home_refusal(
+        ctx.connection(),
+        Kind::Document,
+        None,
+        ctx.optional_str("parent_id"),
+    )
 }
 
 fn pre_create_text(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -493,8 +486,7 @@ struct AddDocumentInput {
     title: String,
     blob: String,
     media_type: String,
-    folder_id: Option<String>,
-    home: Option<String>,
+    parent_id: Option<String>,
     attach_to: Option<String>,
     extracted_text: Option<String>,
     original_name: Option<String>,
@@ -524,7 +516,7 @@ fn add_file(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         &input.title,
         &input.blob,
         &media_type,
-        input.home.as_deref().or(input.folder_id.as_deref()),
+        input.parent_id.as_deref(),
         original_name,
         file_created_at,
         input.expires_on.as_deref(),
@@ -540,7 +532,7 @@ struct CreateTextInput {
     title: String,
     body_text: Option<String>,
     media_type: Option<String>,
-    folder_id: Option<String>,
+    parent_id: Option<String>,
 }
 
 fn create_text(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
@@ -552,7 +544,7 @@ fn create_text(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         &input.title,
         &hash,
         input.media_type.as_deref().unwrap_or("text/plain"),
-        input.folder_id.as_deref(),
+        input.parent_id.as_deref(),
     )?;
     crate::commands::mention::stage_item_pins(ctx, &id, Kind::Document)?;
     Ok(serde_json::json!({ "id": id }))
@@ -1158,19 +1150,19 @@ pub fn definitions() -> Vec<CommandDefinition> {
               "oneOf": [
                 {
                   "title":"document.add",
-                  "propertyNames":{"enum":["id","title","folder_id","body_text","media_type","mentions"]},
+                  "propertyNames":{"enum":["id","title","parent_id","body_text","media_type","mentions"]},
                   "properties":{"media_type":{"enum":["text/plain","text/markdown"]}}
                 },
                 {
                   "title":"document.add/file",
                   "required":["blob","media_type"],
-                  "propertyNames":{"enum":["id","title","folder_id","blob","media_type","size","home",
+                  "propertyNames":{"enum":["id","title","parent_id","blob","media_type","size",
                     "attach_to","extracted_text","original_name","file_created_at","expires_on","arrived_via","arrived_label"]}
                 },
                 {
                   "title":"document.add/pdf",
                   "required":["id","sources"],
-                  "propertyNames":{"enum":["id","title","folder_id","sources"]}
+                  "propertyNames":{"enum":["id","title","parent_id","sources"]}
                 }
               ],
               "properties": {
@@ -1188,9 +1180,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "blob": { "type": "string", "minLength": 64, "maxLength": 64 },
                 "media_type": { "type": "string", "minLength": 1 },
                 "size": { "type": "integer", "minimum": 0 },
-                "folder_id": { "type": ["string", "null"] },
-                "home": { "type": ["string", "null"],
-                  "description": "The item a capture is filed inside (a payment, an event, a workout, a note, a task, a person): it stays out of the top level and goes with the item." },
+                "parent_id": { "type": ["string", "null"],
+                  "description": "A folder, or for file captures only, the item that owns the capture." },
                 "attach_to": { "type": ["string", "null"],
                   "description": "The item it is attached to while it stays in Docs." },
                 "extracted_text": { "type": "string", "maxLength": 200000 },

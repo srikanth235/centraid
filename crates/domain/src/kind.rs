@@ -136,25 +136,25 @@ pub fn exported(shown: &Shown<'_>) -> String {
 }
 
 impl KindDecl {
-    /// A kind that sits at the top, keeps its versions, leaves in the whole-vault export only and
+    /// A kind that keeps its versions, leaves in the whole-vault export only and
     /// is not shared. Each builder below says what it does differently.
     #[must_use]
     pub const fn new(
-        id: &'static str,
+        kind: centraid_vault::model::Kind,
         app: &'static str,
         noun: &'static str,
         plural: &'static str,
         trash: Trash,
     ) -> Self {
         Self {
-            id,
+            id: kind.as_str(),
             app,
             noun,
             plural,
             holder: None,
             home: Home {
-                sits_in: &[],
-                top: true,
+                sits_in: kind.parent_kinds(),
+                top: kind.spec().may_be_top,
                 capture: false,
             },
             versions: Versions::Kept(earlier_versions),
@@ -173,20 +173,6 @@ impl KindDecl {
         counts: &'static [&'static str],
     ) -> Self {
         self.holder = Some(Holder { holds, counts });
-        self
-    }
-
-    /// It sits in these kinds (`home_shape`).
-    #[must_use]
-    pub const fn sits_in(mut self, homes: &'static [&'static str]) -> Self {
-        self.home.sits_in = homes;
-        self
-    }
-
-    /// It cannot stand with no home.
-    #[must_use]
-    pub const fn not_top(mut self) -> Self {
-        self.home.top = false;
         self
     }
 

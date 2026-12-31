@@ -1478,7 +1478,7 @@ fn a_tap_plays_local_media_from_the_document_list_and_keeps_details_and_selectio
         let staged = stage_bytes(&handle, media_type, &bytes);
         let mut input = json!({"title":title,"media_type":media_type,"blob":staged.content_hash,"size":staged.byte_size});
         if nested {
-            input["folder_id"] = json!(folder);
+            input["parent_id"] = json!(folder);
         }
         let id = command(&handle, "document.add", input, title)["id"]
             .as_str()

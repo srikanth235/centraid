@@ -5,9 +5,9 @@ use centraid_vault::time::zone::parse_wall_iso;
 pub struct Goal {
     pub id: String,
     pub title: String,
-    pub account_id: String,
+    pub parent_id: String,
     pub currency: String,
-    pub rev: i64,
+    pub edit_version: i64,
     pub target_minor: i64,
     pub by_day: Option<String>,
     pub starting_minor: i64,
@@ -51,9 +51,9 @@ impl Goal {
         Ok(Self {
             id: id(row, "id")?,
             title: row.get("title")?,
-            account_id: id(row, "account_id")?,
+            parent_id: id(row, "parent_id")?,
             currency: row.get("currency")?,
-            rev: row.get("rev")?,
+            edit_version: row.get("edit_version")?,
             target_minor: row.get("target_minor")?,
             by_day: row.get("by_day")?,
             starting_minor: row.get("starting_minor")?,
@@ -73,7 +73,7 @@ pub struct Entry {
 
 macro_rules! goal_columns {
     () => {
-        "SELECT e.id AS id,e.title AS title,e.parent_id AS account_id,a.currency AS currency,e.edit_version AS rev,
+        "SELECT e.id AS id,e.title AS title,e.parent_id,a.currency AS currency,e.edit_version,
              g.target_minor AS target_minor,g.by_day AS by_day,g.starting_minor AS starting_minor,g.monthly_minor AS monthly_minor,"
     };
 }

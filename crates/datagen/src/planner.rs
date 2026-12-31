@@ -3808,7 +3808,7 @@ pub fn generate_split(
 
     for (fam, kind_enum) in [
         ("touch_log_call", "call"),
-        ("touch_log_met", "in_person"),
+        ("touch_log_met", "met-up"),
         ("touch_log_message", "message"),
     ] {
         for _ in 0..rc(95, 8) {
@@ -3858,7 +3858,7 @@ pub fn generate_split(
                             item,
                             fallback_name: Some(p_surf.to_owned()),
                         },
-                        ArgSpec::Raw("kind", kind_enum.to_owned()),
+                        ArgSpec::Raw("kind", sq(kind_enum)),
                         ArgSpec::Raw("starts", format!("at('{when_ir}')")),
                     ],
                 },
@@ -5301,7 +5301,7 @@ pub fn generate_split(
         );
         let mut args = vec![
             ArgSpec::Raw("title", sq(label)),
-            ArgSpec::Raw("type", sq(wtype)),
+            ArgSpec::Raw("kind", sq(wtype)),
             ArgSpec::Raw("starts", "at('today')".to_owned()),
         ];
         if tmpl.contains("{dist}") {
@@ -6689,7 +6689,7 @@ pub fn generate_split(
                     cols,
                     kind: "folder",
                     item: fld.clone(),
-                    template: "folder_id = ref({h})".to_owned(),
+                    template: "parent_id = ref({h})".to_owned(),
                     fallback_ref_in_text: Some(fld.title),
                 },
                 fam,
@@ -6716,7 +6716,7 @@ pub fn generate_split(
                 cols: "*",
                 kind: "notebook",
                 item: nb.clone(),
-                template: "notebook_id = ref({h})".to_owned(),
+                template: "parent_id = ref({h})".to_owned(),
                 fallback_ref_in_text: Some(nb.title),
             },
             "read_notes_in_notebook",
@@ -8119,7 +8119,7 @@ pub fn generate_split(
             TargetSpec::Fixed(select_where(
                 "sum(distance_m)",
                 "workout",
-                &format!("about({}) AND during('{when_ir}')", sq(wkind)),
+                &format!("kind = {} AND during('{when_ir}')", sq(wkind)),
             )),
             "read_workouts_kind_dist",
         );
@@ -8149,9 +8149,9 @@ pub fn generate_split(
         let tmpl = pick_tmpl(bank, "read_workouts_kind_list", split, &mut rng);
         let text = fill(tmpl, &[("wkind", wkind), ("when", when_txt)]);
         let filter = if tmpl.contains("{when}") {
-            format!("about({}) AND during('{when_ir}')", sq(wkind))
+            format!("kind = {} AND during('{when_ir}')", sq(wkind))
         } else {
-            format!("about({})", sq(wkind))
+            format!("kind = {}", sq(wkind))
         };
         push_s(
             &mut candidates,
@@ -8577,7 +8577,7 @@ pub fn generate_split(
                     ArgSpec::Raw("title", sq(title)),
                     ArgSpec::Raw("body_text", sq(body)),
                     ArgSpec::ListRef {
-                        field: "folder_id",
+                        field: "parent_id",
                         kind: "folder",
                         item: folder.clone(),
                         fallback_name: folder.title,
@@ -8828,7 +8828,7 @@ pub fn generate_split(
                 cols: "count(*)",
                 kind: "notebook",
                 item: nb.clone(),
-                template: "notebook_id = ref({h})".to_owned(),
+                template: "parent_id = ref({h})".to_owned(),
                 fallback_ref_in_text: Some(nb.title),
             },
             "read_notes_count_nb",
@@ -10943,7 +10943,7 @@ pub fn generate_split(
             let kind_enum = if low.contains("call") || low.contains("phone") {
                 "call"
             } else {
-                "in_person"
+                "met-up"
             };
             let text = fill(
                 tmpl,
@@ -10960,7 +10960,7 @@ pub fn generate_split(
                     "touch.add",
                     [
                         ("people", format!("ref({})", sq(twin))),
-                        ("kind", kind_enum.to_string()),
+                        ("kind", sq(kind_enum)),
                         ("starts", format!("at('{when_ir}')")),
                     ],
                 )?),
@@ -13216,7 +13216,7 @@ pub fn generate_split(
                             item: p_item,
                             fallback_name: Some(p.title.clone()),
                         },
-                        ArgSpec::Raw("kind", "call".to_owned()),
+                        ArgSpec::Raw("kind", sq("call")),
                         ArgSpec::Raw("starts", "at('today')".to_owned()),
                     ],
                 },
@@ -13365,7 +13365,7 @@ pub fn generate_split(
                     op: "workout.add",
                     args: vec![
                         ArgSpec::Raw("title", sq(label)),
-                        ArgSpec::Raw("type", sq(wtype)),
+                        ArgSpec::Raw("kind", sq(wtype)),
                         ArgSpec::Raw("starts", "at('today')".to_owned()),
                         ArgSpec::Measured("distance_m", dist_km, DimUnit::Km),
                         ArgSpec::Measured("moving_s", dur_min, DimUnit::Min),
@@ -13696,15 +13696,15 @@ pub fn generate_split(
         let wi = pick_w(&mut rng);
         let (wkind_disp, wkind_ir, is_noun) = *pick(
             &[
-                ("running", "running", false),
-                ("runs", "running", true),
-                ("jogs", "running", true),
-                ("walking", "walking", false),
-                ("cycling", "cycling", false),
-                ("bike rides", "cycling", true),
-                ("swimming", "swimming", false),
-                ("swims", "swimming", true),
-                ("hiking", "hiking", false),
+                ("running", "run", false),
+                ("runs", "run", true),
+                ("jogs", "run", true),
+                ("walking", "walk", false),
+                ("cycling", "cycle", false),
+                ("bike rides", "cycle", true),
+                ("swimming", "swim", false),
+                ("swims", "swim", true),
+                ("hiking", "hike", false),
                 ("yoga", "yoga", false),
             ],
             &mut rng,
@@ -13748,7 +13748,7 @@ pub fn generate_split(
             TargetSpec::Fixed(select_where(
                 "count(*)",
                 "workout",
-                &format!("about({}) AND during('{when_ir}')", sq(wkind_ir)),
+                &format!("kind = {} AND during('{when_ir}')", sq(wkind_ir)),
             )),
             "read_workouts_kind_count",
         );
@@ -13893,7 +13893,7 @@ pub fn generate_split(
                         item: p_item,
                         fallback_name: Some(p.title.clone()),
                     },
-                    ArgSpec::Raw("kind", "call".to_owned()),
+                    ArgSpec::Raw("kind", sq("call")),
                     ArgSpec::Raw("starts", format!("at('{when_ir}')")),
                 ],
             },
@@ -13966,14 +13966,14 @@ pub fn generate_split(
                 "folder",
                 "document",
                 "folder",
-                "folder_id",
+                "parent_id",
                 w.entities.folder_ids[rng.gen_range(w.entities.folder_ids.len())].clone(),
             ),
             2 if !w.entities.notebook_ids.is_empty() => (
                 "notebook",
                 "note",
                 "notebook",
-                "notebook_id",
+                "parent_id",
                 w.entities.notebook_ids[rng.gen_range(w.entities.notebook_ids.len())].clone(),
             ),
             _ if !w.entities.list_ids.is_empty() => (

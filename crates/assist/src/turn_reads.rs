@@ -107,8 +107,8 @@ impl TurnEngine {
         if sel.table != "task_list" {
             let (child_kind, container_kind, filter_key) = match sel.table.as_str() {
                 "album" => ("photo", "album", "album_id"),
-                "folder" => ("document", "folder", "folder_id"),
-                "notebook" => ("note", "notebook", "notebook_id"),
+                "folder" => ("document", "folder", "parent_id"),
+                "notebook" => ("note", "notebook", "parent_id"),
                 _ => return None,
             };
             let (key, val, header) = match target {
@@ -122,25 +122,18 @@ impl TurnEngine {
                 {
                     ("place_id", m.entity_id.clone(), m.title.clone())
                 }
-                ContainerTarget::Match(m) => {
-                    let hit = door
-                        .resolve_mention(&m.title, &[container_kind], state)
-                        .into_iter()
-                        .find(|h| h.kind == container_kind && titled(&h.title, &m.title));
-                    match hit {
-                        Some(h) => (filter_key, h.entity_id, h.title),
-                        None => (filter_key, m.title.clone(), m.title.clone()),
-                    }
-                }
-                ContainerTarget::Name(name) => {
-                    let hit = door
-                        .resolve_mention(name, &[container_kind], state)
-                        .into_iter()
-                        .find(|h| h.kind == container_kind && titled(&h.title, name));
-                    match hit {
-                        Some(h) => (filter_key, h.entity_id, h.title),
-                        None => (filter_key, name.to_owned(), name.to_owned()),
-                    }
+                target => {
+                    let name = match target {
+                        ContainerTarget::Name(name) => name,
+                        ContainerTarget::Match(m) => m.title.as_str(),
+                    };
+                    let hits = crate::turn::named_targets(door, state, &[container_kind], name);
+                    let [hit] = hits.as_slice() else {
+                        return Some(plain_answer(centraid_domain::action::slot_prompt(
+                            child_kind, filter_key,
+                        )));
+                    };
+                    (filter_key, hit.entity_id.clone(), hit.title.clone())
                 }
             };
             let mut plan = ReadPlan {

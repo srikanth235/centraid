@@ -17,7 +17,7 @@ use crate::{
 struct Plan {
     id: String,
     title: String,
-    account_id: String,
+    parent_id: String,
     currency: String,
     target: String,
     by_day: Option<String>,
@@ -82,12 +82,12 @@ fn check_plan(ctx: &CommandCtx<'_, '_>, new: bool) -> Result<Option<String>> {
     {
         return Ok(Some("Choose a real date for this goal.".into()));
     }
-    if !money::is_live(db, &plan.account_id, Kind::Account)? {
+    if !money::is_live(db, &plan.parent_id, Kind::Account)? {
         return Ok(Some("Choose an account that is still here.".into()));
     }
     let matches: bool = db.query_row(
         "SELECT currency=?2 FROM account WHERE id=?1",
-        params![parse_id_bytes(&plan.account_id)?, plan.currency],
+        params![parse_id_bytes(&plan.parent_id)?, plan.currency],
         |r| r.get(0),
     )?;
     if !matches {
@@ -97,7 +97,7 @@ fn check_plan(ctx: &CommandCtx<'_, '_>, new: bool) -> Result<Option<String>> {
     }
     if !new {
         if let Some(sentence) =
-            entity::home_refusal(db, Kind::Goal, Some(&plan.id), Some(&plan.account_id))?
+            entity::home_refusal(db, Kind::Goal, Some(&plan.id), Some(&plan.parent_id))?
         {
             return Ok(Some(sentence));
         }
@@ -161,11 +161,11 @@ fn save_plan(ctx: &CommandCtx<'_, '_>, new: bool) -> Result<Json> {
     let (target, starting, monthly) = plan.figures()?;
     let values = params![parse_id_bytes(id)?, target, plan.by_day, starting, monthly];
     if new {
-        ctx.insert_entity_in(id, Kind::Goal, &title, Some(&plan.account_id))?;
+        ctx.insert_entity_in(id, Kind::Goal, &title, Some(&plan.parent_id))?;
         ctx.connection().execute("INSERT INTO goal(id,target_minor,by_day,starting_minor,monthly_minor) VALUES(?1,?2,?3,?4,?5)",values)?;
         Ok(json!({"id":id}))
     } else {
-        let moved = entity::move_home(ctx, id, Some(&plan.account_id))?;
+        let moved = entity::move_home(ctx, id, Some(&plan.parent_id))?;
         let renamed = entity::rename(ctx, id, &title)?;
         let changed=ctx.connection().execute("UPDATE goal SET target_minor=?2,by_day=?3,starting_minor=?4,monthly_minor=?5 WHERE id=?1 AND (target_minor,by_day,starting_minor,monthly_minor) IS NOT (?2,?3,?4,?5)",values)?>0;
         if changed {
@@ -227,7 +227,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
   "type": "object",
   "required": [
     "id",
-    "account_id",
+    "parent_id",
     "currency",
     "title",
     "target",
@@ -239,7 +239,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
       "type": "string",
       "minLength": 1
     },
-    "account_id": {
+    "parent_id": {
       "type": "string",
       "minLength": 1
     },
@@ -275,7 +275,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
   "type": "object",
   "required": [
     "id",
-    "account_id",
+    "parent_id",
     "currency",
     "title",
     "target",
@@ -287,7 +287,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
       "type": "string",
       "minLength": 1
     },
-    "account_id": {
+    "parent_id": {
       "type": "string",
       "minLength": 1
     },

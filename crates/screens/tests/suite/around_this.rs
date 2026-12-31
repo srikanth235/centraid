@@ -58,7 +58,7 @@ fn workout(handle: &Handle, title: &str, at: &str) -> String {
     made(
         handle,
         "workout.add",
-        json!({ "type": "run", "title": title, "starts": format!("{DAY}T{at}:00.000Z") }),
+        json!({ "kind": "run", "title": title, "starts": format!("{DAY}T{at}:00.000Z") }),
     )
 }
 

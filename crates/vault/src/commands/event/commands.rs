@@ -175,10 +175,7 @@ fn pre_propose(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         ctx.connection(),
         Kind::Event,
         None,
-        Some(
-            ctx.optional_str("calendar_id")
-                .unwrap_or(DEFAULT_CALENDAR_ID),
-        ),
+        Some(ctx.optional_str("parent_id").unwrap_or(DEFAULT_CALENDAR_ID)),
     )? {
         return Ok(Some(sentence));
     }
@@ -413,7 +410,7 @@ struct ProposeInput {
     id: Option<String>,
     title: String,
     rule: Option<String>,
-    calendar_id: Option<String>,
+    parent_id: Option<String>,
     description: Option<String>,
     location: Option<String>,
     lat: Option<f64>,
@@ -437,7 +434,7 @@ fn propose(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let reminders = match input.reminders {
         None if typed && ctx.input.get("reminders").is_none() => super::new_alerts::starting_leads(
             ctx.connection(),
-            input.calendar_id.as_deref().unwrap_or(DEFAULT_CALENDAR_ID),
+            input.parent_id.as_deref().unwrap_or(DEFAULT_CALENDAR_ID),
             times.timing,
         )?,
         stated => stated.unwrap_or_default(),
@@ -454,7 +451,7 @@ fn propose(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             timing: times.timing,
             zone: times.zone.as_deref(),
             rule: rule.as_deref(),
-            calendar_id: input.calendar_id.as_deref(),
+            parent_id: input.parent_id.as_deref(),
             reminders: &reminders,
             description: input.description.as_deref(),
             location: input.location.as_deref().map(str::trim),
@@ -975,7 +972,7 @@ const PROPOSE_SCHEMA: &str = concat!(
     "timing": { "type": "string", "enum": ["zoned", "floating", "all-day"] },
     "zone": { "type": ["string", "null"], "description": "An IANA zone; with it a wall clock is that zone's." },
     "rule": { "type": ["string", "null"], "description": "An RFC 5545 recurrence rule." },
-    "calendar_id": { "type": "string", "minLength": 1, "description": "The calendar it is on (its home); the vault's own when none." },
+    "parent_id": { "type": "string", "minLength": 1, "description": "The calendar it is on (its home); the vault's own when none." },
     "location": { "type": ["string", "null"], "description": "Free text for where; it never becomes a place." },
     "lat": { "type": ["number", "null"], "minimum": -90, "maximum": 90 },
     "lon": { "type": ["number", "null"], "minimum": -180, "maximum": 180 },

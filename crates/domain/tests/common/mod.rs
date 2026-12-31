@@ -157,10 +157,7 @@ impl World {
     }
 
     pub fn note(&self, title: &str, notebook: &str) -> String {
-        self.made(
-            "note.add",
-            json!({ "title": title, "notebook_id": notebook }),
-        )
+        self.made("note.add", json!({ "title": title, "parent_id": notebook }))
     }
 
     /// Add the deterministic three-year data volume used by every app's hot-read exercise.

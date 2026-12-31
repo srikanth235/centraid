@@ -414,7 +414,7 @@ mod tests {
                 ),
                 (
                     "workout.add",
-                    json!({ "type": "run", "title": format!("Run {round}"),
+                    json!({ "kind": "run", "title": format!("Run {round}"),
                             "starts": format!("2026-11-24T10:{round:02}:00.000Z") }),
                 ),
             ]

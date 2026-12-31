@@ -786,7 +786,7 @@ impl Capture {
                     "blob": photo["blob"],
                     "media_type": photo["media_type"],
                     "size": photo["size"],
-                    "home": id,
+                    "parent_id": id,
                     "title": photo["name"],
                 }),
             )?;

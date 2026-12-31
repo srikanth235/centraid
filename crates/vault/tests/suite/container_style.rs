@@ -117,7 +117,7 @@ fn a_calendar_is_made_renamed_and_styled() {
     let event = id(
         &w,
         "event.add",
-        json!({ "title": "Dinner", "starts": "2026-03-02T19:00", "calendar_id": cal }),
+        json!({ "title": "Dinner", "starts": "2026-03-02T19:00", "parent_id": cal }),
     );
     assert_eq!(
         w.one::<String>("SELECT parent_id FROM entity WHERE id = ?1", &[&event]),

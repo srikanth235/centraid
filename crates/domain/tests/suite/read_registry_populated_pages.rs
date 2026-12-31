@@ -163,7 +163,7 @@ fn seed_scoped_page_boundaries(
         let note = world.made(
             "note.add",
             json!({ "title": format!("Scoped note {index:02}"),
-                    "body": "bounded audit note", "notebook_id": notebook }),
+                    "body": "bounded audit note", "parent_id": notebook }),
         );
         world.ok("tag.add", json!({ "id": note, "label": "audit-pages" }));
         scoped_notes.push(note);
@@ -758,7 +758,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         json!({
             "title": "",
             "body": "Year-three body-only audit note",
-            "notebook_id": notebook,
+            "parent_id": notebook,
             "journal_on": "2026-06-15"
         }),
     );
@@ -948,7 +948,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "records": [{ "external_id": "audit-current", "fields": {
                     "title": "Audit current", "posted_on": "2026-06-14", "amount": "7.00", "flow": "out"} }] }),
     );
-    let goal = world.made("goal.add",json!({"id":world.vault.ids().next(),"account_id":current,"title":"Family trip","currency":"USD","target": "240.00","starting": "5.00"}));
+    let goal = world.made("goal.add",json!({"id":world.vault.ids().next(),"parent_id":current,"title":"Family trip","currency":"USD","target": "240.00","starting": "5.00"}));
     world.ok("goal.record",json!({"id":goal,"entry_id":world.vault.ids().next(),"amount": "15.00", "flow": "in","day":"2026-06-11"}));
     let match_hand = world.made(
         "transaction.add",

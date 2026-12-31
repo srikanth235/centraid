@@ -255,7 +255,7 @@ catalog! {
     plain reply_none = ("none", "none");
     plain reply_label_day = ("Day", "Day");
     plain reply_label_ends = ("Ends", "Ends");
-    plain reply_label_list = ("List", "List");
+    plain reply_label_list = ("List or task", "List or task");
     plain reply_label_account = ("Account", "Account");
     plain reply_label_category = ("Category", "Category");
     plain reply_label_calendar = ("Calendar", "Calendar");

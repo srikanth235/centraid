@@ -101,7 +101,7 @@ pub struct NewEvent<'a> {
     /// An RFC 5545 recurrence rule, when the event repeats.
     pub rule: Option<&'a str>,
     /// The calendar it is on; the vault's own when none is named.
-    pub calendar_id: Option<&'a str>,
+    pub parent_id: Option<&'a str>,
     /// Minutes before it starts; a minute once.
     pub reminders: &'a [i64],
     pub description: Option<&'a str>,
@@ -130,7 +130,7 @@ pub struct NewEvent<'a> {
 /// SQLite's refusal, or a sentence for a calendar that cannot hold it.
 pub fn found(ctx: &CommandCtx<'_, '_>, event: &NewEvent<'_>) -> Result<String> {
     let title = event.title.trim();
-    let calendar = event.calendar_id.unwrap_or(DEFAULT_CALENDAR_ID);
+    let calendar = event.parent_id.unwrap_or(DEFAULT_CALENDAR_ID);
     let id = match event.id {
         Some(id) => id.to_owned(),
         None => ctx.next_id(),

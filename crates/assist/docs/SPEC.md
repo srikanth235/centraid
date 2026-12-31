@@ -41,6 +41,12 @@ Model-routed turns run through four stages.
 - **A bare day follows the table.** `day 18` is the latest one for money, workouts, photos and daily figures, and the next one for events and tasks.
 - **Weight is a reading.** `metric = 'weight_kg'` reads the `reading` table, and a `sum` over it returns the latest value. The planner uses `reading.add` for the member’s weight and `measurement.add` for daily totals. A weight logged now takes the preview instant. A dated weight needs a time. The preview fixes that instant and each daily total’s day through confirmation.
 
+### References and activities
+
+An owning relationship uses `parent_id`. Legal targets come from the vault’s `home_shape`. A task can belong to a task list or another task. A task list has no parent. Authored documents accept a folder, while captured files and photos can belong to the item they were captured in. List membership, album membership, attachments and task sections keep separate roles. A section name resolves within the selected list. Preview and confirmation check each selected item against its actual owner.
+
+The `kind` of a workout or touch is its activity subtype. The vault resolves the name in the corresponding concept namespace and stores the concept in `activity.type_id`. The physical `activity.kind` distinguishes workout and touch rows. Filter workouts with `kind = 'Run'` independently of their titles.
+
 ## Reading the member's words
 
 The runtime keeps only pure input normalization, structural lookups, and hard safety/grounding guards; it does not rewrite model statements into different operations or reroute `CHAT()` turns via phrase heuristics.

@@ -636,9 +636,66 @@ pub fn semantic_type(decl: &ActionDecl, field: &Field) -> SemanticType {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReferenceRole {
+    Owner,
+    ForeignKey,
+    Edge,
+    Members,
+    Section,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reference {
+    pub role: ReferenceRole,
+    pub targets: &'static [&'static str],
+}
+
+#[must_use]
+pub fn reference(op: &str, field: &str) -> Option<Reference> {
+    use ReferenceRole::{Edge, ForeignKey, Members, Owner, Section};
+    use centraid_vault::lookups::{CONTAINER_PARENT_KINDS, Kind, PARENT_KINDS};
+
+    let kind = op.split('.').next().unwrap_or(op);
+    let (role, targets): (_, &'static [&'static str]) = match (kind, field) {
+        ("entity", "parent_id") => (Owner, &PARENT_KINDS),
+        ("container", "parent_id") => (Owner, &CONTAINER_PARENT_KINDS),
+        ("document", "parent_id")
+            if matches!(op, "document" | "document.add" | "document.add/pdf") =>
+        {
+            (Owner, centraid_vault::commands::document::AUTHORED_PARENTS)
+        }
+        (_, "parent_id") => (Owner, Kind::parse(kind).map_or(&[][..], Kind::parent_kinds)),
+        ("task", "section_id") => (Section, &["task_section"]),
+        ("task", "next_id") => (ForeignKey, &["task"]),
+        ("transaction", "other_id") => (ForeignKey, &["transaction"]),
+        ("person", "from" | "into") => (ForeignKey, &["person"]),
+        ("place", "from" | "into") => (ForeignKey, &["place"]),
+        ("person" | "list", "list_id") => (Edge, &["list"]),
+        ("task" | "task_list", "list_id") => (ForeignKey, &["task_list"]),
+        (_, "account_id" | "from_account_id" | "to_account_id") => (ForeignKey, &["account"]),
+        (_, "category_id") => (ForeignKey, &["category"]),
+        (_, "person_id" | "target") => (ForeignKey, &["person"]),
+        (_, "related_id") => (Edge, &["person"]),
+        (_, "people" | "guests") => (Members, &["person"]),
+        (_, "place_id") => (ForeignKey, &["place"]),
+        (_, "note_id") => (ForeignKey, &["note"]),
+        (_, "photo_id") => (ForeignKey, &["photo"]),
+        (_, "album_id") => (Edge, &["album"]),
+        ("entity" | "flag" | "tag", "id" | "ids") => return None,
+        ("rule", "id" | "ids") => (ForeignKey, &["rule"]),
+        (_, "id" | "ids") => {
+            let index = Kind::parse(kind)? as usize;
+            (ForeignKey, &Kind::CODES[index..=index])
+        }
+        _ => return None,
+    };
+    Some(Reference { role, targets })
+}
+
 /// Human-readable label for a proposal field pill.
 #[must_use]
-pub fn field_label(field_name: &str) -> &'static str {
+pub fn field_label(kind: &str, field_name: &str) -> &'static str {
     match field_name {
         "title" | "name" => "Title",
         "body" | "description" | "summary" | "note" => "Details",
@@ -653,10 +710,17 @@ pub fn field_label(field_name: &str) -> &'static str {
         "account_id" => "Account",
         "category_id" => "Category",
         "person_id" | "target" => "Person",
-        "calendar_id" => "Calendar",
-        "list_id" | "parent_id" => "List",
-        "notebook_id" => "Notebook",
-        "folder_id" => "Folder",
+        "list_id" => "List",
+        "parent_id" => match kind {
+            "task" => "List or task",
+            "note" | "notebook" => "Notebook",
+            "document" | "folder" => "Folder",
+            "event" => "Calendar",
+            "goal" => "Account",
+            "category" => "Category",
+            _ => "Destination",
+        },
+        "section_id" => "Section",
         "album_id" => "Album",
         "id" | "ids" => "Item",
         "phone" => "Phone",
@@ -695,10 +759,15 @@ pub fn slot_prompt(kind: &str, field_name: &str) -> &'static str {
         (_, "account_id") => "Which account?",
         (_, "category_id") => "Which category?",
         (_, "person_id" | "target") => "Which person?",
-        (_, "calendar_id") => "Which calendar?",
+        ("event", "parent_id") => "Which calendar?",
+        ("task", "parent_id") => "Which list or task?",
+        ("note" | "notebook", "parent_id") => "Which notebook?",
+        ("document" | "folder", "parent_id") => "Which folder?",
+        ("goal", "parent_id") => "Which account?",
+        ("category", "parent_id") => "Which category?",
+        (_, "parent_id") => "Where should it go?",
         (_, "list_id") => "Which list?",
-        (_, "notebook_id") => "Which notebook?",
-        (_, "folder_id") => "Which folder?",
+        (_, "section_id") => "Which section?",
         (_, "album_id") => "Which album?",
         ("person", "title" | "name") => "What is their name?",
         ("task", "title" | "name") => "What should the task be called?",

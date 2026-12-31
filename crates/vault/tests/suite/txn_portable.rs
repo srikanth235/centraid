@@ -828,7 +828,7 @@ fn goal_data_round_trips_through_actions_and_account_filters_without_duplicate_p
     let w = World::new();
     let account = w.account("Everyday", "USD");
     let other = w.account("Savings", "USD");
-    let goal=w.id("goal.add",json!({"id":w.scratch.vault.ids().next(),"account_id":account,"currency":"USD","title":"Bike","target": "60.00","starting": "10.00","monthly": "2.00","by_day":"2027-03-31"}));
+    let goal=w.id("goal.add",json!({"id":w.scratch.vault.ids().next(),"parent_id":account,"currency":"USD","title":"Bike","target": "60.00","starting": "10.00","monthly": "2.00","by_day":"2027-03-31"}));
     for (day, amount) in [("2026-12-01", 100), ("2026-12-14", -75)] {
         w.ok("goal.record",json!({"id":goal,"entry_id":w.scratch.vault.ids().next(),"day":day,"amount": centraid_vault::commands::money::magnitude(amount, "USD"), "flow": centraid_vault::commands::money::flow(amount)}));
     }

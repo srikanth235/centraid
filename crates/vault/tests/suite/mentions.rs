@@ -101,7 +101,7 @@ fn every_text_field_compiles_its_wikilinks() {
     let workout = id_of(
         &w.ok(
             "workout.add",
-            json!({ "type": "run", "starts": "2026-03-04", "notes": "Ran with [[Ana]]" }),
+            json!({ "kind": "run", "starts": "2026-03-04", "notes": "Ran with [[Ana]]" }),
         ),
         "workout_id",
     );

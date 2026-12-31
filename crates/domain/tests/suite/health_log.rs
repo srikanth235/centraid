@@ -173,7 +173,7 @@ fn workout_shape_selects_and_guards_the_exercise_session() {
     );
     let run = world.ok(
         "workout.add",
-        json!({"starts":starts,"type":"Run","distance_m":400}),
+        json!({"starts":starts,"kind":"Run","distance_m":400}),
     );
     refused(
         &world,

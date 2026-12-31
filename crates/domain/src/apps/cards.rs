@@ -166,9 +166,9 @@ pub const WORKOUTS: Read<WorkoutSummary> = cards!(
     "activity",
     WorkoutSummary::of,
     &[],
-    "SELECT w.id, e.title, w.type_id, te.title AS type_title, w.starts, w.ends, w.offset_min, \
+    "SELECT w.id, e.title, w.type_id, te.title AS kind, w.starts, w.ends, w.offset_min, \
             w.moving_s, w.distance_m, w.energy_kcal, w.heart_bpm, w.climb_m, e.starred_at \
-       FROM entity e CROSS JOIN activity w ON w.id = e.id CROSS JOIN entity te ON te.id = w.type_id"
+       FROM entity e CROSS JOIN activity w ON w.id = e.id AND w.kind = 'workout' CROSS JOIN entity te ON te.id = w.type_id"
 );
 
 pub const PEOPLE: Read<PersonSummary> = cards!(

@@ -509,7 +509,7 @@ pub const READS: &[ReadDecl] = &[
 ];
 
 pub const KINDS: &[KindDecl] = &[KindDecl::new(
-    "locker_item",
+    centraid_vault::model::Kind::LockerItem,
     "locker",
     "item",
     "items",

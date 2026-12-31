@@ -692,7 +692,7 @@ fn events_between(b: &mut Build<'_>, first_day: &str, last_day: &str) -> Result<
     let hidden = hidden_calendars(b.door);
     events.retain(|(event, _)| {
         event
-            .calendar_id
+            .parent_id
             .as_deref()
             .is_none_or(|id| !hidden.contains(id))
     });
@@ -745,7 +745,7 @@ fn widget_event(
             },
             all_day,
             ends_minute: if all_day { 1440 } else { ends },
-            hue_key: event.calendar_id.clone().unwrap_or_default(),
+            hue_key: event.parent_id.clone().unwrap_or_default(),
         },
     ))
 }
@@ -1196,7 +1196,7 @@ fn task_projections(
         let series = reads::EventSummary {
             id: task.id.clone(),
             title: task.title.clone(),
-            calendar_id: None,
+            parent_id: None,
             starts: due.clone(),
             ends: None,
             timing: timing.clone(),
@@ -1675,13 +1675,13 @@ impl RoomScreen for CalendarRoot {
                     all_day,
                     start_minute,
                     end_minute,
-                    hue_key: ev.calendar_id.as_deref().map_or_else(
+                    hue_key: ev.parent_id.as_deref().map_or_else(
                         || centraid_design::identity_hue_key(&ev.id).to_owned(),
-                        |calendar_id| {
+                        |parent_id| {
                             calendar_hues
-                                .get(calendar_id)
+                                .get(parent_id)
                                 .cloned()
-                                .unwrap_or_else(|| calendar_hue_key(calendar_id, None))
+                                .unwrap_or_else(|| calendar_hue_key(parent_id, None))
                         },
                     ),
                     done: false,
@@ -2040,7 +2040,7 @@ impl RoomScreen for CalendarRoot {
                     .filter(|place| !place.is_empty())
                     .map(str::to_owned)
                     .or_else(|| {
-                        let id = event.calendar_id.as_deref()?;
+                        let id = event.parent_id.as_deref()?;
                         let calendar = calendars.iter().find(|calendar| calendar.id == id)?;
                         Some(calendar.title.clone())
                     });
@@ -2063,13 +2063,13 @@ impl RoomScreen for CalendarRoot {
                         || format!("calendar/event/{id}"),
                         |key| format!("calendar/event/{id}/occurrence/{key}"),
                     ),
-                    event.calendar_id.as_deref().map_or_else(
+                    event.parent_id.as_deref().map_or_else(
                         || centraid_design::identity_hue_key(&id).to_owned(),
-                        |calendar_id| {
+                        |parent_id| {
                             calendar_hues
-                                .get(calendar_id)
+                                .get(parent_id)
                                 .cloned()
-                                .unwrap_or_else(|| calendar_hue_key(calendar_id, None))
+                                .unwrap_or_else(|| calendar_hue_key(parent_id, None))
                         },
                     ),
                 ));
@@ -3321,7 +3321,7 @@ impl RoomScreen for EventDetailRoom {
             Ok(answer) => answer.rows.into_iter().next(),
             Err(error) => return event_detail_failed(b, &self.key(), &error.0),
         };
-        let cal_title = if let Some(cid) = event.calendar_id.as_deref() {
+        let cal_title = if let Some(cid) = event.parent_id.as_deref() {
             match b.run(&reads::CALENDAR_BY_ID, &Args::new().text("id", cid)) {
                 Ok(answer) => answer
                     .rows
@@ -4258,7 +4258,7 @@ struct EventForm {
     repeat_changed: bool,
     reminders_changed: bool,
     attachments_changed: bool,
-    calendar_id: String,
+    parent_id: String,
     guest_person_id: Option<String>,
     guest_person_title: Option<String>,
     guest_search_query: String,
@@ -4545,7 +4545,7 @@ impl RoomScreen for QuickAddRoom {
                         .run(&reads::CALENDARS, &Args::new())
                         .map_err(super::door::Refused::unread)
                 });
-                form.calendar_id = match calendars {
+                form.parent_id = match calendars {
                     Ok(answer) => landing_calendar(e.door, &answer.rows)
                         .map(|calendar| calendar.id.clone())
                         .unwrap_or_default(),
@@ -4667,7 +4667,7 @@ impl OccurrenceTimeForm {
             .all(&reads::CALENDARS, &Args::new())
             .map_err(|error| error.0)?
             .into_iter()
-            .find(|calendar| Some(calendar.id.as_str()) == event.calendar_id.as_deref());
+            .find(|calendar| Some(calendar.id.as_str()) == event.parent_id.as_deref());
         let reminders = b
             .run(&reads::REMINDERS, &Args::new().text("event_id", &self.id))
             .map_err(|error| error.0)?
@@ -5219,7 +5219,7 @@ impl EventForm {
             repeat_changed: false,
             reminders_changed: false,
             attachments_changed: false,
-            calendar_id: String::new(),
+            parent_id: String::new(),
             guest_person_id: None,
             guest_person_title: None,
             guest_search_query: String::new(),
@@ -5264,7 +5264,7 @@ impl EventForm {
 
     fn start_alerts(&mut self) {
         if !self.keeps_alerts() {
-            self.alerts = self.new_alerts.starting(&self.calendar_id, self.all_day);
+            self.alerts = self.new_alerts.starting(&self.parent_id, self.all_day);
         }
     }
 
@@ -5366,8 +5366,8 @@ impl EventForm {
             .filter(|calendar| !follows_phone(&calendar.id))
             .cloned()
             .collect();
-        self.calendar_id = event
-            .calendar_id
+        self.parent_id = event
+            .parent_id
             .filter(|id| own.iter().any(|calendar| calendar.id == *id))
             .or_else(|| {
                 landing_calendar(b.door, if own.is_empty() { calendars } else { &own })
@@ -5445,7 +5445,7 @@ impl EventForm {
             "busy": self.busy,
             "travel": self.travel,
             "zone": self.zone,
-            "calendar_id": self.calendar_id,
+            "parent_id": self.parent_id,
         });
         put_event_draft(e.door, &fields);
     }
@@ -5463,7 +5463,7 @@ impl EventForm {
         ]);
         values.extend([
             self.all_day.to_string(),
-            self.calendar_id.clone(),
+            self.parent_id.clone(),
             self.repeat.clone(),
             self.rule.clone().unwrap_or_default(),
             format!("{:?}", self.alerts),
@@ -5660,7 +5660,7 @@ impl RoomScreen for EventForm {
                         });
                     }
                     self.all_day = ev.timing == "all-day";
-                    self.calendar_id = ev.calendar_id.unwrap_or_default();
+                    self.parent_id = ev.parent_id.unwrap_or_default();
                     self.repeat = rule_to_choice(ev.rule.as_deref()).to_owned();
                     if self.repeat == "custom" {
                         self.rule.clone_from(&ev.rule);
@@ -5748,7 +5748,7 @@ impl RoomScreen for EventForm {
                     for (name, slot) in [
                         ("travel", &mut self.travel),
                         ("zone", &mut self.zone),
-                        ("calendar_id", &mut self.calendar_id),
+                        ("parent_id", &mut self.parent_id),
                     ] {
                         if let Some(value) = text(name) {
                             value.clone_into(slot);
@@ -5777,10 +5777,10 @@ impl RoomScreen for EventForm {
                 {
                     zone.name().clone_into(&mut self.zone);
                 }
-                if !calendars.iter().any(|held| held.id == self.calendar_id)
+                if !calendars.iter().any(|held| held.id == self.parent_id)
                     && let Some(first) = landing_calendar(b.door, &calendars)
                 {
-                    self.calendar_id.clone_from(&first.id);
+                    self.parent_id.clone_from(&first.id);
                 }
                 match NewAlerts::read(b.door) {
                     Ok(read) => self.new_alerts = read,
@@ -5894,12 +5894,12 @@ impl RoomScreen for EventForm {
         if !calendars.is_empty() {
             let cal_opts = calendars
                 .iter()
-                .map(|c| blocks::option(&c.id, &c.title, c.id == self.calendar_id))
+                .map(|c| blocks::option(&c.id, &c.title, c.id == self.parent_id))
                 .collect();
             fields.push(
                 form::choice(
                     &mut b.sel,
-                    "calendar_id",
+                    "parent_id",
                     &words::field_calendar(EN),
                     wire::RoomChoiceStyle::Menu,
                     cal_opts,
@@ -6255,9 +6255,9 @@ impl RoomScreen for EventForm {
                 self.save_draft(e);
                 Outcome::default()
             }
-            "calendar_id" => {
+            "parent_id" => {
                 if let Input::Option(opt) = input {
-                    opt.clone_into(&mut self.calendar_id);
+                    opt.clone_into(&mut self.parent_id);
                     self.start_alerts();
                 }
                 self.save_draft(e);
@@ -6688,10 +6688,10 @@ impl RoomScreen for EventForm {
                         "event.edit"
                     }
                 } else {
-                    if !self.calendar_id.is_empty() {
+                    if !self.parent_id.is_empty() {
                         payload.insert(
-                            "calendar_id".to_owned(),
-                            Value::String(self.calendar_id.clone()),
+                            "parent_id".to_owned(),
+                            Value::String(self.parent_id.clone()),
                         );
                     }
                     let guest = e.ui.fields.value("guest").unwrap_or("").trim();
@@ -6710,7 +6710,7 @@ impl RoomScreen for EventForm {
                     Ok(done) if done.supersedes_undo => {
                         self.clear_draft(e.door);
                         let mut hidden = hidden_calendars(e.door);
-                        if self.editing_id.is_none() && hidden.remove(&self.calendar_id) {
+                        if self.editing_id.is_none() && hidden.remove(&self.parent_id) {
                             save_hidden(e.door, &hidden);
                         }
                         // The day the page under this one shows is on another event now.
@@ -7226,7 +7226,7 @@ mod occurrence_time_tests {
         let event = EventSummary {
             id: "event-cross-zone".to_owned(),
             title: "Member-zone event".to_owned(),
-            calendar_id: None,
+            parent_id: None,
             starts: "2026-06-18T02:00:00.000Z".to_owned(),
             ends: Some("2026-06-18T03:00:00.000Z".to_owned()),
             timing: "zoned".to_owned(),

@@ -68,7 +68,7 @@ fn make(world: &World, kind: &str) -> Option<String> {
         "place" => world.made("place.add", json!({ "title": "Charter place" })),
         "goal" => {
             let account = world.made("account.add", json!({ "title":"Savings","type":"checking","currency":"USD"}));
-            world.made("goal.add",json!({"id":world.vault.ids().next(),"account_id":account,"title":"Trip","target": "500.00","currency":"USD","starting": "0.00"}))
+            world.made("goal.add",json!({"id":world.vault.ids().next(),"parent_id":account,"title":"Trip","target": "500.00","currency":"USD","starting": "0.00"}))
         }
         "account" => world.made(
             "account.add",
@@ -87,7 +87,7 @@ fn make(world: &World, kind: &str) -> Option<String> {
         "task" => world.made("task.add", json!({ "title": "Charter task" })),
         "workout" => world.made(
             "workout.add",
-            json!({ "starts": "2026-11-27T07:00:00Z", "title": "Charter walk", "type": "walking", "distance_m": 1200 }),
+            json!({ "starts": "2026-11-27T07:00:00Z", "title": "Charter walk", "kind": "walking", "distance_m": 1200 }),
         ),
         "medicine" => world.made("medicine.add",json!({"id":world.vault.ids().next(),"title":"Audit tablets","plan":{"starts_on":"2026-01-01","dose":"1 tablet","rule":"FREQ=DAILY","times":["08:00"]}})),
         "cycle_day" => world.made("cycle_day.add",json!({"id":world.vault.ids().next(),"day":"2026-06-15","bleeding":"light","note":"Audit marker"})),
