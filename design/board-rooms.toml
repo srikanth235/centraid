@@ -2444,4 +2444,4 @@ reach = "manual: in Settings tap Widgets"
 reach = "manual: on the phone’s Home Screen place Next up, a list, water, a birthday and On this day"
 
 [WidgetAnyHome]
-reach = "manual (target): place a countdown, then change its color, the phone’s icons, text size and language"
+reach = "manual: place a countdown, then change its color, the phone’s icons, text size and language"
