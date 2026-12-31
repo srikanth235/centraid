@@ -557,7 +557,11 @@ fn spending_says_no_figure_until_amounts_are_on() {
         json!({"account_id":account,"posted_on":"2026-06-15","amount_minor":-20_000,"title":"Shop"}),
     );
     let first = drawn(&w, &utc("10:00"), &saved);
-    assert_eq!(first.note, "Nothing spent the week before");
+    assert_eq!(first.note, "More than the week before");
+    saved.recipe.show_amounts = true;
+    let shown = drawn(&w, &utc("10:00"), &saved);
+    assert_eq!(shown.note, "Nothing spent the week before");
+    saved.recipe.show_amounts = false;
     for (day, minor) in [
         ("2026-06-15", -20_000),
         ("2026-06-10", -100_000),
