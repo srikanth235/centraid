@@ -197,10 +197,10 @@ pub(crate) fn export(connection: &Connection) -> Result<Vec<u8>> {
 
 fn import(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     let command = match ctx.required_str("kind")? {
-        "gym" => "workout.add",
+        "gym" if ctx.input["input"].get("exercises").is_some() => "workout.add",
         "cycle" => "cycle_day.add",
         "food" => "food_entry.add",
-        "water" => "reading.log",
+        "water" => "water.add",
         "medicine" => return parse::<super::medicine::Record>(&ctx.input["input"])?.create(ctx),
         _ => {
             return Err(VaultError::Refused {

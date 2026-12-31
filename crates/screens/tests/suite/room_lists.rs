@@ -490,7 +490,7 @@ fn a_list_of_the_members_items_has_square_marks_no_chevron_and_ink_day_headings(
     for (n, kind) in ["Running", "Lap swim", "Rowing"].into_iter().enumerate() {
         cmd(
             &handle,
-            "workout.log",
+            "workout.add",
             json!({ "type": kind, "starts": format!("2026-11-2{n}T07:00:00.000Z"), "ends": format!("2026-11-2{n}T07:30:00.000Z"), "title": format!("{kind} session") }),
         );
     }

@@ -115,8 +115,6 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
         "measurement.record",
         "measurement.add",
         "measurement.clear",
-        "workout.add",
-        "workout.save",
         "health.import",
         "medicine.add",
         "medicine.edit",
@@ -125,10 +123,10 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
         "cycle_day.edit",
         "food_entry.add",
         "food_entry.edit",
-        "reading.log",
-        "reading.remove",
-        "reading.restore",
-        "workout.log",
+        "water.add",
+        "water.remove",
+        "water.restore",
+        "workout.add",
         "workout.edit",
         "thread.save_turn",
         "thread.revise_reply",
@@ -139,7 +137,16 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
     ] {
         assert!(names.contains(&expected), "`{expected}` is not registered");
     }
-    for retired in ["account.set_opening", "photo.set_place", "budget.set_carry"] {
+    for retired in [
+        "account.set_opening",
+        "photo.set_place",
+        "budget.set_carry",
+        "workout.log",
+        "workout.save",
+        "reading.log",
+        "reading.remove",
+        "reading.restore",
+    ] {
         assert!(!names.contains(&retired), "`{retired}` still registered");
     }
     // A per-kind verb belongs to its app; an app's schema joins this list with its commands;
@@ -191,7 +198,8 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
                 "album",
                 "place",
             ]
-            .contains(&schema),
+            .contains(&schema)
+                || matches!(*name, "water.add" | "water.remove" | "water.restore"),
             "`{name}` is not a shared verb or Locker's"
         );
     }

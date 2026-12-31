@@ -62,12 +62,12 @@ fn gym_saves_in_order_and_finds_the_previous_sets_in_one_read() {
     assert_eq!(rows[1].sets[0].kg, Some(62.5));
     assert_eq!(created["rev"], rows[0].rev);
     let edit = json!({"id":id,"expected_rev":created["rev"],"exercises":[press(65.),custom]});
-    let changed = world.ok("workout.save", edit.clone());
-    refused(&world, "workout.save", edit);
+    let changed = world.ok("workout.edit", edit.clone());
+    refused(&world, "workout.edit", edit);
     assert_eq!(session()[0].sets[0].kg, Some(65.));
     let end = json!({"id":id,"expected_rev":changed["rev"],"exercises":[press(65.),custom],"ends":"2026-03-08T09:00:00Z"});
-    world.ok("workout.save", end.clone());
-    refused(&world, "workout.save", end);
+    world.ok("workout.edit", end.clone());
+    refused(&world, "workout.edit", end);
     assert!(run().is_empty());
     let used = || {
         reader
@@ -121,6 +121,64 @@ fn invalid_exercises_and_imports_never_leave_half_a_workout() {
             .rows
             .len(),
         1
+    );
+}
+
+#[test]
+fn workout_shape_selects_and_guards_the_exercise_session() {
+    let world = World::new("workout-shapes");
+    let id = world.vault.ids().next();
+    let starts = "2026-01-01T09:00:00Z";
+    let ends = "2026-01-01T10:00:00Z";
+    let pending = json!([{"name":"Press","muscle":"Chest","rest_s":60,"sets":[{"done":false}]}]);
+    let closed = json!([press(35.)]);
+    for bad in [
+        json!({"starts": starts, "exercises":pending}),
+        json!({"id":id,"starts":starts,"exercises":[]}),
+        json!({"id":id,"starts":starts,"exercises":pending,"ends":ends}),
+        json!({"id":id,"starts":"2026-01-01","exercises":closed}),
+        json!({"id":id,"starts":starts,"exercises":closed,"distance_m":5}),
+    ] {
+        refused(&world, "workout.add", bad);
+    }
+    refused(
+        &world,
+        "health.import",
+        json!({"kind":"gym","input":{"id":id,"starts":starts}}),
+    );
+    let open = world.ok(
+        "workout.add",
+        json!({"id":id,"starts":starts,"exercises":pending}),
+    );
+    let changed = world.ok(
+        "workout.edit",
+        json!({"id":id,"title":"Chest","expected_rev":open["rev"]}),
+    );
+    for bad in [
+        json!({"id":id,"exercises":closed}),
+        json!({"id":id,"ends":ends}),
+        json!({"id":id,"expected_rev":changed["rev"],"exercises":pending,"ends":ends}),
+        json!({"id":id,"expected_rev":changed["rev"],"exercises":closed,"starts":starts}),
+    ] {
+        refused(&world, "workout.edit", bad);
+    }
+    let finished = world.ok(
+        "workout.edit",
+        json!({"id":id,"expected_rev":changed["rev"],"exercises":closed,"ends":ends}),
+    );
+    refused(
+        &world,
+        "workout.edit",
+        json!({"id":id,"expected_rev":finished["rev"],"exercises":pending}),
+    );
+    let run = world.ok(
+        "workout.add",
+        json!({"starts":starts,"type":"Run","distance_m":400}),
+    );
+    refused(
+        &world,
+        "workout.edit",
+        json!({"id":run["id"],"expected_rev":1,"exercises":closed}),
     );
 }
 
@@ -471,28 +529,28 @@ fn water_respects_each_local_day_and_keeps_missing_days_empty() {
     let glass =
         |at: &str| json!({"id":world.vault.ids().next(),"at":at,"offset_min":330,"size":"glass"});
     let old = glass("2026-06-08T18:29:59Z");
-    world.ok("reading.log", old);
+    world.ok("water.add", old);
     assert!(week().is_empty());
     let mut first = glass("2026-06-08T18:30:00Z");
     first["ml"] = json!(300);
-    world.ok("reading.log", first.clone());
-    refused(&world, "reading.log", first);
+    world.ok("water.add", first.clone());
+    refused(&world, "water.add", first);
     assert_eq!(week()[0].day, "2026-06-09");
     assert_eq!(sizes().glass_ml, 300);
-    let saved = world.ok("reading.log", glass("2026-06-14T23:45:00Z"));
+    let saved = world.ok("water.add", glass("2026-06-14T23:45:00Z"));
     assert_eq!(saved["ml"], 300);
     let mut bottle = glass("2026-06-15T09:30:00Z");
     bottle["size"] = json!("bottle");
     bottle["ml"] = json!(650);
-    world.ok("reading.log", bottle);
+    world.ok("water.add", bottle);
     assert_eq!(sizes().bottle_ml, 650);
     let mut other = glass("2026-06-15T10:00:00Z");
     other["size"] = json!("other");
-    refused(&world, "reading.log", other.clone());
+    refused(&world, "water.add", other.clone());
     other["ml"] = json!(0);
-    refused(&world, "reading.log", other.clone());
+    refused(&world, "water.add", other.clone());
     other["ml"] = json!(125);
-    let answer = world.ok("reading.log", other);
+    let answer = world.ok("water.add", other);
     assert_eq!(week().len(), 2);
     assert_eq!(week()[1].ml, 1075);
     assert_eq!(week()[1].drinks, 3);
@@ -500,15 +558,15 @@ fn water_respects_each_local_day_and_keeps_missing_days_empty() {
     let rev = today()[0].rev;
     refused(
         &world,
-        "reading.remove",
+        "water.remove",
         json!({"id":answer["id"],"expected_rev":rev+1}),
     );
     let remove = json!({"id":answer["id"],"expected_rev":rev});
-    let removed = world.ok("reading.remove", remove.clone());
-    refused(&world, "reading.remove", remove);
+    let removed = world.ok("water.remove", remove.clone());
+    refused(&world, "water.remove", remove);
     assert_eq!(week()[1].ml, 950);
     world.ok(
-        "reading.restore",
+        "water.restore",
         json!({"id":answer["id"],"expected_rev":removed["rev"]}),
     );
     assert_eq!(week()[1].ml, 1075);
@@ -518,7 +576,7 @@ fn water_respects_each_local_day_and_keeps_missing_days_empty() {
     );
     refused(
         &world,
-        "reading.remove",
+        "water.remove",
         json!({"id":weight,"expected_rev":1}),
     );
     refused(
@@ -580,7 +638,7 @@ fn water_drinks_and_corrected_store_totals_never_merge() {
     }));
     assert_eq!(rejected["refused"], 1);
     assert!(drinks().is_empty());
-    world.ok("reading.log",json!({"id":world.vault.ids().next(),"size":"glass","at":"2026-06-15T12:00:00Z","offset_min":0}));
+    world.ok("water.add",json!({"id":world.vault.ids().next(),"size":"glass","at":"2026-06-15T12:00:00Z","offset_min":0}));
     assert_eq!(total().value, Some(1400.));
     world.ok(
         "measurement.add",

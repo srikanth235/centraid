@@ -454,12 +454,12 @@ fn water_rises_with_what_was_drunk_and_stops_below_the_top() {
     assert_eq!((empty.answer.as_str(), empty.percent), ("0 L", 0));
     assert!(empty.empty);
     for n in 0..5 {
-        w.ok("reading.log", json!({"id":new_id(&w),"at":format!("2026-06-15T09:0{n}:00.000Z"),"offset_min":0,"size":"glass"}));
+        w.ok("water.add", json!({"id":new_id(&w),"at":format!("2026-06-15T09:0{n}:00.000Z"),"offset_min":0,"size":"glass"}));
     }
     let half = drawn(&w, &utc("10:00"), &saved);
     assert_eq!((half.answer.as_str(), half.percent), ("1.25 L", 45));
     for n in 0..9 {
-        w.ok("reading.log", json!({"id":new_id(&w),"at":format!("2026-06-15T09:1{n}:00.000Z"),"offset_min":0,"size":"glass"}));
+        w.ok("water.add", json!({"id":new_id(&w),"at":format!("2026-06-15T09:1{n}:00.000Z"),"offset_min":0,"size":"glass"}));
     }
     let full = drawn(&w, &utc("10:00"), &saved);
     assert_eq!((full.answer.as_str(), full.percent), ("3.5 L", 90));
@@ -845,7 +845,7 @@ fn health_shows_a_medicine_due_now_then_water_then_sleep() {
     );
     assert_eq!(health("07:00").0, "Slept");
     w.ok(
-        "reading.log",
+        "water.add",
         json!({"id":new_id(&w),"at":"2026-06-13T09:00:00.000Z","offset_min":0,"size":"glass"}),
     );
     let (label, answer, water) = health("07:00");

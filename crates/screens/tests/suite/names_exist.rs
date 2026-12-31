@@ -158,7 +158,7 @@ fn every_kind_picked_by_name_is_merged_from_its_rename_sheet() {
         "workout_kind" => {
             made(
                 &handle,
-                "workout.log",
+                "workout.add",
                 json!({ "type": title, "starts": "2026-11-24T10:00:00.000Z" }),
             );
             named(&handle, kind, title).remove(0)

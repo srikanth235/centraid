@@ -284,7 +284,7 @@ fn what_is_about_a_person_is_listed_from_a_folder_too_and_opens() {
     command(
         &handle,
         "entity.move",
-        json!({ "ids": [DOC], "parent": folder }),
+        json!({ "ids": [DOC], "parent_id": folder }),
         "move-doc",
     );
     let maya = person(&handle, "Maya");

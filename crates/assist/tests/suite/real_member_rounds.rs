@@ -5824,7 +5824,7 @@ fn round19_phase1_and_phase2_semantic_invariants() {
     let out_run = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(workout.log(type='run', starts=at('today morning'), distance_m=5000))",
+                "do(workout.add(type='run', starts=at('today morning'), distance_m=5000))",
             ),
             &prov_door,
             &mut st_run,
@@ -5840,7 +5840,7 @@ fn round19_phase1_and_phase2_semantic_invariants() {
         TurnOutcome::Answered {
             pending: Some(p), ..
         } => {
-            assert_eq!(p.calls[0].op, "workout.log");
+            assert_eq!(p.calls[0].op, "workout.add");
             assert_eq!(
                 p.calls[0].slots.get("distance_m"),
                 Some(&SlotValue::Text("5000".to_owned()))
@@ -6181,7 +6181,7 @@ fn round19_gap_fixes() {
     let out_glued = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(workout.log(type='run', starts=at('today morning'), distance_m=5000))",
+                "do(workout.add(type='run', starts=at('today morning'), distance_m=5000))",
             ),
             &free_door,
             &mut st_glued,

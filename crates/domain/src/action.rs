@@ -9,7 +9,7 @@
 
 /// The verbs a member or the assistant intends. System verbs belong to services such as
 /// chat history and are never exposed to the assistant as actions.
-pub const ACTION_VERBS: [&str; 104] = [
+pub const ACTION_VERBS: [&str; 103] = [
     "add",
     "add_date",
     "add_guest",
@@ -59,7 +59,6 @@ pub const ACTION_VERBS: [&str; 104] = [
     "link_transfer",
     "locate",
     "mark_gone",
-    "log",
     "merge",
     "move",
     "organize",
@@ -668,7 +667,7 @@ pub fn field_label(field_name: &str) -> &'static str {
         "merchant" => "Merchant",
         "currency" => "Currency",
         "tag" | "tags" => "Tag",
-        "guests" | "people" | "with" => "People",
+        "guests" | "people" => "People",
         "rule" => "Repeats",
         "duration_min" | "moving_s" => "Duration",
         "distance_m" => "Distance",

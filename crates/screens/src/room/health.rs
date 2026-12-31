@@ -3854,7 +3854,7 @@ impl RoomScreen for WorkoutForm {
             obj.insert("expected_rev".to_owned(), json!(rev));
             Act::new("workout.edit", Value::Object(obj))
         } else {
-            Act::new("workout.log", Value::Object(obj))
+            Act::new("workout.add", Value::Object(obj))
         };
         match e.door.act(&act) {
             Ok(done) => {

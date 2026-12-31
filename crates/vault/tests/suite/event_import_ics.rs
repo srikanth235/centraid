@@ -161,7 +161,7 @@ fn uid_retry_does_not_overwrite_member_edits_or_move_the_event_home() {
     );
     let id = event_id(&w, "Planning");
     w.ok("entity.retitle", json!({"id":id,"title":"My Planning"}));
-    w.ok("entity.move", json!({"id":id,"parent":moved_home}));
+    w.ok("entity.move", json!({"id":id,"parent_id":moved_home}));
     let retry = w.ok(
         "event.import_ics",
         file(

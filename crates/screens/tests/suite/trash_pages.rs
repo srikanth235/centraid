@@ -457,7 +457,7 @@ fn a_holder_says_what_it_is_and_what_went_with_it() {
             command(
                 &handle,
                 "entity.move",
-                json!({ "ids": [member], "parent": holder }),
+                json!({ "ids": [member], "parent_id": holder }),
                 &format!("{kind}-{title}-in"),
             );
         }

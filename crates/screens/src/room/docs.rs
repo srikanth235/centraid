@@ -1774,7 +1774,7 @@ impl RoomScreen for NewFolderForm {
             let id = mint_uuid_v7(e.door.now_ms());
             let mut input = json!({ "id": id, "kind": "folder", "title": name });
             if let Some(parent) = &self.parent_id {
-                input["parent"] = json!(parent);
+                input["parent_id"] = json!(parent);
             }
             match e.door.act(&Act::new("container.add", input)) {
                 Ok(done) => {

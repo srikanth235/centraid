@@ -557,13 +557,13 @@ fn pre_move(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         ctx.connection(),
         found.kind,
         Some(&found.id),
-        ctx.optional_str("parent"),
+        ctx.optional_str("parent_id"),
     )
 }
 
 #[derive(serde::Deserialize)]
 struct MoveInput {
-    parent: Option<String>,
+    parent_id: Option<String>,
 }
 
 fn pre_move_each(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -576,7 +576,7 @@ fn move_entity(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let ids = ctx.target_ids();
     let mut moved = Vec::new();
     for id in &ids {
-        if move_home(ctx, id, input.parent.as_deref())? {
+        if move_home(ctx, id, input.parent_id.as_deref())? {
             moved.push(id.clone());
         }
     }
@@ -1848,7 +1848,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "id": { "type": "string", "minLength": 1 },
                 "ids": { "type": "array", "minItems": 1, "maxItems": 500,
                          "items": { "type": "string", "minLength": 1 } },
-                "parent": { "type": ["string", "null"] }
+                "parent_id": { "type": ["string", "null"] }
               }
             }"#,
             Idempotency::Idempotent,

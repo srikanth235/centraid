@@ -422,7 +422,7 @@ impl GymRoom {
         }
         let done = e
             .door
-            .act(&Act::new("workout.save", input))
+            .act(&Act::new("workout.edit", input))
             .map_err(|why| why.0)?;
         draft::clear(e.door, DRAFT);
         let units = self.units.unwrap_or(Units::Metric);
@@ -921,7 +921,7 @@ impl ExercisesRoom {
                 "id": open.id, "expected_rev": open.rev, "exercises": sessions(&exercises),
             });
             (
-                Act::new("workout.save", input),
+                Act::new("workout.edit", input),
                 words::exercises_added(EN, count),
             )
         } else {

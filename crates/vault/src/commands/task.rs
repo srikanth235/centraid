@@ -941,7 +941,10 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     // Moving clears the old list’s section. Read the task after that, so a section
     // chosen in the destination can be applied in the same save.
     if let Some(parent) = &input.parent_id {
-        (ctx.apply)("entity.move", json!({ "id": input.id, "parent": parent }))?;
+        (ctx.apply)(
+            "entity.move",
+            json!({ "id": input.id, "parent_id": parent }),
+        )?;
     }
     crate::commands::mention::stage_pins(ctx, &input.id, "")?;
     let connection = ctx.connection();

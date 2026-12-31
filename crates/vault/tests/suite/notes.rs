@@ -268,7 +268,7 @@ fn a_note_is_made_at_the_top_or_in_a_notebook_edited_and_moved_through_entity_mo
     );
     // The shared verb moves it between notebooks and to the top, and a no-op writes nothing.
     assert_eq!(
-        w.ok("entity.move", json!({ "id": filed, "parent": second }))["moved"],
+        w.ok("entity.move", json!({ "id": filed, "parent_id": second }))["moved"],
         true
     );
     assert_eq!(
@@ -276,17 +276,17 @@ fn a_note_is_made_at_the_top_or_in_a_notebook_edited_and_moved_through_entity_mo
         second
     );
     assert_eq!(
-        w.ok("entity.move", json!({ "id": filed, "parent": second }))["moved"],
+        w.ok("entity.move", json!({ "id": filed, "parent_id": second }))["moved"],
         false
     );
-    w.ok("entity.move", json!({ "id": filed, "parent": null }));
+    w.ok("entity.move", json!({ "id": filed, "parent_id": null }));
     assert_eq!(
         w.one::<Option<String>>("SELECT parent_id FROM entity WHERE id = ?1", &[&filed]),
         None
     );
     // A notebook may sit in a notebook, and a note goes in the inner one.
-    w.ok("entity.move", json!({ "id": second, "parent": first }));
-    w.ok("entity.move", json!({ "id": filed, "parent": second }));
+    w.ok("entity.move", json!({ "id": second, "parent_id": first }));
+    w.ok("entity.move", json!({ "id": filed, "parent_id": second }));
     assert_eq!(
         w.one::<String>("SELECT parent_id FROM entity WHERE id = ?1", &[&filed]),
         second
@@ -1133,7 +1133,7 @@ fn a_notes_title_and_body_are_searchable_now_and_in_earlier_versions() {
     assert_eq!(before("quokka"), 1);
     // The notebook's name finds its notes.
     let book = w.container("notebook", "Cartography");
-    w.ok("entity.move", json!({ "id": id, "parent": book }));
+    w.ok("entity.move", json!({ "id": id, "parent_id": book }));
     assert_eq!(now("cartography"), 1);
 }
 

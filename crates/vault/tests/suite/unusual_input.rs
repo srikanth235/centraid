@@ -416,14 +416,14 @@ fn money_and_health_export_unusual_text_as_csv_that_reads_back() {
             }),
         );
         w.ok(
-            "workout.log",
+            "workout.add",
             json!({ "type": "run", "title": title, "starts": format!("2026-03-{:02}T07:00:00Z", i + 1),
                     "ends": format!("2026-03-{:02}T07:30:00Z", i + 1), "moving_s": 1800 }),
         );
         made.push(title);
     }
     w.run(
-        "workout.log",
+        "workout.add",
         json!({ "type": "run", "title": controls(), "starts": "2026-03-20" }),
     );
 

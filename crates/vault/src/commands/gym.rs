@@ -2,10 +2,10 @@ use std::collections::BTreeSet;
 
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::health_log::instant as parse_instant_ms;
-use super::{CommandCondition, CommandCtx, CommandDefinition, Idempotency, entity};
+use super::{CommandCondition, CommandCtx, entity};
 use crate::error::Result;
 use crate::id::parse_id_bytes;
 
@@ -19,7 +19,7 @@ pub struct Set {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Exercise {
+pub(super) struct Exercise {
     name: String,
     muscle: String,
     rest_s: i64,
@@ -34,7 +34,27 @@ struct Session {
     exercises: Vec<Exercise>,
 }
 
+pub(super) const VALID: CommandCondition = CommandCondition {
+    predicate: "valid_gym_session",
+    check,
+};
+
 fn check(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    const UNFINISHED: &str = "Complete a set before finishing the workout.";
+    if ctx.input.get("exercises").is_none() {
+        if ctx.command == "workout.edit" && ctx.optional_str("ends").is_some() {
+            let unfinished: bool = ctx.connection().query_row(
+                "SELECT count(*) > 0 AND max(json_extract(s.value,'$.done')) = 0
+                 FROM workout_exercise x, json_each(x.sets) s WHERE x.workout_id = ?1",
+                [parse_id_bytes(ctx.required_str("id")?)?],
+                |row| row.get(0),
+            )?;
+            if unfinished {
+                return Ok(Some(UNFINISHED.into()));
+            }
+        }
+        return Ok(None);
+    }
     let Ok(input) = ctx.parse_input::<Session>() else {
         return Ok(Some("Check each exercise and its sets.".into()));
     };
@@ -56,24 +76,24 @@ fn check(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         }
     }
     let id = parse_id_bytes(&input.id)?;
-    let starts = if let Some(value) = input.starts.as_deref() {
+    let (starts, finished) = if let Some(value) = input.starts.as_deref() {
         if entity::find(ctx.connection(), &input.id)?.is_some() {
             return Ok(Some("This workout is already saved.".into()));
         }
         let Some(starts) = parse_instant_ms(value) else {
             return Ok(Some("Choose when the workout started.".into()));
         };
-        starts
+        (starts, false)
     } else {
         use rusqlite::OptionalExtension;
-        let start: Option<i64> = ctx
+        let start: Option<(i64, bool)> = ctx
             .connection()
             .query_row(
-                "SELECT a.starts FROM activity a JOIN entity e ON e.id=a.id
+                "SELECT a.starts,a.ends IS NOT NULL FROM activity a JOIN entity e ON e.id=a.id
              WHERE a.id=?1 AND e.deleted_at IS NULL AND EXISTS (
                SELECT 1 FROM workout_exercise x WHERE x.workout_id=a.id)",
                 [id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
         let Some(start) = start else {
@@ -81,46 +101,36 @@ fn check(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         };
         start
     };
-    if let Some(end) = input.ends.as_deref() {
-        if parse_instant_ms(end).is_none_or(|value| value < starts) {
-            return Ok(Some("Choose a finish time at or after the start.".into()));
-        }
-        if !input
+    if let Some(end) = input.ends.as_deref()
+        && parse_instant_ms(end).is_none_or(|value| value < starts)
+    {
+        return Ok(Some("Choose a finish time at or after the start.".into()));
+    }
+    if (finished || input.ends.is_some())
+        && !input
             .exercises
             .iter()
             .any(|exercise| exercise.sets.iter().any(|set| set.done))
-        {
-            return Ok(Some("Complete a set before finishing the workout.".into()));
-        }
+    {
+        return Ok(Some(UNFINISHED.into()));
     }
     Ok(None)
 }
 
-fn save(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
-    let input: Session = ctx.parse_input()?;
-    let id = parse_id_bytes(&input.id)?;
-    if let Some(starts) = input.starts {
-        let mut workout = json!({"id":input.id, "starts": starts, "type":"Strength"});
-        for field in ["offset_min", "title", "ends"] {
-            if let Some(value) = ctx.input.get(field) {
-                workout[field] = value.clone();
-            }
-        }
-        (ctx.apply)("workout.log", workout)?;
-    } else {
-        if let Some(end) = input.ends {
-            (ctx.apply)("workout.edit", json!({"id":input.id, "ends":end}))?;
+pub(super) fn save(ctx: &CommandCtx<'_, '_>, id: &str, exercises: &[Exercise]) -> Result<()> {
+    let id = parse_id_bytes(id)?;
+    if ctx.command == "workout.edit" {
+        if ctx.input.get("ends").is_some() {
             ctx.end_quiet();
         }
         ctx.connection()
             .execute("DELETE FROM workout_exercise WHERE workout_id=?1", [id])?;
-        ctx.touch(&input.id)?;
     }
     let mut statement = ctx.connection().prepare_cached(
         "INSERT INTO workout_exercise(workout_id,position,name,muscle,rest_s,sets)
          VALUES (?1,?2,?3,?4,?5,?6)",
     )?;
-    for (index, exercise) in input.exercises.iter().enumerate() {
+    for (index, exercise) in exercises.iter().enumerate() {
         let sets = json!(exercise.sets).to_string();
         statement.execute(params![
             id,
@@ -131,14 +141,12 @@ fn save(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
             sets
         ])?;
     }
-    super::health_log::saved(ctx, &input.id)
+    Ok(())
 }
 
-macro_rules! session_schema {
-    ($fields:literal) => {
-        concat!($fields,r#"
-        "id":{"type":"string"},
-        "ends":{"type":"string","pattern":"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]{1,3})?)?Z$"},
+macro_rules! exercises_property {
+    () => {
+        r#"
         "exercises":{"type":"array","minItems":1,"maxItems":32,"items":{
           "type":"object","additionalProperties":false,"required":["name","muscle","rest_s","sets"],"properties":{
             "name":{"type":"string","maxLength":100},
@@ -153,42 +161,7 @@ macro_rules! session_schema {
             }}
           }
         }}
-      }}"#)
+        "#
     };
 }
-
-const ADD: &str = session_schema!(
-    r#"{"type":"object","required":["id","starts","exercises"],"additionalProperties":false,"properties":{
-  "starts":{"type":"string","pattern":"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2}(\\.[0-9]{1,3})?)?Z$"},
-  "title":{"type":"string","maxLength":200},
-  "offset_min":{"type":"integer","minimum":-1080,"maximum":1080},"#
-);
-const EDIT: &str = session_schema!(
-    r#"{"type":"object","required":["id","expected_rev","exercises"],"additionalProperties":false,"properties":{
-  "expected_rev":{"type":"integer","minimum":0},"#
-);
-
-pub fn definitions() -> Vec<CommandDefinition> {
-    const VALID: CommandCondition = CommandCondition {
-        predicate: "valid_gym_session",
-        check,
-    };
-    vec![
-        CommandDefinition::plain(
-            "workout.add",
-            "workout",
-            ADD,
-            Idempotency::Once,
-            &[VALID],
-            save,
-        ),
-        CommandDefinition::plain(
-            "workout.save",
-            "workout",
-            EDIT,
-            Idempotency::Idempotent,
-            &[entity::STALE_GUARD[0], entity::STALE_GUARD[1], VALID],
-            save,
-        ),
-    ]
-}
+pub(super) use exercises_property;

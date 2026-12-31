@@ -422,7 +422,7 @@ fn the_action_verbs_and_the_system_verbs_are_the_vaults_verbs() {
     let vault: BTreeSet<&str> = world.registry.names().into_iter().map(verb_of).collect();
     let actions: BTreeSet<&str> = ACTION_VERBS.into_iter().collect();
     let system: BTreeSet<&str> = SYSTEM_VERBS.into_iter().collect();
-    assert_eq!(actions.len(), 104);
+    assert_eq!(actions.len(), 103);
     assert_eq!(system.len(), 24);
     assert!(
         actions.is_disjoint(&system),
@@ -446,7 +446,7 @@ fn every_command_with_an_action_verb_is_an_action_and_no_system_command_is() {
         .filter(|command| verbs.contains(verb_of(command)) && !SYSTEM_COMMANDS.contains(command))
         .collect();
     let wrapped: BTreeSet<&str> = ACTIONS.iter().map(|action| action.command).collect();
-    assert_eq!(wanted.len(), 178);
+    assert_eq!(wanted.len(), 176);
     assert_eq!(wrapped, wanted);
     for action in ACTIONS {
         assert_eq!(
@@ -632,6 +632,31 @@ fn commands_keep_identity_and_content_fields_distinct() {
                 action.name()
             );
         }
+    }
+}
+
+#[test]
+fn only_the_screen_can_write_exercises_and_water() {
+    for command in ["workout.add", "workout.edit"] {
+        let workout = ACTIONS.iter().find(|a| a.command == command).unwrap();
+        assert!(
+            workout
+                .input
+                .iter()
+                .any(|field| field.name == "exercises" && field.screen)
+        );
+        assert!(chat::write_field(command, "exercises").is_none());
+        assert!(chat::write_field(command, "people").is_some());
+    }
+    for command in ["water.add", "water.remove", "water.restore"] {
+        let water = ACTIONS.iter().find(|a| a.command == command).unwrap();
+        assert_eq!(water.handoff(), Some(Handoff::Open));
+        assert!(chat::write_fields(command).is_empty());
+    }
+    for command in ["container.add", "container.move", "entity.move"] {
+        let action = ACTIONS.iter().find(|a| a.command == command).unwrap();
+        assert!(action.input.iter().any(|f| f.name == "parent_id"));
+        assert!(!action.input.iter().any(|f| f.name == "parent"));
     }
 }
 
@@ -845,7 +870,7 @@ fn an_action_with_no_inverse_and_no_class_or_that_is_screen_only_fails() {
 #[test]
 fn chat_input_metadata_is_preserved_when_builder_methods_precede_say() {
     const FIXED: &[(&str, &str)] = &[("rel", "\"contains\"")];
-    const FILLED: &[(&str, &str)] = &[("parent", "current folder")];
+    const FILLED: &[(&str, &str)] = &[("parent_id", "current folder")];
     let before_say = act(
         centraid_domain::action::Planner::Write,
         "note",

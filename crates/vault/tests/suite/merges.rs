@@ -34,7 +34,7 @@ fn a_tag_merged_into_another_puts_its_items_under_the_other_and_its_children_ins
     w.ok("tag.add", json!({ "id": &both, "label": "Trip" }));
     w.ok("tag.add", json!({ "id": &both, "label": "Travel" }));
     let child = tag(&w, &one, "Paris");
-    w.ok("entity.move", json!({ "id": &child, "parent": &loser }));
+    w.ok("entity.move", json!({ "id": &child, "parent_id": &loser }));
     w.ok("concept.merge", json!({ "from": &loser, "into": &winner }));
     assert!(!exists(&w, &loser));
     assert_eq!(
@@ -427,7 +427,7 @@ fn a_name_already_in_the_same_place_is_refused_whatever_its_case() {
     );
     w.ok(
         "container.add",
-        json!({ "kind": "notebook", "title": "Travel", "parent": &trips }),
+        json!({ "kind": "notebook", "title": "Travel", "parent_id": &trips }),
     );
     made("list", "Travel");
     w.ok("place.add", json!({ "title": "Hampi" }));

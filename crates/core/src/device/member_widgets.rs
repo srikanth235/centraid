@@ -380,7 +380,7 @@ impl HandleState {
                 json!({"id":id,"expected_rev":rev,"dose":{"day":day,"slot":slot,"status":"taken","at":at}}),
             ),
             Target::Glass(..) => (
-                "reading.log",
+                "water.add",
                 json!({"id":self.with_vault(|v|Ok(v.ids().next()))?,"at":at,"offset_min":clock.zone.offset_minutes(clock.now),"size":"glass"}),
             ),
             _ => return Err(invalid("Choose a widget button.")),

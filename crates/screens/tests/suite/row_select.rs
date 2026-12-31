@@ -71,7 +71,7 @@ fn a_row_menus_select_picks_that_row_on_every_list_page() {
     let task = id_of("task.add", json!({ "title": "Pay rent" }), "task");
     let person = id_of("person.add", json!({ "title": "Ana" }), "person");
     let workout = id_of(
-        "workout.log",
+        "workout.add",
         json!({ "type": "run", "starts": "2026-11-26T07:00:00Z", "moving_s": 1800 }),
         "workout",
     );

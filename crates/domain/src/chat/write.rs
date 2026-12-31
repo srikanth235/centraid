@@ -143,11 +143,9 @@ fn write_slot(decl: &ActionDecl, field: &Field, required: bool) -> WriteField {
         ("account.add" | "account.edit", "type") => {
             Enum(&centraid_vault::lookups::AccountType::CODES)
         }
-        ("workout.log" | "workout.edit", "with")
-        | ("container.add" | "entity.move", "parent")
-        | ("person.merge" | "place.merge", "into") => EntityRef,
+        ("person.merge" | "place.merge", "into") => EntityRef,
         ("event.add_guest" | "event.respond", "address") => Email,
-        ("workout.log" | "workout.edit", "moving_s" | "distance_m") => Number,
+        ("workout.add" | "workout.edit", "moving_s" | "distance_m") => Number,
         ("transaction.split", "splits") => Text,
         ("note.append" | "note.remove_item" | "note.toggle_item", "items") => SemanticType::SetRef,
         _ => match semantic_type(decl, field) {

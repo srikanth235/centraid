@@ -161,7 +161,7 @@ impl World {
     fn container(&self, kind: &str, title: &str, parent: Option<&str>) -> String {
         self.id_of(
             "container.add",
-            json!({"kind": kind, "title": title, "parent": parent}),
+            json!({"kind": kind, "title": title, "parent_id": parent}),
         )
     }
 
@@ -701,7 +701,7 @@ fn a_move_writes_a_revision_whose_state_holds_the_old_home() {
     let note = w.note("Plan", "words", Some(&a));
     let stamp = w.stamp(&note);
 
-    w.ok("entity.move", json!({"id": note, "parent": b}));
+    w.ok("entity.move", json!({"id": note, "parent_id": b}));
     let revisions = w.revisions(&note);
     assert_eq!(revisions.len(), 1);
     assert_eq!(revisions[0].state["entity"]["parent_id"], json!(a));
@@ -709,7 +709,7 @@ fn a_move_writes_a_revision_whose_state_holds_the_old_home() {
     let version = &w.versions(&note)[0];
     assert_eq!(change(version, "entity.parent_id"), (json!(a), json!(b)));
     // To the top level and back reads the same way.
-    w.ok("entity.move", json!({"id": note, "parent": null}));
+    w.ok("entity.move", json!({"id": note, "parent_id": null}));
     assert_eq!(w.revisions(&note)[1].state["entity"]["parent_id"], json!(b));
 }
 
@@ -1315,7 +1315,7 @@ fn a_restore_writes_the_state_back_through_the_same_tables_and_is_itself_undone_
         "UPDATE document SET media_type = 'text/markdown' WHERE id = X'{}'",
         id_hex(&doc)
     ));
-    w.ok("entity.move", json!({"id": doc, "parent": b}));
+    w.ok("entity.move", json!({"id": doc, "parent_id": b}));
     assert_eq!(w.revisions(&doc).len(), 3);
 
     // Version 1 held title First, text/plain, home A.
@@ -1354,7 +1354,7 @@ fn restore_many_takes_back_one_bulk_move_atomically() {
 
     let moved = w.ok(
         "entity.move",
-        json!({ "ids": [&first, &second], "parent": &b }),
+        json!({ "ids": [&first, &second], "parent_id": &b }),
     );
     assert_eq!(moved["moved_ids"], json!([first, second]));
     let first_revisions = w.revisions(&first);
@@ -1412,7 +1412,7 @@ fn restore_many_refuses_the_whole_batch_before_writing_any_record() {
     let second = document(&w, "Second", Some(&a), &blob);
     w.ok(
         "entity.move",
-        json!({ "ids": [&first, &second], "parent": &b }),
+        json!({ "ids": [&first, &second], "parent_id": &b }),
     );
     let first_latest = w.revisions(&first).last().unwrap().seq;
     let second_latest = w.revisions(&second).last().unwrap().seq;
@@ -1449,7 +1449,7 @@ fn restore_many_checks_every_expected_revision_inside_its_single_preflight() {
     let second = document(&w, "Second", Some(&a), &blob);
     w.ok(
         "entity.move",
-        json!({ "ids": [&first, &second], "parent": &b }),
+        json!({ "ids": [&first, &second], "parent_id": &b }),
     );
     let first_latest = w.revisions(&first).last().unwrap().seq;
     let second_latest = w.revisions(&second).last().unwrap().seq;
@@ -1575,7 +1575,7 @@ fn a_restore_leaves_the_home_where_it_is_when_the_old_home_can_no_longer_hold_it
     );
     let doc = document(&w, "Plan", Some(&a), &blob);
     w.ok("entity.retitle", json!({"id": doc, "title": "Plan 2"}));
-    w.ok("entity.move", json!({"id": doc, "parent": b}));
+    w.ok("entity.move", json!({"id": doc, "parent_id": b}));
     w.ok("entity.trash", json!({"id": a}));
     let out = w.ok("history.restore_version", json!({"id": doc, "seq": 1}));
     assert_eq!(
@@ -1600,8 +1600,8 @@ fn a_restore_never_puts_a_holder_inside_what_it_holds() {
     let f1 = w.container("folder", "F1", None);
     let f2 = w.container("folder", "F2", Some(&f1));
     // F2 leaves F1, then F1 goes inside F2.
-    w.ok("entity.move", json!({"id": f2, "parent": null}));
-    w.ok("entity.move", json!({"id": f1, "parent": f2}));
+    w.ok("entity.move", json!({"id": f2, "parent_id": null}));
+    w.ok("entity.move", json!({"id": f1, "parent_id": f2}));
     // F2's first version has it inside F1, which is now inside F2.
     let out = w.ok("history.restore_version", json!({"id": f2, "seq": 1}));
     assert_eq!(out["kept_current"], json!(["entity.parent_id"]), "{out}");

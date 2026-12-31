@@ -94,7 +94,7 @@ fn log(door: &dyn Door, size: &str, ml: i64) -> Result<Outcome, super::super::do
     let now = door.now_ms();
     let at = centraid_vault::clock::format_iso_ms(now);
     let done = door.act(&Act::new(
-        "reading.log",
+        "water.add",
         json!({
             "id": super::super::mint_uuid_v7(now),
             "at": at,

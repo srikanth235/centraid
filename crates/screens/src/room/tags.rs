@@ -413,7 +413,7 @@ mod tests {
                             "amount": centraid_vault::commands::money::magnitude(-100 - i64::try_from(round).unwrap(), "USD"), "flow": centraid_vault::commands::money::flow(-100 - i64::try_from(round).unwrap()), "title": format!("Shop {round}") }),
                 ),
                 (
-                    "workout.log",
+                    "workout.add",
                     json!({ "type": "run", "title": format!("Run {round}"),
                             "starts": format!("2026-11-24T10:{round:02}:00.000Z") }),
                 ),

@@ -51,7 +51,7 @@ fn day_total(handle: &Handle, metric: &str, day: &str) -> Option<f64> {
 fn workout(handle: &Handle, title: &str, kind: &str, starts: &str) -> String {
     command(
         handle,
-        "workout.log",
+        "workout.add",
         json!({ "type": kind, "title": title, "starts": starts, "moving_s": 1_800 }),
         title,
     )["id"]

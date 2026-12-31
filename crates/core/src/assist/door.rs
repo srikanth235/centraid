@@ -2828,23 +2828,10 @@ fn resolve_slots(
                 other => CheckError::Other(other.to_string()),
             })?;
         }
-        if matches!(command, "workout.log" | "workout.edit")
-            && let Some(raw_with) = out.remove("with")
-        {
-            let ids: Vec<Value> = match raw_with {
-                Value::String(s) if !s.trim().is_empty() => vec![Value::String(s)],
-                Value::Array(arr) => arr
-                    .into_iter()
-                    .filter(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))
-                    .collect(),
-                _ => Vec::new(),
-            };
-            if !ids.is_empty() {
-                out.insert("with".to_owned(), Value::Array(ids));
-            }
-        }
-        if matches!(command, "touch.add" | "touch.edit")
-            && let Some(raw_people) = out.remove("people")
+        if matches!(
+            command,
+            "workout.add" | "workout.edit" | "touch.add" | "touch.edit"
+        ) && let Some(raw_people) = out.remove("people")
         {
             let ids: Vec<Value> = match raw_people {
                 Value::String(s) if !s.trim().is_empty() => vec![Value::String(s)],
@@ -4004,11 +3991,33 @@ mod tests {
     }
 
     #[test]
-    fn workout_log_normalizes_duration_and_distance_and_formats_when() {
+    fn workout_sets_stay_in_the_gym_editor() {
+        let (_dir, handle) = open_test_core();
+        let door = handle.assist_door();
+        let call = ActCall {
+            op: "workout.add".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "starts".into(),
+                    SlotValue::Text("2026-12-15T09:00:00Z".into()),
+                ),
+                (
+                    "exercises".into(),
+                    SlotValue::Json(serde_json::json!([
+                        {"name":"Press","muscle":"Chest","rest_s":60,"sets":[{"done":false}]}
+                    ])),
+                ),
+            ]),
+        };
+        assert!(door.dry_run_savepoint_detailed(&[call], "UTC").is_err());
+    }
+
+    #[test]
+    fn workout_add_normalizes_duration_and_distance_and_formats_when() {
         let (_dir, handle) = open_test_core();
         let door = handle.assist_door();
         let calls = vec![ActCall {
-            op: "workout.log".to_owned(),
+            op: "workout.add".to_owned(),
             slots: BTreeMap::from([
                 ("title".to_owned(), SlotValue::Text("Walk".to_owned())),
                 (
@@ -5585,7 +5594,7 @@ mod tests {
             .unwrap();
         let door = handle.assist_door();
         let wk_calls = vec![ActCall {
-            op: "workout.log".to_owned(),
+            op: "workout.add".to_owned(),
             slots: BTreeMap::from([
                 (
                     "title".to_owned(),

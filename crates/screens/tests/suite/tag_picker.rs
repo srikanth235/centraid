@@ -640,7 +640,7 @@ fn detail_targets(handle: &centraid_core::Handle) -> [(String, String); 4] {
     };
     let person = make("person.add", json!({"title": "Ana Lima"}));
     let workout = make(
-        "workout.log",
+        "workout.add",
         json!({"type":"run", "title":"Morning run", "starts":"2026-11-26T10:00:00.000Z"}),
     );
     let account = make(

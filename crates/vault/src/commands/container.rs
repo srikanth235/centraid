@@ -100,7 +100,7 @@ fn parent_refusal(
     kind: Kind,
     id: Option<&str>,
 ) -> Result<Option<String>> {
-    home_refusal(ctx.connection(), kind, id, ctx.optional_str("parent"))
+    home_refusal(ctx.connection(), kind, id, ctx.optional_str("parent_id"))
 }
 
 fn pre_create(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -116,7 +116,7 @@ fn pre_create(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         kind,
         ctx.required_str("title")?,
         None,
-        ctx.optional_str("parent"),
+        ctx.optional_str("parent_id"),
     )? {
         return Ok(Some(sentence));
     }
@@ -128,7 +128,7 @@ struct CreateContainerInput {
     id: Option<String>,
     kind: String,
     title: String,
-    parent: Option<String>,
+    parent_id: Option<String>,
     color: Option<String>,
     icon: Option<String>,
     position: Option<f64>,
@@ -138,7 +138,7 @@ fn create(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: CreateContainerInput = ctx.parse_input()?;
     let kind = kind_of(&input.kind)?;
     let title = input.title.trim();
-    let parent = input.parent.as_deref();
+    let parent = input.parent_id.as_deref();
     let id = match input.id.as_deref() {
         Some(id) => {
             ctx.insert_entity_in(id, kind, title, parent)?;
@@ -228,7 +228,7 @@ fn pre_move(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 #[derive(serde::Deserialize)]
 struct MoveContainerInput {
     id: String,
-    parent: Option<String>,
+    parent_id: Option<String>,
     position: Option<f64>,
 }
 
@@ -236,9 +236,9 @@ fn move_container(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: MoveContainerInput = ctx.parse_input()?;
     // The home is the one path every row moves by; a container also has its place among its
     // siblings.
-    move_home(ctx, &input.id, input.parent.as_deref())?;
+    move_home(ctx, &input.id, input.parent_id.as_deref())?;
     let id_bytes = crate::id::parse_id_bytes(&input.id)?;
-    let parent_bytes = crate::id::parse_opt_id_bytes(input.parent.as_deref())?;
+    let parent_bytes = crate::id::parse_opt_id_bytes(input.parent_id.as_deref())?;
     ctx.connection().execute(
         "UPDATE grouping SET position = COALESCE(?2,
                   (SELECT COALESCE(MAX(c.position), 0) + 1 FROM grouping c
@@ -268,7 +268,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 crate::lookups::vocab_json!(container_kind),
                 r#" },
                 "title": { "type": "string", "maxLength": 1000 },
-                "parent": { "type": ["string", "null"] },
+                "parent_id": { "type": ["string", "null"] },
                 "color": { "type": ["string", "null"] },
                 "icon": { "type": ["string", "null"] },
                 "position": { "type": ["number", "null"] }
@@ -311,7 +311,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
               "additionalProperties": false,
               "properties": {
                 "id": { "type": "string", "minLength": 1 },
-                "parent": { "type": ["string", "null"] },
+                "parent_id": { "type": ["string", "null"] },
                 "position": { "type": ["number", "null"] }
               }
             }"#,

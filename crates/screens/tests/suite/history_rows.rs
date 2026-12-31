@@ -168,7 +168,7 @@ fn a_row_names_what_changed_and_never_the_value() {
         ),
         (
             "entity.move",
-            json!({ "id": task, "parent": list }),
+            json!({ "id": task, "parent_id": list }),
             "Moved to a list",
         ),
         ("task.complete", json!({ "id": task }), "Completed"),

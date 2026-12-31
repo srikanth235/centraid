@@ -283,7 +283,7 @@ impl World {
     fn container(&self, kind: &str, title: &str, parent: Option<&str>) -> String {
         self.ok(
             "container.add",
-            json!({"kind": kind, "title": title, "parent": parent}),
+            json!({"kind": kind, "title": title, "parent_id": parent}),
         )["id"]
             .as_str()
             .expect("an id")
@@ -388,19 +388,19 @@ fn moving_a_note_a_container_a_task_and_a_concept_is_one_command_and_one_path() 
         "notebook"
     );
 
-    let moved = w.ok("entity.move", json!({"id": &note, "parent": &b}));
+    let moved = w.ok("entity.move", json!({"id": &note, "parent_id": &b}));
     assert_eq!(moved["moved"], true);
     assert_eq!(w.home(&note), Some(b.clone()));
     assert_ne!(w.stamp(&note), before, "a move is a change to the item");
     // The same home again changes nothing.
     let stamp = w.stamp(&note);
     assert_eq!(
-        w.ok("entity.move", json!({"id": &note, "parent": &b}))["moved"],
+        w.ok("entity.move", json!({"id": &note, "parent_id": &b}))["moved"],
         false
     );
     assert_eq!(w.stamp(&note), stamp);
     // To the top level, which a note may sit at.
-    w.ok("entity.move", json!({"id": &note, "parent": null}));
+    w.ok("entity.move", json!({"id": &note, "parent_id": null}));
     assert_eq!(w.home(&note), None);
     assert_eq!(
         w.one::<Option<String>>("SELECT parent_kind FROM entity WHERE id = ?1", &[&note]),
@@ -411,7 +411,7 @@ fn moving_a_note_a_container_a_task_and_a_concept_is_one_command_and_one_path() 
     let inner = w.container("notebook", "Inner", Some(&a));
     w.ok(
         "container.move",
-        json!({"id": &inner, "parent": &b, "position": 7.5}),
+        json!({"id": &inner, "parent_id": &b, "position": 7.5}),
     );
     assert_eq!(w.home(&inner), Some(b.clone()));
     assert_eq!(
@@ -422,7 +422,7 @@ fn moving_a_note_a_container_a_task_and_a_concept_is_one_command_and_one_path() 
     let project = w.container("task_list", "Move house", None);
     let other = w.container("task_list", "Packing", None);
     let task = w.task(Some(&project));
-    w.ok("entity.move", json!({"id": &task, "parent": &other}));
+    w.ok("entity.move", json!({"id": &task, "parent_id": &other}));
     let sub = w.task(Some(&task));
     assert_eq!(w.home(&sub), Some(task.clone()));
     // A concept is moved the same way: a tag inside a tag.
@@ -434,7 +434,7 @@ fn moving_a_note_a_container_a_task_and_a_concept_is_one_command_and_one_path() 
         .as_str()
         .expect("a tag")
         .to_owned();
-    w.ok("entity.move", json!({"id": &child, "parent": &tag}));
+    w.ok("entity.move", json!({"id": &child, "parent_id": &tag}));
     assert_eq!(w.home(&child), Some(tag));
 }
 
@@ -447,40 +447,40 @@ fn a_home_of_the_wrong_kind_a_loop_and_a_missing_home_are_refused_in_a_sentence(
     let note = w.note("N", None);
     // The kind of the home is `home_shape`'s.
     assert!(
-        w.refused("entity.move", json!({"id": &note, "parent": &folder}))
+        w.refused("entity.move", json!({"id": &note, "parent_id": &folder}))
             .contains("That note can’t go inside a folder.")
     );
     assert!(
         w.refused(
             "container.add",
-            json!({"kind": "notebook", "title": "x", "parent": &folder})
+            json!({"kind": "notebook", "title": "x", "parent_id": &folder})
         )
         .contains("That notebook can’t go inside a folder.")
     );
     // A loop, and a thing inside itself.
     assert!(
-        w.refused("entity.move", json!({"id": &book, "parent": &inner}))
+        w.refused("entity.move", json!({"id": &book, "parent_id": &inner}))
             .contains("“Inner” can’t go inside itself.")
     );
     assert!(
-        w.refused("container.move", json!({"id": &book, "parent": &book}))
+        w.refused("container.move", json!({"id": &book, "parent_id": &book}))
             .contains("“Book” can’t go inside itself.")
     );
     // A kind that may not sit at the top needs a home: an event a calendar.
     let event = w.event("calendar:default");
     assert!(
-        w.refused("entity.move", json!({"id": &event, "parent": null}))
+        w.refused("entity.move", json!({"id": &event, "parent_id": null}))
             .contains("That event has to go in a calendar.")
     );
     // The home is there and is live.
     assert!(
-        w.refused("entity.move", json!({"id": &note, "parent": "nothing"}))
+        w.refused("entity.move", json!({"id": &note, "parent_id": "nothing"}))
             .contains("nothing with the id")
     );
     let gone = w.container("notebook", "Gone", None);
     w.ok("entity.trash", json!({"id": &gone}));
     assert!(
-        w.refused("entity.move", json!({"id": &note, "parent": &gone}))
+        w.refused("entity.move", json!({"id": &note, "parent_id": &gone}))
             .contains("Restore “Gone” from Trash first.")
     );
     // The owner is nobody's to file.
@@ -490,7 +490,7 @@ fn a_home_of_the_wrong_kind_a_loop_and_a_missing_home_are_refused_in_a_sentence(
         .expect("reads")
         .expect("a founded vault has an owner");
     assert!(
-        w.refused("entity.move", json!({"id": me, "parent": &book}))
+        w.refused("entity.move", json!({"id": me, "parent_id": &book}))
             .contains("You can’t delete your own card.")
     );
     // Refusals wrote nothing.
@@ -1393,23 +1393,23 @@ fn a_concept_hierarchy_is_the_home_of_its_own_kind() {
         .as_str()
         .expect("a tag")
         .to_owned();
-    w.ok("entity.move", json!({"id": &soup, "parent": &food}));
+    w.ok("entity.move", json!({"id": &soup, "parent_id": &food}));
     // A loop of tags, and a tag inside a category, are refused.
     assert!(
-        w.refused("entity.move", json!({"id": &food, "parent": &soup}))
+        w.refused("entity.move", json!({"id": &food, "parent_id": &soup}))
             .contains("“Soup” can’t go inside itself.")
     );
     assert!(
         w.refused(
             "entity.move",
-            json!({"id": &soup, "parent": "category:food"})
+            json!({"id": &soup, "parent_id": "category:food"})
         )
         .contains("That tag can’t go inside a category.")
     );
     // A category goes under a category (the seeded ones are the member's too).
     w.ok(
         "entity.move",
-        json!({"id": "category:food.dining", "parent": "category:fun"}),
+        json!({"id": "category:food.dining", "parent_id": "category:fun"}),
     );
     // A concept is purged outright (it has no trash) and what sat in it goes to the top.
     w.ok("entity.purge", json!({"id": &food}));
@@ -1756,7 +1756,7 @@ fn every_shared_verb_acts_on_a_hundred_rows_in_one_commit_and_a_bad_one_stops_th
     let notes: Vec<String> = (0..100)
         .map(|n| w.note(&format!("Note {n}"), None))
         .collect();
-    w.ok("entity.move", json!({"ids": &notes, "parent": &book}));
+    w.ok("entity.move", json!({"ids": &notes, "parent_id": &book}));
     assert!(notes.iter().all(|id| w.home(id) == Some(book.clone())));
     w.ok("flag.set", json!({"ids": &notes, "flag": "starred"}));
     w.ok("flag.set", json!({"ids": &notes, "flag": "archived"}));

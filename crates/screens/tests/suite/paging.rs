@@ -332,7 +332,7 @@ fn a_workout_page_is_consumed_once_even_when_the_last_month_changes() {
             let starts = format!("{month}-06T07:{minute:02}:00Z");
             command(
                 &handle,
-                "workout.log",
+                "workout.add",
                 json!({ "type": "run", "starts": starts, "moving_s": 30 }),
                 &starts,
             );

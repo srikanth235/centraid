@@ -93,7 +93,7 @@ fn health_entries_survive_export_import_backup_and_purge() {
     );
     let water = vault.ids().next();
     write(
-        "reading.log",
+        "water.add",
         json!({"id":water,"at":"2026-02-03T15:00:00Z","offset_min":330,"size":"bottle","ml":750}),
     );
     let store = MemoryStore::new("health-journal");

@@ -2020,7 +2020,7 @@ fn settings_and_browse_manage_the_same_active_folder_and_keep_nested_documents()
     let nested = command(
         &handle,
         "container.add",
-        json!({"kind":"folder","title":"Older","parent":id}),
+        json!({"kind":"folder","title":"Older","parent_id":id}),
         "child",
     )["id"]
         .clone();

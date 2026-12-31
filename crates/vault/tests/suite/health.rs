@@ -131,7 +131,7 @@ fn a_member_names_a_new_kind_and_deletes_it_while_no_workout_uses_it() {
     );
     let id = id_of(
         &w.ok(
-            "workout.log",
+            "workout.add",
             json!({ "type": "aqua fit", "starts": "2026-03-04" }),
         ),
         "id",
@@ -163,10 +163,10 @@ fn a_member_logs_a_workout_with_its_kind_place_notes_and_people_and_changes_it()
     });
     let id = id_of(
         &w.ok(
-            "workout.log",
+            "workout.add",
             json!({
                 "type": "run", "starts": "2026-03-04", "moving_s": 1_800, "distance_m": 5_000,
-                "place_id": park, "notes": "felt good", "with": [ada]
+                "place_id": park, "notes": "felt good", "people": [ada]
             }),
         ),
         "workout_id",
@@ -202,7 +202,7 @@ fn a_member_logs_a_workout_with_its_kind_place_notes_and_people_and_changes_it()
     w.ok(
         "workout.edit",
         json!({"id": id, "title": "Morning run", "distance_m": 5_500, "moving_s": null,
-               "with": [bo], "notes": null, "type": "pilates"}),
+               "people": [bo], "notes": null, "type": "pilates"}),
     );
     assert_eq!(
         w.one::<String>(
@@ -223,33 +223,33 @@ fn a_member_logs_a_workout_with_its_kind_place_notes_and_people_and_changes_it()
     // refusals in words
     assert!(
         w.refused(
-            "workout.log",
+            "workout.add",
             json!({"starts": "2026-03-04T08:00:00Z", "ends": "2026-03-04T07:00:00Z"})
         )
         .contains("A workout can’t end before it starts.")
     );
     assert!(
-        w.refused("workout.log", json!({"starts": "last tuesday"}))
+        w.refused("workout.add", json!({"starts": "last tuesday"}))
             .contains("is not a day or an instant")
     );
     assert!(
         w.refused(
-            "workout.log",
+            "workout.add",
             json!({"starts": "2026-03-04", "place_id": ada})
         )
         .contains("not a place")
     );
     assert!(
         w.refused(
-            "workout.log",
-            json!({"starts": "2026-03-04", "with": [park]})
+            "workout.add",
+            json!({"starts": "2026-03-04", "people": [park]})
         )
         .contains("not a person")
     );
     let long = "x".repeat(workout::NOTES_BUDGET_BYTES + 1);
     assert!(
         w.refused(
-            "workout.log",
+            "workout.add",
             json!({"starts": "2026-03-04", "notes": long})
         )
         .contains("Those notes are too long. Shorten them and try again.")
@@ -274,7 +274,7 @@ fn whole_measures_take_integer_valued_floats_on_log_and_edit() {
     let w = World::new("health_whole");
     for (moving, heart) in [(json!(1800), json!(142)), (json!(1800.0), json!(142.0))] {
         let id = id_of(
-            &w.ok("workout.log", json!({"type": "run", "starts": "2026-03-04", "moving_s": moving, "heart_bpm": heart})),
+            &w.ok("workout.add", json!({"type": "run", "starts": "2026-03-04", "moving_s": moving, "heart_bpm": heart})),
             "workout_id",
         );
         let read = |id: &str| -> (Option<i64>, Option<i64>) {
@@ -299,16 +299,16 @@ fn what_happened_on_a_day_spans_workouts_and_touches_by_an_index_walk() {
     let w = World::new("health_day");
     let ada = person(&w, "Ada");
     w.ok(
-        "workout.log",
+        "workout.add",
         json!({"type": "run", "starts": "2026-03-04T07:00:00Z", "distance_m": 5_300}),
     );
     w.ok(
-        "workout.log",
+        "workout.add",
         json!({"type": "walk", "starts": "2026-03-05T07:00:00Z"}),
     );
     let gone = id_of(
         &w.ok(
-            "workout.log",
+            "workout.add",
             json!({"type": "swim", "starts": "2026-03-04T09:00:00Z"}),
         ),
         "id",
@@ -1082,7 +1082,7 @@ fn a_watch_sync_adopts_the_workout_the_member_logged_and_keeps_their_figure() {
     let w = World::new("health_follow_adopt");
     let id = id_of(
         &w.ok(
-            "workout.log",
+            "workout.add",
             json!({"type": "run", "starts": "2026-03-04T07:00:00Z", "distance_m": 4_000}),
         ),
         "id",
@@ -1291,10 +1291,10 @@ fn health_exports_totals_readings_and_workouts_as_csv_and_leaves_the_trash_out()
         )
         .contains("not a figure")
     );
-    let walk = id_of(&w.ok("workout.log", json!({"type": "run", "title": "=Run, fast", "starts": "2026-03-04T07:00:00Z", "ends": "2026-03-04T07:45:00Z", "distance_m": 5300, "with": [ada], "notes": "good"})), "id");
+    let walk = id_of(&w.ok("workout.add", json!({"type": "run", "title": "=Run, fast", "starts": "2026-03-04T07:00:00Z", "ends": "2026-03-04T07:45:00Z", "distance_m": 5300, "people": [ada], "notes": "good"})), "id");
     let gone = id_of(
         &w.ok(
-            "workout.log",
+            "workout.add",
             json!({"type": "walk", "starts": "2026-03-05T07:00:00Z"}),
         ),
         "id",
@@ -1319,7 +1319,7 @@ fn health_exports_totals_readings_and_workouts_as_csv_and_leaves_the_trash_out()
     );
     let early = id_of(
         &w.ok(
-            "workout.log",
+            "workout.add",
             json!({"type": "run", "starts": "2026-03-05T22:00:00Z", "offset_min": 330}),
         ),
         "id",
@@ -1343,7 +1343,7 @@ fn health_exports_totals_readings_and_workouts_as_csv_and_leaves_the_trash_out()
 #[test]
 fn a_workout_keeps_its_earlier_versions_and_gives_one_back() {
     let w = World::new("health_versions");
-    let id = id_of(&w.ok("workout.log", json!({"type": "run", "starts": "2026-03-04T07:00:00Z", "distance_m": 5_000, "notes": "first"})), "id");
+    let id = id_of(&w.ok("workout.add", json!({"type": "run", "starts": "2026-03-04T07:00:00Z", "distance_m": 5_000, "notes": "first"})), "id");
     w.ok(
         "workout.edit",
         json!({"id": id, "distance_m": 6_000, "notes": "second"}),
@@ -1774,7 +1774,7 @@ fn offset_min_and_sleep_on_persist_and_csv_uses_stored_offset() {
         "id",
     );
     w.ok(
-        "workout.log",
+        "workout.add",
         json!({
             "type": "run",
             "starts": "2026-03-04T08:00:00Z",

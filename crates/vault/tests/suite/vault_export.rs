@@ -151,7 +151,7 @@ fn seeded() -> (World, Vec<u8>, Vec<u8>) {
         json!({ "day": "2026-03-01", "metric": "steps", "value": 7500 }),
     );
     w.ok(
-        "workout.log",
+        "workout.add",
         json!({ "type": "run", "starts": "2026-03-04", "moving_s": 1_800 }),
     );
     w.ok(

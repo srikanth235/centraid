@@ -1981,7 +1981,7 @@ pub(crate) fn write_is_grounded(steps: &[DoStep], user_text: &str) -> bool {
         && steps.iter().all(|s| {
             matches!(
                 s.op.as_str(),
-                "workout.log" | "measurement.add" | "touch.add" | "transaction.add"
+                "workout.add" | "measurement.add" | "touch.add" | "transaction.add"
             )
         });
     let did_activity_log = is_past_log_op
@@ -2969,7 +2969,7 @@ mod tests {
             "pencil in lunch with mum on new year's day at 1pm"
         ));
         assert!(write_is_grounded(
-            &[step("workout.log")],
+            &[step("workout.add")],
             "i went for a 5 km run this morning"
         ));
         assert!(write_is_grounded(
@@ -3002,7 +3002,7 @@ mod tests {
             "my dentist appointment tomorrow"
         ));
         assert!(!write_is_grounded(
-            &[step("workout.log")],
+            &[step("workout.add")],
             "how many km did i run this morning?"
         ));
         assert!(!write_is_grounded(
@@ -3208,7 +3208,7 @@ mod tests {
             "ditch the dentist meeting"
         ));
         assert!(write_is_grounded(
-            &[step("workout.log")],
+            &[step("workout.add")],
             "did 5 km this morning"
         ));
         assert!(write_is_grounded(
@@ -3216,11 +3216,11 @@ mod tests {
             "did 8000 steps"
         ));
         assert!(!write_is_grounded(
-            &[step("workout.log")],
+            &[step("workout.add")],
             "did i run 5 km this morning"
         ));
         assert!(!write_is_grounded(
-            &[step("workout.log")],
+            &[step("workout.add")],
             "did 5 km this morning?"
         ));
 

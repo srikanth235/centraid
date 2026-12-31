@@ -6345,7 +6345,7 @@ mod tests {
             .unwrap();
         handle
             .command(
-                "workout.log",
+                "workout.add",
                 &serde_json::json!({
                     "title": "Morning run",
                     "starts": "2026-12-15T06:30:00.000Z",
@@ -7063,7 +7063,7 @@ mod tests {
             .unwrap();
         handle
             .command(
-                "workout.log",
+                "workout.add",
                 &serde_json::json!({
                     "title": "Short run",
                     "type": "run",
@@ -7076,7 +7076,7 @@ mod tests {
             .unwrap();
         handle
             .command(
-                "workout.log",
+                "workout.add",
                 &serde_json::json!({
                     "title": "Long run",
                     "type": "run",
@@ -8695,7 +8695,7 @@ mod tests {
             .unwrap();
         handle
             .command(
-                "workout.log",
+                "workout.add",
                 &serde_json::json!({
                     "title": "Morning run",
                     "starts": "2026-12-26T07:00",

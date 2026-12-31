@@ -272,18 +272,18 @@ fn a_task_is_made_in_a_task_list_or_under_a_task_and_moved_by_entity_move() {
             .contains("That task can’t go inside a note.")
     );
     // The one verb that moves it: a task to another task list, under a task, to the top level.
-    w.ok("entity.move", json!({ "id": in_list, "parent": garden }));
+    w.ok("entity.move", json!({ "id": in_list, "parent_id": garden }));
     assert_eq!(parent_of(&w, &in_list).as_deref(), Some(garden.as_str()));
-    w.ok("entity.move", json!({ "id": loose, "parent": in_list }));
+    w.ok("entity.move", json!({ "id": loose, "parent_id": in_list }));
     assert_eq!(
         w.one::<String>("SELECT parent_kind FROM entity WHERE id = ?1", &[&loose]),
         "task"
     );
-    w.ok("entity.move", json!({ "id": loose, "parent": null }));
+    w.ok("entity.move", json!({ "id": loose, "parent_id": null }));
     assert_eq!(parent_of(&w, &loose), None);
     // Never inside itself or below itself.
     assert!(
-        w.refused("entity.move", json!({ "id": in_other, "parent": sub }))
+        w.refused("entity.move", json!({ "id": in_other, "parent_id": sub }))
             .contains("subtask")
     );
     assert!(
@@ -291,12 +291,15 @@ fn a_task_is_made_in_a_task_list_or_under_a_task_and_moved_by_entity_move() {
             .contains("“Stamps” is already a subtask, so it can’t have subtasks.")
     );
     assert!(
-        w.refused("entity.move", json!({ "id": in_other, "parent": in_list }))
-            .contains("A reminder with subtasks can’t become a subtask.")
+        w.refused(
+            "entity.move",
+            json!({ "id": in_other, "parent_id": in_list })
+        )
+        .contains("A reminder with subtasks can’t become a subtask.")
     );
     // A task cannot be moved to a note either.
     assert!(
-        w.refused("entity.move", json!({ "id": loose, "parent": note }))
+        w.refused("entity.move", json!({ "id": loose, "parent_id": note }))
             .contains("That task can’t go inside a note.")
     );
     // The old per-kind verbs are gone: organising is order and repeat measure only.
@@ -1886,13 +1889,13 @@ fn a_reminder_with_a_trashed_subtask_refuses_to_nest_without_losing_the_child() 
     let other = task(&w, json!({"title": "Trip"}));
     w.ok("entity.trash", json!({"id": child}));
     assert!(
-        w.refused("entity.move", json!({"id":parent,"parent":other}))
+        w.refused("entity.move", json!({"id":parent,"parent_id":other}))
             .contains("subtask")
     );
     w.ok("entity.restore", json!({"id":child}));
     assert_eq!(parent_of(&w, &child), Some(parent.clone()));
     w.ok("entity.trash", json!({"id":child}));
     w.ok("entity.purge", json!({"id":child}));
-    w.ok("entity.move", json!({"id":parent,"parent":other}));
+    w.ok("entity.move", json!({"id":parent,"parent_id":other}));
     assert_eq!(parent_of(&w, &parent), Some(other));
 }

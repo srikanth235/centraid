@@ -203,7 +203,7 @@ fn the_calendar_is_the_events_home_and_a_move_is_the_shared_verb() {
     );
     // A move to another calendar goes through `entity.move`; the event edit does not carry a calendar.
     let home = w.container("calendar", "Home");
-    w.ok("entity.move", json!({ "id": &id, "parent": &home }));
+    w.ok("entity.move", json!({ "id": &id, "parent_id": &home }));
     assert_eq!(
         text(&w, "SELECT parent_id FROM entity WHERE id = ?1", &[&id]).as_deref(),
         Some(home.as_str())
@@ -214,10 +214,10 @@ fn the_calendar_is_the_events_home_and_a_move_is_the_shared_verb() {
             != centraid_vault::CommandStatus::Executed
     );
     // An event is not at the top level, and not in a task list.
-    let sentence = w.refused("entity.move", json!({ "id": &id, "parent": null }));
+    let sentence = w.refused("entity.move", json!({ "id": &id, "parent_id": null }));
     assert!(sentence.contains("calendar"), "{sentence}");
     let project = w.container("task_list", "Roof");
-    let sentence = w.refused("entity.move", json!({ "id": &id, "parent": &project }));
+    let sentence = w.refused("entity.move", json!({ "id": &id, "parent_id": &project }));
     assert!(
         sentence.contains("That event can’t go inside a task list."),
         "{sentence}"

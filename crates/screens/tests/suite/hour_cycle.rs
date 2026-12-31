@@ -144,7 +144,7 @@ fn seeded() -> Vault {
     );
     let workout = id_of(&run(
         &handle,
-        "workout.log",
+        "workout.add",
         json!({ "type": "run", "starts": format!("{day}T07:00:00.000Z"), "ends": format!("{day}T07:30:00.000Z"), "title": "Morning loop" }),
     ));
     let staged = super::golden_apps::stage_png(&handle);

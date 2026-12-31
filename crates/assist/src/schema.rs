@@ -638,8 +638,13 @@ mod tests {
                 assert!(!prefix.contains(&format!("{}(", action.op)));
             }
         }
+        let document = kinds().iter().find(|k| k.id == "document").unwrap();
+        assert_eq!(document.add.unwrap().op, "document.add");
+        assert_eq!(document.edit.unwrap().op, "document.edit");
+        let workout = kinds().iter().find(|k| k.id == "workout").unwrap();
+        assert_eq!(workout.add.unwrap().op, "workout.add");
+        assert_eq!(workout.edit.unwrap().op, "workout.edit");
         for op in [
-            "workout.log",
             "budget.set",
             "entity.trash",
             "event.cancel",

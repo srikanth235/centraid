@@ -133,7 +133,7 @@ fn action_gloss(decl: &ActionDecl, op: &str) -> String {
         "container.add" => "create album, notebook, folder, list, or calendar".to_owned(),
         "entity.move" => "move item into another folder or parent".to_owned(),
         "transaction.add" => "log money expense, purchase, or income".to_owned(),
-        "workout.log" => "log physical exercise or workout session".to_owned(),
+        "workout.add" => "log physical exercise or workout session".to_owned(),
         "reading.add" => "log health vital or body metric reading".to_owned(),
         "measurement.add" => "log body weight or measurement".to_owned(),
         "note.append" => "add item or line to note or checklist".to_owned(),

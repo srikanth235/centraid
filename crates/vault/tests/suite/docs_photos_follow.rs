@@ -1257,7 +1257,7 @@ fn follow_files_syncs_file_created_at_folder_path_and_tags() {
     );
 
     // Member moves doc outside fills, untags Tax, and adds Urgent.
-    w.ok("entity.move", json!({ "id": doc_id, "parent": null }));
+    w.ok("entity.move", json!({ "id": doc_id, "parent_id": null }));
     w.ok("tag.remove", json!({ "id": doc_id, "label": "Tax" }));
     w.ok("tag.add", json!({ "id": doc_id, "label": "Urgent" }));
 

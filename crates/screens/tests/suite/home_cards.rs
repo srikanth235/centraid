@@ -232,7 +232,7 @@ fn a_health_card_with_nothing_of_today_says_so() {
     let handle = phone(dir.path(), "cards-health");
     command(
         &handle,
-        "workout.log",
+        "workout.add",
         json!({ "type": "run", "starts": "2026-11-20T08:00:00.000Z",
             "ends": "2026-11-20T08:30:00.000Z" }),
         "run",
@@ -263,7 +263,7 @@ fn health_shows_the_latest_workout_on_the_members_day_until_steps_are_available(
     let run = |starts: &str| {
         command(
             &handle,
-            "workout.log",
+            "workout.add",
             json!({ "type": "run", "starts": starts, "moving_s": 1_500 }),
             starts,
         );

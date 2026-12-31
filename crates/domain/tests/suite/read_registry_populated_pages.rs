@@ -228,7 +228,7 @@ fn seed_health_rows(world: &World) {
     for day in ["2026-06-14", "2026-06-15"] {
         world.ok("food_entry.add", json!({"id":world.vault.ids().next(),"day":day,"meal":"lunch","title":"Audit rice","amount":"1 bowl","kcal":200}));
     }
-    world.ok("reading.log", json!({"id":world.vault.ids().next(),"at":"2026-06-15T11:00:00Z","offset_min":0,"size":"glass"}));
+    world.ok("water.add", json!({"id":world.vault.ids().next(),"at":"2026-06-15T11:00:00Z","offset_min":0,"size":"glass"}));
 }
 
 fn seed_detail_rows(world: &World) {
@@ -714,7 +714,10 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
 
     // Give scoped/filtered reads concrete rows from each relevant family. All commands are the
     // same registered production commands exercised by the app; no SQL-only fake row is used.
-    world.ok("entity.move", json!({ "id": document, "parent": folder }));
+    world.ok(
+        "entity.move",
+        json!({ "id": document, "parent_id": folder }),
+    );
     world.ok("flag.set", json!({ "id": document, "flag": "starred" }));
     world.ok("flag.set", json!({ "id": photo, "flag": "starred" }));
     // An archived photo leaves the Starred shelf, so the shelf gets a photo of its own.
@@ -994,7 +997,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         world.ok("link.add", json!({ "a": someone, "b": note }));
         world.made(
             "container.add",
-            json!({ "kind": "folder", "id": format!("ff000000-0000-7000-8000-{index:012x}"), "title": format!("Audit shelf {index:02}"), "parent": shelf }),
+            json!({ "kind": "folder", "id": format!("ff000000-0000-7000-8000-{index:012x}"), "title": format!("Audit shelf {index:02}"), "parent_id": shelf }),
         );
         world.ok(
             "task_list.section_add",
@@ -1030,7 +1033,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     for index in 0..55 {
         world.made(
             "container.add",
-            json!({ "kind": "folder", "title": format!("Audit trashed {index:02}"), "parent": trashed_shelf }),
+            json!({ "kind": "folder", "title": format!("Audit trashed {index:02}"), "parent_id": trashed_shelf }),
         );
     }
     world.ok("entity.trash", json!({ "id": trashed_shelf }));

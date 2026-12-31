@@ -386,7 +386,6 @@ pub fn reference_accepts(kind: &str, field: &str, candidate: &str) -> bool {
         ("transaction", "other_id") => "transaction",
         ("person", "from" | "into") => "person",
         ("place", "from" | "into") => "place",
-        ("workout", "with") => "person",
         _ => match field {
             "account_id" | "from_account_id" | "to_account_id" => "account",
             "category_id" => "category",

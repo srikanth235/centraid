@@ -22,7 +22,7 @@ fn earlier(handle: &Handle, at: &str, ml: i64) {
     let id = SeededIds::new(at).next();
     command(
         handle,
-        "reading.log",
+        "water.add",
         json!({ "id": id, "at": at, "offset_min": 0, "size": "other", "ml": ml }),
         at,
     );

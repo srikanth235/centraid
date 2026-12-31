@@ -120,7 +120,7 @@ fn change_visibility(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     if !water {
         return Err(health_log::refuse("Choose a drink in Water."));
     }
-    let action = if ctx.command == "reading.remove" {
+    let action = if ctx.command == "water.remove" {
         "entity.trash"
     } else {
         "entity.restore"
@@ -137,8 +137,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
              }}"#;
     vec![
         CommandDefinition::plain(
-            "reading.log",
-            "reading",
+            "water.add",
+            "water",
             r#"{"type":"object","required":["id","at","offset_min","size"],"additionalProperties":false,
              "properties":{
                 "id":{"type":"string"},
@@ -152,16 +152,16 @@ pub fn definitions() -> Vec<CommandDefinition> {
             add,
         ),
         CommandDefinition::plain(
-            "reading.remove",
-            "reading",
+            "water.remove",
+            "water",
             VISIBILITY,
             Idempotency::Once,
             &entity::STALE_GUARD,
             change_visibility,
         ),
         CommandDefinition::plain(
-            "reading.restore",
-            "reading",
+            "water.restore",
+            "water",
             VISIBILITY,
             Idempotency::Once,
             &[entity::STALE_GUARD[1]],

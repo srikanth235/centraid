@@ -826,7 +826,7 @@ fn a_folder_is_renamed_from_its_page_and_its_row_and_names_its_path_only_when_ne
     let folder = |title: &str, parent: Option<&str>, key: &str| {
         let mut input = json!({ "kind": "folder", "title": title });
         if let Some(parent) = parent {
-            input["parent"] = json!(parent);
+            input["parent_id"] = json!(parent);
         }
         command(&handle, "container.add", input, key)["id"]
             .as_str()

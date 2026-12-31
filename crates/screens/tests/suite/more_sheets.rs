@@ -100,7 +100,7 @@ fn move_to_is_not_offered_to_a_record_that_has_nowhere_to_go() {
     let handle = promise_phone(dir.path(), "no-home");
     promise_command(
         &handle,
-        "workout.log",
+        "workout.add",
         json!({ "title": "Run", "starts": "2026-11-25T07:00", "type": "running" }),
         "run",
     );

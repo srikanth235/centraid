@@ -116,7 +116,7 @@ fn one_reading_or_one_workout_is_shown_on_home_and_summary_in_place_of_connect()
 
     command(
         &handle,
-        "workout.log",
+        "workout.add",
         json!({"type": "run", "starts": "2026-11-26T07:00:00Z", "moving_s": 1800}),
         "run",
     );
@@ -238,7 +238,7 @@ fn a_workout_that_is_gone_says_so_and_a_connected_phone_with_nothing_to_compare_
 
     command(
         &handle,
-        "workout.log",
+        "workout.add",
         json!({ "type": "run", "starts": "2020-01-01T07:00:00.000Z", "ends": "2020-01-01T07:30:00.000Z", "title": "Old loop" }),
         "ancient",
     );

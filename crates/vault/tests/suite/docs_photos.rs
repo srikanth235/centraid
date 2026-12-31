@@ -117,7 +117,7 @@ fn document(w: &World, title: &str, seed: &str, folder: Option<&str>) -> String 
 fn folder(w: &World, title: &str, parent: Option<&str>) -> String {
     id_of(&w.ok(
         "container.add",
-        json!({ "kind": "folder", "title": title, "parent": parent }),
+        json!({ "kind": "folder", "title": title, "parent_id": parent }),
     ))
 }
 
@@ -472,9 +472,9 @@ fn a_document_sits_in_one_folder_and_moves_through_entity_move() {
     let (taxes, trips) = (folder(&w, "Taxes", None), folder(&w, "Trips", None));
     let id = document(&w, "Return", "return", Some(&taxes));
     assert_eq!(home(&w, &id).as_deref(), Some(taxes.as_str()));
-    w.ok("entity.move", json!({ "id": id, "parent": trips }));
+    w.ok("entity.move", json!({ "id": id, "parent_id": trips }));
     assert_eq!(home(&w, &id).as_deref(), Some(trips.as_str()));
-    w.ok("entity.move", json!({ "id": id, "parent": null }));
+    w.ok("entity.move", json!({ "id": id, "parent_id": null }));
     assert_eq!(home(&w, &id), None);
     // The home is one column: there is no second place a document is in.
     assert_eq!(
@@ -489,9 +489,9 @@ fn a_document_sits_in_one_folder_and_moves_through_entity_move() {
     assert_ne!(again, taxes);
     let nested = folder(&w, "2025", Some(&taxes));
     let deeper = folder(&w, "Receipts", Some(&nested));
-    let sentence = w.refused("entity.move", json!({ "id": taxes, "parent": deeper }));
+    let sentence = w.refused("entity.move", json!({ "id": taxes, "parent_id": deeper }));
     assert!(sentence.contains("inside"), "{sentence}");
-    let sentence = w.refused("entity.move", json!({ "id": taxes, "parent": taxes }));
+    let sentence = w.refused("entity.move", json!({ "id": taxes, "parent_id": taxes }));
     assert!(sentence.contains("inside"), "{sentence}");
     // A document belongs in two places by a tag, not by a second home.
     w.ok("tag.add", json!({ "id": id, "label": "tax" }));
@@ -1750,7 +1750,7 @@ fn captures_use_one_home_and_preserve_provenance_when_filed_or_albumed() {
 
     w.ok(
         "entity.move",
-        json!({ "id": &captured_doc, "parent": &docs_folder }),
+        json!({ "id": &captured_doc, "parent_id": &docs_folder }),
     );
     assert_eq!(
         w.one::<Option<String>>(

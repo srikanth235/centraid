@@ -611,7 +611,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("icon", Ty::NullableText),
             mint("id"),
             req("kind", Ty::OneOf(&lookups::CONTAINER_KIND)),
-            opt("parent", Ty::NullableText),
+            opt("parent_id", Ty::NullableText),
             opt("position", Ty::Num),
             req("title", Ty::Text),
         ],
@@ -626,7 +626,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "container.move",
         &[
             req("id", Ty::Text),
-            opt("parent", Ty::NullableText),
+            opt("parent_id", Ty::NullableText),
             opt("position", Ty::Num),
         ],
     )
@@ -724,7 +724,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         &[
             opt("id", Ty::Text),
             opt("ids", Ty::List),
-            opt("parent", Ty::NullableText),
+            opt("parent_id", Ty::NullableText),
         ],
     )
     .set()
@@ -2561,9 +2561,9 @@ pub const ACTIONS: &[ActionDecl] = &[
     .hand(Handoff::Open),
     act(
         InApp,
-        "reading",
-        "log",
-        "reading.log",
+        "water",
+        "add",
+        "water.add",
         &[
             mint_req("id"),
             req("at", Ty::Text),
@@ -2577,54 +2577,23 @@ pub const ACTIONS: &[ActionDecl] = &[
     .hand(Handoff::Open),
     act(
         InApp,
-        "reading",
+        "water",
         "remove",
-        "reading.remove",
+        "water.remove",
         &[req("id", Ty::Text), req("expected_rev", Ty::Int)],
     )
-    .pair("reading.restore")
+    .pair("water.restore")
     .with(&["entity.trash"])
     .hand(Handoff::Open),
     act(
         InApp,
-        "reading",
+        "water",
         "restore",
-        "reading.restore",
+        "water.restore",
         &[req("id", Ty::Text), req("expected_rev", Ty::Int)],
     )
-    .pair("reading.remove")
+    .pair("water.remove")
     .with(&["entity.restore"])
-    .hand(Handoff::Open),
-    act(
-        InApp,
-        "workout",
-        "add",
-        "workout.add",
-        &[
-            mint_req("id"),
-            req("starts", Ty::Text),
-            opt("ends", Ty::Text),
-            opt("title", Ty::Text),
-            opt("offset_min", Ty::Int),
-            req("exercises", Ty::List),
-        ],
-    )
-    .pair("entity.trash")
-    .with(&["workout.log"])
-    .hand(Handoff::Open),
-    act(
-        InApp,
-        "workout",
-        "save",
-        "workout.save",
-        &[
-            req("id", Ty::Text),
-            req("expected_rev", Ty::Int),
-            opt("ends", Ty::Text),
-            req("exercises", Ty::List),
-        ],
-    )
-    .with(&["workout.edit"])
     .hand(Handoff::Open),
     act(
         InApp,
@@ -2644,13 +2613,14 @@ pub const ACTIONS: &[ActionDecl] = &[
     act(
         Write,
         "workout",
-        "log",
-        "workout.log",
+        "add",
+        "workout.add",
         &[
             opt("climb_m", Ty::Num),
             opt("distance_m", Ty::Num),
             opt("ends", Ty::Text),
             opt("energy_kcal", Ty::Num),
+            screen("exercises", Ty::List),
             opt("heart_bpm", Ty::Int),
             mint("id"),
             opt("moving_s", Ty::Int),
@@ -2661,7 +2631,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             req("starts", Ty::Text),
             opt("title", Ty::Text),
             opt("type", Ty::Text),
-            opt("with", Ty::List),
+            opt("people", Ty::List),
         ],
     )
     .here(&[Scope::Person, Scope::Day])
@@ -2679,6 +2649,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("ends", Ty::NullableText),
             opt("energy_kcal", Ty::Num),
             opt("expected_rev", Ty::Int),
+            screen("exercises", Ty::List),
             opt("heart_bpm", Ty::Int),
             req("id", Ty::Text),
             opt("moving_s", Ty::Int),
@@ -2689,7 +2660,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("starts", Ty::Text),
             opt("title", Ty::Text),
             opt("type", Ty::Text),
-            opt("with", Ty::List),
+            opt("people", Ty::List),
         ],
     )
     .say("edit", &["workout"]),

@@ -78,7 +78,7 @@ fn one_of_each(handle: &Handle) -> Vec<(Kind, String, &'static str)> {
         (
             Kind::Workout,
             make(
-                "workout.log",
+                "workout.add",
                 json!({ "type": "run", "title": "Long run", "starts": format!("{DAY}T07:00:00.000Z") }),
             ),
             "Long run",

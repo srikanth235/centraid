@@ -570,7 +570,6 @@ impl Registry {
             event_portable::definitions,
             flag::definitions,
             follow::definitions,
-            gym::definitions,
             health_log::definitions,
             health_portable::definitions,
             history::definitions,
@@ -710,7 +709,6 @@ const CALLER_MINTED_ID_COMMANDS: &[&str] = &[
     "goal.add",
     "vault.add_item",
     "food_entry.add",
-    "workout.add",
     "medicine.add",
     "locker.add_item",
     "note.add",
@@ -724,8 +722,8 @@ const CALLER_MINTED_ID_COMMANDS: &[&str] = &[
     "transaction.add",
     "transaction.add_repeat",
     "transaction.transfer",
-    "reading.log",
-    "workout.log",
+    "water.add",
+    "workout.add",
 ];
 
 fn caller_minted_id_refusal(command: &str, input: &serde_json::Value) -> Option<String> {

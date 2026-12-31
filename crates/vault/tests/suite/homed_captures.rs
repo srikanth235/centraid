@@ -262,7 +262,7 @@ fn filing_a_receipt_keeps_it_out_of_the_former_hosts_trash_and_preserves_explici
             &[&payment,&photo],
         )
         };
-        w.ok("entity.move", json!({"id":photo, "parent":null}));
+        w.ok("entity.move", json!({"id":photo, "parent_id":null}));
         assert!(attached());
         assert_eq!(is_library_hidden(&w, "photo", &photo), 0);
         w.ok("entity.trash", json!({"id":payment}));
@@ -271,7 +271,7 @@ fn filing_a_receipt_keeps_it_out_of_the_former_hosts_trash_and_preserves_explici
             &[&photo]
         ));
         w.ok("entity.restore", json!({"id":payment}));
-        w.ok("entity.move", json!({"id":photo, "parent":payment}));
+        w.ok("entity.move", json!({"id":photo, "parent_id":payment}));
         assert_eq!(attached(), explicit);
     }
 }
