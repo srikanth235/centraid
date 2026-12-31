@@ -280,7 +280,9 @@ private struct MemberTile: View {
     }
 
     /// A row to tick: the ring's touch area runs from the tile's edge and takes the whole height of the row.
-    private func todo(_ row: MemberCard.Row, _ size: CGFloat, edge: CGFloat, detail: Bool = false) -> some View {
+    private func todo(
+        _ row: MemberCard.Row, _ size: CGFloat, edge: CGFloat, detail: Bool = false, lines: Int = 1
+    ) -> some View {
         HStack(spacing: 0) {
             if let action = row.button {
                 press(action, item: row.open) {
@@ -291,7 +293,7 @@ private struct MemberTile: View {
             }
             opens(row) {
                 HStack(spacing: 8 * k) {
-                    Text(row.text).font(font(size, false)).foregroundStyle(paint.text).lineLimit(1)
+                    Text(row.text).font(font(size, false)).foregroundStyle(paint.text).lineLimit(lines)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if detail && !row.detail.isEmpty {
                         words(row.detail, 14, soft: true, strong: false).layoutPriority(1)
@@ -573,7 +575,11 @@ private struct MemberTile: View {
                 Spacer(minLength: 0)
                 words(card.note, 20, tight: -0.2).padding(.horizontal, 16 * k)
             } else if small {
-                rows(32).padding(.top, 10 * k)
+                ViewThatFits(in: .horizontal) {
+                    rows(32)
+                    rows(52, most: 2, lines: 2)
+                }
+                .padding(.top, 10 * k)
                 Spacer(minLength: 0)
             } else {
                 Spacer(minLength: 0)
@@ -587,10 +593,10 @@ private struct MemberTile: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private func rows(_ height: CGFloat) -> some View {
+    private func rows(_ height: CGFloat, most: Int = 3, lines: Int = 1) -> some View {
         VStack(spacing: 0) {
-            ForEach(card.rows.indices, id: \.self) { i in
-                todo(card.rows[i], 16, edge: 16, detail: !small).frame(height: height * k)
+            ForEach(card.rows.indices.prefix(most), id: \.self) { i in
+                todo(card.rows[i], 16, edge: 16, detail: !small, lines: lines).frame(height: height * k)
             }
         }
         .padding(.trailing, 14 * k)

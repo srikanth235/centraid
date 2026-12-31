@@ -194,6 +194,27 @@ final class MemberWidgetTests: XCTestCase {
         }
     }
 
+    func testASmallListShowsTwoRowsWhenATitleIsTooLongForOneLine() throws {
+        func render(_ titles: [String]) throws -> Data {
+            var source = sample()
+            source.rows = titles.map { title in
+                .with { row in
+                    row.text = title
+                    row.openToken = "item"
+                }
+            }
+            let card = try XCTUnwrap(MemberCard(source, owner: ""))
+            let tile = MemberCardView(card: card).frame(width: 158, height: 158)
+            return try XCTUnwrap(ImageRenderer(content: tile).uiImage?.pngData())
+        }
+        XCTAssertNotEqual(try render(["Oat milk", "Light bulbs", "Spinach"]), try render(["Oat milk", "Light bulbs", "Eggs"]))
+        let long = "Return the library books"
+        XCTAssertEqual(try render([long, "Spinach", "Milk"]), try render([long, "Spinach", "Eggs"]))
+        XCTAssertEqual(try render(["Spinach", long, "Milk"]), try render(["Spinach", long, "Eggs"]))
+        XCTAssertEqual(try render(["Spinach", "Milk", long]), try render(["Spinach", "Milk", long + " today"]))
+        XCTAssertNotEqual(try render([long, "Milk"]), try render(["Return the library boxes", "Milk"]))
+    }
+
     func testBarsTakeAnyNumberAndADayWithoutData() throws {
         for count in [1, 7, 13, 30] {
             let bars = (0..<count).map { (day: Int) -> DayBar in

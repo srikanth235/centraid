@@ -477,13 +477,15 @@ private class MemberTile(
     private fun short(action: MemberWidgetButton) = fit(action.text, 90f, 15f).wide + 54
 
     /** A row to tick, its touch area from the tile's edge and as high as the row. */
-    private fun todo(row: MemberWidgetRow, x: Float, y: Float, wide: Float, high: Float, edge: Float, size: Float, detail: Boolean = false) {
+    private fun todo(
+        row: MemberWidgetRow, x: Float, y: Float, wide: Float, high: Float, edge: Float, size: Float, detail: Boolean = false, lines: Int = 1,
+    ) {
         val middle = y + high / 2
         val text = x + edge + 29
         ring(x + edge + 10, middle, 20f, 1.8f) { it.text }
         val end = if (detail && row.detail.isNotEmpty()) fit(row.detail, 90f, 14f, false) else null
         val room = x + wide - text - (end?.let { it.wide + 11 } ?: 0f)
-        val name = fit(row.text, room, size, false, least = 1f)
+        val name = fit(row.text, room, size, false, lines, least = 1f)
         put(name, text, middle - name.high / 2)
         end?.let { put(it, x + wide - it.wide, middle - it.high / 2, Ink.Soft) }
         opens(row, text - 4, y, x + wide - text + 4, high)
@@ -642,9 +644,11 @@ private class MemberTile(
         } else {
             val foot = if (small) h - 6 else if (card.more.isEmpty()) h - 11 else above(card.more, 45f, h - 11, w - 60, 14f, Ink.Soft, false)
             val head = top + name.high + if (small) 10f else 8f
-            val high = min(44f, (foot - head) / 3)
-            val from = if (small) head else foot - high * card.rows.size
-            card.rows.forEachIndexed { index, row -> todo(row, 0f, from + high * index, w - 14, high, 16f, 16f, !small) }
+            val long = small && card.rows.any { fit(it.text, w - 59, 16f, false, least = 1f).lines.getEllipsisCount(0) > 0 }
+            val rows = if (long) card.rows.take(2) else card.rows
+            val high = if (long) min(60f, (foot - head) / 2) else min(44f, (foot - head) / 3)
+            val from = if (small) head else foot - high * rows.size
+            rows.forEachIndexed { index, row -> todo(row, 0f, from + high * index, w - 14, high, 16f, 16f, !small, if (long) 2 else 1) }
         }
         card.button?.let { spot(w - 34 - finger / 2, 0f, finger, finger, it.spoken, it.token, card.open_token, it.opens_app) }
     }

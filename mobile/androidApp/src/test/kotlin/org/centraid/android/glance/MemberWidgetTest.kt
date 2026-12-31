@@ -268,6 +268,22 @@ class MemberWidgetTest {
     }
 
     @Test
+    fun aSmallListShowsTwoRowsWhenATitleIsTooLongForOneLine() {
+        val row = card.rows[0].copy(button = null)
+        fun rows(titles: List<String>): Int {
+            val rows = titles.mapIndexed { index, title -> row.copy(text = title, spoken = title, open_token = "$index") }
+            val list = card.copy(size = MemberWidgetSize.MEMBER_WIDGET_SIZE_SMALL, rows = rows)
+            return all(shown(list)).count { it.contentDescription?.toString() in titles }
+        }
+        val long = "Return the library books"
+        assertEquals(3, rows(listOf("Oat milk", "Light bulbs", "Spinach")))
+        assertEquals(2, rows(listOf(long, "Oat milk", "Spinach")))
+        assertEquals(2, rows(listOf("Oat milk", long, "Spinach")))
+        assertEquals(2, rows(listOf("Oat milk", "Spinach", long)))
+        assertEquals(1, rows(listOf(long)))
+    }
+
+    @Test
     fun theTimeLeftIsCountedDownByThePhone() {
         val soon = System.currentTimeMillis() + 25 * 60_000
         val next = MemberWidgetCard(
