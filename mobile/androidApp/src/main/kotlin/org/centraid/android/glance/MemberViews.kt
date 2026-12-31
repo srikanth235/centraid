@@ -835,6 +835,9 @@ private class MemberTile(
             panel(32f, 30f, 58f, 9f, 4f) { 0xFF85807A.toInt() }
             for (i in 0..3) panel(32f, 46f + 12 * i, if (i == 3) 60f else w - 64, 5f, 2.5f) { 0xFFECE9E4.toInt() }
         }
+        if (card.tone == MemberWidgetTone.MEMBER_WIDGET_TONE_QUIET) {
+            shape { drawRoundRect(20f, 18f, w - 20, 18 + page, 10f, 10f, line(it.panel, 1.5f)) }
+        }
         panel(0f, h - high, w, high + 1, 0f)
         put(name, 16f, h - high + 11)
     }

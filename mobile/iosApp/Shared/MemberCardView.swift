@@ -784,6 +784,11 @@ private struct MemberTile: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 10 * k))
+            .overlay {
+                if card.quiet, !flat {
+                    RoundedRectangle(cornerRadius: 10 * k).stroke(paint.panel, lineWidth: 1.5 * k)
+                }
+            }
             .padding(inset(18, 20, -10, 20))
             .accessibilityHidden(true)
             words(card.label, 15, lines: 2)
