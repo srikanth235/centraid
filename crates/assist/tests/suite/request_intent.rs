@@ -60,6 +60,7 @@ impl Model for Said {
 #[derive(Default)]
 struct Vault {
     hits: Vec<CeixHit>,
+    trashed: Vec<CeixHit>,
     done: Vec<&'static str>,
     under: BTreeMap<&'static str, Vec<&'static str>>,
     calls: Mutex<Vec<Vec<ActCall>>>,
@@ -93,7 +94,7 @@ impl Vault {
 
     fn rows(&self, query: &ReadPlan) -> Vec<(String, String, String)> {
         let row = |h: &CeixHit| (h.kind.clone(), h.entity_id.clone(), h.title.clone());
-        if let Some(SlotValue::Text(parent)) = query.filters.get("parent") {
+        if let Some(SlotValue::Text(parent)) = query.filters.get("parent_id") {
             return self
                 .under
                 .get(parent.as_str())
@@ -194,6 +195,15 @@ impl VaultDoor for Vault {
                 text.split_whitespace()
                     .any(|word| needles.iter().any(|n| word.starts_with(n.as_str())))
             })
+            .cloned()
+            .collect()
+    }
+
+    fn resolve_trashed_mention(&self, surface: &str, allowed_kinds: &[&str]) -> Vec<CeixHit> {
+        self.trashed
+            .iter()
+            .filter(|h| allowed_kinds.is_empty() || allowed_kinds.contains(&h.kind.as_str()))
+            .filter(|h| h.title.eq_ignore_ascii_case(surface))
             .cloned()
             .collect()
     }
@@ -318,7 +328,8 @@ fn a_choice_never_shows_an_internal_word() {
 
 #[test]
 fn a_restore_nobody_asked_for_never_reaches_the_vault() {
-    let vault = Vault::with(vec![hit("note", "n1", "Passport")]);
+    let mut vault = Vault::with(vec![hit("note", "live", "Passport")]);
+    vault.trashed.push(hit("note", "n1", "Passport"));
     let out = run(
         &vault,
         "passport please",
@@ -333,11 +344,13 @@ fn a_restore_nobody_asked_for_never_reaches_the_vault() {
         "do(entity.restore(id=ref('passport')))",
     );
     assert_eq!(ops(&vault), ["entity.restore"]);
+    assert_eq!(slot(&vault, "id"), entity("n1"));
 }
 
 #[test]
 fn an_unknown_shop_category_moves_into_the_title() {
-    let add = "do(transaction.add(title='Tea', amount=90, category_id=ref('Blue Tokai')))";
+    let add =
+        "do(transaction.add(title='Tea', amount=90, flow=out, category_id=ref('Blue Tokai')))";
     let vault = Vault::default();
     run(&vault, "spent 90 on tea at blue tokai", add);
     assert_eq!(slot(&vault, "title"), text("Tea at Blue Tokai"));
@@ -347,7 +360,7 @@ fn an_unknown_shop_category_moves_into_the_title() {
     let out = run(
         &account,
         "spent 90 on tea from blue tokai",
-        "do(transaction.add(title='Tea', amount=90, account_id=ref('Blue Tokai')))",
+        "do(transaction.add(title='Tea', amount=90, flow=out, account_id=ref('Blue Tokai')))",
     );
     assert_eq!(out.status, "target_not_found");
 }
@@ -358,7 +371,7 @@ fn a_possessive_without_an_apostrophe_still_finds_the_person() {
         hit("person", "p-meera", "Meera Iyer"),
         hit("person", "p-james", "James Cole"),
     ]);
-    let people = |name: &str| select_where("*", "people", &format!("ref('{name}')"));
+    let people = |name: &str| select_where("*", "person", &format!("ref('{name}')"));
     let out = run(&vault, "when is meeras birthday", people("Meeras"));
     assert!(out.text.contains("Meera Iyer"), "{}", out.text);
     let out = run(&vault, "james number", people("James"));
@@ -369,27 +382,45 @@ fn a_possessive_without_an_apostrophe_still_finds_the_person() {
 #[test]
 fn a_named_list_reads_what_is_open_under_it() {
     let mut vault = Vault::with(vec![
-        hit("list", "l-home", "Chores"),
+        hit("task_list", "l-home", "Chores"),
         hit("task", "t-shop", "Weekend shop"),
         hit("note", "n-pack", "Packing"),
     ]);
     vault.under.insert("l-home", vec!["Mop"]);
     vault.under.insert("t-shop", vec!["Eggs", "Rice"]);
-    let lists = |name: &str| select_where("*", "lists", &format!("ref('{name}')"));
-    let count = |name: &str| select_where("count(*)", "lists", &format!("ref('{name}')"));
+    let lists = |name: &str| select_where("*", "task_list", &format!("ref('{name}')"));
+    let count = |name: &str| select_where("count(*)", "task_list", &format!("ref('{name}')"));
+    let assert_open_under = |id: &str| {
+        let queries = vault.queries.lock().unwrap();
+        let query = queries.last().unwrap();
+        assert_eq!(query.kind, "task");
+        assert_eq!(
+            query.filters.get("parent_id"),
+            Some(&SlotValue::Text(id.to_owned()))
+        );
+        assert_eq!(
+            query.filters.get("status"),
+            Some(&SlotValue::Enum("open".to_owned()))
+        );
+    };
     assert_eq!(
         run(&vault, "how many on chores", count("chores")).text,
         "1 open reminder in Chores"
     );
+    assert_open_under("l-home");
     let out = run(&vault, "what is in weekend shop", lists("Weekend shop"));
     assert!(out.text.starts_with("Weekend shop\n\n"), "{}", out.text);
     assert!(out.text.contains("Eggs") && out.text.contains("Rice"));
+    assert_open_under("t-shop");
     assert_eq!(
         run(&vault, "how much is left to pack", count("packing")).text,
         "2 unchecked items in Packing"
     );
-    run(&vault, "show my lists", select_cols("*", "lists"));
-    assert_eq!(vault.queries.lock().unwrap().last().unwrap().kind, "list");
+    run(&vault, "show my lists", select_cols("*", "task_list"));
+    assert_eq!(
+        vault.queries.lock().unwrap().last().unwrap().kind,
+        "task_list"
+    );
 }
 
 #[test]
@@ -399,9 +430,9 @@ fn an_ordinal_reads_that_visible_item() {
         hit("event", "e2", "Dentist"),
     ]);
     let mut state = SessionState::default();
-    let all = select_cols("*", "events");
+    let all = select_cols("*", "event");
     turn(&vault, sure(all.clone()), &mut state, "what is on");
-    let first = select_clause("events", "*") + " ORDER BY start ASC LIMIT 1";
+    let first = select_clause("event", "*") + " ORDER BY starts ASC LIMIT 1";
     let out = turn(
         &vault,
         sure(first.clone()),
@@ -417,7 +448,7 @@ fn an_ordinal_reads_that_visible_item() {
 #[test]
 fn a_follow_up_keeps_the_date_that_was_said() {
     let vault = Vault::default();
-    let both = select_where("*", "events", "during('tomorrow') AND during('next week')");
+    let both = select_where("*", "event", "during('tomorrow') AND during('next week')");
     let out = run(&vault, "and next week?", both.clone());
     assert!(
         out.text.starts_with("Next week, 28 Dec – 3 Jan\n"),
@@ -475,7 +506,7 @@ fn an_ordinal_in_a_write_binds_the_visible_item() {
     let mut state = SessionState::default();
     turn(
         &vault,
-        sure(select_cols("*", "tasks")),
+        sure(select_cols("*", "task")),
         &mut state,
         "my reminders",
     );
@@ -495,7 +526,7 @@ fn an_ordinal_in_a_write_binds_the_visible_item() {
 #[test]
 fn a_question_about_the_assistant_is_not_a_people_lookup() {
     let vault = Vault::with(vec![hit("person", "p1", "Meera Iyer")]);
-    let out = run(&vault, "who are you", select_cols("*", "people"));
+    let out = run(&vault, "who are you", select_cols("*", "person"));
     assert!(!out.text.contains("Meera"), "{}", out.text);
     assert!(vault.queries.lock().unwrap().is_empty());
 }
@@ -528,7 +559,7 @@ fn an_invented_item_name_after_an_ordinal_means_the_visible_one() {
     let mut state = SessionState::default();
     turn(
         &vault,
-        sure(select_cols("*", "tasks")),
+        sure(select_cols("*", "task")),
         &mut state,
         "my reminders",
     );
@@ -578,7 +609,7 @@ fn a_change_is_asked_for_in_more_ways_than_a_verb() {
     );
     assert_eq!(ops(&vault), ["entity.trash"], "{}", out.text);
 
-    let coffee = "do(event.propose(title='Coffee', starts=at('tomorrow')))";
+    let coffee = "do(event.add(title='Coffee', starts=at('tomorrow')))";
     for said in [
         "my coffee with farah tomorrow",
         "coffee tomorrow",

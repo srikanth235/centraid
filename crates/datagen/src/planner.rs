@@ -1,3 +1,5 @@
+mod writes;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use base64::Engine as _;
@@ -7,7 +9,7 @@ use centraid_assist::gbnf::compile_gbnf_with_prev;
 use centraid_assist::ground::{CeixHit, ScreenFocus, VaultMatch};
 use centraid_assist::lex::LexedTurn;
 use centraid_assist::manifest::{ActionCard, FieldCard, FieldType};
-use centraid_assist::math::Quantity;
+use centraid_assist::math::{DimUnit, Quantity};
 use centraid_assist::model::{CancelFlag, GenerateOutput, GenerateRequest, Model, ModelError};
 use centraid_assist::parse::{parse_statement, validate_statement};
 use centraid_assist::prompt::{
@@ -36,6 +38,7 @@ use crate::typos::maybe_apply_typo;
 use crate::vision::{CardKind, inject_ocr_noise, render_synthetic_card_png_bytes};
 use crate::weights::render_weighted_tokens;
 use crate::worlds::{ResolvedItem, SeededWorld, seed_world, world_indices_for};
+use writes::{synthetic, write};
 
 struct StaticModel {
     text: String,
@@ -237,6 +240,7 @@ enum TargetSpec {
 #[derive(Clone)]
 enum ArgSpec {
     Raw(&'static str, String),
+    Measured(&'static str, usize, DimUnit),
     EntityRef {
         field: &'static str,
         kind: &'static str,
@@ -1050,12 +1054,12 @@ fn partial_ref(title: &str, rng: &mut SeededRng, allow_short: bool) -> String {
 }
 
 fn amt_text(sym: &str, val: usize, rng: &mut SeededRng) -> (String, String) {
-    let raw = if rng.gen_range(3) == 0 {
-        format!("{sym}{val}.50")
+    let value = if rng.gen_range(3) == 0 {
+        format!("{val}.50")
     } else {
-        format!("{sym}{val}")
+        val.to_string()
     };
-    (raw.clone(), raw)
+    (format!("{sym}{value}"), value)
 }
 
 fn date_in_year(month_disp: &str, month_canon: &str, day: usize) -> (String, String) {
@@ -1453,91 +1457,17 @@ fn format_case_style(
     }
 }
 
-fn emit_do(
-    schema: &AssistSchema,
-    op: &str,
-    raw_args: &[(String, String)],
-) -> Result<String, String> {
-    let Some(card) = schema.action(op) else {
-        return Err(format!("missing action {op} in AssistSchema"));
-    };
-    let mut map: BTreeMap<&str, &str> = BTreeMap::new();
-    for (k, v) in raw_args {
-        map.insert(k.as_str(), v.as_str());
-    }
-    let mut ordered = Vec::new();
-    for field in &card.fields {
-        if let Some(val) = map.remove(field.name.as_str()) {
-            ordered.push(format!("{}={val}", field.name));
-        }
-    }
-    if !map.is_empty() {
-        return Err(format!(
-            "unknown field(s) {:?} for action {op}",
-            map.keys().collect::<Vec<_>>()
-        ));
-    }
-    Ok(format!("{op}({})", ordered.join(", ")))
-}
-
-fn resolve_args(
-    op: &str,
-    args: &[ArgSpec],
-    matches: &[VaultMatch],
-) -> Result<Vec<(String, String)>, String> {
-    let mut resolved = Vec::with_capacity(args.len());
-    for arg in args {
-        match arg {
-            ArgSpec::Raw(k, v) => resolved.push(((*k).to_owned(), v.clone())),
-            ArgSpec::EntityRef {
-                field,
-                kind,
-                item,
-                fallback_name,
-            } => {
-                if let Some(h) = SeededWorld::find_match_handle(matches, kind, item) {
-                    resolved.push(((*field).to_owned(), format!("ref({h})")));
-                } else if let Some(name) = fallback_name {
-                    resolved.push(((*field).to_owned(), format!("ref({})", sq(name))));
-                } else {
-                    return Err(format!("unresolved_match:{op}"));
-                }
-            }
-            ArgSpec::ListRef {
-                field,
-                kind,
-                item,
-                fallback_name,
-            } => {
-                if let Some(h) = SeededWorld::find_match_handle(matches, kind, item) {
-                    resolved.push(((*field).to_owned(), format!("ref({h})")));
-                } else {
-                    resolved.push(((*field).to_owned(), format!("ref({})", sq(fallback_name))));
-                }
-            }
-        }
-    }
-    Ok(resolved)
-}
-
-fn resolve_target_ir(
-    spec: &TargetSpec,
-    schema: &AssistSchema,
-    matches: &[VaultMatch],
-) -> Result<String, String> {
+fn resolve_target_ir(spec: &TargetSpec, matches: &[VaultMatch]) -> Result<String, String> {
     match spec {
         TargetSpec::Fixed(s) => Ok(s.clone()),
         TargetSpec::Do { op, args } => {
-            let resolved = resolve_args(op, args, matches)?;
-            let call = emit_do(schema, op, &resolved).map_err(|e| format!("emit_do:{e}"))?;
+            let call = writes::emit_call(op, args, matches)?;
             Ok(format!("do({call})"))
         }
         TargetSpec::MultiDo(steps) => {
             let mut calls = Vec::with_capacity(steps.len());
             for step in steps {
-                let resolved = resolve_args(step.op, &step.args, matches)?;
-                calls
-                    .push(emit_do(schema, step.op, &resolved).map_err(|e| format!("emit_do:{e}"))?);
+                calls.push(writes::emit_call(step.op, &step.args, matches)?);
             }
             Ok(format!("do({})", calls.join(", ")))
         }
@@ -1656,7 +1586,11 @@ fn guard_ok(tag: &str, target_ir: &str, status: Option<&str>, pending_some: bool
     status == Some("passed")
 }
 
-fn s11_card_set(split: Split, idx: usize, rng: &mut SeededRng) -> (String, ActionCard) {
+fn s11_card_set(
+    split: Split,
+    idx: usize,
+    rng: &mut SeededRng,
+) -> Result<(String, ActionCard, String), String> {
     match idx % 8 {
         0 => {
             let devs: &[&str] = match split {
@@ -1709,12 +1643,14 @@ fn s11_card_set(split: Split, idx: usize, rng: &mut SeededRng) -> (String, Actio
                 Split::Val => format!("record {dev} {mode} charged to {pct}%"),
                 Split::Test => format!("save {mode} charging session for {dev} at {pct}%"),
             };
-            (
-                format!(
-                    "{text}\u{0}do(device.log_charge(device_id=ref({}), mode={mode}, percent={pct}))",
-                    sq(dev)
-                ),
+            synthetic(
+                text,
                 card,
+                [
+                    ("device_id", format!("ref({})", sq(dev))),
+                    ("mode", mode.to_string()),
+                    ("percent", pct.to_string()),
+                ],
             )
         }
         1 => {
@@ -1762,12 +1698,14 @@ fn s11_card_set(split: Split, idx: usize, rng: &mut SeededRng) -> (String, Actio
                 Split::Val => format!("extend {sub} subscription ({cycle}) at ${fee}"),
                 Split::Test => format!("roll over {sub} {cycle} renewal for ${fee}"),
             };
-            (
-                format!(
-                    "{text}\u{0}do(subscription.renew(sub_id=ref({}), cycle={cycle}, fee='${fee}'))",
-                    sq(sub)
-                ),
+            synthetic(
+                text,
                 card,
+                [
+                    ("sub_id", format!("ref({})", sq(sub))),
+                    ("cycle", cycle.to_string()),
+                    ("fee", fee.to_string()),
+                ],
             )
         }
         2 => {
@@ -1836,12 +1774,16 @@ fn s11_card_set(split: Split, idx: usize, rng: &mut SeededRng) -> (String, Actio
                     format!("record {svc_nat} for {car} today costing ${cost} at {miles}")
                 }
             };
-            (
-                format!(
-                    "{text}\u{0}do(vehicle.log_service(vehicle_id=ref({}), service={svc}, cost='${cost}', mileage={miles}, date=at('today')))",
-                    sq(car)
-                ),
+            synthetic(
+                text,
                 card,
+                [
+                    ("vehicle_id", format!("ref({})", sq(car))),
+                    ("service", svc.to_string()),
+                    ("cost", cost.to_string()),
+                    ("mileage", miles.to_string()),
+                    ("date", "at('today')".to_owned()),
+                ],
             )
         }
         3 => {
@@ -1915,12 +1857,14 @@ fn s11_card_set(split: Split, idx: usize, rng: &mut SeededRng) -> (String, Actio
                     _ => format!("{pet} finished {med_nat} dose {when_txt}"),
                 },
             };
-            (
-                format!(
-                    "{text}\u{0}do(pet_care.log_dose(pet_id=ref({}), med={med}, given_on=at('{when_ir}')))",
-                    sq(pet)
-                ),
+            synthetic(
+                text,
                 card,
+                [
+                    ("pet_id", format!("ref({})", sq(pet))),
+                    ("med", med.to_string()),
+                    ("given_on", format!("at('{when_ir}')")),
+                ],
             )
         }
         4 => {
@@ -1971,12 +1915,14 @@ fn s11_card_set(split: Split, idx: usize, rng: &mut SeededRng) -> (String, Actio
                 Split::Val => format!("log plant {care} for {plant} today"),
                 Split::Test => format!("mark {plant} {care} done today"),
             };
-            (
-                format!(
-                    "{text}\u{0}do(plant.log_care(plant_id=ref({}), care={care}, on=at('today')))",
-                    sq(plant)
-                ),
+            synthetic(
+                text,
                 card,
+                [
+                    ("plant_id", format!("ref({})", sq(plant))),
+                    ("care", care.to_string()),
+                    ("on", "at('today')".to_owned()),
+                ],
             )
         }
         5 => {
@@ -2019,12 +1965,14 @@ fn s11_card_set(split: Split, idx: usize, rng: &mut SeededRng) -> (String, Actio
                 Split::Val => format!("update {book} progress to {pages} pages today"),
                 Split::Test => format!("log {pages} pages finished in {book} today"),
             };
-            (
-                format!(
-                    "{text}\u{0}do(book.log_pages(book_id=ref({}), pages={pages}, on=at('today')))",
-                    sq(book)
-                ),
+            synthetic(
+                text,
                 card,
+                [
+                    ("book_id", format!("ref({})", sq(book))),
+                    ("pages", pages.to_string()),
+                    ("on", "at('today')".to_owned()),
+                ],
             )
         }
         6 => {
@@ -2069,13 +2017,7 @@ fn s11_card_set(split: Split, idx: usize, rng: &mut SeededRng) -> (String, Actio
                 Split::Val => format!("record {bean} brewed as {mode}"),
                 Split::Test => format!("save {mode} dial-in for {bean}"),
             };
-            (
-                format!(
-                    "{text}\u{0}do(coffee.log_brew(name={}, mode={mode}))",
-                    sq(bean)
-                ),
-                card,
-            )
+            synthetic(text, card, [("name", sq(bean)), ("mode", mode.to_string())])
         }
         _ => {
             let pkgs: &[&str] = match split {
@@ -2124,12 +2066,10 @@ fn s11_card_set(split: Split, idx: usize, rng: &mut SeededRng) -> (String, Actio
                 Split::Val => format!("update {pkg} shipment status to {status}"),
                 Split::Test => format!("set {pkg} package status {status}"),
             };
-            (
-                format!(
-                    "{text}\u{0}do(package.track(name={}, status={status}))",
-                    sq(pkg)
-                ),
+            synthetic(
+                text,
                 card,
+                [("name", sq(pkg)), ("status", status.to_string())],
             )
         }
     }
@@ -2762,7 +2702,7 @@ pub fn generate_split(
                         item,
                         fallback_name: Some(surface.clone()),
                     },
-                    ArgSpec::Raw("shift", format!("interval '{hrs} hours'")),
+                    ArgSpec::Raw("due", format!("interval '{hrs} hours'")),
                 ],
             },
             "task.edit",
@@ -2840,13 +2780,13 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "event.propose",
+                op: "event.add",
                 args: vec![
                     ArgSpec::Raw("title", sq(ev)),
                     ArgSpec::Raw("starts", format!("at('{when_ir} {tm_ir}')")),
                 ],
             },
-            "event.propose",
+            "event.add",
         );
     }
 
@@ -2894,7 +2834,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "event.propose",
+                op: "event.add",
                 args: vec![
                     ArgSpec::Raw("title", sq(ev)),
                     ArgSpec::Raw("starts", format!("at('{when_ir} {tm_ir}')")),
@@ -2906,7 +2846,7 @@ pub fn generate_split(
                     },
                 ],
             },
-            "event.propose",
+            "event.add",
         );
     }
 
@@ -2932,13 +2872,13 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "event.propose",
+                op: "event.add",
                 args: vec![
                     ArgSpec::Raw("title", sq(ev)),
                     ArgSpec::Raw("starts", format!("at('{when_ir}')")),
                 ],
             },
-            "event.propose",
+            "event.add",
         );
     }
 
@@ -2959,14 +2899,14 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "event.propose",
+                op: "event.add",
                 args: vec![
                     ArgSpec::Raw("title", sq(ev)),
                     ArgSpec::Raw("starts", format!("at('{base_day} {tm_ir}')")),
                     ArgSpec::Raw("rule", sq(rule)),
                 ],
             },
-            "event.propose_repeat",
+            "event.add_repeat",
         );
     }
 
@@ -2986,14 +2926,14 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "event.propose",
+                op: "event.add",
                 args: vec![
                     ArgSpec::Raw("title", sq(ev)),
                     ArgSpec::Raw("starts", format!("at('{when_ir} {tm_ir}')")),
                 ],
             },
             true,
-            "event.propose_trap",
+            "event.add_trap",
         );
     }
 
@@ -3026,14 +2966,14 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "event.propose",
+                op: "event.add",
                 args: vec![
                     ArgSpec::Raw("title", sq(ev)),
                     ArgSpec::Raw("starts", format!("at('{when_ir} {tm_ir}')")),
                     ArgSpec::Raw("location", sq(&loc)),
                 ],
             },
-            "event.propose_location",
+            "event.add_location",
         );
     }
 
@@ -3062,14 +3002,14 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "event.propose",
+                op: "event.add",
                 args: vec![
                     ArgSpec::Raw("title", sq(ev)),
                     ArgSpec::Raw("starts", format!("at('{when_ir} {s_ir}')")),
                     ArgSpec::Raw("ends", format!("at('{when_ir} {e_ir}')")),
                 ],
             },
-            "event.propose_range",
+            "event.add_range",
         );
     }
 
@@ -3096,13 +3036,13 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "event.propose",
+                op: "event.add",
                 args: vec![
                     ArgSpec::Raw("title", sq(ev)),
                     ArgSpec::Raw("starts", format!("at('{date_ir} {tm_ir}')")),
                 ],
             },
-            "event.propose_exact_date",
+            "event.add_exact_date",
         );
     }
 
@@ -3229,7 +3169,7 @@ pub fn generate_split(
                         item,
                         fallback_name: Some(surface.clone()),
                     },
-                    ArgSpec::Raw("shift", format!("interval '{hrs} hours'")),
+                    ArgSpec::Raw("starts", format!("interval '{hrs} hours'")),
                 ],
             },
             "event.edit",
@@ -3832,7 +3772,7 @@ pub fn generate_split(
                 wi,
                 text,
                 TargetSpec::Do {
-                    op: "touch.log",
+                    op: "touch.add",
                     args: vec![
                         ArgSpec::EntityRef {
                             field: "people",
@@ -3844,7 +3784,7 @@ pub fn generate_split(
                         ArgSpec::Raw("starts", format!("at('{when_ir}')")),
                     ],
                 },
-                "touch.log",
+                "touch.add",
             );
         }
     }
@@ -3912,13 +3852,13 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "note.create",
+                op: "note.add",
                 args: vec![
                     ArgSpec::Raw("title", sq(title)),
                     ArgSpec::Raw("body", sq(body)),
                 ],
             },
-            "note.create",
+            "note.add",
         );
     }
 
@@ -4001,7 +3941,7 @@ pub fn generate_split(
                         item,
                         fallback_name: Some(nt.title.to_owned()),
                     },
-                    ArgSpec::Raw("items", format!("[{}]", sq(new_it))),
+                    ArgSpec::Raw("items", writes::items([new_it])),
                 ],
             },
             "note.append",
@@ -4047,7 +3987,7 @@ pub fn generate_split(
                         item,
                         fallback_name: Some(nt.title.to_owned()),
                     },
-                    ArgSpec::Raw("items", format!("[{}, {}]", sq(it1), sq(it2))),
+                    ArgSpec::Raw("items", writes::items([it1, it2])),
                 ],
             },
             "note.append_multi",
@@ -4094,7 +4034,7 @@ pub fn generate_split(
                             item,
                             fallback_name: Some(nt.title.to_owned()),
                         },
-                        ArgSpec::Raw("items", format!("[{}]", sq(existing))),
+                        ArgSpec::Raw("items", writes::items([existing])),
                     ],
                 },
                 op,
@@ -4550,13 +4490,13 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "container.create",
+                op: "container.add",
                 args: vec![
                     ArgSpec::Raw("kind", ckind_enum.to_owned()),
                     ArgSpec::Raw("title", sq(title)),
                 ],
             },
-            "container.create",
+            "container.add",
         );
     }
 
@@ -4636,7 +4576,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "photo.set_place",
+                op: "photo.edit",
                 args: vec![
                     ArgSpec::EntityRef {
                         field: "id",
@@ -4652,7 +4592,7 @@ pub fn generate_split(
                     },
                 ],
             },
-            "photo.set_place",
+            "photo_edit_place",
         );
     }
 
@@ -4738,7 +4678,8 @@ pub fn generate_split(
         );
         let mut args = vec![
             ArgSpec::Raw("title", sq(shop)),
-            ArgSpec::Raw("amount", sq(&clean_amt)),
+            ArgSpec::Raw("amount", clean_amt),
+            ArgSpec::Raw("flow", "out".to_owned()),
         ];
         let text = if s_idx % 5 != 4 {
             let (wd_disp, wd_ir) = *pick(WEEKDAYS, &mut rng);
@@ -4766,7 +4707,7 @@ pub fn generate_split(
                 op: "transaction.add",
                 args,
             },
-            "transaction.add",
+            "txn_add_spend",
         );
     }
 
@@ -4794,7 +4735,8 @@ pub fn generate_split(
         );
         let mut args = vec![
             ArgSpec::Raw("title", sq(source)),
-            ArgSpec::Raw("amount", sq(&clean_amt)),
+            ArgSpec::Raw("amount", clean_amt),
+            ArgSpec::Raw("flow", "in".to_owned()),
         ];
         let text = if s_idx % 5 != 4 {
             let (when_txt, when_ir) =
@@ -4814,7 +4756,7 @@ pub fn generate_split(
                 op: "transaction.add",
                 args,
             },
-            "transaction.add",
+            "txn_add_income",
         );
     }
 
@@ -4860,7 +4802,8 @@ pub fn generate_split(
         };
         let mut args = vec![
             ArgSpec::Raw("title", sq(shop)),
-            ArgSpec::Raw("amount", sq(&clean_amt)),
+            ArgSpec::Raw("amount", clean_amt),
+            ArgSpec::Raw("flow", "out".to_owned()),
             acct_arg,
         ];
         let text = if s_idx % 5 != 4 {
@@ -4951,7 +4894,7 @@ pub fn generate_split(
                         item: tx.clone(),
                         fallback_name: Some(tx.title),
                     },
-                    ArgSpec::Raw("amount", sq(&clean_amt)),
+                    ArgSpec::Raw("amount", clean_amt),
                 ],
             },
             "transaction.edit",
@@ -5048,10 +4991,7 @@ pub fn generate_split(
                 ("cat2", &sp.cat2_title),
             ],
         );
-        let parts_str = format!(
-            "{}: {}, {}: {}",
-            sp.cat1_title, sp.amt1, sp.cat2_title, sp.amt2
-        );
+        let splits = sp.splits();
         push_s(
             &mut candidates,
             &mut rng,
@@ -5067,7 +5007,7 @@ pub fn generate_split(
                         item: sp.item.clone(),
                         fallback_name: Some(sp.item.title),
                     },
-                    ArgSpec::Raw("parts", sq(&parts_str)),
+                    ArgSpec::Raw("splits", sq(&splits)),
                 ],
             },
             "transaction.split",
@@ -5188,7 +5128,7 @@ pub fn generate_split(
             };
             let mut args = vec![
                 ArgSpec::Raw("category_id", format!("ref({})", sq(cat_ir))),
-                ArgSpec::Raw("amount", sq(&clean_amt)),
+                ArgSpec::Raw("amount", clean_amt),
                 ArgSpec::Raw("month", month_ir),
             ];
             if carry {
@@ -5287,10 +5227,10 @@ pub fn generate_split(
             ArgSpec::Raw("starts", "at('today')".to_owned()),
         ];
         if tmpl.contains("{dist}") {
-            args.push(ArgSpec::Raw("distance_m", dist_km.to_string()));
+            args.push(ArgSpec::Measured("distance_m", dist_km, DimUnit::Km));
         }
         if tmpl.contains("{dur}") {
-            args.push(ArgSpec::Raw("moving_s", dur_min.to_string()));
+            args.push(ArgSpec::Measured("moving_s", dur_min, DimUnit::Min));
         }
         push_s(
             &mut candidates,
@@ -5326,9 +5266,9 @@ pub fn generate_split(
         let arg = if tmpl.contains("{title}") {
             ArgSpec::Raw("title", sq(new_title))
         } else if tmpl.contains("{dist}") {
-            ArgSpec::Raw("distance_m", dist_km.to_string())
+            ArgSpec::Measured("distance_m", dist_km, DimUnit::Km)
         } else {
-            ArgSpec::Raw("moving_s", dur_min.to_string())
+            ArgSpec::Measured("moving_s", dur_min, DimUnit::Min)
         };
         push_s(
             &mut candidates,
@@ -5384,14 +5324,14 @@ pub fn generate_split(
                 wi,
                 text,
                 TargetSpec::Do {
-                    op: "measurement.log",
+                    op: "measurement.add",
                     args: vec![
                         ArgSpec::Raw("metric", sq(metric)),
                         ArgSpec::Raw("value", val.to_string()),
                         ArgSpec::Raw("day", format!("at('{day_ir}')")),
                     ],
                 },
-                "measurement.log",
+                "measurement.add",
             );
         }
     }
@@ -5440,7 +5380,7 @@ pub fn generate_split(
                             item: nt_item,
                             fallback_name: Some(nt.title.to_owned()),
                         },
-                        ArgSpec::Raw("items", format!("[{}]", sq(it_txt))),
+                        ArgSpec::Raw("items", writes::items([it_txt])),
                     ],
                 },
                 StepSpec {
@@ -5495,7 +5435,8 @@ pub fn generate_split(
                     op: "transaction.add",
                     args: vec![
                         ArgSpec::Raw("title", sq(shop)),
-                        ArgSpec::Raw("amount", sq(&clean_amt)),
+                        ArgSpec::Raw("amount", clean_amt),
+                        ArgSpec::Raw("flow", "out".to_owned()),
                     ],
                 },
                 StepSpec {
@@ -5519,7 +5460,7 @@ pub fn generate_split(
             &[("cat", cat_txt), ("month", m_disp)],
         );
         let filter = format!(
-            "flow = 'spending' AND about({}) AND during('{m_canon}')",
+            "flow = 'out' AND about({}) AND during('{m_canon}')",
             sq(cat_ir)
         );
         push_s(
@@ -5528,7 +5469,7 @@ pub fn generate_split(
             Slice::S3,
             wi,
             text,
-            TargetSpec::Fixed(select_where("sum(amount)", "transactions", &filter)),
+            TargetSpec::Fixed(select_where("sum(amount)", "transaction", &filter)),
             "read_txn_sum_month",
         );
     }
@@ -5542,7 +5483,7 @@ pub fn generate_split(
             &[("cat", cat_txt), ("month", m_disp)],
         );
         let filter = format!(
-            "flow = 'spending' AND about({}) AND during('{m_canon}')",
+            "flow = 'out' AND about({}) AND during('{m_canon}')",
             sq(cat_ir)
         );
         push_s(
@@ -5551,7 +5492,7 @@ pub fn generate_split(
             Slice::S3,
             wi,
             text,
-            TargetSpec::Fixed(select_where("*", "transactions", &filter)),
+            TargetSpec::Fixed(select_where("*", "transaction", &filter)),
             "read_txn_list_month",
         );
     }
@@ -5571,8 +5512,8 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "sum(amount)",
-                "transactions",
-                &format!("flow = 'spending' AND during('{m_canon}')"),
+                "transaction",
+                &format!("flow = 'out' AND during('{m_canon}')"),
             )),
             "read_txn_sum_all_month",
         );
@@ -5593,7 +5534,7 @@ pub fn generate_split(
             &[("cat1", c1_t), ("cat2", c2_t), ("month", m_disp)],
         );
         let filter = format!(
-            "flow = 'spending' AND (about({}) OR about({})) AND during('{m_canon}')",
+            "flow = 'out' AND (about({}) OR about({})) AND during('{m_canon}')",
             sq(c1_ir),
             sq(c2_ir)
         );
@@ -5603,7 +5544,7 @@ pub fn generate_split(
             Slice::S3,
             wi,
             text,
-            TargetSpec::Fixed(select_where("*", "transactions", &filter)),
+            TargetSpec::Fixed(select_where("*", "transaction", &filter)),
             "read_txn_or_cats",
         );
     }
@@ -5616,11 +5557,11 @@ pub fn generate_split(
         let text = fill(tmpl, &[("cat", cat_txt), ("n", &n_mo.to_string())]);
         let filter = if tmpl.contains("{cat}") {
             format!(
-                "flow = 'spending' AND about({}) AND during('last {n_mo} months')",
+                "flow = 'out' AND about({}) AND during('last {n_mo} months')",
                 sq(cat_ir)
             )
         } else {
-            format!("flow = 'spending' AND during('last {n_mo} months')")
+            format!("flow = 'out' AND during('last {n_mo} months')")
         };
         push_s(
             &mut candidates,
@@ -5628,7 +5569,7 @@ pub fn generate_split(
             Slice::S2,
             wi,
             text,
-            TargetSpec::Fixed(select_where("sum(amount)", "transactions", &filter)),
+            TargetSpec::Fixed(select_where("sum(amount)", "transaction", &filter)),
             "read_txn_last_n_months",
         );
     }
@@ -5641,11 +5582,11 @@ pub fn generate_split(
         let text = fill(tmpl, &[("cat", cat_txt), ("month", m_disp)]);
         let filter = if tmpl.contains("{cat}") {
             format!(
-                "flow = 'spending' AND about({}) AND during('since {m_canon}')",
+                "flow = 'out' AND about({}) AND during('since {m_canon}')",
                 sq(cat_ir)
             )
         } else {
-            format!("flow = 'spending' AND during('since {m_canon}')")
+            format!("flow = 'out' AND during('since {m_canon}')")
         };
         push_s(
             &mut candidates,
@@ -5653,7 +5594,7 @@ pub fn generate_split(
             Slice::S2,
             wi,
             text,
-            TargetSpec::Fixed(select_where("sum(amount)", "transactions", &filter)),
+            TargetSpec::Fixed(select_where("sum(amount)", "transaction", &filter)),
             "read_txn_since_month",
         );
     }
@@ -5666,9 +5607,12 @@ pub fn generate_split(
         let tmpl = pick_tmpl(bank, "read_txn_account_list", split, &mut rng);
         let text = fill(tmpl, &[("acct", &acct.title), ("month", m_disp)]);
         let filter = if tmpl.contains("{month}") {
-            format!("account = {} AND during('{m_canon}')", sq(&acct.title))
+            format!(
+                "account_id = ref({}) AND during('{m_canon}')",
+                sq(&acct.title)
+            )
         } else {
-            format!("account = {}", sq(&acct.title))
+            format!("account_id = ref({})", sq(&acct.title))
         };
         push_s(
             &mut candidates,
@@ -5676,7 +5620,7 @@ pub fn generate_split(
             Slice::S1,
             wi,
             text,
-            TargetSpec::Fixed(select_where("*", "transactions", &filter)),
+            TargetSpec::Fixed(select_where("*", "transaction", &filter)),
             "read_txn_account_list",
         );
     }
@@ -5690,11 +5634,11 @@ pub fn generate_split(
         let text = fill(tmpl, &[("acct", &acct.title), ("month", m_disp)]);
         let filter = if tmpl.contains("{month}") {
             format!(
-                "flow = 'spending' AND account = {} AND during('{m_canon}')",
+                "flow = 'out' AND account_id = ref({}) AND during('{m_canon}')",
                 sq(&acct.title)
             )
         } else {
-            format!("flow = 'spending' AND account = {}", sq(&acct.title))
+            format!("flow = 'out' AND account_id = ref({})", sq(&acct.title))
         };
         push_s(
             &mut candidates,
@@ -5702,7 +5646,7 @@ pub fn generate_split(
             Slice::S3,
             wi,
             text,
-            TargetSpec::Fixed(select_where("sum(amount)", "transactions", &filter)),
+            TargetSpec::Fixed(select_where("sum(amount)", "transaction", &filter)),
             "read_txn_account_sum",
         );
     }
@@ -5733,7 +5677,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "*",
-                "transactions",
+                "transaction",
                 &format!("about({})", sq(shop)),
             )),
             "read_txn_shop_list",
@@ -5759,11 +5703,11 @@ pub fn generate_split(
         let text = fill(tmpl, &[("shop", shop), ("month", m_disp)]);
         let filter = if tmpl.contains("{month}") {
             format!(
-                "flow = 'spending' AND about({}) AND during('{m_canon}')",
+                "flow = 'out' AND about({}) AND during('{m_canon}')",
                 sq(shop)
             )
         } else {
-            format!("flow = 'spending' AND about({})", sq(shop))
+            format!("flow = 'out' AND about({})", sq(shop))
         };
         push_s(
             &mut candidates,
@@ -5771,7 +5715,7 @@ pub fn generate_split(
             Slice::S3,
             wi,
             text,
-            TargetSpec::Fixed(select_where("sum(amount)", "transactions", &filter)),
+            TargetSpec::Fixed(select_where("sum(amount)", "transaction", &filter)),
             "read_txn_shop_sum",
         );
     }
@@ -5789,7 +5733,7 @@ pub fn generate_split(
                 &[("cat", cat_txt), ("month", m_disp)],
             );
             let filter = format!(
-                "flow = 'spending' AND about({}) AND during('{m_canon}') ORDER BY amount {order} LIMIT 1",
+                "flow = 'out' AND about({}) AND during('{m_canon}') ORDER BY amount {order} LIMIT 1",
                 sq(cat_ir)
             );
             push_s(
@@ -5798,7 +5742,7 @@ pub fn generate_split(
                 Slice::S3,
                 wi,
                 text,
-                TargetSpec::Fixed(select_where("*", "transactions", &filter)),
+                TargetSpec::Fixed(select_where("*", "transaction", &filter)),
                 fam,
             );
         }
@@ -5819,8 +5763,8 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "*",
-                "transactions",
-                &format!("flow = 'spending' AND during('{m_canon}') ORDER BY amount DESC LIMIT 1"),
+                "transaction",
+                &format!("flow = 'out' AND during('{m_canon}') ORDER BY amount DESC LIMIT 1"),
             )),
             "read_txn_biggest_overall",
         );
@@ -5836,9 +5780,9 @@ pub fn generate_split(
             let tmpl = pick_tmpl(bank, fam, split, &mut rng);
             let text = fill(tmpl, &[("cat", cat_txt)]);
             let filter = if tmpl.contains("{cat}") {
-                format!("flow = 'spending' AND about({}) GROUP BY title", sq(cat_ir))
+                format!("flow = 'out' AND about({}) GROUP BY title", sq(cat_ir))
             } else {
-                "flow = 'spending' GROUP BY title".to_owned()
+                "flow = 'out' GROUP BY title".to_owned()
             };
             push_s(
                 &mut candidates,
@@ -5846,7 +5790,7 @@ pub fn generate_split(
                 Slice::S3,
                 wi,
                 text,
-                TargetSpec::Fixed(select_where(agg, "transactions", &filter)),
+                TargetSpec::Fixed(select_where(agg, "transaction", &filter)),
                 fam,
             );
         }
@@ -5861,7 +5805,7 @@ pub fn generate_split(
             Slice::S3,
             wi,
             text,
-            TargetSpec::Fixed(select_where("*", "transactions", "category IS NULL")),
+            TargetSpec::Fixed(select_where("*", "transaction", "category_id IS NULL")),
             true,
             "read_txn_uncat",
         );
@@ -5874,9 +5818,9 @@ pub fn generate_split(
         let tmpl = pick_tmpl(bank, "read_budget_headroom", split, &mut rng);
         let text = fill(tmpl, &[("cat", cat_txt), ("month", m_disp)]);
         let filter = if tmpl.contains("{month}") {
-            format!("category = {} AND during('{m_canon}')", sq(cat_ir))
+            format!("category_id = ref({}) AND during('{m_canon}')", sq(cat_ir))
         } else {
-            format!("category = {}", sq(cat_ir))
+            format!("category_id = ref({})", sq(cat_ir))
         };
         push_s(
             &mut candidates,
@@ -5884,7 +5828,7 @@ pub fn generate_split(
             Slice::S3,
             wi,
             text,
-            TargetSpec::Fixed(select_where("remaining", "budgets", &filter)),
+            TargetSpec::Fixed(select_where("remaining", "budget", &filter)),
             "read_budget_headroom",
         );
     }
@@ -5906,8 +5850,8 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Fixed(select_where(
-                "category, remaining",
-                "budgets",
+                "category_id, remaining",
+                "budget",
                 &format!("remaining < 0 AND during('{when_ir}')"),
             )),
             "read_budget_over",
@@ -5915,13 +5859,13 @@ pub fn generate_split(
     }
 
     for (fam, table) in [
-        ("read_accounts_list", "accounts"),
-        ("read_categories_list", "categories"),
-        ("read_rules_list", "rules"),
-        ("read_albums_all", "albums"),
-        ("read_notebooks_all", "notebooks"),
-        ("read_folders_all", "folders"),
-        ("read_lists_all", "lists"),
+        ("read_accounts_list", "account"),
+        ("read_categories_list", "category"),
+        ("read_rules_list", "rule"),
+        ("read_albums_all", "album"),
+        ("read_notebooks_all", "notebook"),
+        ("read_folders_all", "folder"),
+        ("read_lists_all", "task_list"),
     ] {
         for _ in 0..rc(60, 6) {
             let wi = pick_w(&mut rng);
@@ -5955,7 +5899,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "*",
-                "accounts",
+                "account",
                 &format!("about({})", sq(&acct.title)),
             )),
             "read_account_detail",
@@ -5975,7 +5919,7 @@ pub fn generate_split(
             Slice::S2,
             wi,
             text,
-            TargetSpec::Fixed(select_where("*", "events", &format!("during('{when_ir}')"))),
+            TargetSpec::Fixed(select_where("*", "event", &format!("during('{when_ir}')"))),
             "read_events_when",
         );
     }
@@ -5995,7 +5939,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "*",
-                "events",
+                "event",
                 &format!("during('next {wd_ir}')"),
             )),
             "read_events_future_wd",
@@ -6022,7 +5966,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "*",
-                "events",
+                "event",
                 &format!("during('last {wd_ir}')"),
             )),
             "read_events_past_wd",
@@ -6063,7 +6007,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "*",
-                "events",
+                "event",
                 &format!("during('next {w1_ir}') OR during('next {w2_ir}')"),
             )),
             "read_events_or_days",
@@ -6079,7 +6023,7 @@ pub fn generate_split(
             Slice::S2,
             wi,
             text,
-            TargetSpec::Fixed(select_where("*", "events", "during('weekend after next')")),
+            TargetSpec::Fixed(select_where("*", "event", "during('weekend after next')")),
             true,
             "read_events_weekend_after_next",
         );
@@ -6100,7 +6044,7 @@ pub fn generate_split(
             Slice::S2,
             wi,
             text,
-            TargetSpec::Fixed(select_where("*", "events", &format!("during('{d_ir}')"))),
+            TargetSpec::Fixed(select_where("*", "event", &format!("during('{d_ir}')"))),
             "read_events_month_day",
         );
     }
@@ -6118,7 +6062,7 @@ pub fn generate_split(
             Slice::S2,
             wi,
             text,
-            TargetSpec::Fixed(select_where("*", "events", &format!("during('{m_canon}')"))),
+            TargetSpec::Fixed(select_where("*", "event", &format!("during('{m_canon}')"))),
             true,
             "read_events_month",
         );
@@ -6137,7 +6081,7 @@ pub fn generate_split(
             Slice::S2,
             wi,
             text,
-            TargetSpec::Fixed(select_where("*", "events", &format!("during('{wd_ir}')"))),
+            TargetSpec::Fixed(select_where("*", "event", &format!("during('{wd_ir}')"))),
             true,
             "read_events_bare_wd",
         );
@@ -6168,7 +6112,7 @@ pub fn generate_split(
             Slice::S2,
             wi,
             text,
-            TargetSpec::Fixed(select_where("*", "events", &format!("during('{pod_ir}')"))),
+            TargetSpec::Fixed(select_where("*", "event", &format!("during('{pod_ir}')"))),
             true,
             "read_events_part_of_day",
         );
@@ -6198,7 +6142,7 @@ pub fn generate_split(
             Slice::S2,
             wi,
             text,
-            TargetSpec::Fixed(select_where("*", "events", &format!("during('{when_ir}')"))),
+            TargetSpec::Fixed(select_where("*", "event", &format!("during('{when_ir}')"))),
             true,
             "read_events_rel_extended",
         );
@@ -6218,7 +6162,7 @@ pub fn generate_split(
             Slice::S2,
             wi,
             text,
-            TargetSpec::Fixed(select_where("*", "events", &format!("during('day {day}')"))),
+            TargetSpec::Fixed(select_where("*", "event", &format!("during('day {day}')"))),
             "read_events_day_n",
         );
     }
@@ -6252,7 +6196,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::SelectMatch {
-                table: "events",
+                table: "event",
                 cols: "*",
                 kind: "person",
                 item,
@@ -6288,7 +6232,7 @@ pub fn generate_split(
             Slice::S2,
             wi,
             text,
-            TargetSpec::Fixed(select_where("*", "events", &filter)),
+            TargetSpec::Fixed(select_where("*", "event", &filter)),
             true,
             "read_events_repeating",
         );
@@ -6304,7 +6248,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "*",
-                "events",
+                "event",
                 "repeating = false AND during('this month')",
             )),
             true,
@@ -6382,7 +6326,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "*",
-                "tasks",
+                "task",
                 &format!("status = 'open' AND during('{when_ir}')"),
             )),
             "read_tasks_due_when",
@@ -6404,11 +6348,11 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::SelectMatch {
-                table: "tasks",
+                table: "task",
                 cols: "*",
                 kind: "task_list",
                 item: lst.clone(),
-                template: "status = 'open' AND in_list = ref({h})".to_owned(),
+                template: "status = 'open' AND parent_id = ref({h})".to_owned(),
                 fallback_ref_in_text: Some(lst.title),
             },
             "read_tasks_in_list",
@@ -6417,7 +6361,7 @@ pub fn generate_split(
 
     for (fam, filter, cnt_tr, cnt_ev) in [
         ("read_tasks_open", "status = 'open'", 60, 6),
-        ("read_tasks_done", "status = 'completed'", 60, 6),
+        ("read_tasks_done", "status = 'done'", 60, 6),
         (
             "read_tasks_overdue",
             "status = 'open' AND during('overdue')",
@@ -6441,7 +6385,7 @@ pub fn generate_split(
                 Slice::S1,
                 wi,
                 text,
-                TargetSpec::Fixed(select_where("*", "tasks", filter)),
+                TargetSpec::Fixed(select_where("*", "task", filter)),
                 true,
                 fam,
             );
@@ -6473,7 +6417,7 @@ pub fn generate_split(
             Slice::S2,
             wi,
             text,
-            TargetSpec::Fixed(select_where("*", "tasks", &filter)),
+            TargetSpec::Fixed(select_where("*", "task", &filter)),
             true,
             "read_tasks_repeating",
         );
@@ -6514,7 +6458,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::SelectMatch {
-                table: "documents",
+                table: "document",
                 cols: "*",
                 kind: "document",
                 item: menu_item,
@@ -6546,7 +6490,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::SelectMatch {
-                table: "documents",
+                table: "document",
                 cols: "*",
                 kind: "document",
                 item,
@@ -6577,7 +6521,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::SelectMatch {
-                table: "documents",
+                table: "document",
                 cols: "*",
                 kind: "document",
                 item,
@@ -6604,7 +6548,7 @@ pub fn generate_split(
             Slice::S1,
             wi,
             text,
-            TargetSpec::Fixed(select_where("*", "documents", &filter)),
+            TargetSpec::Fixed(select_where("*", "document", &filter)),
             "read_docs_expiring",
         );
     }
@@ -6628,11 +6572,11 @@ pub fn generate_split(
                 wi,
                 text,
                 TargetSpec::SelectMatch {
-                    table: "documents",
+                    table: "document",
                     cols,
                     kind: "folder",
                     item: fld.clone(),
-                    template: "in_folder = ref({h})".to_owned(),
+                    template: "folder_id = ref({h})".to_owned(),
                     fallback_ref_in_text: Some(fld.title),
                 },
                 fam,
@@ -6655,11 +6599,11 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::SelectMatch {
-                table: "notes",
+                table: "note",
                 cols: "*",
                 kind: "notebook",
                 item: nb.clone(),
-                template: "in_notebook = ref({h})".to_owned(),
+                template: "notebook_id = ref({h})".to_owned(),
                 fallback_ref_in_text: Some(nb.title),
             },
             "read_notes_in_notebook",
@@ -6694,7 +6638,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::SelectMatch {
-                table: "notes",
+                table: "note",
                 cols: "*",
                 kind: "note",
                 item,
@@ -6751,7 +6695,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::SelectMatch {
-                table: "notes",
+                table: "note",
                 cols: "*",
                 kind: "note",
                 item,
@@ -6789,7 +6733,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::SelectMatch {
-                table: "notes",
+                table: "note",
                 cols: "*",
                 kind: "note",
                 item,
@@ -6809,7 +6753,7 @@ pub fn generate_split(
             Slice::S1,
             wi,
             text,
-            TargetSpec::Fixed(select_where("*", "notes", "starred = true")),
+            TargetSpec::Fixed(select_where("*", "note", "starred = true")),
             true,
             "read_notes_starred",
         );
@@ -6842,7 +6786,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "*",
-                "notes",
+                "note",
                 &format!("journal_on IS NOT NULL AND during('{when_ir}')"),
             )),
             "read_journal_when",
@@ -6864,11 +6808,11 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::SelectMatch {
-                table: "photos",
+                table: "photo",
                 cols: "*",
                 kind: "album",
                 item: alb.clone(),
-                template: "in_album = ref({h})".to_owned(),
+                template: "album_id = ref({h})".to_owned(),
                 fallback_ref_in_text: Some(alb.title),
             },
             "read_photos_album",
@@ -6904,7 +6848,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::SelectMatch {
-                table: "photos",
+                table: "photo",
                 cols: "*",
                 kind: "person",
                 item,
@@ -6923,9 +6867,9 @@ pub fn generate_split(
         let tmpl = pick_tmpl(bank, "read_photos_place", split, &mut rng);
         let text = fill(tmpl, &[("place", &pl.title), ("when", m_disp)]);
         let template = if tmpl.contains("{when}") {
-            format!("at_place = ref({{h}}) AND during('{m_canon}')")
+            format!("place_id = ref({{h}}) AND during('{m_canon}')")
         } else {
-            "at_place = ref({h})".to_owned()
+            "place_id = ref({h})".to_owned()
         };
         push_s(
             &mut candidates,
@@ -6934,7 +6878,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::SelectMatch {
-                table: "photos",
+                table: "photo",
                 cols: "*",
                 kind: "place",
                 item: pl.clone(),
@@ -6980,7 +6924,7 @@ pub fn generate_split(
             Slice::S1,
             wi,
             text,
-            TargetSpec::Fixed(select_where("*", "people", &format!("during('{m_canon}')"))),
+            TargetSpec::Fixed(select_where("*", "person", &format!("during('{m_canon}')"))),
             "read_birthdays_month",
         );
     }
@@ -7002,7 +6946,7 @@ pub fn generate_split(
                 Slice::S1,
                 wi,
                 text,
-                TargetSpec::Fixed(select_where("*", "people", filter)),
+                TargetSpec::Fixed(select_where("*", "person", filter)),
                 true,
                 fam,
             );
@@ -7044,16 +6988,16 @@ pub fn generate_split(
             let spec = match use_org {
                 2 => TargetSpec::Fixed(select_where(
                     "*",
-                    "people",
+                    "person",
                     &format!("about({})", sq(&p.org)),
                 )),
                 3 => TargetSpec::Fixed(select_where(
                     "*",
-                    "people",
+                    "person",
                     &format!("about({})", sq(&p.role)),
                 )),
                 _ => TargetSpec::SelectMatch {
-                    table: "people",
+                    table: "person",
                     cols: "*",
                     kind: "person",
                     item,
@@ -7066,11 +7010,11 @@ pub fn generate_split(
     }
 
     for (fam, cols, order) in [
-        ("read_workout_distance", "sum(distance)", ""),
+        ("read_workout_distance", "sum(distance_m)", ""),
         (
             "read_workout_longest",
             "*",
-            " ORDER BY distance DESC LIMIT 1",
+            " ORDER BY distance_m DESC LIMIT 1",
         ),
         ("read_workouts_list", "*", ""),
     ] {
@@ -7110,7 +7054,7 @@ pub fn generate_split(
                 Slice::S3,
                 wi,
                 text,
-                TargetSpec::Fixed(select_where(cols, "workouts", &filter)),
+                TargetSpec::Fixed(select_where(cols, "workout", &filter)),
                 fam,
             );
         }
@@ -7166,7 +7110,7 @@ pub fn generate_split(
                 text,
                 TargetSpec::Fixed(select_where(
                     agg,
-                    "daily_figures",
+                    "measurement",
                     &format!("metric = '{metric}' AND during('{use_when}')"),
                 )),
                 fam,
@@ -7194,7 +7138,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "day, value",
-                "daily_figures",
+                "measurement",
                 &format!("metric = 'steps' AND (during('last {w1_ir}') OR during('last {w2_ir}'))"),
             )),
             "read_daily_steps_or",
@@ -7212,7 +7156,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "value",
-                "daily_figures",
+                "measurement",
                 "metric = 'weight_kg' ORDER BY day DESC LIMIT 1",
             )),
             true,
@@ -7270,7 +7214,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::SelectMatch {
-                table: "events",
+                table: "event",
                 cols: "*",
                 kind: "event",
                 item,
@@ -7306,11 +7250,11 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::SelectMatch {
-                table: "events",
+                table: "event",
                 cols: "*",
                 kind: "event",
                 item,
-                template: "about({h}) AND start >= at('today') ORDER BY start ASC LIMIT 1"
+                template: "about({h}) AND starts >= at('today') ORDER BY starts ASC LIMIT 1"
                     .to_owned(),
                 fallback_ref_in_text: Some(surface.clone()),
             },
@@ -7336,11 +7280,11 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::SelectMatch {
-                table: "events",
+                table: "event",
                 cols: "*",
                 kind: "place",
                 item: pl.clone(),
-                template: "at_place = ref({h})".to_owned(),
+                template: "place_id = ref({h})".to_owned(),
                 fallback_ref_in_text: Some(pl.title),
             },
             "read_events_at_place",
@@ -7362,7 +7306,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "day, count(*)",
-                "events",
+                "event",
                 &format!("during('{when_ir}') GROUP BY day"),
             )),
             "read_events_by_day",
@@ -7378,7 +7322,7 @@ pub fn generate_split(
             Slice::S1,
             wi,
             text,
-            TargetSpec::Fixed(select_where("*", "events", "status = 'cancelled'")),
+            TargetSpec::Fixed(select_where("*", "event", "status = 'cancelled'")),
             true,
             "read_events_cancelled",
         );
@@ -7399,7 +7343,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "count(*)",
-                "events",
+                "event",
                 &format!("during('{when_ir}')"),
             )),
             "read_events_count",
@@ -7436,7 +7380,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::SelectMatch {
-                table: "events",
+                table: "event",
                 cols: "*",
                 kind: "person",
                 item,
@@ -7472,7 +7416,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::SelectMatch {
-                table: "tasks",
+                table: "task",
                 cols: "due",
                 kind: "task",
                 item,
@@ -7512,7 +7456,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::SelectMatch {
-                table: "tasks",
+                table: "task",
                 cols: "*",
                 kind: "person",
                 item,
@@ -7547,8 +7491,8 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "*",
-                "tasks",
-                &format!("status = 'completed' AND completed = at('{when_ir}')"),
+                "task",
+                &format!("status = 'done' AND done_at = at('{when_ir}')"),
             )),
             "read_tasks_completed_on",
         );
@@ -7570,7 +7514,7 @@ pub fn generate_split(
             Slice::S1,
             wi,
             text,
-            TargetSpec::Fixed(select_where("count(*)", "tasks", &filter)),
+            TargetSpec::Fixed(select_where("count(*)", "task", &filter)),
             !tmpl.contains("{when}"),
             "read_tasks_count_open",
         );
@@ -7587,7 +7531,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(format!(
                 "{} GROUP BY status",
-                select_cols("status, count(*)", "tasks")
+                select_cols("status, count(*)", "task")
             )),
             true,
             "read_tasks_count_status",
@@ -7605,7 +7549,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "*",
-                "tasks",
+                "task",
                 "status = 'open' ORDER BY due ASC",
             )),
             true,
@@ -7631,11 +7575,11 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::SelectMatch {
-                table: "tasks",
+                table: "task",
                 cols: "*",
                 kind: "task",
                 item: parent_tk.clone(),
-                template: "parent_task = ref({h})".to_owned(),
+                template: "parent_id = ref({h})".to_owned(),
                 fallback_ref_in_text: Some(surface.clone()),
             },
             "read_tasks_subtasks",
@@ -7651,11 +7595,7 @@ pub fn generate_split(
             Slice::S1,
             wi,
             text,
-            TargetSpec::Fixed(select_where(
-                "*",
-                "tasks",
-                "status = 'open' AND due IS NULL",
-            )),
+            TargetSpec::Fixed(select_where("*", "task", "status = 'open' AND due IS NULL")),
             true,
             "read_tasks_undated",
         );
@@ -7676,7 +7616,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "sum(value)",
-                "daily_figures",
+                "measurement",
                 &format!("metric = 'exercise_min' AND during('{when_ir}')"),
             )),
             "read_daily_exercise",
@@ -7711,7 +7651,7 @@ pub fn generate_split(
             Slice::S3,
             wi,
             text,
-            TargetSpec::Fixed(select_where("*", "daily_figures", &filter)),
+            TargetSpec::Fixed(select_where("*", "measurement", &filter)),
             "read_daily_latest_when",
         );
     }
@@ -7732,7 +7672,7 @@ pub fn generate_split(
             Slice::S3,
             wi,
             text,
-            TargetSpec::Fixed(select_where("avg(value)", "daily_figures", &filter)),
+            TargetSpec::Fixed(select_where("avg(value)", "measurement", &filter)),
             !tmpl.contains("{when}"),
             "read_daily_resting_hr",
         );
@@ -7754,7 +7694,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "day, value",
-                "daily_figures",
+                "measurement",
                 &format!("metric = '{m_key}' AND during('{when_ir}')"),
             )),
             "read_daily_series",
@@ -7782,7 +7722,7 @@ pub fn generate_split(
                 Slice::S3,
                 wi,
                 text,
-                TargetSpec::Fixed(select_where("*", "daily_figures", &filter)),
+                TargetSpec::Fixed(select_where("*", "measurement", &filter)),
                 fam,
             );
         }
@@ -7803,11 +7743,11 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::SelectMatch {
-                table: "photos",
+                table: "photo",
                 cols: "count(*)",
                 kind: "album",
                 item: alb.clone(),
-                template: "in_album = ref({h})".to_owned(),
+                template: "album_id = ref({h})".to_owned(),
                 fallback_ref_in_text: Some(alb.title),
             },
             "read_photos_count_album",
@@ -7829,9 +7769,9 @@ pub fn generate_split(
         let tmpl = pick_tmpl(bank, "read_photos_count_all", split, &mut rng);
         let text = fill(tmpl, &[("when", when_txt)]);
         let stmt = if tmpl.contains("{when}") {
-            select_where("count(*)", "photos", &format!("during('{when_ir}')"))
+            select_where("count(*)", "photo", &format!("during('{when_ir}')"))
         } else {
-            select_cols("count(*)", "photos")
+            select_cols("count(*)", "photo")
         };
         push_rep(
             &mut candidates,
@@ -7866,8 +7806,8 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Fixed(format!(
-                "{} ORDER BY taken DESC LIMIT {lim}",
-                select_cols("*", "photos")
+                "{} ORDER BY taken_at DESC LIMIT {lim}",
+                select_cols("*", "photo")
             )),
             !tmpl.contains("{n}"),
             "read_photos_latest",
@@ -7912,7 +7852,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::SelectMatch {
-                table: "photos",
+                table: "photo",
                 cols: "*",
                 kind: "person",
                 item,
@@ -7932,7 +7872,7 @@ pub fn generate_split(
             Slice::S1,
             wi,
             text,
-            TargetSpec::Fixed(select_where("*", "photos", "starred = true")),
+            TargetSpec::Fixed(select_where("*", "photo", "starred = true")),
             true,
             "read_photos_starred",
         );
@@ -7947,7 +7887,7 @@ pub fn generate_split(
             Slice::S1,
             wi,
             text,
-            TargetSpec::Fixed(select_where("*", "photos", "in_album IS NULL")),
+            TargetSpec::Fixed(select_where("*", "photo", "album_id IS NULL")),
             true,
             "read_photos_unfiled",
         );
@@ -7988,7 +7928,7 @@ pub fn generate_split(
             Slice::S2,
             wi,
             text,
-            TargetSpec::Fixed(select_where("*", "photos", &format!("during('{when_ir}')"))),
+            TargetSpec::Fixed(select_where("*", "photo", &format!("during('{when_ir}')"))),
             "read_photos_when",
         );
     }
@@ -8016,9 +7956,9 @@ pub fn generate_split(
         let tmpl = pick_tmpl(bank, "read_workouts_count", split, &mut rng);
         let text = fill(tmpl, &[("when", when_txt)]);
         let stmt = if tmpl.contains("{when}") {
-            select_where("count(*)", "workouts", &format!("during('{when_ir}')"))
+            select_where("count(*)", "workout", &format!("during('{when_ir}')"))
         } else {
-            select_cols("count(*)", "workouts")
+            select_cols("count(*)", "workout")
         };
         push_rep(
             &mut candidates,
@@ -8064,8 +8004,8 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Fixed(select_where(
-                "sum(distance)",
-                "workouts",
+                "sum(distance_m)",
+                "workout",
                 &format!("about({}) AND during('{when_ir}')", sq(wkind)),
             )),
             "read_workouts_kind_dist",
@@ -8106,7 +8046,7 @@ pub fn generate_split(
             Slice::S3,
             wi,
             text,
-            TargetSpec::Fixed(select_where("*", "workouts", &filter)),
+            TargetSpec::Fixed(select_where("*", "workout", &filter)),
             "read_workouts_kind_list",
         );
     }
@@ -8143,8 +8083,8 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Fixed(select_where(
-                "sum(moving)",
-                "workouts",
+                "sum(moving_s)",
+                "workout",
                 &format!("during('{when_ir}')"),
             )),
             "read_workouts_moving",
@@ -8166,7 +8106,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::SelectMatch {
-                table: "accounts",
+                table: "account",
                 cols: "balance",
                 kind: "account",
                 item: acct.clone(),
@@ -8192,7 +8132,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "sum(balance)",
-                "accounts",
+                "account",
                 &format!("type = '{t_code}'"),
             )),
             true,
@@ -8214,8 +8154,8 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Fixed(select_where(
-                "category, remaining",
-                "budgets",
+                "category_id, remaining",
+                "budget",
                 &format!("during('{m_canon}')"),
             )),
             "read_budgets_all_month",
@@ -8236,8 +8176,8 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Fixed(select_where(
-                "category, remaining",
-                "budgets",
+                "category_id, remaining",
+                "budget",
                 &format!("remaining < 0 AND during('{m_canon}')"),
             )),
             "read_budgets_over_all",
@@ -8260,9 +8200,9 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "avg(amount)",
-                "transactions",
+                "transaction",
                 &format!(
-                    "flow = 'spending' AND about({}) AND during('{m_canon}')",
+                    "flow = 'out' AND about({}) AND during('{m_canon}')",
                     sq(cat_ir)
                 ),
             )),
@@ -8286,9 +8226,9 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "*",
-                "transactions",
+                "transaction",
                 &format!(
-                    "flow = 'spending' AND NOT about({}) AND during('{m_canon}') ORDER BY amount DESC LIMIT 1",
+                    "flow = 'out' AND NOT about({}) AND during('{m_canon}') ORDER BY amount DESC LIMIT 1",
                     sq(cat_ir)
                 ),
             )),
@@ -8310,9 +8250,9 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Fixed(select_where(
-                "category, sum(amount)",
-                "transactions",
-                &format!("flow = 'spending' AND during('{m_canon}') GROUP BY category"),
+                "category_id, sum(amount)",
+                "transaction",
+                &format!("flow = 'out' AND during('{m_canon}') GROUP BY category_id"),
             )),
             "read_txn_group_category",
         );
@@ -8357,7 +8297,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "*",
-                "transactions",
+                "transaction",
                 &format!("during('{when_ir}')"),
             )),
             "read_txn_list_when",
@@ -8383,8 +8323,8 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Fixed(format!(
-                "{} ORDER BY posted DESC LIMIT {lim}",
-                select_cols("*", "transactions")
+                "{} ORDER BY posted_on DESC LIMIT {lim}",
+                select_cols("*", "transaction")
             )),
             true,
             "read_txn_latest",
@@ -8392,12 +8332,12 @@ pub fn generate_split(
     }
 
     for (fam, table, cnt_tr, cnt_ev) in [
-        ("read_unfiltered_people", "people", 80, 7),
-        ("read_unfiltered_events", "events", 60, 6),
-        ("read_unfiltered_transactions", "transactions", 55, 5),
-        ("read_unfiltered_budgets", "budgets", 60, 6),
-        ("read_unfiltered_documents", "documents", 55, 5),
-        ("read_unfiltered_daily_figures", "daily_figures", 45, 5),
+        ("read_unfiltered_people", "person", 80, 7),
+        ("read_unfiltered_events", "event", 60, 6),
+        ("read_unfiltered_transactions", "transaction", 55, 5),
+        ("read_unfiltered_budgets", "budget", 60, 6),
+        ("read_unfiltered_documents", "document", 55, 5),
+        ("read_unfiltered_daily_figures", "measurement", 45, 5),
     ] {
         for _ in 0..rc(cnt_tr, cnt_ev) {
             let wi = pick_w(&mut rng);
@@ -8428,7 +8368,7 @@ pub fn generate_split(
             &[("cat1", c1_t), ("cat2", c2_t), ("month", m_disp)],
         );
         let filter = format!(
-            "flow = 'spending' AND (about({}) OR about({})) AND during('{m_canon}') GROUP BY category",
+            "flow = 'out' AND (about({}) OR about({})) AND during('{m_canon}') GROUP BY category_id",
             sq(c1_ir),
             sq(c2_ir)
         );
@@ -8439,8 +8379,8 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Fixed(select_where(
-                "category, sum(amount)",
-                "transactions",
+                "category_id, sum(amount)",
+                "transaction",
                 &filter,
             )),
             "read_txn_or_cats_group",
@@ -8474,7 +8414,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "count(*)",
-                "transactions",
+                "transaction",
                 &format!("about({}) AND during('{m_canon}')", sq(shop)),
             )),
             "read_txn_shop_count",
@@ -8496,8 +8436,8 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "*",
-                "transactions",
-                &format!("category IS NULL AND during('{m_canon}')"),
+                "transaction",
+                &format!("category_id IS NULL AND during('{m_canon}')"),
             )),
             "read_txn_uncat_month",
         );
@@ -8630,7 +8570,7 @@ pub fn generate_split(
                     .collect();
                 (
                     "person",
-                    "people",
+                    "person",
                     people[rng.gen_range(people.len())].title.to_owned(),
                 )
             }
@@ -8638,7 +8578,7 @@ pub fn generate_split(
                 let tasks: Vec<_> = w.spec.tasks.iter().filter(|t| !t.trashed).collect();
                 (
                     "task",
-                    "tasks",
+                    "task",
                     tasks[rng.gen_range(tasks.len())].title.to_owned(),
                 )
             }
@@ -8646,7 +8586,7 @@ pub fn generate_split(
                 let notes: Vec<_> = w.spec.notes.iter().filter(|n| !n.trashed).collect();
                 (
                     "note",
-                    "notes",
+                    "note",
                     notes[rng.gen_range(notes.len())].title.to_owned(),
                 )
             }
@@ -8654,7 +8594,7 @@ pub fn generate_split(
                 let events: Vec<_> = w.spec.events.iter().filter(|e| !e.trashed).collect();
                 (
                     "event",
-                    "events",
+                    "event",
                     events[rng.gen_range(events.len())].title.to_owned(),
                 )
             }
@@ -8709,7 +8649,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "*",
-                "notes",
+                "note",
                 &format!("journal_on = at('{when_ir}')"),
             )),
             "read_journal_day",
@@ -8745,7 +8685,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::SelectMatch {
-                table: "notes",
+                table: "note",
                 cols: "*",
                 kind: "person",
                 item,
@@ -8771,11 +8711,11 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::SelectMatch {
-                table: "notes",
+                table: "note",
                 cols: "count(*)",
                 kind: "notebook",
                 item: nb.clone(),
-                template: "in_notebook = ref({h})".to_owned(),
+                template: "notebook_id = ref({h})".to_owned(),
                 fallback_ref_in_text: Some(nb.title),
             },
             "read_notes_count_nb",
@@ -8792,8 +8732,8 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Fixed(format!(
-                "{} ORDER BY created DESC LIMIT 1",
-                select_cols("*", "notes")
+                "{} ORDER BY created_at DESC LIMIT 1",
+                select_cols("*", "note")
             )),
             true,
             "read_notes_latest",
@@ -8812,7 +8752,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "*",
-                "people",
+                "person",
                 &format!("birthday IS NOT NULL ORDER BY birthday ASC LIMIT {lim}"),
             )),
             true,
@@ -8851,7 +8791,7 @@ pub fn generate_split(
                 wi,
                 text,
                 TargetSpec::SelectMatch {
-                    table: "people",
+                    table: "person",
                     cols: col,
                     kind: "person",
                     item,
@@ -8988,17 +8928,17 @@ pub fn generate_split(
             (
                 select_where(
                     "sum(amount)",
-                    "transactions",
+                    "transaction",
                     &format!(
-                        "flow = 'spending' AND about({}) AND during('{m1_c}')",
+                        "flow = 'out' AND about({}) AND during('{m1_c}')",
                         sq(cat_ir)
                     ),
                 ),
                 select_where(
                     "sum(amount)",
-                    "transactions",
+                    "transaction",
                     &format!(
-                        "flow = 'spending' AND about({}) AND during('{m2_c}')",
+                        "flow = 'out' AND about({}) AND during('{m2_c}')",
                         sq(cat_ir)
                     ),
                 ),
@@ -9007,13 +8947,13 @@ pub fn generate_split(
             (
                 select_where(
                     "sum(amount)",
-                    "transactions",
-                    &format!("flow = 'spending' AND during('{m1_c}')"),
+                    "transaction",
+                    &format!("flow = 'out' AND during('{m1_c}')"),
                 ),
                 select_where(
                     "sum(amount)",
-                    "transactions",
-                    &format!("flow = 'spending' AND during('{m2_c}')"),
+                    "transaction",
+                    &format!("flow = 'out' AND during('{m2_c}')"),
                 ),
             )
         };
@@ -9036,16 +8976,16 @@ pub fn generate_split(
         let text = fill(tmpl, &[("cat", cat_txt), ("month", m_disp)]);
         let q1 = select_where(
             "sum(amount)",
-            "transactions",
+            "transaction",
             &format!(
-                "flow = 'spending' AND about({}) AND during('{m_canon}')",
+                "flow = 'out' AND about({}) AND during('{m_canon}')",
                 sq(cat_ir)
             ),
         );
         let q2 = select_where(
             "sum(amount)",
-            "transactions",
-            &format!("flow = 'income' AND during('{m_canon}')"),
+            "transaction",
+            &format!("flow = 'in' AND during('{m_canon}')"),
         );
         push_s(
             &mut candidates,
@@ -9068,8 +9008,8 @@ pub fn generate_split(
             pick_tmpl(bank, "eval_workout_delta_months", split, &mut rng),
             &[("m1", m1_d), ("m2", m2_d)],
         );
-        let q1 = select_where("sum(distance)", "workouts", &format!("during('{m1_c}')"));
-        let q2 = select_where("sum(distance)", "workouts", &format!("during('{m2_c}')"));
+        let q1 = select_where("sum(distance_m)", "workout", &format!("during('{m1_c}')"));
+        let q2 = select_where("sum(distance_m)", "workout", &format!("during('{m2_c}')"));
         push_s(
             &mut candidates,
             &mut rng,
@@ -9219,17 +9159,17 @@ pub fn generate_split(
         let q1 = if tmpl.contains("{cat}") {
             select_where(
                 "sum(amount)",
-                "transactions",
+                "transaction",
                 &format!(
-                    "flow = 'spending' AND about({}) AND during('{when_ir}')",
+                    "flow = 'out' AND about({}) AND during('{when_ir}')",
                     sq(cat_ir)
                 ),
             )
         } else {
             select_where(
                 "sum(amount)",
-                "transactions",
-                &format!("flow = 'spending' AND during('{when_ir}')"),
+                "transaction",
+                &format!("flow = 'out' AND during('{when_ir}')"),
             )
         };
         push_s(
@@ -9342,7 +9282,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 col,
-                "people",
+                "person",
                 &format!("about({})", sq(w.spec.twin_first.as_str())),
             )),
             true,
@@ -9379,10 +9319,14 @@ pub fn generate_split(
             pick_tmpl(bank, "followup_pending_time", split, &mut rng),
             &[("time", tm_txt)],
         );
-        let prev = format!(
-            "do(event.propose(title={}, starts=at('tomorrow 14:00')))",
-            sq(ev)
-        );
+        let prev = write(
+            schema,
+            "event.add",
+            [
+                ("title", sq(ev)),
+                ("starts", "at('tomorrow 14:00')".to_owned()),
+            ],
+        )?;
         candidates.push(Candidate {
             slice: Slice::S7,
             world_idx: wi,
@@ -9398,7 +9342,7 @@ pub fn generate_split(
             pending: Some(format!("Add event \"{ev}\" tomorrow at 2:00 PM")),
             pending_proposal: Some(Proposal {
                 id: "p_ev".to_owned(),
-                op: "event.propose".to_owned(),
+                op: "event.add".to_owned(),
                 ready: true,
                 destructive: false,
                 calls: Vec::new(),
@@ -9412,10 +9356,14 @@ pub fn generate_split(
             extra_actions: Vec::new(),
             ocr_lines: Vec::new(),
             image_card: None,
-            target_builder: TargetSpec::Fixed(format!(
-                "do(event.propose(title={}, starts=at('tomorrow {tm_ir}')))",
-                sq(ev)
-            )),
+            target_builder: TargetSpec::Fixed(write(
+                schema,
+                "event.add",
+                [
+                    ("title", sq(ev)),
+                    ("starts", format!("at('tomorrow {tm_ir}')")),
+                ],
+            )?),
             allow_repeat_text: true,
             allow_typo: true,
             tag: "followup_time",
@@ -9430,7 +9378,11 @@ pub fn generate_split(
             pick_tmpl(bank, "followup_pending_due", split, &mut rng),
             &[("when", when_txt)],
         );
-        let prev = format!("do(task.add(title={}, due=at('today')))", sq(tk));
+        let prev = write(
+            schema,
+            "task.add",
+            [("title", sq(tk)), ("due", "at('today')".to_owned())],
+        )?;
         candidates.push(Candidate {
             slice: Slice::S7,
             world_idx: wi,
@@ -9460,10 +9412,11 @@ pub fn generate_split(
             extra_actions: Vec::new(),
             ocr_lines: Vec::new(),
             image_card: None,
-            target_builder: TargetSpec::Fixed(format!(
-                "do(task.add(title={}, due=at('{when_ir}')))",
-                sq(tk)
-            )),
+            target_builder: TargetSpec::Fixed(write(
+                schema,
+                "task.add",
+                [("title", sq(tk)), ("due", format!("at('{when_ir}')"))],
+            )?),
             allow_repeat_text: true,
             allow_typo: true,
             tag: "followup_task_due",
@@ -9485,11 +9438,15 @@ pub fn generate_split(
             pick_tmpl(bank, "followup_pending_amount", split, &mut rng),
             &[("amt", &raw_amt)],
         );
-        let prev = format!(
-            "do(transaction.add(title={}, amount='{}{old_val}'))",
-            sq(shop),
-            w.spec.currency_sym
-        );
+        let prev = write(
+            schema,
+            "transaction.add",
+            [
+                ("title", sq(shop)),
+                ("amount", old_val.to_string()),
+                ("flow", "out".to_owned()),
+            ],
+        )?;
         candidates.push(Candidate {
             slice: Slice::S7,
             world_idx: wi,
@@ -9525,11 +9482,15 @@ pub fn generate_split(
             extra_actions: Vec::new(),
             ocr_lines: Vec::new(),
             image_card: None,
-            target_builder: TargetSpec::Fixed(format!(
-                "do(transaction.add(title={}, amount={}))",
-                sq(shop),
-                sq(&clean_amt)
-            )),
+            target_builder: TargetSpec::Fixed(write(
+                schema,
+                "transaction.add",
+                [
+                    ("title", sq(shop)),
+                    ("amount", clean_amt),
+                    ("flow", "out".to_owned()),
+                ],
+            )?),
             allow_repeat_text: true,
             allow_typo: true,
             tag: "followup_txn_amt",
@@ -9547,7 +9508,11 @@ pub fn generate_split(
             pick_tmpl(bank, "followup_pending_title", split, &mut rng),
             &[("title", new_t)],
         );
-        let prev = format!("do(task.add(title={}, due=at('tomorrow')))", sq(old_t));
+        let prev = write(
+            schema,
+            "task.add",
+            [("title", sq(old_t)), ("due", "at('tomorrow')".to_owned())],
+        )?;
         candidates.push(Candidate {
             slice: Slice::S7,
             world_idx: wi,
@@ -9577,10 +9542,11 @@ pub fn generate_split(
             extra_actions: Vec::new(),
             ocr_lines: Vec::new(),
             image_card: None,
-            target_builder: TargetSpec::Fixed(format!(
-                "do(task.add(title={}, due=at('tomorrow')))",
-                sq(new_t)
-            )),
+            target_builder: TargetSpec::Fixed(write(
+                schema,
+                "task.add",
+                [("title", sq(new_t)), ("due", "at('tomorrow')".to_owned())],
+            )?),
             allow_repeat_text: true,
             allow_typo: true,
             tag: "followup_rename",
@@ -9614,17 +9580,17 @@ pub fn generate_split(
             0 => (
                 select_where(
                     "sum(amount)",
-                    "transactions",
+                    "transaction",
                     &format!(
-                        "flow = 'spending' AND about({}) AND during('{prev_ir}')",
+                        "flow = 'out' AND about({}) AND during('{prev_ir}')",
                         sq(cat_ir)
                     ),
                 ),
                 select_where(
                     "sum(amount)",
-                    "transactions",
+                    "transaction",
                     &format!(
-                        "flow = 'spending' AND about({}) AND during('{target_ir_when}')",
+                        "flow = 'out' AND about({}) AND during('{target_ir_when}')",
                         sq(cat_ir)
                     ),
                 ),
@@ -9633,21 +9599,25 @@ pub fn generate_split(
             1 => (
                 select_where(
                     "*",
-                    "budgets",
+                    "budget",
                     &format!("about({}) AND during('{prev_ir}')", sq(cat_ir)),
                 ),
                 select_where(
                     "*",
-                    "budgets",
+                    "budget",
                     &format!("about({}) AND during('{target_ir_when}')", sq(cat_ir)),
                 ),
                 format!("show my {cat_ir} budget for {prev_ir}"),
             ),
             _ => (
-                select_where("sum(distance)", "workouts", &format!("during('{prev_ir}')")),
                 select_where(
-                    "sum(distance)",
-                    "workouts",
+                    "sum(distance_m)",
+                    "workout",
+                    &format!("during('{prev_ir}')"),
+                ),
+                select_where(
+                    "sum(distance_m)",
+                    "workout",
                     &format!("during('{target_ir_when}')"),
                 ),
                 format!("how far did I work out in {prev_ir}"),
@@ -9681,7 +9651,7 @@ pub fn generate_split(
     for (fam, target, needs_undo, needs_pending, needs_focus, tag, cnt_tr, cnt_ev) in [
         (
             "followup_more",
-            "MORE()",
+            "MORE()".to_owned(),
             false,
             false,
             false,
@@ -9691,7 +9661,7 @@ pub fn generate_split(
         ),
         (
             "followup_undo",
-            "UNDO()",
+            "UNDO()".to_owned(),
             true,
             false,
             false,
@@ -9701,7 +9671,7 @@ pub fn generate_split(
         ),
         (
             "followup_cancel",
-            "CANCEL()",
+            "CANCEL()".to_owned(),
             false,
             true,
             false,
@@ -9711,7 +9681,7 @@ pub fn generate_split(
         ),
         (
             "followup_focus_complete",
-            "do(task.complete(id=ref(it)))",
+            write(schema, "task.complete", [("id", "ref(it)".to_owned())])?,
             false,
             false,
             true,
@@ -9721,7 +9691,7 @@ pub fn generate_split(
         ),
         (
             "followup_focus_star",
-            "do(flag.set/starred(id=ref(it)))",
+            write(schema, "flag.set/starred", [("id", "ref(it)".to_owned())])?,
             false,
             false,
             true,
@@ -9731,7 +9701,7 @@ pub fn generate_split(
         ),
         (
             "followup_focus_trash",
-            "do(entity.trash(id=ref(it)))",
+            write(schema, "entity.trash", [("id", "ref(it)".to_owned())])?,
             false,
             false,
             true,
@@ -9758,7 +9728,7 @@ pub fn generate_split(
                     None
                 },
                 prev_stmt: if !needs_undo && !needs_pending && !needs_focus {
-                    Some(select_where("*", "tasks", "status = 'open'"))
+                    Some(select_where("*", "task", "status = 'open'"))
                 } else {
                     None
                 },
@@ -9818,26 +9788,32 @@ pub fn generate_split(
     for (fam, target_ir, anchor_date) in [
         (
             "bulk_cancel_tomorrow",
-            format!(
-                "do(event.cancel(id={}))",
-                subquery_ids("events", Some("during('tomorrow')"))
-            ),
+            write(
+                schema,
+                "event.cancel",
+                [("id", subquery_ids("event", Some("during('tomorrow')")))],
+            )?,
             Date::constant(2026, 6, 17),
         ),
         (
             "bulk_star_overdue",
-            format!(
-                "do(flag.set/starred(id={}))",
-                subquery_ids("tasks", Some("status = 'open' AND during('overdue')"))
-            ),
+            write(
+                schema,
+                "flag.set/starred",
+                [(
+                    "id",
+                    subquery_ids("task", Some("status = 'open' AND during('overdue')")),
+                )],
+            )?,
             Date::constant(2026, 6, 15),
         ),
         (
             "bulk_trash_done",
-            format!(
-                "do(entity.trash(id={}))",
-                subquery_ids("tasks", Some("status = 'completed'"))
-            ),
+            write(
+                schema,
+                "entity.trash",
+                [("id", subquery_ids("task", Some("status = 'done'")))],
+            )?,
             Date::constant(2026, 6, 15),
         ),
     ] {
@@ -9910,11 +9886,16 @@ pub fn generate_split(
                     extra_actions: Vec::new(),
                     ocr_lines: lines,
                     image_card: Some((CardKind::Receipt, format!("RECEIPT {shop}"))),
-                    target_builder: TargetSpec::Fixed(format!(
-                        "do(transaction.add(title={}, amount={}, posted_on=at('{dt}')))",
-                        sq(shop),
-                        sq(&amt)
-                    )),
+                    target_builder: TargetSpec::Fixed(write(
+                        schema,
+                        "transaction.add",
+                        [
+                            ("title", sq(shop)),
+                            ("amount", base_val.to_string()),
+                            ("flow", "out".to_owned()),
+                            ("posted_on", format!("at('{dt}')")),
+                        ],
+                    )?),
                     allow_repeat_text: true,
                     allow_typo: false,
                     tag: "vision_receipt",
@@ -9932,12 +9913,40 @@ pub fn generate_split(
                 .collect();
                 let text = pick_tmpl(bank, "vision_contact", split, &mut rng).to_owned();
                 candidates.push(Candidate {
-                    slice: Slice::S10, world_idx: wi, anchor: random_anchor(&mut rng), hour: 14, minute: 0,
-                    user_text: text, prev_ask: None, prev_stmt: None, prev_results: Vec::new(), prev_val: None,
-                    focus: None, pending: None, pending_proposal: None, undo: None,
-                    extra_actions: Vec::new(), ocr_lines: lines, image_card: Some((CardKind::BusinessCard, name.to_owned())),
-                    target_builder: TargetSpec::Fixed(format!("do(person.add(title={}), person.save_contact_point(id=$1, kind='phone', value={}))", sq(name), sq(phone))),
-                    allow_repeat_text: true, allow_typo: false, tag: "vision_contact",
+                    slice: Slice::S10,
+                    world_idx: wi,
+                    anchor: random_anchor(&mut rng),
+                    hour: 14,
+                    minute: 0,
+                    user_text: text,
+                    prev_ask: None,
+                    prev_stmt: None,
+                    prev_results: Vec::new(),
+                    prev_val: None,
+                    focus: None,
+                    pending: None,
+                    pending_proposal: None,
+                    undo: None,
+                    extra_actions: Vec::new(),
+                    ocr_lines: lines,
+                    image_card: Some((CardKind::BusinessCard, name.to_owned())),
+                    target_builder: TargetSpec::MultiDo(vec![
+                        StepSpec {
+                            op: "person.add",
+                            args: vec![ArgSpec::Raw("title", sq(name))],
+                        },
+                        StepSpec {
+                            op: "person.save_contact_point",
+                            args: vec![
+                                ArgSpec::Raw("id", "$1".to_owned()),
+                                ArgSpec::Raw("kind", "'phone'".to_owned()),
+                                ArgSpec::Raw("value", sq(phone)),
+                            ],
+                        },
+                    ]),
+                    allow_repeat_text: true,
+                    allow_typo: false,
+                    tag: "vision_contact",
                 });
             }
             2 => {
@@ -9966,11 +9975,11 @@ pub fn generate_split(
                     extra_actions: Vec::new(),
                     ocr_lines: vec![body.clone()],
                     image_card: Some((CardKind::NoteCard, net.to_owned())),
-                    target_builder: TargetSpec::Fixed(format!(
-                        "do(note.create(title={}, body={}))",
-                        sq(&format!("{net} Wifi")),
-                        sq(&body)
-                    )),
+                    target_builder: TargetSpec::Fixed(write(
+                        schema,
+                        "note.add",
+                        [("title", sq(&format!("{net} Wifi"))), ("body", sq(&body))],
+                    )?),
                     allow_repeat_text: true,
                     allow_typo: false,
                     tag: "vision_wifi",
@@ -9999,10 +10008,14 @@ pub fn generate_split(
                     extra_actions: Vec::new(),
                     ocr_lines: lines,
                     image_card: Some((CardKind::AppointmentCard, appt.to_owned())),
-                    target_builder: TargetSpec::Fixed(format!(
-                        "do(event.propose(title={}, starts=at('tomorrow {tm_ir}')))",
-                        sq(appt)
-                    )),
+                    target_builder: TargetSpec::Fixed(write(
+                        schema,
+                        "event.add",
+                        [
+                            ("title", sq(appt)),
+                            ("starts", format!("at('tomorrow {tm_ir}')")),
+                        ],
+                    )?),
                     allow_repeat_text: true,
                     allow_typo: false,
                     tag: "vision_appt",
@@ -10013,17 +10026,14 @@ pub fn generate_split(
 
     for i in 0..rc(420, 30) {
         let wi = pick_w(&mut rng);
-        let (pair, card) = s11_card_set(split, i, &mut rng);
-        let Some((text, target)) = pair.split_once('\u{0}') else {
-            continue;
-        };
+        let (text, card, target) = s11_card_set(split, i, &mut rng)?;
         candidates.push(Candidate {
             slice: Slice::S11,
             world_idx: wi,
             anchor: random_anchor(&mut rng),
             hour: 10,
             minute: 0,
-            user_text: text.to_owned(),
+            user_text: text,
             prev_ask: None,
             prev_stmt: None,
             prev_results: Vec::new(),
@@ -10035,7 +10045,7 @@ pub fn generate_split(
             extra_actions: vec![card],
             ocr_lines: Vec::new(),
             image_card: None,
-            target_builder: TargetSpec::Fixed(target.to_owned()),
+            target_builder: TargetSpec::Fixed(target),
             allow_repeat_text: true,
             allow_typo: false,
             tag: "s11",
@@ -10044,17 +10054,14 @@ pub fn generate_split(
 
     for _ in 0..rc(95, 26) {
         let wi = pick_w(&mut rng);
-        let (pair, card) = s11_card_set(split, 3, &mut rng);
-        let Some((text, target)) = pair.split_once('\u{0}') else {
-            continue;
-        };
+        let (text, card, target) = s11_card_set(split, 3, &mut rng)?;
         candidates.push(Candidate {
             slice: Slice::S11,
             world_idx: wi,
             anchor: random_anchor(&mut rng),
             hour: 10,
             minute: 0,
-            user_text: text.to_owned(),
+            user_text: text,
             prev_ask: None,
             prev_stmt: None,
             prev_results: Vec::new(),
@@ -10066,7 +10073,7 @@ pub fn generate_split(
             extra_actions: vec![card],
             ocr_lines: Vec::new(),
             image_card: None,
-            target_builder: TargetSpec::Fixed(target.to_owned()),
+            target_builder: TargetSpec::Fixed(target),
             allow_repeat_text: true,
             allow_typo: false,
             tag: "s11_pet_care",
@@ -10093,7 +10100,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::SelectMatch {
-                table: "documents",
+                table: "document",
                 cols: "*",
                 kind: "document",
                 item: menu_item,
@@ -10125,7 +10132,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::SelectMatch {
-                table: "documents",
+                table: "document",
                 cols: "*",
                 kind: "document",
                 item: itin_item,
@@ -10158,7 +10165,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::SelectMatch {
-                table: "documents",
+                table: "document",
                 cols: "*",
                 kind: "document",
                 item: doc_item,
@@ -10210,7 +10217,7 @@ pub fn generate_split(
             image_card: None,
             target_builder: TargetSpec::Fixed(select_where(
                 "*",
-                "notes",
+                "note",
                 &format!("journal_on = at('{when_ir}')"),
             )),
             allow_repeat_text: true,
@@ -10264,7 +10271,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "event.propose",
+                op: "event.add",
                 args: vec![
                     ArgSpec::Raw("title", sq(ev_title)),
                     ArgSpec::Raw("starts", format!("at('{when_ir} {tm_ir}')")),
@@ -10388,7 +10395,7 @@ pub fn generate_split(
                         item: nt_item,
                         fallback_name: Some(nt.title.clone()),
                     },
-                    ArgSpec::Raw("items", format!("[{}, {}]", sq(it1), sq(it2))),
+                    ArgSpec::Raw("items", writes::items([it1, it2])),
                 ],
             },
             "contrast_fact_write_shopping",
@@ -10483,7 +10490,8 @@ pub fn generate_split(
                 op: "transaction.add",
                 args: vec![
                     ArgSpec::Raw("title", sq(shop)),
-                    ArgSpec::Raw("amount", sq(&clean_amt)),
+                    ArgSpec::Raw("amount", clean_amt),
+                    ArgSpec::Raw("flow", "out".to_owned()),
                     ArgSpec::Raw("posted_on", format!("at('{when_ir}')")),
                     ArgSpec::EntityRef {
                         field: "account_id",
@@ -10537,7 +10545,8 @@ pub fn generate_split(
                     op: "transaction.add",
                     args: vec![
                         ArgSpec::Raw("title", sq(shop)),
-                        ArgSpec::Raw("amount", sq(&clean_amt)),
+                        ArgSpec::Raw("amount", clean_amt),
+                        ArgSpec::Raw("flow", "out".to_owned()),
                     ],
                 },
                 StepSpec {
@@ -10591,11 +10600,11 @@ pub fn generate_split(
             Slice::S4,
             wi,
             text,
-            TargetSpec::Fixed(format!(
-                "do(transaction.edit(id=ref({}), amount={}))",
-                sq(shop),
-                sq(&clean_amt)
-            )),
+            TargetSpec::Fixed(write(
+                schema,
+                "transaction.edit",
+                [("id", format!("ref({})", sq(shop))), ("amount", clean_amt)],
+            )?),
             "ambiguous_payment_edit",
         );
     }
@@ -10632,7 +10641,11 @@ pub fn generate_split(
             Slice::S4,
             wi,
             text,
-            TargetSpec::Fixed(format!("do(event.cancel(id=ref({})))", sq(ev))),
+            TargetSpec::Fixed(write(
+                schema,
+                "event.cancel",
+                [("id", format!("ref({})", sq(ev)))],
+            )?),
             true,
             "ambiguous_event_cancel",
         );
@@ -10829,10 +10842,15 @@ pub fn generate_split(
                 Slice::S4,
                 wi,
                 text,
-                TargetSpec::Fixed(format!(
-                    "do(touch.log(people=ref({}), kind={kind_enum}, starts=at('{when_ir}')))",
-                    sq(twin)
-                )),
+                TargetSpec::Fixed(write(
+                    schema,
+                    "touch.add",
+                    [
+                        ("people", format!("ref({})", sq(twin))),
+                        ("kind", kind_enum.to_string()),
+                        ("starts", format!("at('{when_ir}')")),
+                    ],
+                )?),
                 true,
                 "twin_write",
             );
@@ -10879,11 +10897,15 @@ pub fn generate_split(
                 Slice::S4,
                 wi,
                 text,
-                TargetSpec::Fixed(format!(
-                    "do(event.propose(title={}, starts=at('{when_ir} {tm_ir}'), guests=ref({})))",
-                    sq(&ev_title),
-                    sq(twin)
-                )),
+                TargetSpec::Fixed(write(
+                    schema,
+                    "event.add",
+                    [
+                        ("title", sq(&ev_title)),
+                        ("starts", format!("at('{when_ir} {tm_ir}')")),
+                        ("guests", format!("ref({})", sq(twin))),
+                    ],
+                )?),
                 true,
                 "twin_write",
             );
@@ -10899,10 +10921,14 @@ pub fn generate_split(
         );
         if rng.gen_range(2) == 0 {
             let ev = *pick(new_events, &mut rng);
-            let prev = format!(
-                "do(event.propose(title={}, starts=at('tomorrow 14:00')))",
-                sq(ev)
-            );
+            let prev = write(
+                schema,
+                "event.add",
+                [
+                    ("title", sq(ev)),
+                    ("starts", "at('tomorrow 14:00')".to_owned()),
+                ],
+            )?;
             candidates.push(Candidate {
                 slice: Slice::S7,
                 world_idx: wi,
@@ -10918,7 +10944,7 @@ pub fn generate_split(
                 pending: Some(format!("Add event \"{ev}\" tomorrow at 2:00 PM")),
                 pending_proposal: Some(Proposal {
                     id: "mt_ev_t".to_owned(),
-                    op: "event.propose".to_owned(),
+                    op: "event.add".to_owned(),
                     ready: true,
                     destructive: false,
                     calls: Vec::new(),
@@ -10932,17 +10958,28 @@ pub fn generate_split(
                 extra_actions: Vec::new(),
                 ocr_lines: Vec::new(),
                 image_card: None,
-                target_builder: TargetSpec::Fixed(format!(
-                    "do(event.propose(title={}, starts=at('tomorrow {tm_ir}')))",
-                    sq(ev)
-                )),
+                target_builder: TargetSpec::Fixed(write(
+                    schema,
+                    "event.add",
+                    [
+                        ("title", sq(ev)),
+                        ("starts", format!("at('tomorrow {tm_ir}')")),
+                    ],
+                )?),
                 allow_repeat_text: true,
                 allow_typo: true,
                 tag: "mt_pending_fix_time",
             });
         } else {
             let tk = *pick(new_tasks, &mut rng);
-            let prev = format!("do(task.add(title={}, due=at('tomorrow 15:00')))", sq(tk));
+            let prev = write(
+                schema,
+                "task.add",
+                [
+                    ("title", sq(tk)),
+                    ("due", "at('tomorrow 15:00')".to_owned()),
+                ],
+            )?;
             candidates.push(Candidate {
                 slice: Slice::S7,
                 world_idx: wi,
@@ -10972,10 +11009,14 @@ pub fn generate_split(
                 extra_actions: Vec::new(),
                 ocr_lines: Vec::new(),
                 image_card: None,
-                target_builder: TargetSpec::Fixed(format!(
-                    "do(task.add(title={}, due=at('tomorrow {tm_ir}')))",
-                    sq(tk)
-                )),
+                target_builder: TargetSpec::Fixed(write(
+                    schema,
+                    "task.add",
+                    [
+                        ("title", sq(tk)),
+                        ("due", format!("at('tomorrow {tm_ir}')")),
+                    ],
+                )?),
                 allow_repeat_text: true,
                 allow_typo: true,
                 tag: "mt_pending_fix_time",
@@ -10992,10 +11033,14 @@ pub fn generate_split(
         );
         if rng.gen_range(2) == 0 {
             let ev = *pick(new_events, &mut rng);
-            let prev = format!(
-                "do(event.propose(title={}, starts=at('today 10:00')))",
-                sq(ev)
-            );
+            let prev = write(
+                schema,
+                "event.add",
+                [
+                    ("title", sq(ev)),
+                    ("starts", "at('today 10:00')".to_owned()),
+                ],
+            )?;
             candidates.push(Candidate {
                 slice: Slice::S7,
                 world_idx: wi,
@@ -11011,7 +11056,7 @@ pub fn generate_split(
                 pending: Some(format!("Add event \"{ev}\" today at 10:00 AM")),
                 pending_proposal: Some(Proposal {
                     id: "mt_ev_d".to_owned(),
-                    op: "event.propose".to_owned(),
+                    op: "event.add".to_owned(),
                     ready: true,
                     destructive: false,
                     calls: Vec::new(),
@@ -11025,17 +11070,25 @@ pub fn generate_split(
                 extra_actions: Vec::new(),
                 ocr_lines: Vec::new(),
                 image_card: None,
-                target_builder: TargetSpec::Fixed(format!(
-                    "do(event.propose(title={}, starts=at('{when_ir} 10:00')))",
-                    sq(ev)
-                )),
+                target_builder: TargetSpec::Fixed(write(
+                    schema,
+                    "event.add",
+                    [
+                        ("title", sq(ev)),
+                        ("starts", format!("at('{when_ir} 10:00')")),
+                    ],
+                )?),
                 allow_repeat_text: true,
                 allow_typo: true,
                 tag: "mt_pending_fix_date",
             });
         } else {
             let tk = *pick(new_tasks, &mut rng);
-            let prev = format!("do(task.add(title={}, due=at('today')))", sq(tk));
+            let prev = write(
+                schema,
+                "task.add",
+                [("title", sq(tk)), ("due", "at('today')".to_owned())],
+            )?;
             candidates.push(Candidate {
                 slice: Slice::S7,
                 world_idx: wi,
@@ -11065,10 +11118,11 @@ pub fn generate_split(
                 extra_actions: Vec::new(),
                 ocr_lines: Vec::new(),
                 image_card: None,
-                target_builder: TargetSpec::Fixed(format!(
-                    "do(task.add(title={}, due=at('{when_ir}')))",
-                    sq(tk)
-                )),
+                target_builder: TargetSpec::Fixed(write(
+                    schema,
+                    "task.add",
+                    [("title", sq(tk)), ("due", format!("at('{when_ir}')"))],
+                )?),
                 allow_repeat_text: true,
                 allow_typo: true,
                 tag: "mt_pending_fix_date",
@@ -11091,11 +11145,15 @@ pub fn generate_split(
             pick_tmpl(bank, "mt_pending_fix_amount", split, &mut rng),
             &[("amt", raw_amt.as_str())],
         );
-        let prev = format!(
-            "do(transaction.add(title={}, amount='{}{old_val}'))",
-            sq(shop),
-            w.spec.currency_sym
-        );
+        let prev = write(
+            schema,
+            "transaction.add",
+            [
+                ("title", sq(shop)),
+                ("amount", old_val.to_string()),
+                ("flow", "out".to_owned()),
+            ],
+        )?;
         candidates.push(Candidate {
             slice: Slice::S7,
             world_idx: wi,
@@ -11131,11 +11189,15 @@ pub fn generate_split(
             extra_actions: Vec::new(),
             ocr_lines: Vec::new(),
             image_card: None,
-            target_builder: TargetSpec::Fixed(format!(
-                "do(transaction.add(title={}, amount={}))",
-                sq(shop),
-                sq(&clean_amt)
-            )),
+            target_builder: TargetSpec::Fixed(write(
+                schema,
+                "transaction.add",
+                [
+                    ("title", sq(shop)),
+                    ("amount", clean_amt),
+                    ("flow", "out".to_owned()),
+                ],
+            )?),
             allow_repeat_text: true,
             allow_typo: true,
             tag: "mt_pending_fix_amount",
@@ -11154,10 +11216,14 @@ pub fn generate_split(
                 pick_tmpl(bank, "mt_pending_fix_title", split, &mut rng),
                 &[("new_title", new_ev)],
             );
-            let prev = format!(
-                "do(event.propose(title={}, starts=at('tomorrow 10:00')))",
-                sq(old_ev)
-            );
+            let prev = write(
+                schema,
+                "event.add",
+                [
+                    ("title", sq(old_ev)),
+                    ("starts", "at('tomorrow 10:00')".to_owned()),
+                ],
+            )?;
             candidates.push(Candidate {
                 slice: Slice::S7,
                 world_idx: wi,
@@ -11173,7 +11239,7 @@ pub fn generate_split(
                 pending: Some(format!("Add event \"{old_ev}\" tomorrow at 10:00 AM")),
                 pending_proposal: Some(Proposal {
                     id: "mt_ev_ttl".to_owned(),
-                    op: "event.propose".to_owned(),
+                    op: "event.add".to_owned(),
                     ready: true,
                     destructive: false,
                     calls: Vec::new(),
@@ -11187,10 +11253,14 @@ pub fn generate_split(
                 extra_actions: Vec::new(),
                 ocr_lines: Vec::new(),
                 image_card: None,
-                target_builder: TargetSpec::Fixed(format!(
-                    "do(event.propose(title={}, starts=at('tomorrow 10:00')))",
-                    sq(new_ev)
-                )),
+                target_builder: TargetSpec::Fixed(write(
+                    schema,
+                    "event.add",
+                    [
+                        ("title", sq(new_ev)),
+                        ("starts", "at('tomorrow 10:00')".to_owned()),
+                    ],
+                )?),
                 allow_repeat_text: true,
                 allow_typo: true,
                 tag: "mt_pending_fix_title",
@@ -11205,7 +11275,11 @@ pub fn generate_split(
                 pick_tmpl(bank, "mt_pending_fix_title", split, &mut rng),
                 &[("new_title", new_t)],
             );
-            let prev = format!("do(task.add(title={}, due=at('tomorrow')))", sq(old_t));
+            let prev = write(
+                schema,
+                "task.add",
+                [("title", sq(old_t)), ("due", "at('tomorrow')".to_owned())],
+            )?;
             candidates.push(Candidate {
                 slice: Slice::S7,
                 world_idx: wi,
@@ -11235,10 +11309,11 @@ pub fn generate_split(
                 extra_actions: Vec::new(),
                 ocr_lines: Vec::new(),
                 image_card: None,
-                target_builder: TargetSpec::Fixed(format!(
-                    "do(task.add(title={}, due=at('tomorrow')))",
-                    sq(new_t)
-                )),
+                target_builder: TargetSpec::Fixed(write(
+                    schema,
+                    "task.add",
+                    [("title", sq(new_t)), ("due", "at('tomorrow')".to_owned())],
+                )?),
                 allow_repeat_text: true,
                 allow_typo: true,
                 tag: "mt_pending_fix_title",
@@ -11258,7 +11333,15 @@ pub fn generate_split(
             pick_tmpl(bank, "mt_pending_fix_account", split, &mut rng),
             &[("acct", acct.title.as_str())],
         );
-        let prev = format!("do(transaction.add(title={}, amount={amt_s}))", sq(shop));
+        let prev = write(
+            schema,
+            "transaction.add",
+            [
+                ("title", sq(shop)),
+                ("amount", amt_s.clone()),
+                ("flow", "out".to_owned()),
+            ],
+        )?;
         candidates.push(Candidate {
             slice: Slice::S7,
             world_idx: wi,
@@ -11293,6 +11376,7 @@ pub fn generate_split(
                 args: vec![
                     ArgSpec::Raw("title", sq(shop)),
                     ArgSpec::Raw("amount", amt_s),
+                    ArgSpec::Raw("flow", "out".to_owned()),
                     ArgSpec::ListRef {
                         field: "account_id",
                         kind: "account",
@@ -11334,17 +11418,17 @@ pub fn generate_split(
             0 => (
                 select_where(
                     "sum(amount)",
-                    "transactions",
+                    "transaction",
                     &format!(
-                        "flow = 'spending' AND about({}) AND during('{prev_ir}')",
+                        "flow = 'out' AND about({}) AND during('{prev_ir}')",
                         sq(cat_ir)
                     ),
                 ),
                 select_where(
                     "sum(amount)",
-                    "transactions",
+                    "transaction",
                     &format!(
-                        "flow = 'spending' AND about({}) AND during('{target_ir_when}')",
+                        "flow = 'out' AND about({}) AND during('{target_ir_when}')",
                         sq(cat_ir)
                     ),
                 ),
@@ -11353,21 +11437,28 @@ pub fn generate_split(
             1 => (
                 select_where(
                     "remaining",
-                    "budgets",
-                    &format!("category = {} AND during('{prev_ir}')", sq(cat_ir)),
+                    "budget",
+                    &format!("category_id = ref({}) AND during('{prev_ir}')", sq(cat_ir)),
                 ),
                 select_where(
                     "remaining",
-                    "budgets",
-                    &format!("category = {} AND during('{target_ir_when}')", sq(cat_ir)),
+                    "budget",
+                    &format!(
+                        "category_id = ref({}) AND during('{target_ir_when}')",
+                        sq(cat_ir)
+                    ),
                 ),
                 format!("{cat_ir} budget remaining for {prev_ir}"),
             ),
             _ => (
-                select_where("sum(distance)", "workouts", &format!("during('{prev_ir}')")),
                 select_where(
-                    "sum(distance)",
-                    "workouts",
+                    "sum(distance_m)",
+                    "workout",
+                    &format!("during('{prev_ir}')"),
+                ),
+                select_where(
+                    "sum(distance_m)",
+                    "workout",
                     &format!("during('{target_ir_when}')"),
                 ),
                 format!("total workout distance in {prev_ir}"),
@@ -11406,25 +11497,25 @@ pub fn generate_split(
             (
                 select_where(
                     "sum(amount)",
-                    "transactions",
+                    "transaction",
                     &format!(
-                        "flow = 'spending' AND about({}) AND (during('this month') OR during('last month'))",
+                        "flow = 'out' AND about({}) AND (during('this month') OR during('last month'))",
                         sq(cat_ir)
                     ),
                 ),
                 select_where(
                     "sum(amount)",
-                    "transactions",
+                    "transaction",
                     &format!(
-                        "flow = 'spending' AND about({}) AND during('this month')",
+                        "flow = 'out' AND about({}) AND during('this month')",
                         sq(cat_ir)
                     ),
                 ),
                 select_where(
                     "sum(amount)",
-                    "transactions",
+                    "transaction",
                     &format!(
-                        "flow = 'spending' AND about({}) AND during('last month')",
+                        "flow = 'out' AND about({}) AND during('last month')",
                         sq(cat_ir)
                     ),
                 ),
@@ -11433,12 +11524,12 @@ pub fn generate_split(
         } else {
             (
                 select_where(
-                    "sum(distance)",
-                    "workouts",
+                    "sum(distance_m)",
+                    "workout",
                     "(during('this month') OR during('last month'))",
                 ),
-                select_where("sum(distance)", "workouts", "during('this month')"),
-                select_where("sum(distance)", "workouts", "during('last month')"),
+                select_where("sum(distance_m)", "workout", "during('this month')"),
+                select_where("sum(distance_m)", "workout", "during('last month')"),
                 "workout distance this month vs last month".to_owned(),
             )
         };
@@ -11485,17 +11576,17 @@ pub fn generate_split(
             0 => (
                 select_where(
                     "sum(amount)",
-                    "transactions",
+                    "transaction",
                     &format!(
-                        "flow = 'spending' AND about({}) AND during('{m_canon}')",
+                        "flow = 'out' AND about({}) AND during('{m_canon}')",
                         sq(old_cat)
                     ),
                 ),
                 select_where(
                     "sum(amount)",
-                    "transactions",
+                    "transaction",
                     &format!(
-                        "flow = 'spending' AND about({}) AND during('{m_canon}')",
+                        "flow = 'out' AND about({}) AND during('{m_canon}')",
                         sq(new_cat_ir)
                     ),
                 ),
@@ -11504,17 +11595,17 @@ pub fn generate_split(
             1 => (
                 select_where(
                     "*",
-                    "transactions",
+                    "transaction",
                     &format!(
-                        "flow = 'spending' AND about({}) AND during('{m_canon}')",
+                        "flow = 'out' AND about({}) AND during('{m_canon}')",
                         sq(old_cat)
                     ),
                 ),
                 select_where(
                     "*",
-                    "transactions",
+                    "transaction",
                     &format!(
-                        "flow = 'spending' AND about({}) AND during('{m_canon}')",
+                        "flow = 'out' AND about({}) AND during('{m_canon}')",
                         sq(new_cat_ir)
                     ),
                 ),
@@ -11523,13 +11614,16 @@ pub fn generate_split(
             _ => (
                 select_where(
                     "remaining",
-                    "budgets",
-                    &format!("category = {} AND during('{m_canon}')", sq(old_cat)),
+                    "budget",
+                    &format!("category_id = ref({}) AND during('{m_canon}')", sq(old_cat)),
                 ),
                 select_where(
                     "remaining",
-                    "budgets",
-                    &format!("category = {} AND during('{m_canon}')", sq(new_cat_ir)),
+                    "budget",
+                    &format!(
+                        "category_id = ref({}) AND during('{m_canon}')",
+                        sq(new_cat_ir)
+                    ),
                 ),
                 format!("{old_cat} budget left for {m_canon}"),
             ),
@@ -11589,41 +11683,41 @@ pub fn generate_split(
         );
         let (table, pred_col, prev_stmt, prev_ask) = match rng.gen_range(4) {
             0 => (
-                "events",
+                "event",
                 "with_person = ref({h})",
                 select_where(
                     "*",
-                    "events",
+                    "event",
                     &format!("with_person = ref({})", sq(&p_old.title)),
                 ),
                 format!("events with {}", p_old.title),
             ),
             1 => (
-                "notes",
+                "note",
                 "about_person = ref({h})",
                 select_where(
                     "*",
-                    "notes",
+                    "note",
                     &format!("about_person = ref({})", sq(&p_old.title)),
                 ),
                 format!("notes about {}", p_old.title),
             ),
             2 => (
-                "tasks",
+                "task",
                 "about_person = ref({h})",
                 select_where(
                     "*",
-                    "tasks",
+                    "task",
                     &format!("about_person = ref({})", sq(&p_old.title)),
                 ),
                 format!("tasks about {}", p_old.title),
             ),
             _ => (
-                "photos",
+                "photo",
                 "with_person = ref({h})",
                 select_where(
                     "*",
-                    "photos",
+                    "photo",
                     &format!("with_person = ref({})", sq(&p_old.title)),
                 ),
                 format!("photos with {}", p_old.title),
@@ -11676,7 +11770,7 @@ pub fn generate_split(
             let events: Vec<_> = w.spec.events.iter().filter(|e| !e.trashed).collect();
             (
                 "event",
-                "events",
+                "event",
                 events[rng.gen_range(events.len())].title.clone(),
             )
         } else if low.contains("number")
@@ -11695,7 +11789,7 @@ pub fn generate_split(
                 .collect();
             (
                 "person",
-                "people",
+                "person",
                 people[rng.gen_range(people.len())].title.clone(),
             )
         } else if low.contains("due")
@@ -11706,7 +11800,7 @@ pub fn generate_split(
             let tasks: Vec<_> = w.spec.tasks.iter().filter(|t| !t.trashed).collect();
             (
                 "task",
-                "tasks",
+                "task",
                 tasks[rng.gen_range(tasks.len())].title.clone(),
             )
         } else if low.contains("checklist")
@@ -11718,7 +11812,7 @@ pub fn generate_split(
             let notes: Vec<_> = w.spec.notes.iter().filter(|n| !n.trashed).collect();
             (
                 "note",
-                "notes",
+                "note",
                 notes[rng.gen_range(notes.len())].title.clone(),
             )
         } else if low.contains("folder")
@@ -11730,13 +11824,13 @@ pub fn generate_split(
             let docs: Vec<_> = w.spec.docs.iter().filter(|d| !d.trashed).collect();
             (
                 "document",
-                "documents",
+                "document",
                 docs[rng.gen_range(docs.len())].title.clone(),
             )
         } else if low.contains("album") || low.contains("photo") || low.contains("picture") {
             (
                 "photo",
-                "photos",
+                "photo",
                 w.entities.photo_ids[rng.gen_range(w.entities.photo_ids.len())]
                     .title
                     .clone(),
@@ -11745,7 +11839,7 @@ pub fn generate_split(
             let events: Vec<_> = w.spec.events.iter().filter(|e| !e.trashed).collect();
             (
                 "event",
-                "events",
+                "event",
                 events[rng.gen_range(events.len())].title.clone(),
             )
         };
@@ -11961,10 +12055,7 @@ pub fn generate_split(
                 ("cat2", &sp.cat2_title),
             ],
         );
-        let parts_str = format!(
-            "{}: {}, {}: {}",
-            sp.cat1_title, sp.amt1, sp.cat2_title, sp.amt2
-        );
+        let splits = sp.splits();
         push_s(
             &mut candidates,
             &mut rng,
@@ -11980,7 +12071,7 @@ pub fn generate_split(
                         item: sp.item.clone(),
                         fallback_name: Some(sp.item.title),
                     },
-                    ArgSpec::Raw("parts", sq(&parts_str)),
+                    ArgSpec::Raw("splits", sq(&splits)),
                 ],
             },
             "contrast_txn_split_vs_add_split",
@@ -12019,7 +12110,8 @@ pub fn generate_split(
                 op: "transaction.add",
                 args: vec![
                     ArgSpec::Raw("title", sq(shop)),
-                    ArgSpec::Raw("amount", sq(&clean_amt)),
+                    ArgSpec::Raw("amount", clean_amt),
+                    ArgSpec::Raw("flow", "out".to_owned()),
                 ],
             },
             "contrast_txn_split_vs_add_new",
@@ -12142,7 +12234,7 @@ pub fn generate_split(
                             item: nt_item,
                             fallback_name: Some(nt.title.clone()),
                         },
-                        ArgSpec::Raw("items", format!("[{}]", sq(new_it))),
+                        ArgSpec::Raw("items", writes::items([new_it])),
                     ],
                 },
             ]),
@@ -12177,7 +12269,7 @@ pub fn generate_split(
                     args: vec![ArgSpec::Raw("title", sq(name))],
                 },
                 StepSpec {
-                    op: "event.propose",
+                    op: "event.add",
                     args: vec![
                         ArgSpec::Raw("title", sq(ev)),
                         ArgSpec::Raw("starts", format!("at('{when_ir} {tm_ir}')")),
@@ -12264,7 +12356,7 @@ pub fn generate_split(
                 item: acct.clone(),
                 fallback_name: Some(acct.title),
             },
-            ArgSpec::Raw("amount", sq(&clean_amt)),
+            ArgSpec::Raw("opening", clean_amt),
         ];
         if tmpl.contains("{date}") {
             args.push(ArgSpec::Raw("opening_on", format!("at('{date_ir}')")));
@@ -12279,10 +12371,10 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "account.set_opening",
+                op: "account.edit",
                 args,
             },
-            "account.set_opening",
+            "account_edit_opening",
         );
     }
 
@@ -12333,14 +12425,14 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "budget.set_carry",
+                op: "budget.set",
                 args: vec![
                     ArgSpec::Raw("category_id", format!("ref({})", sq(cat_ir))),
                     ArgSpec::Raw("month", format!("at('{m_canon}')")),
                     ArgSpec::Raw("carry", if carry_off { "false" } else { "true" }.to_owned()),
                 ],
             },
-            "budget.set_carry",
+            "budget_carry_toggle",
         );
         if let Some(last) = candidates.last_mut() {
             last.anchor = Date::constant(2026, 6, 15);
@@ -12376,7 +12468,7 @@ pub fn generate_split(
                 item: acct.clone(),
                 fallback_name: Some(acct.title),
             },
-            ArgSpec::Raw("amount", sq(&clean_amt)),
+            ArgSpec::Raw("balance", clean_amt),
         ];
         if tmpl.contains("{when}") {
             args.push(ArgSpec::Raw("day", format!("at('{date_ir}')")));
@@ -12388,10 +12480,10 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "checkpoint.record",
+                op: "checkpoint.add",
                 args,
             },
-            "checkpoint.record",
+            "checkpoint.add",
         );
     }
 
@@ -12429,8 +12521,8 @@ pub fn generate_split(
             ],
         );
         let mut args = vec![
-            ArgSpec::Raw("match", match_mode.to_owned()),
-            ArgSpec::Raw("text", sq(pattern)),
+            ArgSpec::Raw("match_mode", match_mode.to_owned()),
+            ArgSpec::Raw("match_text", sq(pattern)),
             ArgSpec::Raw("category_id", format!("ref({})", sq(cat_ir))),
         ];
         if tmpl.contains("{acct}") {
@@ -13014,7 +13106,7 @@ pub fn generate_split(
             text,
             TargetSpec::MultiDo(vec![
                 StepSpec {
-                    op: "touch.log",
+                    op: "touch.add",
                     args: vec![
                         ArgSpec::EntityRef {
                             field: "people",
@@ -13062,14 +13154,14 @@ pub fn generate_split(
             text,
             TargetSpec::MultiDo(vec![
                 StepSpec {
-                    op: "note.create",
+                    op: "note.add",
                     args: vec![
                         ArgSpec::Raw("title", sq(title)),
                         ArgSpec::Raw("body", sq(body)),
                     ],
                 },
                 StepSpec {
-                    op: "event.propose",
+                    op: "event.add",
                     args: vec![
                         ArgSpec::Raw("title", sq(ev)),
                         ArgSpec::Raw("starts", format!("at('{when_ir} {tm_ir}')")),
@@ -13173,8 +13265,8 @@ pub fn generate_split(
                         ArgSpec::Raw("title", sq(label)),
                         ArgSpec::Raw("type", sq(wtype)),
                         ArgSpec::Raw("starts", "at('today')".to_owned()),
-                        ArgSpec::Raw("distance_m", dist_km.to_string()),
-                        ArgSpec::Raw("moving_s", dur_min.to_string()),
+                        ArgSpec::Measured("distance_m", dist_km, DimUnit::Km),
+                        ArgSpec::Measured("moving_s", dur_min, DimUnit::Min),
                     ],
                 },
                 StepSpec {
@@ -13428,7 +13520,7 @@ pub fn generate_split(
                         item: nt_item,
                         fallback_name: Some(nt.title.clone()),
                     },
-                    ArgSpec::Raw("items", format!("[{}]", sq(existing))),
+                    ArgSpec::Raw("items", writes::items([existing])),
                 ],
             },
             false,
@@ -13460,9 +13552,9 @@ pub fn generate_split(
         let arg = if tmpl.contains("{title}") {
             ArgSpec::Raw("title", sq(new_title))
         } else if tmpl.contains("{dist}") {
-            ArgSpec::Raw("distance_m", dist_km.to_string())
+            ArgSpec::Measured("distance_m", dist_km, DimUnit::Km)
         } else {
-            ArgSpec::Raw("moving_s", dur_min.to_string())
+            ArgSpec::Measured("moving_s", dur_min, DimUnit::Min)
         };
         push_with_ctx(
             &mut candidates,
@@ -13547,7 +13639,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "count(*)",
-                "workouts",
+                "workout",
                 &format!("about({}) AND during('{when_ir}')", sq(wkind_ir)),
             )),
             "read_workouts_kind_count",
@@ -13591,7 +13683,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "count(*)",
-                "events",
+                "event",
                 &format!("about({}) AND during('{when_ir}')", sq(ev_topic)),
             )),
             "contrast_events_running_count",
@@ -13685,7 +13777,7 @@ pub fn generate_split(
             Vec::new(),
             None,
             TargetSpec::Do {
-                op: "touch.log",
+                op: "touch.add",
                 args: vec![
                     ArgSpec::EntityRef {
                         field: "people",
@@ -13722,10 +13814,7 @@ pub fn generate_split(
                 ("cat2", &sp.cat2_title),
             ],
         );
-        let parts_str = format!(
-            "{}: {}, {}: {}",
-            sp.cat1_title, sp.amt1, sp.cat2_title, sp.amt2
-        );
+        let splits = sp.splits();
         push_with_ctx(
             &mut candidates,
             &mut rng,
@@ -13745,7 +13834,7 @@ pub fn generate_split(
                         item: sp.item.clone(),
                         fallback_name: Some(sp.item.title),
                     },
-                    ArgSpec::Raw("parts", sq(&parts_str)),
+                    ArgSpec::Raw("splits", sq(&splits)),
                 ],
             },
             false,
@@ -13760,30 +13849,30 @@ pub fn generate_split(
         let (ckind, child_table, fk_kind, fk_col, item) = match rng.gen_range(4) {
             0 if !w.entities.album_ids.is_empty() => (
                 "album",
-                "photos",
+                "photo",
                 "album",
-                "in_album",
+                "album_id",
                 w.entities.album_ids[rng.gen_range(w.entities.album_ids.len())].clone(),
             ),
             1 if !w.entities.folder_ids.is_empty() => (
                 "folder",
-                "documents",
+                "document",
                 "folder",
-                "in_folder",
+                "folder_id",
                 w.entities.folder_ids[rng.gen_range(w.entities.folder_ids.len())].clone(),
             ),
             2 if !w.entities.notebook_ids.is_empty() => (
                 "notebook",
-                "notes",
+                "note",
                 "notebook",
-                "in_notebook",
+                "notebook_id",
                 w.entities.notebook_ids[rng.gen_range(w.entities.notebook_ids.len())].clone(),
             ),
             _ if !w.entities.list_ids.is_empty() => (
                 "list",
-                "tasks",
+                "task",
                 "task_list",
-                "in_list",
+                "parent_id",
                 w.entities.list_ids[rng.gen_range(w.entities.list_ids.len())].clone(),
             ),
             _ => continue,
@@ -13939,7 +14028,7 @@ pub fn generate_split(
                     .collect();
                 (
                     "show my open tasks".to_owned(),
-                    select_where("*", "tasks", "status = 'open'"),
+                    select_where("*", "task", "status = 'open'"),
                     items,
                     &[
                         ("complete", "task.complete"),
@@ -13970,7 +14059,7 @@ pub fn generate_split(
                     .collect();
                 (
                     "list my notes".to_owned(),
-                    select_cols("*", "notes"),
+                    select_cols("*", "note"),
                     items,
                     &[
                         ("star", "flag.set/starred"),
@@ -14000,7 +14089,7 @@ pub fn generate_split(
                     .collect();
                 (
                     "what events do I have this week".to_owned(),
-                    select_where("*", "events", "during('this week')"),
+                    select_where("*", "event", "during('this week')"),
                     items,
                     &[("cancel", "event.cancel"), ("delete", "entity.trash")],
                 )
@@ -14026,7 +14115,7 @@ pub fn generate_split(
                     .collect();
                 (
                     "show my documents".to_owned(),
-                    select_cols("*", "documents"),
+                    select_cols("*", "document"),
                     items,
                     &[("star", "flag.set/starred"), ("delete", "entity.trash")],
                 )
@@ -14065,7 +14154,7 @@ pub fn generate_split(
                     .collect();
                 (
                     "show my photos".to_owned(),
-                    select_cols("*", "photos"),
+                    select_cols("*", "photo"),
                     items,
                     &[("star", "flag.set/starred"), ("delete", "entity.trash")],
                 )
@@ -14090,7 +14179,7 @@ pub fn generate_split(
             pick_tmpl(bank, "mt2_select_to_do_result", split, &mut rng),
             &[("op_word", op_word), ("ord", ord_txt)],
         );
-        let target_ir = format!("do({op}(id=ref(@r{})))", target_idx + 1);
+        let target_ir = write(schema, op, [("id", format!("ref(@r{})", target_idx + 1))])?;
         push_with_ctx(
             &mut candidates,
             &mut rng,
@@ -14129,10 +14218,15 @@ pub fn generate_split(
                 };
                 (
                     format!("save a note on {} about dinner plans", p.title),
-                    format!(
-                        "do(person.add_note(id=ref({}), title='Dinner', body='prefers spicy'))",
-                        sq(&p.title)
-                    ),
+                    write(
+                        schema,
+                        "person.add_note",
+                        [
+                            ("id", format!("ref({})", sq(&p.title))),
+                            ("title", "'Dinner'".to_owned()),
+                            ("body", "'prefers spicy'".to_owned()),
+                        ],
+                    )?,
                     vec![VaultMatch {
                         handle: "@r1".to_owned(),
                         kind: "person".to_owned(),
@@ -14145,7 +14239,7 @@ pub fn generate_split(
                     "today",
                     select_where(
                         "*",
-                        "notes",
+                        "note",
                         &format!("about_person = ref({})", sq(&p.title)),
                     ),
                 )
@@ -14155,11 +14249,15 @@ pub fn generate_split(
                 let tk = *pick(new_tasks, &mut rng);
                 (
                     format!("add task {tk} due {when_t}"),
-                    format!("do(task.add(title={}, due=at('{when_i}')))", sq(tk)),
+                    write(
+                        schema,
+                        "task.add",
+                        [("title", sq(tk)), ("due", format!("at('{when_i}')"))],
+                    )?,
                     Vec::new(),
                     "tasks".to_owned(),
                     when_t,
-                    select_where("*", "tasks", &format!("during('{when_i}')")),
+                    select_where("*", "task", &format!("during('{when_i}')")),
                 )
             }
             2 => {
@@ -14167,14 +14265,18 @@ pub fn generate_split(
                 let ev = *pick(new_events, &mut rng);
                 (
                     format!("schedule {ev} {when_t} at 2pm"),
-                    format!(
-                        "do(event.propose(title={}, starts=at('{when_i} 14:00')))",
-                        sq(ev)
-                    ),
+                    write(
+                        schema,
+                        "event.add",
+                        [
+                            ("title", sq(ev)),
+                            ("starts", format!("at('{when_i} 14:00')")),
+                        ],
+                    )?,
                     Vec::new(),
                     "calendar".to_owned(),
                     when_t,
-                    select_where("*", "events", &format!("during('{when_i}')")),
+                    select_where("*", "event", &format!("during('{when_i}')")),
                 )
             }
             _ => {
@@ -14182,19 +14284,19 @@ pub fn generate_split(
                 let val = if w.spec.currency == "INR" { 240 } else { 16 };
                 (
                     format!("log {}{val} at {shop}", w.spec.currency_sym),
-                    format!(
-                        "do(transaction.add(title={}, amount='{}{val}'))",
-                        sq(shop),
-                        w.spec.currency_sym
-                    ),
+                    write(
+                        schema,
+                        "transaction.add",
+                        [
+                            ("title", sq(shop)),
+                            ("amount", val.to_string()),
+                            ("flow", "out".to_owned()),
+                        ],
+                    )?,
                     Vec::new(),
                     "spending".to_owned(),
                     "this month",
-                    select_where(
-                        "*",
-                        "transactions",
-                        "flow = 'spending' AND during('this month')",
-                    ),
+                    select_where("*", "transaction", "flow = 'out' AND during('this month')"),
                 )
             }
         };
@@ -14228,39 +14330,39 @@ pub fn generate_split(
                 format!("how much did I spend on {cat_ir} in {m_canon}"),
                 select_where(
                     "sum(amount)",
-                    "transactions",
+                    "transaction",
                     &format!(
-                        "flow = 'spending' AND about({}) AND during('{m_canon}')",
+                        "flow = 'out' AND about({}) AND during('{m_canon}')",
                         sq(cat_ir)
                     ),
                 ),
                 (150 + rng.gen_range(1650)).to_string(),
                 select_where(
                     "*",
-                    "transactions",
+                    "transaction",
                     &format!(
-                        "flow = 'spending' AND about({}) AND during('{m_canon}')",
+                        "flow = 'out' AND about({}) AND during('{m_canon}')",
                         sq(cat_ir)
                     ),
                 ),
             ),
             1 => (
                 "how many open tasks do I have".to_owned(),
-                select_where("count(*)", "tasks", "status = 'open'"),
+                select_where("count(*)", "task", "status = 'open'"),
                 (3 + rng.gen_range(15)).to_string(),
-                select_where("*", "tasks", "status = 'open'"),
+                select_where("*", "task", "status = 'open'"),
             ),
             2 => (
                 format!("how many runs did I log in {m_canon}"),
                 select_where(
                     "count(*)",
-                    "workouts",
+                    "workout",
                     &format!("about('running') AND during('{m_canon}')"),
                 ),
                 (2 + rng.gen_range(12)).to_string(),
                 select_where(
                     "*",
-                    "workouts",
+                    "workout",
                     &format!("about('running') AND during('{m_canon}')"),
                 ),
             ),
@@ -14268,18 +14370,18 @@ pub fn generate_split(
                 format!("average {cat_ir} payment in {m_canon}"),
                 select_where(
                     "avg(amount)",
-                    "transactions",
+                    "transaction",
                     &format!(
-                        "flow = 'spending' AND about({}) AND during('{m_canon}')",
+                        "flow = 'out' AND about({}) AND during('{m_canon}')",
                         sq(cat_ir)
                     ),
                 ),
                 (18 + rng.gen_range(122)).to_string(),
                 select_where(
                     "*",
-                    "transactions",
+                    "transaction",
                     &format!(
-                        "flow = 'spending' AND about({}) AND during('{m_canon}')",
+                        "flow = 'out' AND about({}) AND during('{m_canon}')",
                         sq(cat_ir)
                     ),
                 ),
@@ -14337,11 +14439,14 @@ pub fn generate_split(
         };
         let text = fill(tmpl, &[("item", target_item), ("nt", nt.title.as_str())]);
         let prev_ask = format!("add {added} to {}", nt.title);
-        let prev_stmt = format!(
-            "do(note.append(id=ref({}), items=[{}]))",
-            sq(&nt.title),
-            sq(added)
-        );
+        let prev_stmt = write(
+            schema,
+            "note.append",
+            [
+                ("id", format!("ref({})", sq(&nt.title))),
+                ("items", writes::items([added])),
+            ],
+        )?;
         let prev_results = vec![VaultMatch {
             handle: "@r1".to_owned(),
             kind: "note".to_owned(),
@@ -14350,7 +14455,14 @@ pub fn generate_split(
             detail: format!("checklist · {} items", nt.checklist_items.len()),
             overlap_words: Vec::new(),
         }];
-        let target_ir = format!("do({op}(id=ref(@r1), items=[{}]))", sq(target_item));
+        let target_ir = write(
+            schema,
+            op,
+            [
+                ("id", "ref(@r1)".to_owned()),
+                ("items", writes::items([target_item])),
+            ],
+        )?;
         push_with_ctx(
             &mut candidates,
             &mut rng,
@@ -14410,9 +14522,9 @@ pub fn generate_split(
                 format!("how much did I spend on {cat_ir} in {m_canon}"),
                 select_where(
                     "sum(amount)",
-                    "transactions",
+                    "transaction",
                     &format!(
-                        "flow = 'spending' AND about({}) AND during('{m_canon}')",
+                        "flow = 'out' AND about({}) AND during('{m_canon}')",
                         sq(cat_ir)
                     ),
                 ),
@@ -14485,7 +14597,7 @@ pub fn generate_split(
         } else {
             (
                 format!("what's on my calendar {day_disp}"),
-                select_where("*", "events", &format!("during('{day_ir}')")),
+                select_where("*", "event", &format!("during('{day_ir}')")),
             )
         };
         let text = fill(
@@ -14535,46 +14647,71 @@ pub fn generate_split(
             let tk = *pick(new_tasks, &mut rng);
             (
                 format!("add task {tk} due tomorrow"),
-                format!("do(task.add(title={}, due=at('tomorrow')))", sq(tk)),
+                write(
+                    schema,
+                    "task.add",
+                    [("title", sq(tk)), ("due", "at('tomorrow')".to_owned())],
+                )?,
                 format!("Add task \"{tk}\" due tomorrow"),
                 "task.add",
-                format!(
-                    "do(task.add(title={}, due=at('tomorrow'), priority={prio}))",
-                    sq(tk)
-                ),
+                write(
+                    schema,
+                    "task.add",
+                    [
+                        ("title", sq(tk)),
+                        ("due", "at('tomorrow')".to_owned()),
+                        ("priority", prio.to_string()),
+                    ],
+                )?,
             )
         } else if tmpl.contains("{amt}") {
             let shop = w.spec.cafe_name.as_str();
             let old_val = if w.spec.currency == "INR" { 260 } else { 18 };
             (
                 format!("log {}{old_val} at {shop}", w.spec.currency_sym),
-                format!(
-                    "do(transaction.add(title={}, amount='{}{old_val}'))",
-                    sq(shop),
-                    w.spec.currency_sym
-                ),
+                write(
+                    schema,
+                    "transaction.add",
+                    [
+                        ("title", sq(shop)),
+                        ("amount", old_val.to_string()),
+                        ("flow", "out".to_owned()),
+                    ],
+                )?,
                 format!("Add expense \"{shop}\" {}{old_val}", w.spec.currency_sym),
                 "transaction.add",
-                format!(
-                    "do(transaction.add(title={}, amount={}))",
-                    sq(shop),
-                    sq(&clean_amt)
-                ),
+                write(
+                    schema,
+                    "transaction.add",
+                    [
+                        ("title", sq(shop)),
+                        ("amount", clean_amt),
+                        ("flow", "out".to_owned()),
+                    ],
+                )?,
             )
         } else if tmpl.contains("{time}") {
             let ev = *pick(new_events, &mut rng);
             (
                 format!("schedule {ev} tomorrow at 2pm"),
-                format!(
-                    "do(event.propose(title={}, starts=at('tomorrow 14:00')))",
-                    sq(ev)
-                ),
+                write(
+                    schema,
+                    "event.add",
+                    [
+                        ("title", sq(ev)),
+                        ("starts", "at('tomorrow 14:00')".to_owned()),
+                    ],
+                )?,
                 format!("Add event \"{ev}\" tomorrow at 2:00 PM"),
-                "event.propose",
-                format!(
-                    "do(event.propose(title={}, starts=at('tomorrow {tm_ir}')))",
-                    sq(ev)
-                ),
+                "event.add",
+                write(
+                    schema,
+                    "event.add",
+                    [
+                        ("title", sq(ev)),
+                        ("starts", format!("at('tomorrow {tm_ir}')")),
+                    ],
+                )?,
             )
         } else {
             let old_t = *pick(new_tasks, &mut rng);
@@ -14583,10 +14720,18 @@ pub fn generate_split(
             }
             (
                 format!("add task {old_t} due tomorrow"),
-                format!("do(task.add(title={}, due=at('tomorrow')))", sq(old_t)),
+                write(
+                    schema,
+                    "task.add",
+                    [("title", sq(old_t)), ("due", "at('tomorrow')".to_owned())],
+                )?,
                 format!("Add task \"{old_t}\" due tomorrow"),
                 "task.add",
-                format!("do(task.add(title={}, due=at('tomorrow')))", sq(new_t)),
+                write(
+                    schema,
+                    "task.add",
+                    [("title", sq(new_t)), ("due", "at('tomorrow')".to_owned())],
+                )?,
             )
         };
         candidates.push(Candidate {
@@ -14654,7 +14799,7 @@ pub fn generate_split(
                 .collect();
             (
                 "show my open tasks".to_owned(),
-                select_where("*", "tasks", "status = 'open'"),
+                select_where("*", "task", "status = 'open'"),
                 results,
                 None,
             )
@@ -14668,9 +14813,9 @@ pub fn generate_split(
                         format!("how much did I spend on {cat_ir} in {m_canon}"),
                         select_where(
                             "sum(amount)",
-                            "transactions",
+                            "transaction",
                             &format!(
-                                "flow = 'spending' AND about({}) AND during('{m_canon}')",
+                                "flow = 'out' AND about({}) AND during('{m_canon}')",
                                 sq(cat_ir)
                             ),
                         ),
@@ -14681,7 +14826,7 @@ pub fn generate_split(
                     let cnt = 3 + rng.gen_range(15);
                     (
                         "how many open tasks do I have".to_owned(),
-                        select_where("count(*)", "tasks", "status = 'open'"),
+                        select_where("count(*)", "task", "status = 'open'"),
                         cnt.to_string(),
                     )
                 }
@@ -14708,7 +14853,7 @@ pub fn generate_split(
             }
             1 => {
                 let text = pick_tmpl(bank, "read_accounts_list", split, &mut rng).to_owned();
-                (text, select_cols("*", "accounts"))
+                (text, select_cols("*", "account"))
             }
             2 => {
                 let pct = 5 + rng.gen_range(25);
@@ -14727,7 +14872,7 @@ pub fn generate_split(
                 );
                 (
                     text,
-                    select_where("*", "events", &format!("during('{when_ir}')")),
+                    select_where("*", "event", &format!("during('{when_ir}')")),
                 )
             }
             _ => {
@@ -14739,7 +14884,11 @@ pub fn generate_split(
                 );
                 (
                     text,
-                    format!("do(task.add(title={}, due=at('{when_ir}')))", sq(t)),
+                    write(
+                        schema,
+                        "task.add",
+                        [("title", sq(t)), ("due", format!("at('{when_ir}')"))],
+                    )?,
                 )
             }
         };
@@ -14758,6 +14907,11 @@ pub fn generate_split(
             true,
             "mt2_topic_switch_reset",
         );
+    }
+
+    for candidate in &mut candidates {
+        writes::prepare(schema, &mut candidate.target_builder)
+            .map_err(|error| format!("{}: {error}", candidate.tag))?;
     }
 
     rng.shuffle(&mut candidates[..baseline_cand_end]);
@@ -15339,18 +15493,14 @@ fn evaluate_candidate(
     let temp_schema = if cand.extra_actions.is_empty() {
         std::borrow::Cow::Borrowed(schema)
     } else {
-        let mut owned = schema.clone();
-        owned.actions.extend(cand.extra_actions.clone());
-        std::borrow::Cow::Owned(owned)
+        std::borrow::Cow::Owned(schema.with_extra_actions(&cand.extra_actions))
     };
 
     let try_matches = |cand_matches: &[VaultMatch], log_smoke: bool| -> Result<String, String> {
-        let ir = resolve_target_ir(&cand.target_builder, schema, cand_matches)
+        let ir = resolve_target_ir(&cand.target_builder, cand_matches)
             .map_err(|e| format!("{}:{e}", cand.tag))?;
         let parsed = parse_statement(&ir).map_err(|_| format!("{}:parse_err", cand.tag))?;
-        if cand.slice != Slice::S11
-            && let Err(e) = validate_statement(&parsed, temp_schema.as_ref())
-        {
+        if let Err(e) = validate_statement(&parsed, temp_schema.as_ref()) {
             if log_smoke {
                 eprintln!(
                     "SMOKE_SCHEMA tag={} user={user_text:?} ir={ir:?} err={e}",
@@ -15430,6 +15580,7 @@ fn evaluate_candidate(
                         Some((*kind, item.id.as_str(), item.title.as_str()))
                     }
                     ArgSpec::Raw(_, _)
+                    | ArgSpec::Measured(..)
                     | ArgSpec::EntityRef {
                         fallback_name: None,
                         ..
@@ -15452,7 +15603,7 @@ fn evaluate_candidate(
         let mut kept: Vec<VaultMatch> = raw_matches
             .iter()
             .filter(|m| {
-                let kind_ok = m.kind == dkind || (dkind == "list" && m.kind == "task_list");
+                let kind_ok = m.kind == dkind;
                 let id_ok = if !m.entity_id.is_empty() && !did.is_empty() {
                     m.entity_id == did
                 } else {
@@ -15583,7 +15734,7 @@ fn evaluate_candidate(
 
     let parsed =
         parse_statement(&target_ir).map_err(|_| format!("{}:post_perm_parse", cand.tag))?;
-    if cand.slice != Slice::S11 && validate_statement(&parsed, temp_schema.as_ref()).is_err() {
+    if validate_statement(&parsed, temp_schema.as_ref()).is_err() {
         return Err(format!("{}:post_perm_schema", cand.tag));
     }
 

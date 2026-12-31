@@ -40,13 +40,13 @@ fn the_best_match_is_said_once_and_see_all_only_where_there_is_more() {
     for n in 1..=6 {
         made(
             &handle,
-            "note.create",
+            "note.add",
             json!({ "title": format!("Day {n}"), "body": format!("Morning in Lisbon, walk {n}"), "format": "plain" }),
         );
     }
     let list = made(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "task_list", "title": "Travel" }),
     );
     let adapter = made(
@@ -102,7 +102,7 @@ fn the_best_match_says_what_it_is_once() {
     let handle = phone(dir.path(), "home-search-album");
     made(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "album", "title": "Lisbon" }),
     );
     let text = plain(&searched(&handle, "home", "lisbon"));
@@ -122,7 +122,7 @@ fn one_letter_lists_what_starts_with_it_and_calls_nothing_the_best() {
     }
     made(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Zoo trip", "body": "Tickets", "format": "plain" }),
     );
     let text = plain(&searched(&handle, "home", "z"));
@@ -162,7 +162,13 @@ fn a_home_refresh_keeps_matches_from_every_app_as_the_index_catches_up() {
         .expect("after indexing");
     assert!(again.refresh);
     let kinds = [
-        "person", "photo", "document", "event", "task", "note", "txn",
+        "person",
+        "photo",
+        "document",
+        "event",
+        "task",
+        "note",
+        "transaction",
     ];
     let rows = kinds
         .iter()

@@ -61,7 +61,9 @@ fn a_drifted_bundle_or_adapter_is_refused() {
         dataset_tag: "assist-data@v0".to_owned(),
         dataset_sha256: "a".repeat(64),
         heldout_tag: "assist-heldout@v0".to_owned(),
-        trained_catalog_hash: centraid_assist::manifest::CATALOG_HASH.to_owned(),
+        trained_catalog_hash: centraid_assist::manifest::compiled_manifest()
+            .catalog_hash
+            .clone(),
         protocol_hash: centraid_assist::manifest::PROTOCOL_HASH.to_owned(),
         base_sha256: base.base.sha256.clone(),
         git_commit: "b".repeat(40),

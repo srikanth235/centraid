@@ -386,7 +386,7 @@ impl SessionState {
     pub fn push_salient(&mut self, entity: EntityHandle) {
         if entity.kind == "locker"
             || entity.kind == "locker_item"
-            || entity.kind == "daily_figure"
+            || entity.kind == "measurement"
             || entity.title.trim().is_empty()
         {
             return;
@@ -406,7 +406,7 @@ impl SessionState {
         for item in visible {
             if item.kind == "locker"
                 || item.kind == "locker_item"
-                || item.kind == "daily_figure"
+                || item.kind == "measurement"
                 || item.title.trim().is_empty()
             {
                 continue;
@@ -436,7 +436,7 @@ impl SessionState {
 
     fn sync_focus_handle(&mut self) {
         if let Some(focus) = &mut self.focus_entity {
-            if focus.kind == "daily_figure" || focus.title.trim().is_empty() {
+            if focus.kind == "measurement" || focus.title.trim().is_empty() {
                 self.focus_entity = None;
                 return;
             }

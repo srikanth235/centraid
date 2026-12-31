@@ -417,7 +417,7 @@ pub(crate) fn summarize_card(card: &Card) -> String {
 pub(crate) fn kind_label(kind: &str, count: u64) -> &str {
     KINDS
         .iter()
-        .find(|k| k.id == kind || k.entity == kind)
+        .find(|k| k.id == kind)
         .map_or(if count == 1 { "item" } else { "items" }, |k| {
             if count == 1 { k.name } else { k.plural }
         })
@@ -481,8 +481,11 @@ mod tests {
 
     #[test]
     fn only_a_count_of_one_is_made_singular() {
-        assert_eq!(singular_count("list", "1 lists".to_owned()), "1 list");
-        assert_eq!(singular_count("list", "11 lists".to_owned()), "11 lists");
+        assert_eq!(singular_count("task_list", "1 lists".to_owned()), "1 list");
+        assert_eq!(
+            singular_count("task_list", "11 lists".to_owned()),
+            "11 lists"
+        );
         assert_eq!(singular_count("event", "2 events".to_owned()), "2 events");
     }
 

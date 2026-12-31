@@ -275,7 +275,7 @@ fn files_combine_in_the_order_given_into_a_new_document() {
     let handle = phone(dir.path(), "pdf-combine");
     let folder = command(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "folder", "title": "Taxes 2025" }),
         "folder",
     )["id"]

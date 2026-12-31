@@ -4,7 +4,7 @@
 use centraid_domain::chat::{ChatKind, KINDS};
 use centraid_domain::chat_query::{
     Aggregate, AggregateShape, Bind, Boundary, Compiled, EventRows, Filter, Matched, Predicate,
-    Sort, Stamp, Window, child_rows, event_rows, matched,
+    Sort, Stamp, Window, child_rows, event_rows, matched, named_chat_items,
 };
 use centraid_domain::read::plan::{Line, explain};
 use rusqlite::Connection;
@@ -29,14 +29,14 @@ fn filter(kind: &ChatKind, name: &str, value: &str) -> Predicate {
     }
 }
 
-fn value_for(ty: &str, enums: &[(&'static str, &'static str)]) -> Option<String> {
+fn value_for(ty: &str, enums: &[&str]) -> Option<String> {
     Some(match ty {
         "text" => "x".into(),
         "number" => "1".into(),
         "bool" => "true".into(),
         "money" => "1.00 USD".into(),
         "date" => "2026-11-04".into(),
-        "enum" => enums.first()?.0.to_owned(),
+        "enum" => (*enums.first()?).to_owned(),
         _ => return None,
     })
 }
@@ -77,23 +77,23 @@ fn predicates(kind: &ChatKind) -> Vec<(String, Predicate)> {
         out.push(("related titles".into(), filter(kind, "related", "pharmacy")));
     }
     if kind.id == "budget" {
-        out.push(("category".into(), filter(kind, "category", "Food")));
+        out.push(("category".into(), filter(kind, "category_id", "Food")));
     }
     if kind.id == "photo" {
         out.push((
             "in_album id".into(),
-            filter(kind, "in_album", "01890000-0000-7000-8000-000000000001"),
+            filter(kind, "album_id", "01890000-0000-7000-8000-000000000001"),
         ));
-        out.push(("in_album title".into(), filter(kind, "in_album", "Goa")));
+        out.push(("in_album title".into(), filter(kind, "album_id", "Goa")));
         out.push((
             "in_album null".into(),
-            filter(kind, "in_album_null", "true"),
+            filter(kind, "album_id_null", "true"),
         ));
         out.push((
             "at_place id".into(),
-            filter(kind, "at_place", "01890000-0000-7000-8000-000000000001"),
+            filter(kind, "place_id", "01890000-0000-7000-8000-000000000001"),
         ));
-        out.push(("at_place title".into(), filter(kind, "at_place", "Goa")));
+        out.push(("at_place title".into(), filter(kind, "place_id", "Goa")));
         out.push((
             "with_person id".into(),
             filter(kind, "with_person", "01890000-0000-7000-8000-000000000001"),
@@ -106,11 +106,11 @@ fn predicates(kind: &ChatKind) -> Vec<(String, Predicate)> {
     if kind.id == "note" {
         out.push((
             "in_notebook id".into(),
-            filter(kind, "in_notebook", "01890000-0000-7000-8000-000000000001"),
+            filter(kind, "notebook_id", "01890000-0000-7000-8000-000000000001"),
         ));
         out.push((
             "in_notebook title".into(),
-            filter(kind, "in_notebook", "Travel"),
+            filter(kind, "notebook_id", "Travel"),
         ));
         out.push((
             "about_person id".into(),
@@ -124,9 +124,9 @@ fn predicates(kind: &ChatKind) -> Vec<(String, Predicate)> {
     if kind.id == "document" {
         out.push((
             "in_folder id".into(),
-            filter(kind, "in_folder", "01890000-0000-7000-8000-000000000001"),
+            filter(kind, "folder_id", "01890000-0000-7000-8000-000000000001"),
         ));
-        out.push(("in_folder title".into(), filter(kind, "in_folder", "Tax")));
+        out.push(("in_folder title".into(), filter(kind, "folder_id", "Tax")));
     }
     if kind.id == "event" {
         out.push((
@@ -139,11 +139,11 @@ fn predicates(kind: &ChatKind) -> Vec<(String, Predicate)> {
         ));
         out.push((
             "at_place id".into(),
-            filter(kind, "at_place", "01890000-0000-7000-8000-000000000001"),
+            filter(kind, "place_id", "01890000-0000-7000-8000-000000000001"),
         ));
-        out.push(("at_place title".into(), filter(kind, "at_place", "Goa")));
+        out.push(("at_place title".into(), filter(kind, "place_id", "Goa")));
     }
-    if kind.id == "daily_figure" {
+    if kind.id == "measurement" {
         let mut weighed = filter(kind, "metric", "weight_kg");
         out.push(("reading".into(), weighed.clone()));
         weighed
@@ -159,16 +159,16 @@ fn predicates(kind: &ChatKind) -> Vec<(String, Predicate)> {
         out.push(("due null".into(), filter(kind, "due_null", "true")));
         out.push((
             "in_list id".into(),
-            filter(kind, "in_list", "01890000-0000-7000-8000-000000000001"),
+            filter(kind, "parent_id", "01890000-0000-7000-8000-000000000001"),
         ));
-        out.push(("in_list title".into(), filter(kind, "in_list", "Work")));
+        out.push(("in_list title".into(), filter(kind, "parent_id", "Work")));
         out.push((
             "parent_task id".into(),
-            filter(kind, "parent_task", "01890000-0000-7000-8000-000000000001"),
+            filter(kind, "parent_id", "01890000-0000-7000-8000-000000000001"),
         ));
         out.push((
             "parent_task title".into(),
-            filter(kind, "parent_task", "Trip"),
+            filter(kind, "parent_id", "Trip"),
         ));
         out.push((
             "about_person id".into(),
@@ -217,7 +217,7 @@ fn statements(kind: &ChatKind, m: &Matched) -> Vec<(String, Compiled)> {
         since_ms: 1,
     };
     let at = match kind.id {
-        "daily_figure" => Boundary {
+        "measurement" => Boundary {
             stamp: Stamp::Text("2026-11-04".into()),
             key: b"2026-11-04:steps".to_vec(),
         },
@@ -287,7 +287,7 @@ fn bound(
 
 fn event_statements() -> Vec<(&'static str, Compiled)> {
     let kind = KINDS.iter().find(|k| k.id == "event").expect("events");
-    let dated = filter(kind, "start", "2026-11-04");
+    let dated = filter(kind, "starts", "2026-11-04");
     let mut upcoming = filter(kind, "upcoming", "2026-11-04T09:00");
     upcoming.fields.extend(filter(kind, "title", "x").fields);
     let titled = filter(kind, "title", "x");
@@ -321,7 +321,7 @@ fn event_statements() -> Vec<(&'static str, Compiled)> {
 
 fn child_statements() -> Vec<(&'static str, Compiled)> {
     let kind = KINDS.iter().find(|k| k.id == "task").expect("tasks");
-    let under = filter(kind, "parent", "01890000-0000-7000-8000-000000000001");
+    let under = filter(kind, "parent_id", "01890000-0000-7000-8000-000000000001");
     let m = matched(&under).expect("a task read");
     vec![
         ("children", child_rows(&under, 1001).expect("children")),
@@ -332,6 +332,21 @@ fn child_statements() -> Vec<(&'static str, Compiled)> {
 
 pub fn explained(connection: &Connection) -> Vec<Shape> {
     let mut out = Vec::new();
+    let titles = ["Packing list".to_owned(), "Budget 2026".to_owned()];
+    for (label, trashed) in [("live titles", false), ("trashed titles", true)] {
+        for names in [&titles[..1], &titles[..]] {
+            let compiled = named_chat_items(names, trashed);
+            let plan = explain(connection, &compiled.sql, bound(&compiled))
+                .unwrap_or_else(|e| panic!("{label}: {e}\n{}", compiled.sql));
+            out.push(Shape {
+                kind: "entity",
+                label: label.to_owned(),
+                shape: format!("{label} ({})", names.len()),
+                sql: compiled.sql,
+                plan,
+            });
+        }
+    }
     for (label, compiled) in child_statements() {
         let plan = explain(connection, &compiled.sql, bound(&compiled))
             .unwrap_or_else(|e| panic!("task {label}: {e}\n{}", compiled.sql));

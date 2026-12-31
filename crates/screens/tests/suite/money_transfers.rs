@@ -13,7 +13,7 @@ fn account(handle: &centraid_core::Handle, title: &str, currency: &str, minor: i
         "account.add",
         json!({
             "title": title, "type": kind, "currency": currency, "opening_on": "2026-11-01",
-            "opening_minor": minor.abs(), "opening_owed": minor < 0,
+            "opening": centraid_vault::commands::money::decimal(minor.abs(), "USD"), "opening_owed": minor < 0,
         }),
         title,
     )["id"]

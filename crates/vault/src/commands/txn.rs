@@ -7,10 +7,10 @@
 //!   Every field of either is the member's to edit; a statement line keeps what its bank last said
 //!   in `source.stated`, so a re-import keeps the member's edits and shows the bank's figure beside
 //!   them. When a statement arrives the hand lines it seems to match are PROPOSED
-//!   ([`proposed_matches`]) and nothing merges until the member confirms (`txn.confirm_match`):
+//!   ([`proposed_matches`]) and nothing merges until the member confirms (`transaction.confirm_match`):
 //!   then the statement's amount and day win, the hand line's categories and memo carry over, and
 //!   the hand line becomes the statement line (the one change of `entered` the table allows). A
-//!   pair the member says is not the same money is dismissed (`txn.dismiss_match`) and kept, so it
+//!   pair the member says is not the same money is dismissed (`transaction.dismiss_match`) and kept, so it
 //!   is not proposed again.
 //! - **A line's categories are `txn_split`** (E3): one part for an ordinary line, several for a
 //!   split, none for an uncategorised one, and every report reads that one table. **The parts add
@@ -27,15 +27,14 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value as Json, json};
 
 use crate::commands::entity::{self, STALE_GUARD, with_rev};
-use crate::commands::money::{fileable, is_day, is_free, is_live, unless};
+use crate::commands::money::{self, Flow, fileable, is_day, is_free, is_live, unless};
 use crate::commands::{
     CommandCondition, CommandCtx, CommandDefinition, Idempotency, Risk, arrival,
 };
 use crate::error::{Result, VaultError};
 use crate::model::Kind;
-use centraid_ontology::money::currency_name;
 
-/// The most lines one `txn.categorize` names.
+/// The most lines one `transaction.categorize` names.
 pub const CATEGORIZE_MAX: usize = 2_000;
 
 /// How many days apart a hand line and a statement line may be and still be proposed as one.
@@ -146,8 +145,10 @@ fn parts_sentence(connection: &Connection, amount: i64, parts: &[Part]) -> Resul
             return Ok(Some(sentence));
         }
     }
-    let sum: i64 = parts.iter().map(|part| part.amount_minor).sum();
-    Ok((!parts.is_empty() && sum != amount)
+    let sum = parts
+        .iter()
+        .try_fold(0_i64, |n, part| n.checked_add(part.amount_minor));
+    Ok((!parts.is_empty() && sum != Some(amount))
         .then(|| "The parts must add up to the amount.".to_owned()))
 }
 
@@ -298,14 +299,42 @@ pub(crate) fn refile_parts_into(ctx: &CommandCtx<'_, '_>, from: &str, into: &str
 // A line by hand
 // ---------------------------------------------------------------------------
 
-/// The sentence for an `original_*` pair that is half stated or not a currency.
-fn original_sentence(amount: Option<i64>, currency: Option<&str>) -> Option<String> {
+#[derive(serde::Deserialize)]
+struct Split {
+    category_id: String,
+    amount: String,
+    flow: Flow,
+    memo: Option<String>,
+}
+
+fn parts_from(splits: &[Split], currency: &str) -> Result<Vec<Part>> {
+    splits
+        .iter()
+        .map(|item| {
+            Ok(Part {
+                category_id: item.category_id.clone(),
+                amount_minor: item.flow.amount(&item.amount, currency)?,
+                memo: item.memo.clone(),
+            })
+        })
+        .collect()
+}
+
+fn charged(amount: Option<&str>, currency: Option<&str>, flow: Flow) -> Result<Option<i64>> {
     match (amount, currency) {
-        (None, None) => None,
-        (Some(_), Some(code)) if currency_name(code).is_some() => None,
-        (Some(_), Some(_)) => Some(super::money::NOT_A_CURRENCY.to_owned()),
-        _ => Some("What was charged needs both its amount and its currency.".to_owned()),
+        (None, None) => Ok(None),
+        (Some(value), Some(code)) => flow.amount(value, code).map(Some),
+        _ => Err(VaultError::Refused {
+            sentence: "What was charged needs both its amount and its currency.".to_owned(),
+        }),
     }
+}
+
+struct Figures {
+    amount: i64,
+    original: Option<i64>,
+    original_currency: Option<String>,
+    splits: Option<Vec<Part>>,
 }
 
 fn trim_nonempty(text: Option<&str>) -> Option<String> {
@@ -319,30 +348,42 @@ struct AddInput {
     id: Option<String>,
     account_id: String,
     posted_on: String,
-    amount_minor: i64,
+    amount: String,
+    flow: Flow,
     title: Option<String>,
     memo: Option<String>,
     check_number: Option<String>,
     value_date: Option<String>,
     status: Option<String>,
     category_id: Option<String>,
-    splits: Option<Vec<Part>>,
-    original_amount_minor: Option<i64>,
+    splits: Option<Vec<Split>>,
+    original_amount: Option<String>,
     original_currency: Option<String>,
 }
 
 impl AddInput {
-    /// The parts the input asks for: the one category the whole line is filed under, or the split.
-    fn parts(&self) -> Vec<Part> {
-        match (&self.splits, &self.category_id) {
-            (Some(parts), _) => parts.clone(),
-            (None, Some(category)) => vec![Part {
+    fn figures(&self, connection: &Connection) -> Result<Figures> {
+        let currency = money::account_currency(connection, &self.account_id)?;
+        let amount = self.flow.amount(&self.amount, &currency)?;
+        let splits = match (&self.splits, &self.category_id) {
+            (Some(parts), _) => Some(parts_from(parts, &currency)?),
+            (None, Some(category)) => Some(vec![Part {
                 category_id: category.clone(),
-                amount_minor: self.amount_minor,
+                amount_minor: amount,
                 memo: None,
-            }],
-            (None, None) => Vec::new(),
-        }
+            }]),
+            (None, None) => None,
+        };
+        Ok(Figures {
+            amount,
+            original: charged(
+                self.original_amount.as_deref(),
+                self.original_currency.as_deref(),
+                self.flow,
+            )?,
+            original_currency: self.original_currency.clone(),
+            splits,
+        })
     }
 }
 
@@ -367,34 +408,34 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     {
         return Ok(Some("Enter a real date.".to_owned()));
     }
-    if let Some(sentence) = original_sentence(
-        input.original_amount_minor,
-        input.original_currency.as_deref(),
-    ) {
-        return Ok(Some(sentence));
-    }
     if input.splits.is_some() && input.category_id.is_some() {
         return Ok(Some(
             "File a line under one category or split it, not both.".to_owned(),
         ));
     }
-    parts_sentence(connection, input.amount_minor, &input.parts())
+    let figures = input.figures(connection)?;
+    parts_sentence(
+        connection,
+        figures.amount,
+        figures.splits.as_deref().unwrap_or_default(),
+    )
 }
 
-/// `txn.add`: a line entered by hand, on any account. A one-time import of lines that is not a
+/// `transaction.add`: a line entered by hand, on any account. A one-time import of lines that is not a
 /// statement follow (a CSV from another app) is an arrival (`arrived_via` and `arrived_label`);
 /// its lines are hand lines the member can edit.
 fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: AddInput = ctx.parse_input()?;
     let connection = ctx.connection();
-    let title = crate::commands::money::squash(input.title.as_deref().unwrap_or_default());
+    let figures = input.figures(connection)?;
+    let title = money::squash(input.title.as_deref().unwrap_or_default());
     let check_number = trim_nonempty(input.check_number.as_deref());
     let id = match input.id.as_deref() {
         Some(id) => {
-            ctx.insert_entity_in(id, Kind::Txn, &title, None)?;
+            ctx.insert_entity_in(id, Kind::Transaction, &title, None)?;
             id.to_owned()
         }
-        None => ctx.insert_entity_under(Kind::Txn, &title, None)?,
+        None => ctx.insert_entity_under(Kind::Transaction, &title, None)?,
     };
     crate::commands::mention::stage_pins(ctx, &id, "")?;
     connection.execute(
@@ -405,17 +446,21 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             crate::id::parse_id_bytes(&id)?,
             crate::id::parse_id_bytes(&input.account_id)?,
             input.posted_on,
-            input.amount_minor,
+            figures.amount,
             input.status,
             input.memo,
             check_number,
             input.value_date,
-            input.original_amount_minor,
-            input.original_currency,
+            figures.original,
+            figures.original_currency,
         ],
     )?;
-    write_parts(connection, &id, &input.parts())?;
-    arrival::record(ctx, &id, Kind::Txn)?;
+    write_parts(
+        connection,
+        &id,
+        figures.splits.as_deref().unwrap_or_default(),
+    )?;
+    arrival::record(ctx, &id, Kind::Transaction)?;
     Ok(json!({ "id": id }))
 }
 
@@ -424,7 +469,8 @@ struct EditInput {
     id: String,
     title: Option<String>,
     posted_on: Option<String>,
-    amount_minor: Option<i64>,
+    amount: Option<String>,
+    flow: Option<Flow>,
     account_id: Option<String>,
     status: Option<String>,
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
@@ -434,13 +480,65 @@ struct EditInput {
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
     value_date: Option<Option<String>>,
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
-    original_amount_minor: Option<Option<i64>>,
+    original_amount: Option<Option<String>>,
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
     original_currency: Option<Option<String>>,
-    splits: Option<Vec<Part>>,
+    splits: Option<Vec<Split>>,
 }
 
-fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+impl EditInput {
+    fn figures(&self, connection: &Connection, held: &Line) -> Result<Figures> {
+        let previous = money::account_currency(connection, &held.account_id)?;
+        let currency = match &self.account_id {
+            Some(account) if account != &held.account_id => {
+                money::account_currency(connection, account)?
+            }
+            _ => previous.clone(),
+        };
+        let flow = self.flow.unwrap_or_else(|| Flow::of(held.amount_minor));
+        let amount = match &self.amount {
+            Some(raw) => flow.amount(raw, &currency)?,
+            None if self.flow.is_some() || currency != previous => {
+                flow.restate(held.amount_minor, &previous, &currency)?
+            }
+            None => held.amount_minor,
+        };
+        let original_currency = self
+            .original_currency
+            .as_ref()
+            .unwrap_or(&held.original_currency)
+            .clone();
+        let original = match (
+            &self.original_amount,
+            held.original_amount_minor,
+            held.original_currency.as_deref(),
+            original_currency.as_deref(),
+        ) {
+            (None, Some(value), Some(old), Some(new)) if self.flow.is_some() || old != new => {
+                Some(flow.restate(value, old, new)?)
+            }
+            (None, Some(value), _, Some(_)) => Some(value),
+            (None, Some(_), _, None) => {
+                return Err(VaultError::Refused {
+                    sentence: "What was charged needs both its amount and its currency.".to_owned(),
+                });
+            }
+            (raw, _, _, code) => charged(raw.as_ref().and_then(|v| v.as_deref()), code, flow)?,
+        };
+        Ok(Figures {
+            amount,
+            original,
+            original_currency,
+            splits: self
+                .splits
+                .as_deref()
+                .map(|items| parts_from(items, &currency))
+                .transpose()?,
+        })
+    }
+}
+
+pub(super) fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let connection = ctx.connection();
     let input: EditInput = ctx.parse_input()?;
     let Some(held) = line(connection, &input.id)? else {
@@ -466,29 +564,14 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             ));
         }
     }
-    if let Some(amount) = input.amount_minor
-        && held.in_transfer
-        && (amount < 0) != (held.amount_minor < 0)
-    {
+    let figures = input.figures(connection, &held)?;
+    if held.in_transfer && (figures.amount < 0) != (held.amount_minor < 0) {
         return Ok(Some(
             "A line in a transfer keeps its direction: unlink the transfer first.".to_owned(),
         ));
     }
-    // What was charged, as the line will hold it: what is stated over what it holds.
-    if input.original_amount_minor.is_some() || input.original_currency.is_some() {
-        let amount = input
-            .original_amount_minor
-            .unwrap_or(held.original_amount_minor);
-        let currency = input
-            .original_currency
-            .clone()
-            .unwrap_or_else(|| held.original_currency.clone());
-        if let Some(sentence) = original_sentence(amount, currency.as_deref()) {
-            return Ok(Some(sentence));
-        }
-    }
-    let amount = input.amount_minor.unwrap_or(held.amount_minor);
-    match &input.splits {
+    let amount = figures.amount;
+    match &figures.splits {
         Some(parts) => parts_sentence(connection, amount, parts),
         None if amount != held.amount_minor && held.parts > 1 => Ok(Some(
             "This line is split: say how the new amount is split.".to_owned(),
@@ -497,7 +580,7 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     }
 }
 
-/// `txn.edit`: change a line. The answer carries the revision the next save names.
+/// `transaction.edit`: change a line. The answer carries the revision the next save names.
 fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: EditInput = ctx.parse_input()?;
     crate::commands::mention::stage_pins(ctx, &input.id, "")?;
@@ -507,6 +590,7 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let held = line(connection, id)?.ok_or_else(|| VaultError::Invariant {
         context: format!("`{id}` is not a line, and a precondition said it was"),
     })?;
+    let figures = input.figures(connection, &held)?;
     let mut changed = false;
     if let Some(title) = input.title.as_deref() {
         changed |= entity::rename(ctx, id, title.trim())?;
@@ -521,8 +605,8 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     if let Some(day) = input.posted_on {
         set("posted_on", day.into())?;
     }
-    if let Some(amount) = input.amount_minor {
-        set("amount_minor", amount.into())?;
+    if figures.amount != held.amount_minor {
+        set("amount_minor", figures.amount.into())?;
     }
     if let Some(account) = input.account_id {
         set(
@@ -556,22 +640,16 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             value_date.map_or(rusqlite::types::Value::Null, Into::into),
         )?;
     }
-    if input.original_amount_minor.is_some() || input.original_currency.is_some() {
-        // The pair is one fact: both change in one statement (the table holds them both or neither).
-        let amount = input
-            .original_amount_minor
-            .unwrap_or(held.original_amount_minor);
-        let currency = input
-            .original_currency
-            .clone()
-            .unwrap_or_else(|| held.original_currency.clone());
+    if figures.original != held.original_amount_minor
+        || figures.original_currency != held.original_currency
+    {
         changed |= connection.execute(
             "UPDATE txn SET original_amount_minor = ?2, original_currency = ?3
               WHERE id = ?1 AND (original_amount_minor, original_currency) IS NOT (?2, ?3)",
-            rusqlite::params![id_bytes, amount, currency],
+            rusqlite::params![id_bytes, figures.original, figures.original_currency],
         )? > 0;
     }
-    match input.splits {
+    match figures.splits {
         Some(parts) => {
             if parts_of(connection, id)? != parts {
                 write_parts(connection, id, &parts)?;
@@ -580,11 +658,8 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         }
         // One part follows the amount it was the whole of; a split names its own (the precondition).
         None => {
-            if let Some(amount) = input
-                .amount_minor
-                .filter(|amount| *amount != held.amount_minor)
-                && held.parts == 1
-            {
+            if figures.amount != held.amount_minor && held.parts == 1 {
+                let amount = figures.amount;
                 connection.execute(
                     "UPDATE txn_split SET amount_minor = ?2 WHERE txn_id = ?1",
                     rusqlite::params![id_bytes, amount],
@@ -731,7 +806,7 @@ fn categorize(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 #[derive(serde::Deserialize)]
 struct SplitInput {
     id: String,
-    splits: Vec<Part>,
+    splits: Vec<Split>,
 }
 
 fn pre_split(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -739,29 +814,41 @@ fn pre_split(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let Some(found) = line(ctx.connection(), &input.id)? else {
         return Ok(Some("That transaction is no longer here.".to_owned()));
     };
-    parts_sentence(ctx.connection(), found.amount_minor, &input.splits)
+    let currency = money::account_currency(ctx.connection(), &found.account_id)?;
+    parts_sentence(
+        ctx.connection(),
+        found.amount_minor,
+        &parts_from(&input.splits, &currency)?,
+    )
 }
 
-/// `txn.split`: say the line's categories whole: one part, several, or none (uncategorised). The
+/// `transaction.split`: say the line's categories whole: one part, several, or none (uncategorised). The
 /// parts add up to the line's amount. The answer names the parts it replaced, which is how the
 /// act is taken back.
 fn split(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: SplitInput = ctx.parse_input()?;
     let connection = ctx.connection();
     let before = parts_of(connection, &input.id)?;
-    if before == input.splits {
+    let currency: String = connection.query_row(
+        "SELECT a.currency FROM txn t JOIN account a ON a.id = t.account_id WHERE t.id = ?1",
+        [crate::id::parse_id_bytes(&input.id)?],
+        |row| row.get(0),
+    )?;
+    let splits = parts_from(&input.splits, &currency)?;
+    if before == splits {
         return with_rev(
             ctx,
             &input.id,
             json!({ "changed": false, "replaced": null }),
         );
     }
-    write_parts(connection, &input.id, &input.splits)?;
+    write_parts(connection, &input.id, &splits)?;
     ctx.touch(&input.id)?;
     let replaced = json!({
         "splits": before.iter().map(|part| json!({
             "category_id": part.category_id,
-            "amount_minor": part.amount_minor,
+            "amount": money::magnitude(part.amount_minor, &currency),
+            "flow": money::flow(part.amount_minor),
             "memo": part.memo,
         })).collect::<Vec<_>>()
     });
@@ -854,8 +941,8 @@ struct TransferInput {
     other_id: String,
     account_id: String,
     to_account_id: String,
-    amount_minor: i64,
-    to_amount_minor: Option<i64>,
+    amount: String,
+    to_amount: Option<String>,
     posted_on: String,
     title: Option<String>,
     memo: Option<String>,
@@ -878,9 +965,6 @@ fn pre_move(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if !is_day(db, &input.posted_on)? {
         return Ok(Some("Enter a real date.".into()));
     }
-    if input.amount_minor <= 0 || input.to_amount_minor.is_some_and(|a| a <= 0) {
-        return Ok(Some("Enter a positive amount for each side.".into()));
-    }
     for (account, rev) in [
         (&input.account_id, input.from_rev),
         (&input.to_account_id, input.to_rev),
@@ -894,17 +978,26 @@ fn pre_move(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             return Ok(Some("The account changed since you opened it.".into()));
         }
     }
-    let same: bool = db.query_row(
-        "SELECT a.currency = b.currency FROM account a JOIN account b ON b.id = ?2 WHERE a.id = ?1",
+    let (from, to): (String, String) = db.query_row(
+        "SELECT a.currency, b.currency FROM account a JOIN account b ON b.id = ?2 WHERE a.id = ?1",
         [
             crate::id::parse_id_bytes(&input.account_id)?,
             crate::id::parse_id_bytes(&input.to_account_id)?,
         ],
-        |row| row.get(0),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    Ok(match (same, input.to_amount_minor) {
+    let amount = money::parse(&input.amount, &from)?;
+    let to_amount = input
+        .to_amount
+        .as_deref()
+        .map(|v| money::parse(v, &to))
+        .transpose()?;
+    if amount == 0 || to_amount == Some(0) {
+        return Ok(Some("Enter a positive amount for each side.".into()));
+    }
+    Ok(match (from == to, to_amount) {
         (false, None) => Some("Enter what arrives in the other currency.".into()),
-        (true, Some(amount)) if amount != input.amount_minor => {
+        (true, Some(other)) if other != amount => {
             Some("A transfer in one currency needs equal amounts.".into())
         }
         _ => None,
@@ -913,23 +1006,23 @@ fn pre_move(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 
 fn transfer(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: TransferInput = ctx.parse_input()?;
-    for (id, account, amount) in [
-        (&input.id, &input.account_id, -input.amount_minor),
+    for (id, account, amount, flow) in [
+        (&input.id, &input.account_id, &input.amount, "out"),
         (
             &input.other_id,
             &input.to_account_id,
-            input.to_amount_minor.unwrap_or(input.amount_minor),
+            input.to_amount.as_ref().unwrap_or(&input.amount),
+            "in",
         ),
     ] {
-        let mut line =
-            json!({"id":id,"account_id":account,"amount_minor":amount,"posted_on":input.posted_on});
+        let mut line = json!({"id":id,"account_id":account,"amount":amount,"flow":flow,"posted_on":input.posted_on});
         if let Some(memo) = &input.memo {
             line["memo"] = json!(memo);
         }
         if let Some(title) = &input.title {
             line["title"] = json!(title);
         }
-        (ctx.apply)("txn.add", line)?;
+        (ctx.apply)("transaction.add", line)?;
     }
     ctx.connection().execute(
         "INSERT INTO transfer (outflow_id, inflow_id, made_together) VALUES (?1, ?2, 1)",
@@ -1003,8 +1096,8 @@ pub struct Proposal {
 
 /// The pairs of an account's hand lines and statement lines that seem to be one: the same amount,
 /// at most [`MATCH_DAYS`] days apart, neither in the trash, and not a pair the member dismissed
-/// (`txn.dismiss_match`, one `txn_match_dismissal` row, a seek of its primary key). **Only a proposal**: nothing is merged
-/// until `txn.confirm_match`. One walk of the account's hand lines (`txn_hand_by_account`), each
+/// (`transaction.dismiss_match`, one `txn_match_dismissal` row, a seek of its primary key). **Only a proposal**: nothing is merged
+/// until `transaction.confirm_match`. One walk of the account's hand lines (`txn_hand_by_account`), each
 /// with a seek of the days around it (`txn_by_account_day`).
 ///
 /// # Errors
@@ -1148,7 +1241,7 @@ struct ConfirmInput {
     statement_id: String,
 }
 
-/// `txn.confirm_match`: the hand line the member entered IS the statement line. The statement's
+/// `transaction.confirm_match`: the hand line the member entered IS the statement line. The statement's
 /// amount, day, status and what was charged win; the hand line keeps its category, its memo and its
 /// name (a blank one takes the bank's); the sources that stated the statement line state this one
 /// from now on, and the statement's own row, which the hand line makes a duplicate of, is purged.
@@ -1294,7 +1387,7 @@ fn pre_dismiss(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     ))
 }
 
-/// `txn.dismiss_match`: the member says this hand line and this statement line are NOT the same
+/// `transaction.dismiss_match`: the member says this hand line and this statement line are NOT the same
 /// money. The pair is kept (`txn_match_dismissal`) and [`proposed_matches`] leaves it out from now
 /// on. Dismissing a pair twice is one dismissal.
 fn dismiss(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
@@ -1310,7 +1403,7 @@ fn dismiss(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     Ok(json!({ "dismissed": dismissed }))
 }
 
-/// `txn.reconsider_match`: a dismissed pair may be proposed again.
+/// `transaction.reconsider_match`: a dismissed pair may be proposed again.
 fn reconsider(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: ConfirmInput = ctx.parse_input()?;
     let removed = ctx.connection().execute(
@@ -1331,11 +1424,12 @@ macro_rules! part_schema {
     () => {
         r#"{
           "type": "object",
-          "required": ["category_id", "amount_minor"],
+          "required": ["category_id", "amount", "flow"],
           "additionalProperties": false,
           "properties": {
             "category_id": { "type": "string", "minLength": 1 },
-            "amount_minor": { "type": "integer" },
+            "amount": { "type": "string", "minLength": 1 },
+        "flow": { "type": "string", "enum": ["in", "out"] },
             "memo": { "type": ["string", "null"], "maxLength": 500 }
           }
         }"#
@@ -1347,13 +1441,14 @@ fn add_schema() -> &'static str {
         concat!(
             r#"{
       "type": "object",
-      "required": ["account_id", "posted_on", "amount_minor"],
+      "required": ["account_id", "posted_on", "amount", "flow"],
       "additionalProperties": false,
       "properties": {
         "id": { "type": "string", "minLength": 1 },
         "account_id": { "type": "string", "minLength": 1 },
         "posted_on": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
-        "amount_minor": { "type": "integer" },
+        "amount": { "type": "string", "minLength": 1 },
+        "flow": { "type": "string", "enum": ["in", "out"] },
         "title": { "type": "string", "maxLength": 200 },
         "memo": { "type": "string", "maxLength": 2000 },
         "check_number": { "type": ["string", "null"], "maxLength": 100 },
@@ -1370,7 +1465,7 @@ fn add_schema() -> &'static str {
         "splits": { "type": "array", "maxItems": 50, "items": "#,
             part_schema!(),
             r#" },
-        "original_amount_minor": { "type": "integer" },
+        "original_amount": { "type": "string", "minLength": 1 },
         "original_currency": { "type": "string", "minLength": 3, "maxLength": 3 },
         "arrived_via": { "enum": ["csv"] },
         "arrived_label": { "type": "string", "maxLength": 200 }
@@ -1390,7 +1485,8 @@ fn edit_schema() -> &'static str {
         "id": { "type": "string", "minLength": 1 },
         "title": { "type": "string", "maxLength": 200 },
         "posted_on": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
-        "amount_minor": { "type": "integer" },
+        "amount": { "type": "string", "minLength": 1 },
+        "flow": { "type": "string", "enum": ["in", "out"] },
         "account_id": { "type": "string", "minLength": 1 },
         "status": { "enum": "#,
         crate::lookups::TXN_INPUT_STATUS,
@@ -1402,7 +1498,7 @@ fn edit_schema() -> &'static str {
                 "#,
             crate::commands::mention::pins_property!(),
             r#",
-        "original_amount_minor": { "type": ["integer", "null"] },
+        "original_amount": { "type": ["string", "null"], "minLength": 1 },
         "original_currency": { "type": ["string", "null"], "minLength": 3, "maxLength": 3 },
         "splits": { "type": "array", "maxItems": 50, "items": "#,
             part_schema!(),
@@ -1433,14 +1529,14 @@ const SPLIT_SCHEMA: &str = concat!(
 pub fn definitions() -> Vec<CommandDefinition> {
     const ADD: &[CommandCondition] = &[CommandCondition {
         predicate: "line_is_sound",
-        check: pre_add,
+        check: |ctx| money::checked(pre_add(ctx)),
     }];
     const EDIT: &[CommandCondition] = &[
         STALE_GUARD[0],
         STALE_GUARD[1],
         CommandCondition {
             predicate: "line_edit_is_sound",
-            check: pre_edit,
+            check: |ctx| money::checked(pre_edit(ctx)),
         },
     ];
     const CATEGORIZE: &[CommandCondition] = &[
@@ -1456,7 +1552,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
         STALE_GUARD[1],
         CommandCondition {
             predicate: "parts_add_up_to_the_line",
-            check: pre_split,
+            check: |ctx| money::checked(pre_split(ctx)),
         },
     ];
     const LINE: &[CommandCondition] = &[CommandCondition {
@@ -1478,8 +1574,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
     }];
 
     let mut confirm_match = CommandDefinition::plain(
-        "txn.confirm_match",
-        "txn",
+        "transaction.confirm_match",
+        "transaction",
         r#"{
           "type": "object",
           "required": ["hand_id", "statement_id"],
@@ -1496,18 +1592,25 @@ pub fn definitions() -> Vec<CommandDefinition> {
     confirm_match.risk = Risk::Medium;
 
     vec![
-        CommandDefinition::plain("txn.add", "txn", add_schema(), Idempotency::Once, ADD, add),
         CommandDefinition::plain(
-            "txn.edit",
-            "txn",
+            "transaction.add",
+            "transaction",
+            add_schema(),
+            Idempotency::Once,
+            ADD,
+            add,
+        ),
+        CommandDefinition::plain(
+            "transaction.edit",
+            "transaction",
             edit_schema(),
             Idempotency::Idempotent,
             EDIT,
             edit,
         ),
         CommandDefinition::plain(
-            "txn.categorize",
-            "txn",
+            "transaction.categorize",
+            "transaction",
             r#"{
               "type": "object",
               "required": ["ids", "category_id"],
@@ -1528,8 +1631,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
             categorize,
         ),
         CommandDefinition::plain(
-            "txn.split",
-            "txn",
+            "transaction.split",
+            "transaction",
             SPLIT_SCHEMA,
             Idempotency::Idempotent,
             SPLIT,
@@ -1537,8 +1640,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
         ),
         confirm_match,
         CommandDefinition::plain(
-            "txn.dismiss_match",
-            "txn",
+            "transaction.dismiss_match",
+            "transaction",
             r#"{
               "type": "object",
               "required": ["hand_id", "statement_id"],
@@ -1553,8 +1656,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
             dismiss,
         ),
         CommandDefinition::plain(
-            "txn.reconsider_match",
-            "txn",
+            "transaction.reconsider_match",
+            "transaction",
             r#"{
               "type": "object",
               "required": ["hand_id", "statement_id"],
@@ -1569,11 +1672,11 @@ pub fn definitions() -> Vec<CommandDefinition> {
             reconsider,
         ),
         CommandDefinition::plain(
-            "txn.transfer",
-            "txn",
+            "transaction.transfer",
+            "transaction",
             r#"{
               "type": "object",
-              "required": ["id","other_id","account_id","to_account_id","posted_on","amount_minor"],
+              "required": ["id","other_id","account_id","to_account_id","posted_on","amount"],
               "additionalProperties": false,
               "properties": {
                 "id": { "type": "string", "minLength": 1 },
@@ -1583,8 +1686,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "from_rev": { "type": "integer", "minimum": 0 },
                 "to_rev": { "type": "integer", "minimum": 0 },
                 "posted_on": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
-                "amount_minor": { "type": "integer", "minimum": 1 },
-                "to_amount_minor": { "type": "integer", "minimum": 1 },
+                "amount": { "type": "string", "minLength": 1 },
+                "to_amount": { "type": "string", "minLength": 1 },
                 "title": { "type": "string", "maxLength": 200 },
                 "memo": { "type": "string", "maxLength": 2000 }
               }
@@ -1592,13 +1695,13 @@ pub fn definitions() -> Vec<CommandDefinition> {
             Idempotency::Once,
             &[CommandCondition {
                 predicate: "accounts_and_amounts_agree",
-                check: pre_move,
+                check: |ctx| money::checked(pre_move(ctx)),
             }],
             transfer,
         ),
         CommandDefinition::plain(
-            "txn.link_transfer",
-            "txn",
+            "transaction.link_transfer",
+            "transaction",
             r#"{
               "type": "object",
               "required": ["id", "other_id"],
@@ -1613,8 +1716,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
             link_transfer,
         ),
         CommandDefinition::plain(
-            "txn.unlink_transfer",
-            "txn",
+            "transaction.unlink_transfer",
+            "transaction",
             r#"{
               "type": "object",
               "required": ["id"],

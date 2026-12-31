@@ -49,7 +49,7 @@ fn world() -> World {
         .collect();
     let note = made(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Lisbon plans", "body": "Rooftops first", "format": "plain" }),
         "note",
     );
@@ -73,8 +73,8 @@ fn world() -> World {
     );
     let txn = made(
         &handle,
-        "txn.add",
-        json!({ "account_id": account, "title": "Trattoria Roma", "posted_on": "2026-11-20", "amount_minor": -2400 }),
+        "transaction.add",
+        json!({ "account_id": account, "title": "Trattoria Roma", "posted_on": "2026-11-20", "amount": "24.00", "flow": "out"}),
         "txn",
     );
     let secret = "018f0000-0000-7000-8000-000000000001";
@@ -185,7 +185,7 @@ fn a_tag_is_renamed_merged_and_removed_from_its_page() {
 
     let extra = made(
         &world.handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Pack", "body": "Socks", "format": "plain" }),
         "extra",
     );
@@ -234,7 +234,7 @@ fn a_tag_on_more_items_than_one_command_takes_is_removed_with_one_undo() {
         .map(|n| {
             made(
                 &handle,
-                "note.create",
+                "note.add",
                 json!({ "title": format!("Note {n}"), "body": "x", "format": "plain" }),
                 &format!("n{n}"),
             )

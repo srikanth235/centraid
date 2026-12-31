@@ -1178,7 +1178,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
     };
     vec![
         CommandDefinition::plain(
-            "event.propose",
+            "event.add",
             "event",
             PROPOSE_SCHEMA,
             Idempotency::Once,

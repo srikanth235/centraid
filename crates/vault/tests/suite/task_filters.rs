@@ -1,4 +1,4 @@
-//! `task_filter.create` and `task_filter.edit`: what a saved filter keeps, what it refuses, and
+//! `task_filter.add` and `task_filter.edit`: what a saved filter keeps, what it refuses, and
 //! what becomes of it when a list or a tag it names goes.
 
 use crate::common::world::World;
@@ -49,7 +49,7 @@ fn a_filter_keeps_what_it_looks_for_and_an_edit_changes_only_what_it_names() {
     let call = tag(&w, "call");
     let filter = made(
         &w,
-        "task_filter.create",
+        "task_filter.add",
         json!({
             "title": "This week at home", "lists": [home, work, home], "tags": [call],
             "due": "week", "starred": true, "sort": "priority",
@@ -89,7 +89,7 @@ fn a_filter_is_refused_before_anything_is_written() {
     let w = World::new("filter_refused");
     let home = w.container("task_list", "Home");
     let call = tag(&w, "call");
-    w.ok("task_filter.create", json!({ "title": "Late" }));
+    w.ok("task_filter.add", json!({ "title": "Late" }));
     let before = w.one::<i64>("SELECT COUNT(*) FROM entity", &[]);
     for (input, why) in [
         (json!({ "title": "  " }), "Enter a name for the filter."),
@@ -97,7 +97,7 @@ fn a_filter_is_refused_before_anything_is_written() {
         (json!({ "title": "A", "lists": [call] }), "not a task list"),
         (json!({ "title": "A", "tags": [home] }), "not a tag"),
     ] {
-        let said = w.refused("task_filter.create", input);
+        let said = w.refused("task_filter.add", input);
         assert!(said.contains(why), "{said}");
     }
     assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM entity", &[]), before);
@@ -112,7 +112,7 @@ fn a_list_in_the_trash_keeps_its_place_in_a_filter_and_one_that_is_purged_leaves
     );
     let filter = made(
         &w,
-        "task_filter.create",
+        "task_filter.add",
         json!({ "title": "Ours", "lists": [home, work] }),
     );
     w.ok("entity.trash", json!({ "ids": [home] }));
@@ -136,7 +136,7 @@ fn a_filter_goes_to_the_trash_and_comes_back_whole_and_takes_nothing_with_it() {
     );
     let filter = made(
         &w,
-        "task_filter.create",
+        "task_filter.add",
         json!({ "title": "Ours", "lists": [home] }),
     );
     w.ok("entity.trash", json!({ "ids": [filter] }));
@@ -168,7 +168,7 @@ fn a_merged_list_hands_its_filters_on_and_counts_once() {
     let make = |title: &str, lists: Value| {
         made(
             &w,
-            "task_filter.create",
+            "task_filter.add",
             json!({ "title": title, "lists": lists }),
         )
     };

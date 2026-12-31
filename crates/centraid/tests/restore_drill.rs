@@ -528,7 +528,7 @@ fn run_restore_drill(
     for index in 0..extra_notes {
         command(
             &old,
-            "note.create",
+            "note.add",
             &serde_json::json!({
                 "title": format!("after the first backup {index}"),
                 "body": format!("a note written after the first snapshot, number {index}"),

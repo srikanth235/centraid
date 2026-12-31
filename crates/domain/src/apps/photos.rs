@@ -937,7 +937,7 @@ pub const ATTACHED_BY_ID: Read<(PhotoTile, Option<String>)> = read(
                 FROM capture JOIN photo ON photo.id = capture.id \
                 JOIN entity ON entity.id = capture.parent_id AND entity.kind = capture.parent_kind \
                 WHERE entity.deleted_at IS NULL AND entity.archived_at IS NULL \
-                  AND entity.kind IN ('txn','event','workout','note','task','person') \
+                  AND entity.kind IN ('transaction','event','workout','note','task','person') \
                   AND (entity.kind <> 'event' OR EXISTS (SELECT 1 FROM event WHERE id = entity.id AND status <> 'cancelled'))",
         params: &[param("id", ParamTy::Id)],
         reads: &["entity", "photo"],
@@ -1380,7 +1380,7 @@ pub const KINDS: &[KindDecl] = &[
         "photos",
         Trash::Listed("photos.trash"),
     )
-    .sits_in(&["txn", "event", "workout", "note", "task", "person"])
+    .sits_in(&["transaction", "event", "workout", "note", "task", "person"])
     .footers(&[
         Footer::Linked,
         Footer::MentionedIn,

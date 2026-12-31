@@ -98,14 +98,14 @@ fn a_thing_has_one_menu_on_its_row_and_on_its_page() {
     let handle = phone_with_files(dir.path(), "item-menus");
     let note = made(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Packing", "body": "Boots" }),
     );
     let doc = made(&handle, "document.create_text", json!({ "title": "Lease" }));
     let person = made(&handle, "person.add", json!({ "title": "Ana Diaz" }));
     let list = made(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "task_list", "title": "Home" }),
     );
     let task = made(
@@ -120,8 +120,8 @@ fn a_thing_has_one_menu_on_its_row_and_on_its_page() {
     );
     let txn = made(
         &handle,
-        "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-11-24", "amount_minor": -500, "title": "Coffee" }),
+        "transaction.add",
+        json!({ "account_id": account, "posted_on": "2026-11-24", "amount": "5.00", "flow": "out", "title": "Coffee" }),
     );
     let workout = made(
         &handle,
@@ -169,7 +169,7 @@ fn an_event_has_one_menu_in_the_list_and_on_its_page() {
     let handle = phone(dir.path(), "event-menus");
     let event = made(
         &handle,
-        "event.propose",
+        "event.add",
         json!({ "title": "Dentist", "starts": "2026-11-27T09:00", "ends": "2026-11-27T10:00", "timing": "floating" }),
     );
     let day = open(&handle, "calendar", true);
@@ -207,7 +207,7 @@ fn a_thing_is_shared_from_its_row_as_from_its_page() {
     let handle = phone(dir.path(), "row-share");
     let note = made(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Packing", "body": "Boots" }),
     );
     let shared = |shown: &wire::RoomShown, menu: &wire::RoomMenu| {

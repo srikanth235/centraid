@@ -222,7 +222,7 @@ pub(crate) fn app_of_kind(kind: &str) -> (&'static str, String) {
         "document" | "folder" => ("docs", home_words::app_docs(EN)),
         "photo" | "album" | "place" => ("photos", home_words::app_photos(EN)),
         "workout" => ("health", home_words::app_health(EN)),
-        "txn" | "account" => ("money", crate::strings::money::title(EN)),
+        "transaction" | "account" => ("money", crate::strings::money::title(EN)),
         "locker_item" => ("locker", crate::strings::locker::title(EN)),
         _ => ("", String::new()),
     }

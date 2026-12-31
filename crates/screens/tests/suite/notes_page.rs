@@ -11,7 +11,7 @@ use super::promise_support::{command, last, open, phone, read, rendered, send, t
 fn note(handle: &Handle, title: &str, body: &str) -> String {
     command(
         handle,
-        "note.create",
+        "note.add",
         json!({ "title": title, "body": body, "format": "markdown" }),
         &format!("note-{title}"),
     )["id"]
@@ -35,7 +35,7 @@ fn markdown_snippets_read_as_words_and_plain_notes_keep_literal_asterisks() {
     note(&handle, "Unfinished", "Keep **unpaired and 3 * 4");
     command(
         &handle,
-        "note.create",
+        "note.add",
         json!({"title":"Plain", "body":"**Asterisks** here", "format":"plain"}),
         "plain",
     );

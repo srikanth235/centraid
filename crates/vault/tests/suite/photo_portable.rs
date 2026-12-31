@@ -216,7 +216,7 @@ fn the_trash_the_missing_the_undated_and_the_duplicates() {
 fn an_album_scope_holds_that_album_and_is_named_after_it() {
     let w = World::new();
     let album = w.id(
-        "container.create",
+        "container.add",
         json!({ "kind": "album", "title": "Summer" }),
     );
     let inside = w.photo(b"in", "image/jpeg", taken("2025-07-01T10:00:00.000Z", 0));

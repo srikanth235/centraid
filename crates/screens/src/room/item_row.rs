@@ -59,7 +59,7 @@ impl Cards {
                 "document" => found.take(b, &cards::DOCS, &ids, |card| {
                     (card.id.clone(), Card::Doc(Box::new(card)))
                 }),
-                "txn" => found.take(b, &cards::PAYMENTS, &ids, |card| {
+                "transaction" => found.take(b, &cards::PAYMENTS, &ids, |card| {
                     (card.id.clone(), Card::Payment(Box::new(card)))
                 }),
                 "workout" => found.take(b, &cards::WORKOUTS, &ids, |card| {
@@ -256,11 +256,7 @@ mod tests {
         let tasks: Vec<String> = (0..12)
             .map(|n| made(&handle, "task.add", json!({ "title": format!("Task {n}") })))
             .collect();
-        let note = made(
-            &handle,
-            "note.create",
-            json!({ "title": "Note", "body": "x" }),
-        );
+        let note = made(&handle, "note.add", json!({ "title": "Note", "body": "x" }));
         let door = Reading {
             path: handle
                 .with_vault(|vault| Ok(vault.path().to_owned()))

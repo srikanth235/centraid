@@ -1,0 +1,299 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use centraid_assist::gbnf::compile_gbnf;
+use centraid_assist::lex::LexedTurn;
+use centraid_assist::manifest::{FieldType, compiled_manifest};
+use centraid_assist::parse::{parse_statement, validate_statement};
+use centraid_assist::prompt::render_static_prefix;
+use centraid_assist::schema::AssistSchema;
+use centraid_domain::chat::{kinds, writes};
+use centraid_domain::chat_dialect::select_cols;
+
+fn accepted(text: &str) -> bool {
+    let statement = parse_statement(text).unwrap_or_else(|err| panic!("{text}: {err}"));
+    validate_statement(&statement, AssistSchema::compiled()).is_ok()
+}
+
+#[test]
+fn compiled_manifest_and_parser_use_only_the_catalogue_names() {
+    let schema = AssistSchema::compiled();
+    let manifest = compiled_manifest();
+    assert_eq!(manifest.actions, schema.actions);
+    assert_eq!(manifest.actions.len(), writes().len());
+    assert_eq!(
+        schema.tables.len(),
+        kinds().iter().filter(|k| k.table.is_some()).count()
+    );
+    assert_eq!(
+        manifest.reads.len(),
+        schema.tables.iter().filter(|t| t.name != "vault").count()
+    );
+
+    for table in &schema.tables {
+        let kind = kinds().iter().find(|k| k.id == table.name).unwrap();
+        assert_eq!(schema.table(kind.id).unwrap().name, kind.id);
+        let source = kind.table.as_ref().unwrap();
+        assert_eq!(source.columns.len(), table.columns.len());
+        if table.name != "vault" {
+            let read = manifest.read(kind.id).unwrap();
+            assert_eq!(read.fields.len(), table.columns.len());
+            for (field, col) in read.fields.iter().zip(&table.columns) {
+                assert_eq!(field.name, col.name);
+                assert_eq!(field.field_type, FieldType::from(col.ty));
+                assert!(!field.required);
+            }
+        }
+        for (a, b) in table.columns.iter().zip(&source.columns) {
+            assert_eq!((&a.name, a.ty, a.unit), (&b.name, b.ty, b.unit));
+            assert!(!a.name.ends_with("_minor"));
+            assert!(accepted(&select_cols(&a.name, kind.id)));
+            assert!(!accepted(&select_cols(
+                &format!("bogus_{}", a.name),
+                kind.id
+            )));
+        }
+        assert!(!accepted(&select_cols("*", &format!("bogus_{}", kind.id))));
+    }
+}
+
+#[test]
+fn every_write_validates_with_its_exact_command_and_field_names() {
+    let schema = AssistSchema::compiled();
+    for (action, card) in writes().iter().zip(&schema.actions) {
+        assert_eq!(card.op, action.decl.name());
+        assert_eq!(action.op, card.op);
+        assert_eq!(card.command, action.decl.command);
+        assert_eq!(action.fields.len(), card.fields.len());
+        let mut args = Vec::new();
+        for (source, field) in action.fields.iter().zip(&card.fields) {
+            assert_eq!(field.name, source.name);
+            assert_eq!(field.required, source.required);
+            assert_eq!(field.field_type, FieldType::from(source.ty));
+            assert!(!field.name.ends_with("_minor"));
+            assert!(
+                action
+                    .decl
+                    .input
+                    .iter()
+                    .any(|i| i.name == field.name && !i.screen && !i.minted),
+                "{}.{}",
+                card.op,
+                field.name
+            );
+            let example = match &field.field_type {
+                FieldType::Date => "at('today')",
+                FieldType::Bool => "true",
+                FieldType::Number | FieldType::Money => "1",
+                FieldType::Enum(values) => values[0].as_str(),
+                FieldType::Set if field.name == "items" => "['Example']",
+                FieldType::Set | FieldType::EntityRef => "ref('Sample')",
+                _ => "'Example'",
+            };
+            args.push(format!("{}={example}", field.name));
+        }
+        let call = format!("do({}({}))", card.op, args.join(", "));
+        assert!(accepted(&call), "{call}");
+        assert!(!accepted(&call.replacen("do(", "do(bogus_", 1)));
+        for (idx, arg) in args.iter().enumerate() {
+            let mut invalid = args.clone();
+            invalid[idx] = format!("bogus_{arg}");
+            let text = format!("do({}({}))", card.op, invalid.join(", "));
+            assert!(!accepted(&text), "{text}");
+        }
+        if let Some(kind) = kinds().iter().find(|k| {
+            [k.add, k.edit]
+                .into_iter()
+                .flatten()
+                .any(|a| a.op == card.op)
+        }) {
+            for field in kind.fields() {
+                if !card.fields.iter().any(|slot| slot.name == field.name) {
+                    let mut invalid = args.clone();
+                    invalid.push(format!("{}=1", field.name));
+                    let text = format!("do({}({}))", card.op, invalid.join(", "));
+                    assert!(!accepted(&text), "{text}");
+                }
+            }
+        }
+    }
+    for (column, table) in [
+        ("*", "tasks"),
+        ("*", "txn"),
+        ("name", "person"),
+        ("posted", "transaction"),
+        ("amount_minor", "transaction"),
+        ("last_contacted", "person"),
+    ] {
+        let query = select_cols(column, table);
+        assert!(!accepted(&query), "{query}");
+    }
+    for alias in [
+        "do(txn.edit(id=ref('Sample'), title='Example'))",
+        "do(account.set_opening(id=ref('Sample'), opening=1))",
+        "do(photo.set_place(id=ref('Sample'), place_id=ref('Sample')))",
+        "do(task.edit(id=ref('Sample'), shift=interval '2 days'))",
+        "do(event.edit(id=ref('Sample'), duration_min=1))",
+        "do(transaction.split(id=ref('Sample'), parts='Sample'))",
+        "do(rule.edit(id=ref('Sample'), match='contains', text='Example'))",
+    ] {
+        assert!(!accepted(alias), "{alias}");
+    }
+}
+
+type Inventory<'a> = BTreeMap<String, BTreeSet<(&'a str, bool)>>;
+
+fn unpack(signature: &str) -> impl Iterator<Item = (&str, bool)> {
+    signature.split(',').filter(|s| !s.is_empty()).map(|word| {
+        let name = word
+            .trim_start_matches('*')
+            .split([':', '['])
+            .next()
+            .unwrap();
+        (name, word.starts_with('*'))
+    })
+}
+
+#[test]
+fn compact_prompt_declares_exactly_the_read_add_edit_and_operation_fields() {
+    let mut expected = Inventory::new();
+    for kind in kinds() {
+        if let Some(table) = &kind.table {
+            let columns = table
+                .columns
+                .iter()
+                .filter(|c| c.name != "id")
+                .map(|c| (c.name.as_str(), false));
+            assert!(
+                expected
+                    .insert(kind.id.to_owned(), columns.collect())
+                    .is_none()
+            );
+        }
+    }
+    for action in writes() {
+        let fields = action.fields.iter().map(|f| (f.name, f.required)).collect();
+        assert!(expected.insert(action.op.clone(), fields).is_none());
+    }
+
+    let mut advertised = Inventory::new();
+    let prefix = render_static_prefix();
+    let (_, inventory) = prefix.split_once("do(<kind>.edit(id=").unwrap();
+    for line in inventory
+        .lines()
+        .skip(1)
+        .take_while(|line| !line.starts_with("OPEN("))
+    {
+        let line = line.split(" (").next().unwrap();
+        if let Some((ops, rest)) = line.split_once('(') {
+            let (signature, _) = rest.split_once(')').unwrap();
+            for op in ops.split('|') {
+                assert!(
+                    advertised
+                        .insert(op.into(), unpack(signature).collect())
+                        .is_none(),
+                    "{op}"
+                );
+            }
+            continue;
+        }
+        let mut groups = line.split_ascii_whitespace();
+        let id = groups.next().unwrap();
+        for group in groups {
+            let (tags, fields) = group.split_once(':').unwrap();
+            for tag in tags.chars() {
+                let name = match tag {
+                    'R' => id.to_owned(),
+                    'A' => format!("{id}.add"),
+                    'E' => format!("{id}.edit"),
+                    _ => panic!("{line}"),
+                };
+                let slots = advertised.entry(name).or_default();
+                if tag == 'E' {
+                    slots.insert(("id", true));
+                }
+                for (field, starred) in unpack(fields) {
+                    assert!(slots.insert((field, tag == 'A' && starred)), "{line}");
+                }
+            }
+        }
+    }
+    assert_eq!(advertised, expected);
+}
+
+fn identifiers(body: &str) -> BTreeSet<&str> {
+    body.split('"')
+        .skip(1)
+        .step_by(2)
+        .filter(|word| {
+            !word.is_empty() && word.bytes().all(|b| b == b'_' || b.is_ascii_alphanumeric())
+        })
+        .collect()
+}
+
+#[test]
+fn every_grammar_branch_respects_its_own_capabilities() {
+    let schema = AssistSchema::compiled();
+    let grammar = compile_gbnf(schema, &LexedTurn::default(), &[], None, &[]);
+    let rules: BTreeMap<_, _> = grammar
+        .lines()
+        .filter_map(|line| line.split_once(" ::= "))
+        .collect();
+    let branches = rules["table-select"].split(" | ").collect::<Vec<_>>();
+    assert_eq!(branches.len(), schema.tables.len());
+    for (rule, table) in branches.into_iter().zip(&schema.tables) {
+        let rid = table.name.replace('_', "-");
+        assert_eq!(rule, format!("select-{rid}"));
+        assert!(rules[rule].contains(&format!("\" FROM {}\"", table.name)));
+        for part in ["cols", "atom", "order", "group"] {
+            let expected = table
+                .columns
+                .iter()
+                .filter(|col| match part {
+                    "order" => col.ty.is_sortable(),
+                    "group" => col.ty.is_groupable(),
+                    _ => col.name != "id",
+                })
+                .map(|col| col.name.as_str())
+                .collect::<BTreeSet<_>>();
+            let key = format!("{part}-{rid}");
+            let body = rules.get(key.as_str()).copied().unwrap_or_default();
+            assert_eq!(identifiers(body), expected, "{key}");
+        }
+        let id_rule = format!("subq-{rid}");
+        assert_eq!(
+            rules.contains_key(id_rule.as_str()),
+            table.columns.iter().any(|c| c.name == "id")
+        );
+    }
+
+    for step in ["do-step-1", "do-step-2", "do-step-3"] {
+        let branches = rules[step].split(" | ").collect::<Vec<_>>();
+        assert_eq!(branches.len(), writes().len());
+        for (rule, action) in branches.into_iter().zip(writes()) {
+            let op = rules[rule]
+                .split('"')
+                .nth(1)
+                .unwrap()
+                .split('(')
+                .next()
+                .unwrap();
+            assert_eq!(op, action.op);
+            let fields = rules
+                .iter()
+                .filter(|(key, _)| {
+                    key.strip_prefix(rule)
+                        .is_some_and(|s| s.is_empty() || s.starts_with('-'))
+                })
+                .flat_map(|(_, body)| {
+                    body.match_indices("\" \"=\"")
+                        .map(move |(idx, _)| body[..idx].rsplit_once('"').unwrap().1)
+                })
+                .collect::<BTreeSet<_>>();
+            assert_eq!(
+                fields,
+                action.fields.iter().map(|f| f.name).collect(),
+                "{op}, {step}"
+            );
+        }
+    }
+}

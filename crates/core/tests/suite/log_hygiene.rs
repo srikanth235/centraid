@@ -85,7 +85,7 @@ fn a_driven_run_writes_no_vault_content_to_the_log() {
     // Secrets in a note, and a photograph whose bytes are named for one.
     command(
         &phone,
-        "note.create",
+        "note.add",
         &json!({ "title": TITLE, "body": BODY, "format": "plain" }),
         "note:secret",
     );
@@ -108,7 +108,7 @@ fn a_driven_run_writes_no_vault_content_to_the_log() {
                     "password": PASSWORD, "body": BODY }),
         ),
         (
-            "note.create",
+            "note.add",
             json!({ "title": TITLE, "body": BODY, "format": PASSWORD }),
         ),
         (

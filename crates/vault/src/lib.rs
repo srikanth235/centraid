@@ -62,6 +62,7 @@ pub mod testdoor;
 pub mod tidy;
 pub mod time;
 pub mod value;
+pub mod views;
 pub mod words;
 
 /// SQLite, AS THIS CRATE LINKS IT.

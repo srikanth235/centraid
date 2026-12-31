@@ -5,7 +5,9 @@ use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Accounts, CommandCtx, Decision, Term, money, payment_days, receipt, refused};
+use super::{
+    Accounts, CommandCtx, Decision, Term, TermInput, money, payment_days, receipt, refused,
+};
 use crate::Result;
 use crate::commands::txn_portable::{write_array_item, write_array_start, write_json_value};
 use crate::id::{get_id, get_opt_id, parse_id_bytes};
@@ -18,34 +20,58 @@ struct Schedule {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Version {
+struct Version<T> {
     effective_on: String,
-    term: Term,
+    term: T,
 }
 
 #[derive(Deserialize)]
-struct Entry {
+struct Entry<T> {
     schedule: Schedule,
-    terms: Vec<Version>,
+    terms: Vec<Version<T>>,
     days: Vec<Decision>,
 }
 
 #[derive(Deserialize)]
 struct Import {
-    item: Entry,
+    item: Entry<TermInput>,
 }
 
-pub(super) fn check(ctx: &CommandCtx<'_, '_>) -> Result<()> {
+fn entry(ctx: &CommandCtx<'_, '_>) -> Result<Entry<Term>> {
     let Import {
         item: Entry {
             schedule,
-            mut terms,
+            terms,
             days,
         },
     } = ctx.parse_input()?;
     let connection = ctx.connection();
     let accounts = &schedule.accounts;
     accounts.validate_new(connection)?;
+    let terms = terms
+        .into_iter()
+        .map(|version| {
+            Ok(Version {
+                effective_on: version.effective_on,
+                term: version.term.term(connection, accounts)?,
+            })
+        })
+        .collect::<Result<_>>()?;
+    Ok(Entry {
+        schedule,
+        terms,
+        days,
+    })
+}
+
+pub(super) fn check(ctx: &CommandCtx<'_, '_>) -> Result<()> {
+    let Entry {
+        schedule,
+        terms,
+        days,
+    } = entry(ctx)?;
+    let connection = ctx.connection();
+    let accounts = &schedule.accounts;
     if let Some(stop) = schedule.stopped_on.as_deref()
         && !money::is_day(connection, stop)?
     {
@@ -58,11 +84,10 @@ pub(super) fn check(ctx: &CommandCtx<'_, '_>) -> Result<()> {
     {
         return Err(refused("Give the payment its repeat rules in date order."));
     }
-    for version in &mut terms {
+    for version in &terms {
         if !money::is_day(connection, &version.effective_on)? {
             return Err(refused("Choose a real day for the change."));
         }
-        version.term.validate(connection, accounts)?;
     }
     let mut seen = BTreeSet::new();
     let mut ids = BTreeSet::new();
@@ -118,18 +143,13 @@ pub(super) fn check(ctx: &CommandCtx<'_, '_>) -> Result<()> {
 }
 
 pub(super) fn import(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
-    let Import {
-        item: Entry {
-            schedule,
-            mut terms,
-            days,
-        },
-    } = ctx.parse_input()?;
+    let Entry {
+        schedule,
+        terms,
+        days,
+    } = entry(ctx)?;
     let connection = ctx.connection();
     let accounts = &schedule.accounts;
-    for version in &mut terms {
-        version.term.validate(connection, accounts)?;
-    }
     accounts.insert(ctx, 1, schedule.stopped_on.as_deref())?;
     for version in &terms {
         version
@@ -161,7 +181,8 @@ pub(crate) fn export<W: Write>(
     writer: &mut W,
 ) -> Result<()> {
     let mut heads = connection.prepare_cached(export_rows!(
-        "SELECT r.id, r.account_id, r.to_account_id, r.source_id, r.stopped_on FROM money_repeat r",
+        "SELECT r.id, r.account_id, r.to_account_id, r.source_id, r.stopped_on, src.currency, dst.currency
+           FROM money_repeat r JOIN account src ON src.id=r.account_id LEFT JOIN account dst ON dst.id=r.to_account_id",
         "ORDER BY r.id"
     ))?;
     let mut terms = connection.prepare_cached(export_rows!(
@@ -188,6 +209,8 @@ pub(crate) fn export<W: Write>(
             stopped_on: row.get(4)?,
         };
         let id = &schedule.accounts.id;
+        let currency: String = row.get(5)?;
+        let to_currency: Option<String> = row.get(6)?;
         if !first {
             writer.write_all(b",")?;
         }
@@ -205,7 +228,7 @@ pub(crate) fn export<W: Write>(
                 &mut first_term,
                 &Version {
                     effective_on: version.get("effective_on")?,
-                    term: Term::of(version)?,
+                    term: Term::of(version)?.input(&currency, to_currency.as_deref()),
                 },
             )?;
             next_version = versions.next()?;

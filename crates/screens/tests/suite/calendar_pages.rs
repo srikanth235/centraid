@@ -13,7 +13,7 @@ use super::room_support::{
 
 fn event(handle: &centraid_core::Handle, input: Value) -> String {
     let key = input["title"].as_str().expect("a title").to_owned();
-    command(handle, "event.propose", input, &key)["id"]
+    command(handle, "event.add", input, &key)["id"]
         .as_str()
         .expect("an id")
         .to_owned()
@@ -132,7 +132,7 @@ fn a_calendar_without_a_stored_colour_is_edited_in_the_colour_it_is_drawn_in() {
     for title in ["Work", "Home", "Club", "School", "Team"] {
         command(
             &handle,
-            "container.create",
+            "container.add",
             json!({ "kind": "calendar", "title": title }),
             title,
         );
@@ -384,7 +384,7 @@ fn a_birthday_from_the_phone_and_from_people_is_one_line() {
     ] {
         command(
             &handle,
-            "event.propose",
+            "event.add",
             json!({ "title": title, "starts": "2026-11-26", "timing": "all-day" }),
             key,
         );

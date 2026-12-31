@@ -17,8 +17,8 @@ fn seeded_transaction(handle: &centraid_core::Handle) -> String {
         .to_owned();
     command(
         handle,
-        "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-11-24", "amount_minor": -8450, "title": "Market Fresh" }),
+        "transaction.add",
+        json!({ "account_id": account, "posted_on": "2026-11-24", "amount": "84.50", "flow": "out", "title": "Market Fresh" }),
         "add-txn",
     )["id"]
         .as_str()
@@ -204,8 +204,8 @@ fn spending_and_cash_flow_add_and_cash_flow_follows_the_account_and_month() {
     ] {
         command(
             &handle,
-            "txn.add",
-            json!({ "account_id": account, "posted_on": day, "amount_minor": amount }),
+            "transaction.add",
+            json!({ "account_id": account, "posted_on": day, "amount": centraid_vault::commands::money::magnitude(amount, "USD"), "flow": centraid_vault::commands::money::flow(amount)}),
             key,
         );
     }
@@ -251,8 +251,8 @@ fn categorize_asks_first_and_files_the_whole_selection_with_one_undo() {
         .clone();
     let second_txn = command(
         &handle,
-        "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-11-23", "amount_minor": -300, "title": "Coffee" }),
+        "transaction.add",
+        json!({ "account_id": account, "posted_on": "2026-11-23", "amount": "3.00", "flow": "out", "title": "Coffee" }),
         "coffee",
     )["id"]
         .as_str()

@@ -10,7 +10,7 @@ use common::*;
 fn note(handle: &centraid_core::Handle, title: &str) {
     command(
         handle,
-        "note.create",
+        "note.add",
         &json!({ "title": title, "body": "a note", "format": "plain" }),
         &format!("note:{title}"),
     );

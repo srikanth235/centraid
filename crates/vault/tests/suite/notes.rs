@@ -38,7 +38,7 @@ fn probe_make(ctx: &CommandCtx<'_, '_>) -> centraid_vault::Result<Value> {
     let kind = Kind::parse(ctx.required_str("kind")?).expect("a kind");
     let id =
         ctx.insert_entity_under(kind, ctx.required_str("title")?, ctx.optional_str("parent"))?;
-    let account = if kind == Kind::Txn {
+    let account = if kind == Kind::Transaction {
         let account = ctx.insert_entity_under(Kind::Account, "Fixture account", None)?;
         common::world::host_row(ctx.connection(), &account, Kind::Account, None)?;
         Some(account)
@@ -163,7 +163,7 @@ fn note_import_undo_refuses_when_a_created_child_was_edited_or_added() {
     );
 
     let added = w.ok(
-        "note.create",
+        "note.add",
         json!({ "title": "Later note", "body": "Created after the import", "notebook_id": book }),
     );
     let new_child = added["id"].as_str().unwrap();
@@ -195,7 +195,7 @@ fn note_import_undo_refuses_when_a_created_child_was_edited_or_added() {
 }
 
 fn note(w: &World, title: &str, body: &str) -> String {
-    w.ok("note.create", json!({ "title": title, "body": body }))["id"]
+    w.ok("note.add", json!({ "title": title, "body": body }))["id"]
         .as_str()
         .expect("an id")
         .to_owned()
@@ -231,7 +231,7 @@ fn a_note_is_made_at_the_top_or_in_a_notebook_edited_and_moved_through_entity_mo
     let second = w.container("notebook", "Second");
     let top = note(&w, "Loose", "words");
     let filed = w.ok(
-        "note.create",
+        "note.add",
         json!({ "title": "Filed", "body": "b", "notebook_id": first }),
     )["id"]
         .as_str()
@@ -311,15 +311,12 @@ fn a_note_is_refused_in_what_is_not_a_notebook_and_a_bad_edit_is_refused_in_a_se
         (missing, format!("there is nothing with the id `{missing}`")),
     ] {
         assert_eq!(
-            w.refused(
-                "note.create",
-                json!({ "title": "T", "notebook_id": holder }),
-            ),
+            w.refused("note.add", json!({ "title": "T", "notebook_id": holder }),),
             expected
         );
     }
     let untitled = w.ok(
-        "note.create",
+        "note.add",
         json!({ "title": "  ", "body": "First body line\nMore text" }),
     );
     let untitled_id = untitled["id"].as_str().unwrap();
@@ -329,7 +326,7 @@ fn a_note_is_refused_in_what_is_not_a_notebook_and_a_bad_edit_is_refused_in_a_se
     );
     let big = "x".repeat(65 * 1024);
     assert!(
-        w.refused("note.create", json!({ "title": "Big", "body": big }))
+        w.refused("note.add", json!({ "title": "Big", "body": big }))
             .contains("That note is too long. Shorten it, or split it into two notes.")
     );
     w.ok("note.edit", json!({ "id": a_note, "title": " " }));
@@ -806,7 +803,7 @@ fn a_journal_day_is_set_changed_and_cleared_and_being_about_the_owner_is_not_one
     let w = world("note_journal");
     let owner = common::self_person(w.vault()).expect("the owner");
     let entry = w.ok(
-        "note.create",
+        "note.add",
         json!({ "title": "Tuesday", "body": "good day", "journal_on": "2026-02-24" }),
     )["id"]
         .as_str()
@@ -838,7 +835,7 @@ fn a_journal_day_is_set_changed_and_cleared_and_being_about_the_owner_is_not_one
         json!({ "from": about_me, "rel": "about", "to": owner }),
     );
     let later = w.ok(
-        "note.create",
+        "note.add",
         json!({ "title": "Wednesday", "journal_on": "2026-02-26" }),
     )["id"]
         .as_str()
@@ -867,7 +864,7 @@ fn a_journal_day_is_set_changed_and_cleared_and_being_about_the_owner_is_not_one
             sentence.contains("Enter a real date, like 2026-03-01."),
             "{sentence}"
         );
-        let sentence = w.refused("note.create", json!({ "title": "x", "journal_on": bad }));
+        let sentence = w.refused("note.add", json!({ "title": "x", "journal_on": bad }));
         assert!(sentence.contains("Enter a real date, like"), "{sentence}");
     }
 }
@@ -1169,7 +1166,7 @@ fn restoring_a_version_with_an_earlier_title_resolves_the_mentions_waiting_for_i
 fn note_properties_create_edit_and_restore_work_end_to_end() {
     let w = world("note_properties");
     let id = w.ok(
-        "note.create",
+        "note.add",
         json!({
             "title": "Reading list",
             "body": "Book one",

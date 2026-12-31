@@ -257,14 +257,14 @@ mod tests {
         let samples = [
             (
                 "which of my reminders are overdue",
-                select_where("*", "tasks", "status = 'open' AND during('overdue')"),
+                select_where("*", "task", "status = 'open' AND during('overdue')"),
                 false,
             ),
             (
                 "did i walk more on monday or tuesday",
                 select_where(
                     "day, value",
-                    "daily_figures",
+                    "measurement",
                     "metric = 'steps' AND (during('last monday') OR during('last tuesday'))",
                 ),
                 false,
@@ -273,21 +273,17 @@ mod tests {
                 "whats the biggest single expense i had this year",
                 format!(
                     "{} ORDER BY amount DESC LIMIT 1",
-                    select_where(
-                        "*",
-                        "transactions",
-                        "flow = 'spending' AND during('this year')"
-                    )
+                    select_where("*", "transaction", "flow = 'out' AND during('this year')")
                 ),
                 false,
             ),
             (
                 "did i spend more on groceries or fuel last month",
                 format!(
-                    "{} GROUP BY category",
+                    "{} GROUP BY category_id",
                     select_where(
-                        "category, sum(amount)",
-                        "transactions",
+                        "category_id, sum(amount)",
+                        "transaction",
                         "(about('groceries') OR about('fuel')) AND during('last month')"
                     )
                 ),
@@ -295,15 +291,15 @@ mod tests {
             ),
             (
                 "anything scheduled for the day after tomorrow",
-                select_where("*", "events", "during('day after tomorrow')"),
+                select_where("*", "event", "during('day after tomorrow')"),
                 false,
             ),
             (
                 "total i paid for electricity so far",
                 select_where(
                     "sum(amount)",
-                    "transactions",
-                    "flow = 'spending' AND about('electricity')",
+                    "transaction",
+                    "flow = 'out' AND about('electricity')",
                 ),
                 false,
             ),
@@ -314,13 +310,13 @@ mod tests {
                     &[
                         &select_where(
                             "sum(amount)",
-                            "transactions",
-                            "flow = 'spending' AND during('this month')",
+                            "transaction",
+                            "flow = 'out' AND during('this month')",
                         ),
                         &select_where(
                             "sum(amount)",
-                            "transactions",
-                            "flow = 'spending' AND during('this month') AND about('groceries')",
+                            "transaction",
+                            "flow = 'out' AND during('this month') AND about('groceries')",
                         ),
                     ],
                     "($2 / $1) in %",
@@ -339,7 +335,7 @@ mod tests {
             ),
             (
                 "push the dentist call reminder back by two hours",
-                "do(task.edit(id=ref('dentist call'), shift=interval '2 hours'))".to_owned(),
+                "do(task.edit(id=ref('dentist call'), due=interval '2 hours'))".to_owned(),
                 false,
             ),
             (
@@ -361,7 +357,7 @@ mod tests {
                 "cancel everything on my calendar tomorrow",
                 format!(
                     "do(event.cancel(id={}))",
-                    subquery_ids("events", Some("during('tomorrow')"))
+                    subquery_ids("event", Some("during('tomorrow')"))
                 ),
                 false,
             ),
@@ -386,7 +382,7 @@ mod tests {
             ),
             (
                 "dropped 42 dollars at blue bottle coffee",
-                "do(transaction.add(title='Blue Bottle Coffee', amount=42))".to_owned(),
+                "do(transaction.add(title='Blue Bottle Coffee', amount=42, flow=out))".to_owned(),
                 false,
             ),
         ];
@@ -418,7 +414,7 @@ mod tests {
         let grammar = compile_gbnf(schema, &lexed, &[], None, &[]);
         for bad in [
             "do(entity.empty_trash(due_only=true, due_only=true))",
-            "do(container.create(title='Tahoe Trip'))",
+            "do(container.add(title='Tahoe Trip'))",
             "do(task.add(priority=high, title='Buy milk'))",
             "do(task.add(rule='FREQ=DAILY'))",
         ] {

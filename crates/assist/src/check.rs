@@ -44,7 +44,6 @@ fn human_field(field: &str) -> String {
         "due" => "due date".to_owned(),
         "moving_s" => "duration".to_owned(),
         "distance_m" => "distance".to_owned(),
-        "amount_minor" => "amount".to_owned(),
         "id" => "item".to_owned(),
         other => other.replace('_', " "),
     }

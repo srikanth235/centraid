@@ -27,23 +27,23 @@ pub fn wanted() -> bool {
 }
 
 const COMMANDS: &[(&str, &str, &str, &str)] = &[
-    ("plumber", "*", "events", "about('plumber')"),
-    ("than last month", "*", "workouts", ""),
-    ("due", "*", "tasks", "status = 'open'"),
-    ("sleep", "*", "daily_figures", "metric = 'sleep_min'"),
-    ("steps", "*", "daily_figures", "metric = 'steps'"),
+    ("plumber", "*", "event", "about('plumber')"),
+    ("than last month", "*", "workout", ""),
+    ("due", "*", "task", "status = 'open'"),
+    ("sleep", "*", "measurement", "metric = 'sleep_min'"),
+    ("steps", "*", "measurement", "metric = 'steps'"),
     (
         "eating out",
         "sum(amount)",
-        "transactions",
-        "flow = 'spending' AND category = 'eating out'",
+        "transaction",
+        "flow = 'out' AND category_id = ref('eating out')",
     ),
-    ("spend", "sum(amount)", "transactions", "flow = 'spending'"),
-    ("photos", "*", "photos", ""),
-    ("ravi", "*", "people", "about('Ravi')"),
-    ("lunch", "*", "events", "about('Lunch with Ana')"),
-    ("lease", "*", "notes", "about('lease')"),
-    ("today", "*", "events", ""),
+    ("spend", "sum(amount)", "transaction", "flow = 'out'"),
+    ("photos", "*", "photo", ""),
+    ("ravi", "*", "person", "about('Ravi')"),
+    ("lunch", "*", "event", "about('Lunch with Ana')"),
+    ("lease", "*", "note", "about('lease')"),
+    ("today", "*", "event", ""),
 ];
 
 pub struct MockModel;
@@ -179,7 +179,7 @@ fn route(typed: &str) -> String {
             .trim()
             .trim_end_matches(['.', '?', '!']);
         let when = date_phrase(when).unwrap_or_else(|| when.to_owned());
-        let open = centraid_domain::chat_dialect::subquery_ids("tasks", Some("status = 'open'"));
+        let open = centraid_domain::chat_dialect::subquery_ids("task", Some("status = 'open'"));
         return format!("do(task.edit(id={open}, due=at('{when}')))");
     }
     let Some((_, cols, table, base_where)) =
@@ -217,14 +217,14 @@ mod tests {
             route("Remind me to bring Ana a card."),
             "do(task.add(title='bring Ana a card'))"
         );
-        assert!(route("when did i last see the plumber?").contains("FROM events"));
+        assert!(route("when did i last see the plumber?").contains("FROM event"));
         assert_eq!(
             route("what is due this week?"),
-            chat_dialect::select_where("*", "tasks", "status = 'open' AND during('this week')")
+            chat_dialect::select_where("*", "task", "status = 'open' AND during('this week')")
         );
         assert_eq!(
             route("what is due?"),
-            chat_dialect::select_where("*", "tasks", "status = 'open'")
+            chat_dialect::select_where("*", "task", "status = 'open'")
         );
         assert_eq!(route("hello"), "CHAT()");
     }

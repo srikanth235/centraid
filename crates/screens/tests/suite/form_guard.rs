@@ -24,7 +24,7 @@ fn an_edited_sheet_asks_and_keep_editing_returns_to_the_typed_words() {
     let handle = phone(dir.path(), "guard-edit");
     let calendar = command(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "calendar", "title": "Work" }),
         "calendar",
     )["id"]
@@ -108,7 +108,7 @@ fn a_sheet_with_a_list_has_a_close_key_and_a_short_choice_has_none() {
     let handle = phone(dir.path(), "guard-close");
     let note = command(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Lisbon", "body": "Tram 28" }),
         "note",
     )["id"]
@@ -220,7 +220,7 @@ fn every_small_edit_form_asks_once_before_it_throws_words_away() {
     };
     let task = id("task.add", json!({ "title": "Errand" }));
     let list = id(
-        "container.create",
+        "container.add",
         json!({ "kind": "task_list", "title": "Home" }),
     );
     let category = id("category.add", json!({ "title": "Books" }));

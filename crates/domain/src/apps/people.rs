@@ -1286,7 +1286,11 @@ macro_rules! by_edge {
     };
 }
 
-pub const PAYMENTS: Read<Titled> = by_edge!("people.with_payments", "with", " AND e.kind = 'txn'");
+pub const PAYMENTS: Read<Titled> = by_edge!(
+    "people.with_payments",
+    "with",
+    " AND e.kind = 'transaction'"
+);
 pub const WORKOUTS: Read<Titled> =
     by_edge!("people.with_workouts", "with", " AND e.kind = 'workout'");
 pub const CATCH_UPS: Read<Titled> =

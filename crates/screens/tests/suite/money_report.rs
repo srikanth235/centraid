@@ -26,13 +26,13 @@ impl Spending<'_> {
     fn add(&mut self, account: &str, title: &str, day: &str, minor: i64, category: &str) -> String {
         self.made += 1;
         let mut input = json!({"account_id": account, "title": title, "posted_on": day,
-            "amount_minor": minor, "status": "posted"});
+            "amount": centraid_vault::commands::money::magnitude(minor, "USD"), "flow": centraid_vault::commands::money::flow(minor), "status": "posted"});
         if !category.is_empty() {
             input["category_id"] = json!(category);
         }
         id(command(
             self.handle,
-            "txn.add",
+            "transaction.add",
             input,
             &format!("spend-{}", self.made),
         ))
@@ -77,9 +77,9 @@ fn a_report_compares_a_period_by_category_and_each_opens_its_own_page() {
     spend.add(&dollars, "Taxi", "2026-11-03", -2_000, &out);
     command(
         &handle,
-        "txn.transfer",
+        "transaction.transfer",
         json!({"id": "01900000-0000-7000-8000-0000000000f1", "other_id": "01900000-0000-7000-8000-0000000000f2",
-               "account_id": rupees, "to_account_id": other, "posted_on": "2026-11-04", "amount_minor": 9_000_000}),
+               "account_id": rupees, "to_account_id": other, "posted_on": "2026-11-04", "amount": "90000.00"}),
         "transfer",
     );
 

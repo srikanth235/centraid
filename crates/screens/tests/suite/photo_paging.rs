@@ -104,7 +104,7 @@ fn going_back_from_the_next_photo_returns_to_the_page_the_first_was_opened_from(
     open(&handle, "photos", true);
     let album = command(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "album", "title": "Walks" }),
         "album",
     )["id"]

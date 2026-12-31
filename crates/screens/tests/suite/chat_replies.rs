@@ -118,7 +118,7 @@ fn widget(handle: &Handle, shown: &mut wire::RoomShown) -> String {
 fn figure(handle: &Handle, metric: &str, day: &str, value: f64) {
     command(
         handle,
-        "measurement.log",
+        "measurement.add",
         json!({ "day": day, "metric": metric, "value": value }),
         &format!("{metric}-{day}"),
     );
@@ -211,12 +211,11 @@ fn spending_is_a_graph_and_one_button_narrows_it_and_takes_that_back() {
     .into_iter()
     .enumerate()
     {
-        let mut input =
-            json!({"account_id": account, "posted_on": day, "amount_minor": minor, "title": title});
+        let mut input = json!({"account_id": account, "posted_on": day, "amount": centraid_vault::commands::money::magnitude(minor, "USD"), "flow": centraid_vault::commands::money::flow(minor), "title": title});
         if let Some(category) = category {
             input["category_id"] = json!(category);
         }
-        command(&handle, "txn.add", input, &format!("txn-{n}"));
+        command(&handle, "transaction.add", input, &format!("txn-{n}"));
     }
     let shown = saved(
         &handle,
@@ -270,7 +269,7 @@ fn reminders_are_ticked_in_the_answer_and_one_list_takes_another() {
     let handle = phone(dir.path(), "chat-reply-list");
     let list = made(
         &handle,
-        "container.create",
+        "container.add",
         json!({"kind": "task_list", "title": "Errands"}),
         "list",
     );
@@ -500,7 +499,7 @@ fn an_answer_about_one_item_forgets_its_name_with_it() {
     let handle = phone(dir.path(), "chat-reply-gone");
     let event = made(
         &handle,
-        "event.propose",
+        "event.add",
         json!({"title": "Lunch with Ana", "starts": "2026-11-26T11:15", "ends": "2026-11-26T12:30",
             "timing": "floating", "location": "Café Lume"}),
         "event",

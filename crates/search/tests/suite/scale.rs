@@ -55,7 +55,7 @@ fn fixture() -> Connection {
             let kind = if n <= 90_000 {
                 Kind::Photo
             } else if n <= 108_000 {
-                Kind::Txn
+                Kind::Transaction
             } else if n <= 108_000 + DOCUMENTS {
                 Kind::Document
             } else {
@@ -205,7 +205,7 @@ fn year_three_queries_bound_rows_statements_steps_and_deletion_work() {
             &centraid_search::EachRequest::new(Vec::<String>::new(), "common", 4),
         )
         .expect("Home groups");
-    for kind in ["note", "photo", "txn", "document"] {
+    for kind in ["note", "photo", "transaction", "document"] {
         assert_eq!(home.iter().filter(|hit| hit.entity == kind).count(), 4);
     }
     assert_eq!(home.len(), 16);
@@ -268,7 +268,7 @@ fn year_three_queries_bound_rows_statements_steps_and_deletion_work() {
             door.indexing().expect("index state"),
         )
         .expect("complete Home search within its budget");
-        for kind in ["note", "photo", "txn", "document"] {
+        for kind in ["note", "photo", "transaction", "document"] {
             assert_eq!(
                 home.page
                     .rows

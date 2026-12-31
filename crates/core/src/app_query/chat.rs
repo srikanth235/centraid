@@ -109,7 +109,7 @@ fn card_to_wire(card: StoredCard) -> wire::ChatStoredCard {
         "person" => "people",
         "note" | "notebook" => "notes",
         "document" => "docs",
-        "txn" | "account" | "budget" => "money",
+        "transaction" | "account" | "budget" => "money",
         "health_entry" | "workout" => "health",
         "asset" | "album" => "photos",
         _ => "",

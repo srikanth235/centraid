@@ -45,7 +45,7 @@ fn members(handle: &Handle, list: &str) -> Vec<String> {
 fn list(handle: &Handle) -> String {
     command(
         handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "list", "title": "Friends" }),
         "list",
     )["id"]

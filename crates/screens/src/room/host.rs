@@ -260,8 +260,14 @@ fn inverse_input(
                 .or_else(|| input.get(field.name).cloned())
         } else {
             let replaced_value = replaced.and_then(|value| value.get(field.name)).cloned();
-            if inverse.command == "checkpoint.record"
-                && field.name == "balance_minor"
+            if inverse.command == "account.edit" {
+                match field.name {
+                    "id" => output.get("id").or_else(|| input.get("id")).cloned(),
+                    "expected_rev" => output.get("rev").cloned(),
+                    _ => replaced_value,
+                }
+            } else if inverse.command == "checkpoint.add"
+                && field.name == "balance"
                 && output
                     .get("replaced")
                     .is_some_and(serde_json::Value::is_null)
@@ -376,13 +382,13 @@ fn inverse_decl(
 ) -> Option<&'static ActionDecl> {
     // A logged measurement replaces an existing daily figure without creating history rows.
     // Restore that value with another log; clear is correct only for a newly created figure.
-    if decl.command == "measurement.log"
+    if decl.command == "measurement.add"
         && output
             .get("replaced")
             .and_then(serde_json::Value::as_f64)
             .is_some()
     {
-        decl_of("measurement.log")
+        decl_of("measurement.add")
     } else {
         decl_of(inverse_name)
     }
@@ -1977,30 +1983,88 @@ mod inverse_tests {
     }
 
     #[test]
+    fn an_account_inverse_uses_the_new_revision_and_only_the_values_replaced() {
+        use serde_json::json;
+
+        let edit = decl_of("account.edit").expect("account edit is declared");
+        let forward = json!({
+            "id":"card", "expected_rev":2, "title":"Visa", "type":"credit_card",
+            "opening":"20.00", "opening_on":"2026-11-25", "opening_owed":true
+        });
+        let output = json!({
+            "id":"card", "rev":3, "changed":true,
+            "replaced":{"opening":"-12.50", "opening_on":"2026-11-01"}
+        });
+        assert_eq!(
+            inverse_input(edit, &forward, &output),
+            json!({
+                "id":"card", "expected_rev":3, "opening":"-12.50", "opening_on":"2026-11-01"
+            })
+        );
+        let unchanged = json!({"id":"card", "rev":2, "changed":false});
+        assert_eq!(
+            inverse_input(edit, &forward, &unchanged),
+            json!({"id":"card", "expected_rev":2})
+        );
+
+        let currency = decl_of("account.edit/currency").expect("currency change is declared");
+        let output = json!({"id":"card", "rev":3, "changed":true, "replaced":{"currency":"JPY"}});
+        let mut relabel = forward;
+        relabel["currency"] = json!("USD");
+        assert_eq!(
+            inverse_input(currency, &relabel, &output),
+            json!({
+                "id":"card", "expected_rev":3, "currency":"JPY"
+            })
+        );
+    }
+
+    #[test]
+    fn a_checkpoint_inverse_keeps_the_previous_decimal_or_clears_a_new_balance() {
+        use serde_json::json;
+
+        let inverse = decl_of("checkpoint.add").expect("checkpoint is declared");
+        let forward = json!({"account_id":"bank", "day":"2026-11-28", "balance":"48.500"});
+        for (replaced, balance) in [
+            (json!({"balance":"-12.345"}), json!("-12.345")),
+            (json!(null), json!(null)),
+        ] {
+            assert_eq!(
+                inverse_input(
+                    inverse,
+                    &forward,
+                    &json!({"written":true, "replaced":replaced})
+                ),
+                json!({"account_id":"bank", "day":"2026-11-28", "balance":balance})
+            );
+        }
+    }
+
+    #[test]
     fn inverse_self_pair_uses_the_vaults_reported_previous_value() {
         let inverse = decl_of("budget.set").expect("budget set is declared");
         let actual = inverse_input(
             inverse,
-            &serde_json::json!({ "category_id": "food", "month": "2026-11", "amount_minor": 900 }),
-            &serde_json::json!({ "changed": true, "replaced": { "amount_minor": 250, "carry": true } }),
+            &serde_json::json!({ "category_id": "food", "month": "2026-11", "amount": "9.00" }),
+            &serde_json::json!({ "changed": true, "replaced": { "amount": "2.50", "carry": true } }),
         );
         assert_eq!(
             actual,
             serde_json::json!({
-                "category_id": "food", "month": "2026-11", "amount_minor": 250, "carry": true
+                "category_id": "food", "month": "2026-11", "amount": "2.50", "carry": true
             })
         );
     }
 
     #[test]
     fn a_measurement_overwrite_logs_the_previous_value_on_undo() {
-        let forward = decl_of("measurement.log").expect("log is declared");
+        let forward = decl_of("measurement.add").expect("log is declared");
         let output = serde_json::json!({
             "day": "2026-11-28", "metric": "steps", "value": 9000, "replaced": 7200
         });
         let inverse = inverse_decl(forward, "measurement.clear", &output)
             .expect("measurement restore is declared");
-        assert_eq!(inverse.command, "measurement.log");
+        assert_eq!(inverse.command, "measurement.add");
         assert_eq!(
             inverse_input(inverse, &serde_json::json!({ "value": 9000 }), &output),
             serde_json::json!({
@@ -2011,7 +2075,7 @@ mod inverse_tests {
 
     #[test]
     fn a_new_measurement_undo_clears_only_its_new_value() {
-        let forward = decl_of("measurement.log").expect("log is declared");
+        let forward = decl_of("measurement.add").expect("log is declared");
         let output = serde_json::json!({
             "day": "2026-11-28", "metric": "steps", "value": 9000, "replaced": null
         });
@@ -2033,12 +2097,12 @@ mod inverse_tests {
             },
             "budget_undo": {
                 "category_id":"food", "month":"2026-11", "expected_current":{
-                    "amount_minor":900, "carry":false
+                    "amount":"9.00", "carry":false
                 }, "restore":null
             },
             "checkpoint_undo": {
                 "account_id":"checking", "day":"2026-11-28",
-                "expected_balance_minor":10000, "restore_balance_minor":null
+                "expected_balance":"100.00", "restore_balance":null
             }
         }));
         assert_eq!(measurements.len(), 1);
@@ -2047,7 +2111,7 @@ mod inverse_tests {
         assert_eq!(budgets.len(), 1);
         assert!(budgets[0]["restore"].is_null());
         assert_eq!(checkpoints.len(), 1);
-        assert_eq!(checkpoints[0]["expected_balance_minor"], 10000);
-        assert!(checkpoints[0]["restore_balance_minor"].is_null());
+        assert_eq!(checkpoints[0]["expected_balance"], "100.00");
+        assert!(checkpoints[0]["restore_balance"].is_null());
     }
 }

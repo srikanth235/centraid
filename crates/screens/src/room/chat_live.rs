@@ -2278,7 +2278,7 @@ impl AssistChatState {
         if let Some(key) = tag.strip_prefix("chat:note:") {
             let (asked, text) = self.said.get(key)?;
             let note = Act::new(
-                "note.create",
+                "note.add",
                 serde_json::json!({
                     "title": centraid_vault::chat::title_of(asked),
                     "body": text,
@@ -2799,7 +2799,7 @@ mod tests {
             editor_route: "@screen.money/txn/new".to_owned(),
             steps: vec![wire::AssistPendingStep {
                 verb: "add".to_owned(),
-                kind: "txn".to_owned(),
+                kind: "transaction".to_owned(),
                 title: "Coffee".to_owned(),
                 ..Default::default()
             }],

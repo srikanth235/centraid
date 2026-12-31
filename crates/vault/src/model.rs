@@ -5,7 +5,7 @@ pub use crate::lookups::{KIND_SPECS, Kind, Rel};
 /// Which host table holds a kind's own row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KindGroup {
-    /// Its own table, named by [`KindSpec::name`].
+    /// Its own table, selected by [`KindSpec::host_table`].
     Own,
     /// Labels in `grouping`.
     Concept,
@@ -68,6 +68,7 @@ impl KindSpec {
     pub const fn host_table(&self) -> &'static str {
         match self.group {
             KindGroup::Own if matches!(self.kind, Kind::Workout | Kind::Touch) => "activity",
+            KindGroup::Own if matches!(self.kind, Kind::Transaction) => "txn",
             KindGroup::Own => self.name,
             KindGroup::Concept | KindGroup::Container => "grouping",
         }
@@ -306,10 +307,18 @@ mod tests {
 
     #[test]
     fn every_kind_round_trips_and_has_one_host() {
+        assert_eq!(Kind::parse("txn"), None);
+        assert_eq!(Kind::parse("transaction"), Some(Kind::Transaction));
         for kind in Kind::ALL {
             assert_eq!(Kind::parse(kind.as_str()), Some(kind));
             assert!(!(kind.is_concept() && kind.is_container()));
-            assert!(["grouping", "activity", kind.as_str()].contains(&kind.host()));
+            let expected = match kind {
+                Kind::Transaction => "txn",
+                Kind::Workout | Kind::Touch => "activity",
+                _ if kind.is_concept() || kind.is_container() => "grouping",
+                _ => kind.as_str(),
+            };
+            assert_eq!(kind.host(), expected);
         }
         for rel in Rel::ALL {
             assert_eq!(Rel::parse(rel.as_str()), Some(rel));

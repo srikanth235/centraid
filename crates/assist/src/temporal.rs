@@ -779,7 +779,7 @@ impl IntervalSpec {
         let signed_amount = tokens[0]
             .parse::<i64>()
             .map_err(|_| TemporalError::InvalidInterval(raw.to_owned()))?;
-        if signed_amount == 0 || signed_amount.abs() > 999 {
+        if signed_amount == 0 || signed_amount.unsigned_abs() > 999 {
             return Err(TemporalError::InvalidInterval(raw.to_owned()));
         }
         let unit = match tokens[1] {

@@ -248,14 +248,14 @@ fn a_row_still_inside_its_window_is_not_taken_by_the_pass() {
 fn purging_a_calendar_or_a_folder_an_origin_fills_clears_the_origin() {
     let w = World::new();
     let calendar = w.ok(
-        "container.create",
+        "container.add",
         json!({ "kind": "calendar", "title": "Work" }),
     )["id"]
         .as_str()
         .unwrap()
         .to_owned();
     let folder = w.ok(
-        "container.create",
+        "container.add",
         json!({ "kind": "folder", "title": "Inbox" }),
     )["id"]
         .as_str()

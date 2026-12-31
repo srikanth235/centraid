@@ -12,7 +12,7 @@ fn the_add_chip_opens_an_inline_field_whose_return_keeps_it_open_and_a_pick_clos
     let handle = phone(dir.path(), "tag-picker");
     let note = command(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Trip", "body": "Packing\n\n#Café", "format": "plain" }),
         "note",
     )["id"]
@@ -21,7 +21,7 @@ fn the_add_chip_opens_an_inline_field_whose_return_keeps_it_open_and_a_pick_clos
         .to_owned();
     command(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Other", "body": "#work", "format": "plain" }),
         "other",
     );
@@ -99,7 +99,7 @@ fn a_typed_tag_is_kept_by_done_and_by_leaving_the_field_and_a_worn_or_empty_word
     let handle = phone(dir.path(), "tag-kept");
     let note = command(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Trip", "body": "Packing", "format": "plain" }),
         "note",
     )["id"]
@@ -155,13 +155,13 @@ fn a_hash_typed_in_the_tag_field_finds_the_tag_and_never_makes_a_second_one() {
     let handle = phone(dir.path(), "tag-hash");
     command(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Other", "body": "#travel", "format": "plain" }),
         "other",
     );
     let note = command(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Trip", "body": "Packing", "format": "plain" }),
         "note",
     )["id"]
@@ -232,13 +232,13 @@ fn typing_a_hash_in_a_note_suggests_tags_and_a_pick_writes_the_hash_tag() {
     let handle = phone(dir.path(), "hash-suggest");
     command(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Other", "body": "#Café #work", "format": "plain" }),
         "other",
     );
     let note = command(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Trip", "body": "Packing #ca", "format": "plain" }),
         "note",
     )["id"]
@@ -304,7 +304,7 @@ fn a_chip_remove_and_a_tag_delete_act_at_once_and_one_undo_puts_each_back() {
     let make = |title: &str, body: &str| {
         command(
             &handle,
-            "note.create",
+            "note.add",
             json!({ "title": title, "body": body, "format": "plain" }),
             title,
         )["id"]
@@ -417,7 +417,7 @@ fn undo_restores_a_tag_added_by_hand_even_when_the_note_also_says_it() {
     let make = |title: &str| {
         command(
             &handle,
-            "note.create",
+            "note.add",
             json!({"title": title, "body": "Pack #travel", "format": "plain"}),
             title,
         )["id"]
@@ -466,7 +466,7 @@ fn renaming_a_tag_onto_an_existing_one_offers_the_merge() {
     ] {
         command(
             &handle,
-            "note.create",
+            "note.add",
             json!({ "title": title, "body": body, "format": "plain" }),
             title,
         );
@@ -503,7 +503,7 @@ fn bulk_tagging_is_a_sheet_whose_shared_tags_are_chips_and_a_partial_tag_adds_to
     let make = |title: &str, body: &str| {
         command(
             &handle,
-            "note.create",
+            "note.add",
             json!({ "title": title, "body": body, "format": "plain" }),
             title,
         )["id"]
@@ -583,7 +583,7 @@ fn a_hash_word_becomes_a_chip_only_once_it_is_finished() {
     let handle = phone(dir.path(), "hash-finished");
     command(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Other", "body": "#travel", "format": "plain" }),
         "other",
     );
@@ -648,8 +648,8 @@ fn detail_targets(handle: &centraid_core::Handle) -> [(String, String); 4] {
         json!({"title":"Budget","type":"checking","currency":"USD"}),
     );
     let payment = make(
-        "txn.add",
-        json!({"account_id":account,"title":"Steps","amount_minor":-500,"posted_on":"2026-11-26"}),
+        "transaction.add",
+        json!({"account_id":account,"title":"Steps","amount": "5.00", "flow": "out","posted_on":"2026-11-26"}),
     );
     let reminder = make(
         "task.add",
@@ -757,7 +757,7 @@ fn the_detail_tag_field_picks_existing_words_creates_and_closes_without_duplicat
     let h = phone(dir.path(), "detail-tag-add");
     command(
         &h,
-        "note.create",
+        "note.add",
         json!({"title":"Routes","body":"#travel","format":"plain"}),
         "note",
     );
@@ -867,7 +867,7 @@ fn the_note_detail_and_picker_keep_all_tags_when_one_item_has_more_than_fifty() 
     let handle = phone(dir.path(), "many-tags");
     let note = command(
         &handle,
-        "note.create",
+        "note.add",
         json!({"title":"Trip", "body":"Packing", "format":"plain"}),
         "note",
     )["id"]

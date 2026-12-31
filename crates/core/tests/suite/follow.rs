@@ -372,7 +372,7 @@ macro_rules! files_answer {
 fn file_folder(handle: &Handle) -> String {
     handle
         .command(
-            "container.create",
+            "container.add",
             &json!({"kind":"folder","title":"Documents"}),
             "files-test-folder",
         )
@@ -1816,7 +1816,7 @@ fn two_followed_folders(handle: &Handle) -> (String, String) {
     let documents = file_folder(handle);
     let archive = handle
         .command(
-            "container.create",
+            "container.add",
             &json!({"kind":"folder","title":"Archive"}),
             "files-test-archive-folder",
         )

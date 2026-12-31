@@ -2296,7 +2296,7 @@ impl RoomScreen for PersonDetail {
         }
         for (source, kind, read) in [
             ("photos", "photo", &reads::PHOTOS),
-            ("payments", "txn", &reads::PAYMENTS),
+            ("payments", "transaction", &reads::PAYMENTS),
             ("workouts", "workout", &reads::WORKOUTS),
             ("catch_ups", "touch", &reads::CATCH_UPS),
             ("docs", "document", &reads::DOCS),
@@ -2750,7 +2750,7 @@ impl RoomScreen for TouchKindSheet {
             return Outcome::refuse(&shared::read_failed(EN));
         };
         match e.door.act(&Act::new(
-            "touch.log",
+            "touch.add",
             json!({ "kind": kind.title.as_str(), "people": [&self.person_id] }),
         )) {
             Ok(done) => {
@@ -3055,7 +3055,7 @@ impl RoomScreen for WithSection {
             "events" => "event",
             "notes" => "note",
             "photos" => "photo",
-            "payments" => "txn",
+            "payments" => "transaction",
             "workouts" => "workout",
             "catch_ups" => "touch",
             _ => "document",
@@ -4438,7 +4438,7 @@ impl RoomScreen for NewListForm {
                 };
             }
             let act = Act::new(
-                "container.create",
+                "container.add",
                 json!({
                     "kind": "list",
                     "title": title,

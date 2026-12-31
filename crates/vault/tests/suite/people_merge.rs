@@ -301,7 +301,7 @@ fn every_link_edge_and_mention_goes_to_the_survivor_with_no_duplicate_either_way
     let note_of = |title: &str, body: &str| {
         id_of(
             &w.ok(
-                "note.create",
+                "note.add",
                 json!({ "title": title, "body": body, "notebook_id": notebook }),
             ),
             "id",
@@ -747,21 +747,21 @@ fn every_touch_is_the_survivors_and_a_touch_with_both_is_with_them_once() {
     let (ada, bea) = (add(&w, "Ada"), add(&w, "Bea"));
     let alone = id_of(
         &w.ok(
-            "touch.log",
+            "touch.add",
             json!({ "people": [bea], "kind": "Call", "starts": "2027-01-01T10:00:00Z" }),
         ),
         "id",
     );
     let both = id_of(
         &w.ok(
-            "touch.log",
+            "touch.add",
             json!({ "people": [ada, bea], "kind": "Met up", "starts": "2027-02-01T10:00:00Z" }),
         ),
         "id",
     );
     let hers = id_of(
         &w.ok(
-            "touch.log",
+            "touch.add",
             json!({ "people": [ada], "kind": "Message", "starts": "2027-03-01T10:00:00Z" }),
         ),
         "id",

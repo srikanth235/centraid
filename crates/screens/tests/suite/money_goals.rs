@@ -13,7 +13,7 @@ fn account(handle: &Handle, title: &str, minor: i64) -> String {
         handle,
         "account.add",
         json!({"title": title, "type": "savings", "currency": "INR",
-               "opening_minor": minor, "opening_on": "2026-11-01"}),
+               "opening": centraid_vault::commands::money::decimal(minor, "USD"), "opening_on": "2026-11-01"}),
         title,
     )["id"]
         .as_str()
@@ -118,7 +118,7 @@ fn a_goal_is_planned_filled_and_emptied_without_moving_any_money() {
         &handle,
         "goal.record",
         json!({"id": goal.id, "entry_id": "01900000-0000-7000-8000-0000000000e1",
-               "day": "2026-11-26", "amount_minor": 2_200_000}),
+               "day": "2026-11-26", "amount": "22000.00", "flow": "in"}),
         "more than it has",
     );
     let held = text(&open(&handle, &format!("money/account/{savings}"), true));
@@ -138,7 +138,7 @@ fn a_goal_says_what_its_dates_and_entries_allow() {
             &handle,
             "goal.add",
             json!({"id": id, "title": title, "account_id": savings, "currency": "INR",
-                   "target_minor": 12_000_000, "by_day": by, "starting_minor": start}),
+                   "target": "120000.00", "by_day": by, "starting": centraid_vault::commands::money::decimal(start, "USD")}),
             title,
         );
     };
@@ -173,7 +173,7 @@ fn a_goal_says_what_its_dates_and_entries_allow() {
             &handle,
             "goal.record",
             json!({"id": rainy, "entry_id": format!("01900000-0000-7000-8000-0000000000{entry}"),
-                   "day": day, "amount_minor": 1_000_000}),
+                   "day": day, "amount": "10000.00", "flow": "in"}),
             entry,
         );
     }
@@ -201,7 +201,7 @@ fn a_goal_is_edited_trashed_and_brought_back() {
         &handle,
         "goal.add",
         json!({"id": id, "title": "Camera", "account_id": savings, "currency": "INR",
-               "target_minor": 12_000_000, "by_day": "2027-06-01", "starting_minor": 0}),
+               "target": "120000.00", "by_day": "2027-06-01", "starting": "0.00"}),
         "camera",
     );
     let page = open(&handle, &format!("money/goal/{id}"), true);

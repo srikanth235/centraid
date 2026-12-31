@@ -36,17 +36,17 @@ fn one_of_each(handle: &Handle) -> Vec<(Kind, String, &'static str)> {
         (
             Kind::Touch,
             make(
-                "touch.log",
+                "touch.add",
                 json!({ "people": [person], "kind": "call", "starts": format!("{DAY}T09:00:00.000Z") }),
             ),
             "Ada Lindell",
         ),
         (Kind::Person, person, "Ada Lindell"),
         (
-            Kind::Txn,
+            Kind::Transaction,
             make(
-                "txn.add",
-                json!({ "account_id": account, "posted_on": DAY, "amount_minor": -1250, "title": "Espresso" }),
+                "transaction.add",
+                json!({ "account_id": account, "posted_on": DAY, "amount": "12.50", "flow": "out", "title": "Espresso" }),
             ),
             "Espresso",
         ),
@@ -62,7 +62,7 @@ fn one_of_each(handle: &Handle) -> Vec<(Kind, String, &'static str)> {
         (
             Kind::Event,
             make(
-                "event.propose",
+                "event.add",
                 json!({ "title": "Dinner", "starts": format!("{DAY}T19:00"), "ends": format!("{DAY}T20:00"), "timing": "floating" }),
             ),
             "Dinner",
@@ -85,10 +85,7 @@ fn one_of_each(handle: &Handle) -> Vec<(Kind, String, &'static str)> {
         ),
         (
             Kind::Note,
-            make(
-                "note.create",
-                json!({ "title": "Packing", "body": "Boots" }),
-            ),
+            make("note.add", json!({ "title": "Packing", "body": "Boots" })),
             "Packing",
         ),
         (
@@ -130,7 +127,7 @@ fn every_linked_row_opens_the_item_it_names() {
     }
     let hub = made(
         &handle,
-        "event.propose",
+        "event.add",
         json!({
             "title": "Hub", "starts": format!("{DAY}T12:00"), "ends": format!("{DAY}T13:00"), "timing": "floating"
         }),
@@ -165,7 +162,7 @@ fn every_row_around_a_day_opens_its_own_item() {
     let items = one_of_each(&handle);
     let hub = made(
         &handle,
-        "event.propose",
+        "event.add",
         json!({
             "title": "Hub", "starts": format!("{DAY}T12:00"), "ends": format!("{DAY}T13:00"), "timing": "floating"
         }),
@@ -196,7 +193,7 @@ fn a_mention_opens_the_item_whose_words_hold_it() {
     let words = "[[Ada Lindell]]";
     let dinner = made(
         &handle,
-        "event.propose",
+        "event.add",
         json!({ "title": "Dinner", "starts": format!("{DAY}T19:00"), "ends": format!("{DAY}T20:00"),
                 "timing": "floating", "description": words }),
     );
@@ -207,7 +204,7 @@ fn a_mention_opens_the_item_whose_words_hold_it() {
     );
     let touch = made(
         &handle,
-        "touch.log",
+        "touch.add",
         json!({ "people": [ada], "kind": "call", "notes": words }),
     );
     for (id, key) in [
@@ -261,12 +258,12 @@ fn docs_linked_files_and_both_note_rows_preview_the_saved_media() {
     let handle = phone(dir.path(), "media-files");
     let note = made(
         &handle,
-        "note.create",
+        "note.add",
         json!({"title":"Walk","body":"Morning"}),
     );
     let event = made(
         &handle,
-        "event.propose",
+        "event.add",
         json!({
             "title":"Meet", "starts":format!("{DAY}T12:00"), "ends":format!("{DAY}T13:00"),
             "timing":"floating",
@@ -337,7 +334,7 @@ fn an_events_media_opens_alone_while_the_file_and_its_owner_are_visible() {
     let handle = phone(dir.path(), "event-playback");
     let event = made(
         &handle,
-        "event.propose",
+        "event.add",
         json!({
             "title":"Meet", "starts":format!("{DAY}T12:00"), "ends":format!("{DAY}T13:00"),
             "timing":"floating",

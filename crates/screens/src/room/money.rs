@@ -9,6 +9,7 @@ use centraid_domain::money::{
     currency_name, shift_ym,
 };
 use centraid_domain::read::{Args, Read};
+use centraid_vault::commands::money as money_input;
 use centraid_vault::commands::txn_import::{
     self as statement_import, ImportRow, SignChoice, csv as statement_csv, date::DateOrder,
     ofx as statement_ofx,
@@ -323,7 +324,7 @@ fn draft_key_for(door: &dyn Door, kind: &str) -> Option<String> {
 }
 
 fn draft_key(door: &dyn Door) -> Option<String> {
-    draft_key_for(door, "txn")
+    draft_key_for(door, "transaction")
 }
 
 fn last_used_account(door: &dyn Door) -> Option<String> {
@@ -1230,7 +1231,7 @@ fn txn_menu<'a>(
     let (label, handler) = if transfer {
         (
             words::menu_unlink_transfer(EN),
-            Handler::Act(Act::new("txn.unlink_transfer", json!({ "id": id }))),
+            Handler::Act(Act::new("transaction.unlink_transfer", json!({ "id": id }))),
         )
     } else {
         (
@@ -1271,9 +1272,12 @@ pub(super) fn share(e: &mut Event<'_>, id: &str) -> Outcome {
         Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
     };
     match detail {
-        Some(txn) => {
-            super::export::share(&txn.title, "txn", txn.memo.as_deref(), &words::shared(EN))
-        }
+        Some(txn) => super::export::share(
+            &txn.title,
+            "transaction",
+            txn.memo.as_deref(),
+            &words::shared(EN),
+        ),
         None => Outcome::refuse(&words::txn_not_found(EN)),
     }
 }
@@ -1320,7 +1324,7 @@ fn search_results(b: &mut Build<'_>, key: &str) -> Option<wire::Room> {
         search_view::Results {
             title: &words::title(EN),
             placeholder: &words::search_placeholder(EN),
-            kinds: &["txn", "account"],
+            kinds: &["transaction", "account"],
             hue: "app.money",
         },
         |b, key| money_band(&mut b.sel, key),
@@ -1566,7 +1570,7 @@ impl RoomScreen for ActivityRoom {
             actions.extend(super::organize::move_item(
                 &mut b.sel,
                 "selection/move",
-                "txn",
+                "transaction",
                 &picked,
             ));
             let mut trash = blocks::menu_item(
@@ -1608,7 +1612,7 @@ impl RoomScreen for ActivityRoom {
                     &words::empty_filtered(EN),
                     Some(clear),
                 )]
-            } else if first::holds(b, "txn") {
+            } else if first::holds(b, "transaction") {
                 vec![blocks::empty(
                     glyph("Coin", "app.money"),
                     &fill(
@@ -1688,7 +1692,7 @@ impl RoomScreen for ActivityRoom {
             || pending_only
             || transfers_only;
         let mut blocks_out = blocks_out;
-        if !selecting && (!filtered.is_empty() || first::holds(b, "txn")) {
+        if !selecting && (!filtered.is_empty() || first::holds(b, "transaction")) {
             let mut head = vec![month_choice(b.door, &mut b.sel, (year, month))];
             if !has_filters {
                 let pending = filtered.iter().any(|txn| txn.status == "pending");
@@ -1987,7 +1991,7 @@ impl RoomScreen for SpendingRoom {
             );
         }
 
-        if first::holds(b, "txn") {
+        if first::holds(b, "transaction") {
             let row = blocks::row(
                 &mut b.sel,
                 "spending/report",
@@ -2039,7 +2043,7 @@ fn by_account_page(
     account: &str,
     content: Vec<wire::RoomBlock>,
 ) -> wire::Room {
-    let content = if first::holds(b, "txn") {
+    let content = if first::holds(b, "transaction") {
         content
     } else {
         vec![first_open(b)]
@@ -2475,9 +2479,13 @@ impl RoomScreen for BudgetSheet {
                 return Outcome::default();
             }
             "cancel" => return Outcome::pop(),
-            "budget:save" if self.edit.valid() && !self.category_id.is_empty() => {
-                (json!(self.amount.unwrap_or(0)), words::budget_saved(EN))
-            }
+            "budget:save" if self.edit.valid() && !self.category_id.is_empty() => (
+                json!(money_input::decimal(
+                    self.amount.unwrap_or(0),
+                    &self.currency
+                )),
+                words::budget_saved(EN),
+            ),
             "budget:remove" => (Value::Null, words::budget_removed(EN)),
             _ => return Outcome::default(),
         };
@@ -2485,7 +2493,7 @@ impl RoomScreen for BudgetSheet {
             "month": ym_string(ym.0, ym.1),
             "category_id": self.category_id,
             "currency": self.currency,
-            "amount_minor": amount,
+            "amount": amount,
         });
         if !amount.is_null()
             && let Some(map) = input.as_object_mut()
@@ -2546,6 +2554,29 @@ mod budget_tests {
                 "{text:?}"
             );
         }
+    }
+
+    #[test]
+    fn opening_fields_keep_the_account_currency_and_owed_direction() {
+        use super::{AccountForm, AccountType, TypedMoney, json};
+
+        let mut form = AccountForm {
+            default_currency: "KWD".to_owned(),
+            opening: TypedMoney::typed("-12.345"),
+            ..AccountForm::default()
+        };
+        form.fields.reset("opening_on", "2026-11-01");
+        assert_eq!(
+            form.opening_fields("bank"),
+            json!({"id":"bank", "opening":"-12.345", "opening_on":"2026-11-01"})
+        );
+        form.fields.reset("currency", "JPY");
+        form.account_type = AccountType::CreditCard.as_str().to_owned();
+        form.opening = TypedMoney::typed("12345");
+        assert_eq!(
+            form.opening_fields("card"),
+            json!({"id":"card", "opening":"12345", "opening_on":"2026-11-01", "opening_owed":true})
+        );
     }
 
     #[test]
@@ -2992,7 +3023,7 @@ impl RoomScreen for TxnDetailRoom {
         let memo = txn.memo.as_deref().unwrap_or_default();
         if let Some(head) = &revision {
             facts.push(
-                super::inline::Edit::new("txn.edit", &self.id, head.seq)
+                super::inline::Edit::new("transaction.edit", &self.id, head.seq)
                     .hint(&words::add_memo(EN))
                     .paragraph(b, "memo", memo, &words::field_memo(EN), MAX_TEXT),
             );
@@ -3110,7 +3141,10 @@ impl RoomScreen for TxnDetailRoom {
                         "transfer/unlink",
                         &words::menu_unlink_transfer(EN),
                         "Link",
-                        Handler::Act(Act::new("txn.unlink_transfer", json!({ "id": self.id }))),
+                        Handler::Act(Act::new(
+                            "transaction.unlink_transfer",
+                            json!({ "id": self.id }),
+                        )),
                     ))
                     .block(tr_row)
                     .into_block(),
@@ -3129,7 +3163,7 @@ impl RoomScreen for TxnDetailRoom {
                         &words::field_amount(EN),
                         &fmt_minor(stated_minor, &txn.currency),
                         &amount_str,
-                        Handler::Tag(format!("take:amount:{stated_minor}")),
+                        Handler::Tag(format!("take:amount:{}:{stated_minor}", txn.currency)),
                     ));
                 }
                 if let Some(stated_day) = stated_json.get("posted_on").and_then(Value::as_str)
@@ -3234,12 +3268,18 @@ impl RoomScreen for TxnDetailRoom {
         if let Some(outcome) = super::attachments::on(e, tag, input, &self.id) {
             return outcome;
         }
-        if let Some(amount_str) = tag.strip_prefix("take:amount:")
+        if let Some((currency, amount_str)) = tag
+            .strip_prefix("take:amount:")
+            .and_then(|tag| tag.split_once(':'))
             && let Ok(minor) = amount_str.parse::<i64>()
         {
             return match e.door.act(&Act::new(
-                "txn.edit",
-                json!({ "id": self.id, "amount_minor": minor }),
+                "transaction.edit",
+                json!({
+                    "id": self.id,
+                    "amount": money_input::magnitude(minor, currency),
+                    "flow": money_input::flow(minor),
+                }),
             )) {
                 Ok(done) => Outcome::done(&words::statement_taken(EN), done.undo),
                 Err(refused) => Outcome::refuse(&refused.0),
@@ -3247,7 +3287,7 @@ impl RoomScreen for TxnDetailRoom {
         }
         if let Some(day) = tag.strip_prefix("take:date:") {
             return match e.door.act(&Act::new(
-                "txn.edit",
+                "transaction.edit",
                 json!({ "id": self.id, "posted_on": day }),
             )) {
                 Ok(done) => Outcome::done(&words::statement_taken(EN), done.undo),
@@ -3340,7 +3380,7 @@ impl RoomScreen for TransferSheet {
             return Outcome::default();
         };
         match e.door.act(&Act::new(
-            "txn.link_transfer",
+            "transaction.link_transfer",
             json!({ "id": self.id, "other_id": other }),
         )) {
             Ok(done) => Outcome {
@@ -3542,7 +3582,7 @@ impl TxnCategorySheet {
                     let ids: Vec<_> = lines.iter().map(|line| &line.id).collect();
                     let expected: BTreeMap<_, _> = lines.iter().map(|line| (&line.id, line.revision)).collect();
                     Act::new(
-                        "txn.categorize",
+                        "transaction.categorize",
                         json!({ "ids": ids, "category_id": category, "expected_unfiled": expected }),
                     )
                 })
@@ -3626,7 +3666,7 @@ impl RoomScreen for TxnCategorySheet {
         if let Some(revision) = self.expected_rev {
             input["expected_rev"] = json!(revision);
         }
-        match e.door.act(&Act::new("txn.categorize", input)) {
+        match e.door.act(&Act::new("transaction.categorize", input)) {
             Ok(done) => {
                 let title = category.and_then(|id| {
                     let answer = e
@@ -3909,7 +3949,7 @@ impl TxnForm {
         map.insert("route".to_owned(), json!(NEW_TXN));
         let payload = json!({
             "v": 1,
-            "kind": "txn",
+            "kind": "transaction",
             "fields": Value::Object(map),
             "saved_at": door.now_ms(),
         });
@@ -4763,6 +4803,8 @@ impl TxnForm {
                 -self.amount_minor
             }
         });
+        let amount = money_input::magnitude(signed, &self.currency);
+        let flow = money_input::flow(signed);
         let sign_mult: i64 = if self.is_income { 1 } else { -1 };
 
         let whole = (self.splits.is_empty() && !self.category_id.is_empty()).then(|| SplitDraft {
@@ -4783,7 +4825,8 @@ impl TxnForm {
                     .unwrap_or_else(|| s.amount_minor * sign_mult);
                 let mut obj = json!({
                     "category_id": s.category_id,
-                    "amount_minor": amount_minor,
+                    "amount": money_input::magnitude(amount_minor, &self.currency),
+                    "flow": money_input::flow(amount_minor),
                 });
                 if !s.memo.is_empty()
                     && let Some(m) = obj.as_object_mut()
@@ -4814,12 +4857,14 @@ impl TxnForm {
                 "title": title,
                 "account_id": self.account_id,
                 "posted_on": date,
-                "amount_minor": signed,
+                "amount": amount,
+                "flow": flow,
                 "status": self.status,
             });
             if let Some(obj) = input.as_object_mut() {
                 if self.raw_amount_minor.is_some() {
-                    obj.remove("amount_minor");
+                    obj.remove("amount");
+                    obj.remove("flow");
                 }
                 obj.insert("mentions".to_owned(), self.fields.pins("memo"));
                 if !memo.is_empty() {
@@ -4845,7 +4890,7 @@ impl TxnForm {
                     obj.insert("splits".to_owned(), Value::Array(splits_json));
                 }
             }
-            let done = match e.door.act(&Act::new("txn.edit", input)) {
+            let done = match e.door.act(&Act::new("transaction.edit", input)) {
                 Ok(done) => done,
                 Err(refused) => return Outcome::refuse(&refused.0),
             };
@@ -4866,7 +4911,8 @@ impl TxnForm {
                 "id": id,
                 "account_id": self.account_id,
                 "posted_on": date,
-                "amount_minor": signed,
+                "amount": amount,
+                "flow": flow,
                 "status": self.status,
             });
             if let Some(obj) = input.as_object_mut() {
@@ -4887,9 +4933,9 @@ impl TxnForm {
                     obj.insert("splits".to_owned(), Value::Array(splits_json));
                 }
             }
-            let written = Act::new("txn.add", input);
+            let written = Act::new("transaction.add", input);
             if self.plan.is_some() {
-                let mut payment = json!({"title": title, "amount_minor": signed});
+                let mut payment = json!({"title": title, "amount": amount, "flow": flow});
                 if !self.category_id.is_empty() {
                     payment["category_id"] = json!(self.category_id);
                 }
@@ -5897,14 +5943,17 @@ impl RoomScreen for CsvImportRoom {
                 if self.import_rows.is_empty() || self.account_id.is_empty() {
                     return Outcome::refuse(&words::csv_no_rows(EN));
                 }
+                let currency = &self.import_into.1;
                 let rows = self
                     .import_rows
                     .iter()
                     .map(|row| {
+                        let minor = row.signed_minor();
                         json!({
                             "external_id": row.external_id,
                             "posted_on": row.posted_on,
-                            "amount_minor": row.signed_minor(),
+                            "amount": money_input::magnitude(minor, currency),
+                            "flow": money_input::flow(minor),
                             "description": row.description,
                             "memo": row.memo,
                             "check_number": row.check_number,
@@ -5915,14 +5964,17 @@ impl RoomScreen for CsvImportRoom {
                     .collect::<Vec<_>>();
                 let mut command = json!({"account_id": self.account_id, "rows": rows});
                 if let Some(checkpoint) = &self.import_checkpoint {
-                    command["checkpoint"] = json!({"as_of": checkpoint.as_of, "balance_minor": checkpoint.balance_minor});
+                    command["checkpoint"] = json!({
+                        "as_of": checkpoint.as_of,
+                        "balance": money_input::decimal(checkpoint.balance_minor, currency),
+                    });
                 }
                 if self.remember_layout
                     && let Some(layout) = &self.import_layout
                 {
                     command["layout"] = json!(layout);
                 }
-                match e.door.act(&Act::new("txn.import", command)) {
+                match e.door.act(&Act::new("transaction.import", command)) {
                     Ok(done) => {
                         save_last_used_account(e.door, &self.account_id);
                         let tally = ["added", "matched", "updated", "unchanged"].map(|key| {
@@ -6494,15 +6546,18 @@ impl AccountForm {
     }
 
     fn opening_fields(&self, id: &str) -> Value {
+        let currency = self.currency();
         match self.opening() {
-            None => json!({ "id": id, "opening_minor": 0 }),
+            None => json!({ "id": id, "opening": "0" }),
             Some((minor, day)) if owes(&self.account_type) && minor <= 0 => json!({
                 "id": id,
-                "opening_minor": -minor,
+                "opening": money_input::magnitude(minor, &currency),
                 "opening_owed": true,
                 "opening_on": day,
             }),
-            Some((minor, day)) => json!({ "id": id, "opening_minor": minor, "opening_on": day }),
+            Some((minor, day)) => json!({
+                "id": id, "opening": money_input::decimal(minor, &currency), "opening_on": day
+            }),
         }
     }
 
@@ -6791,29 +6846,18 @@ impl RoomScreen for AccountForm {
                 let title = self.fields.get_or("title", "").value().trim().to_owned();
                 let number = self.fields.get_or("number", "").value().trim().to_owned();
                 if let Some(id) = &self.editing {
-                    let opening = (self.opening() != self.held_opening())
-                        .then(|| Act::new("account.set_opening", self.opening_fields(id)));
-                    let edit = Act::new(
-                        "account.edit",
-                        json!({
-                            "id": id,
-                            "title": title,
-                            "type": self.account_type,
-                            "external_ref": Some(number).filter(|number| !number.is_empty()),
-                        }),
-                    );
-                    let saved = match opening {
-                        Some(opening) => e.door.act_together(&[edit, opening]).map(|undo| {
-                            let what = super::acted::named(&title, "account", 1);
-                            let said = crate::strings::room::acted_saved(EN);
-                            (fill(&said, &[("what", &what)]), undo)
-                        }),
-                        None => e.door.act(&edit).map(|done| (done.sentence, done.undo)),
+                    let mut input = if self.opening() == self.held_opening() {
+                        json!({ "id": id })
+                    } else {
+                        self.opening_fields(id)
                     };
-                    return match saved {
-                        Ok((sentence, undo)) => Outcome {
+                    input["title"] = json!(title);
+                    input["type"] = json!(self.account_type);
+                    input["external_ref"] = json!(Some(number).filter(|number| !number.is_empty()));
+                    return match e.door.act(&Act::new("account.edit", input)) {
+                        Ok(done) => Outcome {
                             nav: super::screen::Nav::Pop,
-                            ..Outcome::done(&sentence, undo)
+                            ..Outcome::done(&done.sentence, done.undo)
                         },
                         Err(refused) => Outcome::refuse(&refused.0),
                     };
@@ -7598,11 +7642,11 @@ impl RoomScreen for CheckpointForm {
                     return Outcome::default();
                 }
                 match e.door.act(&Act::new(
-                    "checkpoint.record",
+                    "checkpoint.add",
                     json!({
                         "account_id": self.id,
                         "day": day,
-                        "balance_minor": self.balance_minor,
+                        "balance": money_input::decimal(self.balance_minor, &self.currency),
                     }),
                 )) {
                     Ok(done) => {
@@ -8553,8 +8597,8 @@ struct RuleEditSnapshot {
     account_id: Option<String>,
     match_mode: String,
     match_text: String,
-    min_minor: Option<i64>,
-    max_minor: Option<i64>,
+    min: Option<String>,
+    max: Option<String>,
     category_id: String,
     display_name: Option<String>,
     position: f64,
@@ -8624,7 +8668,10 @@ impl RoomScreen for RuleEditForm {
                     .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
                     .build();
             };
-            if !centraid_vault::lookups::RuleMatchMode::CODES.contains(&rule.match_mode.as_str()) {
+            if !centraid_vault::lookups::RuleMatchMode::CODES.contains(&rule.match_mode.as_str())
+                || (rule.min_minor.is_some() || rule.max_minor.is_some())
+                    && rule.amount_currency.is_none()
+            {
                 return room(wire::RoomKind::Editor, &self.key())
                     .title(&words::rule_edit_title(EN))
                     .back(&mut b.sel, &words::rules_title(EN))
@@ -8639,12 +8686,17 @@ impl RoomScreen for RuleEditForm {
             self.match_kind.clone_from(&rule.match_mode);
             self.category_id = rule.category_id.clone().unwrap_or_default();
             self.position = rule.position;
+            let bound = |value: Option<i64>| {
+                value
+                    .zip(rule.amount_currency.as_deref())
+                    .map(|(minor, currency)| money_input::decimal(minor, currency))
+            };
             self.expected = Some(RuleEditSnapshot {
                 account_id: rule.account_id,
                 match_mode: rule.match_mode,
                 match_text: rule.match_text,
-                min_minor: rule.min_minor,
-                max_minor: rule.max_minor,
+                min: bound(rule.min_minor),
+                max: bound(rule.max_minor),
                 category_id: rule.category_id.unwrap_or_default(),
                 display_name: rule.display_name,
                 position: rule.position,
@@ -8855,9 +8907,9 @@ impl RoomScreen for RuleEditForm {
                     "expected_current": {
                         "match_mode": expected.match_mode,
                         "match_text": expected.match_text,
-                        "min_minor": expected.min_minor,
+                        "min": expected.min,
                         "account_id": expected.account_id,
-                        "max_minor": expected.max_minor,
+                        "max": expected.max,
                         "category_id": expected.category_id,
                         "display_name": expected.display_name,
                         "position": expected.position,
@@ -9361,7 +9413,7 @@ impl RoomScreen for ExportRoom {
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
         if tag == "page:export" {
             return super::export::ask(
-                "txn.export_csv",
+                "transaction.export_csv",
                 json!({ "day": e.door.today() }),
                 &shared::owner_reason_export(EN),
             );

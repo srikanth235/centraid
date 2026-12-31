@@ -717,7 +717,7 @@ fn a_touch_is_logged_with_several_people_edited_and_trashed_and_spawns_no_note()
     let (ada, bob) = (add(&w, "Ada"), add(&w, "Bob"));
     let notes_before = w.one::<i64>("SELECT COUNT(*) FROM entity WHERE kind = 'note'", &[]);
     let out = w.ok(
-        "touch.log",
+        "touch.add",
         json!({ "people": [ada, bob], "kind": "Met up", "starts": "2026-02-01T10:00:00Z",
                 "ends": "2026-02-01T11:30:00Z", "notes": "coffee" }),
     );
@@ -751,7 +751,7 @@ fn a_touch_is_logged_with_several_people_edited_and_trashed_and_spawns_no_note()
     );
     // A word that is new is a touch kind of the member's own.
     let own = id_of(
-        &w.ok("touch.log", json!({ "people": [ada], "kind": "Postcard" })),
+        &w.ok("touch.add", json!({ "people": [ada], "kind": "Postcard" })),
         "id",
     );
     assert_eq!(
@@ -790,27 +790,27 @@ fn a_touch_is_logged_with_several_people_edited_and_trashed_and_spawns_no_note()
     assert_eq!(seen(&bob), ["Call"]);
     // The sentences.
     assert!(
-        w.refused("touch.log", json!({ "people": [ada], "kind": " " }))
+        w.refused("touch.add", json!({ "people": [ada], "kind": " " }))
             .contains("what kind")
     );
     assert!(
-        w.refused("touch.log", json!({ "people": ["nobody"], "kind": "Call" }))
+        w.refused("touch.add", json!({ "people": ["nobody"], "kind": "Call" }))
             .contains("nothing with the id")
     );
     assert!(
-        w.refused("touch.log", json!({ "people": [ada], "kind": "Call", "starts": "2026-02-01T10:00:00Z", "ends": "2026-02-01T09:00:00Z" }))
+        w.refused("touch.add", json!({ "people": [ada], "kind": "Call", "starts": "2026-02-01T10:00:00Z", "ends": "2026-02-01T09:00:00Z" }))
             .contains("The end can’t be before the start.")
     );
     assert!(
         w.refused(
-            "touch.log",
+            "touch.add",
             json!({ "people": [ada], "kind": "Call", "starts": "tuesday" })
         )
         .contains("Enter a real time.")
     );
     assert!(
         w.refused(
-            "touch.log",
+            "touch.add",
             json!({ "people": [ada], "kind": "Call", "place_id": ada })
         )
         .contains("not a place")
@@ -841,12 +841,12 @@ fn undoing_a_logged_touch_refreshes_each_persons_last_touch() {
     let w = World::new("people_touch_undo");
     let (ada, bea) = (add(&w, "Ada"), add(&w, "Bea"));
     w.ok(
-        "touch.log",
+        "touch.add",
         json!({ "people": [ada], "kind": "Call", "starts": "2026-01-31T10:00:00Z" }),
     );
     let touch = id_of(
         &w.ok(
-            "touch.log",
+            "touch.add",
             json!({ "people": [ada, bea], "kind": "Message", "starts": "2026-02-01T10:00:00Z" }),
         ),
         "id",
@@ -901,18 +901,18 @@ fn last_contacted_is_computed_at_read_and_a_cadence_says_who_is_due() {
     assert_eq!(last(&ada, "2030-01-01T00:00:00.000Z"), None);
     let early = id_of(
         &w.ok(
-            "touch.log",
+            "touch.add",
             json!({ "people": [ada], "kind": "Call", "starts": "2029-12-20T10:00:00Z" }),
         ),
         "id",
     );
     w.ok(
-        "touch.log",
+        "touch.add",
         json!({ "people": [ada, bob], "kind": "Message", "starts": "2029-12-28T10:00:00Z" }),
     );
     // A touch in the future is not contact yet.
     w.ok(
-        "touch.log",
+        "touch.add",
         json!({ "people": [ada], "kind": "Met up", "starts": "2031-01-01T10:00:00Z" }),
     );
     assert_eq!(
@@ -1558,7 +1558,7 @@ fn keep_in_touch_is_opt_in_and_tracks_contact_without_moving_birthday_alerts() {
     );
     assert!(fires()[0].starts_with("2026-01-08T10:00"));
     w.ok(
-        "touch.log",
+        "touch.add",
         json!({"people":[ada],"kind":"Call","starts":"2026-01-08T00:00:00Z"}),
     );
     assert_eq!(fires(), ["2026-01-15T09:00", "2026-02-14T09:00"]);
@@ -1594,7 +1594,7 @@ fn keep_in_touch_is_postponed_by_a_linked_note_and_does_not_repeat_without_a_con
     assert_eq!(fires(), ["2026-01-13T09:00"]);
     let note = id_of(
         &w.ok(
-            "note.create",
+            "note.add",
             json!({"title":"Coffee","body":"Mornings suit us."}),
         ),
         "id",

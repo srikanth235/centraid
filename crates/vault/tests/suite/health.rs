@@ -315,7 +315,7 @@ fn what_happened_on_a_day_spans_workouts_and_touches_by_an_index_walk() {
     );
     w.ok("entity.trash", json!({"id": gone}));
     w.ok(
-        "touch.log",
+        "touch.add",
         json!({"people": [ada], "kind": "Call", "starts": "2026-03-04T08:00:00Z"}),
     );
     let (from, to) = ("2026-03-04T00:00:00.000Z", "2026-03-05T00:00:00.000Z");
@@ -454,7 +454,7 @@ fn a_reading_has_no_title_cannot_be_linked_or_tagged_or_found() {
     );
     let note = id_of(
         &w.ok(
-            "note.create",
+            "note.add",
             json!({"title": "Weigh-ins", "body": "see [[72.4 kg]] and [[]]"}),
         ),
         "id",
@@ -544,11 +544,11 @@ fn a_reading_has_no_title_cannot_be_linked_or_tagged_or_found() {
 fn a_day_has_one_total_set_by_hand_corrected_or_taken_back() {
     let w = World::new("health_totals");
     w.ok(
-        "measurement.log",
+        "measurement.add",
         json!({"day": "2026-03-04", "metric": "steps", "value": 8000}),
     );
     w.ok(
-        "measurement.log",
+        "measurement.add",
         json!({"id": "2026-03-04:steps", "value": 9000}),
     );
     assert_eq!(w.count_where("SELECT COUNT(*) FROM measurement", ""), 1);
@@ -563,21 +563,21 @@ fn a_day_has_one_total_set_by_hand_corrected_or_taken_back() {
     // a reading's metric is no total; a day is a day; `mood` is nothing Health keeps
     assert!(
         w.refused(
-            "measurement.log",
+            "measurement.add",
             json!({"day": "2026-03-04", "metric": "weight_kg", "value": 70})
         )
         .contains("reading")
     );
     assert!(
         w.refused(
-            "measurement.log",
+            "measurement.add",
             json!({"day": "2026-02-30", "metric": "steps", "value": 1})
         )
         .contains("Enter a real date.")
     );
     assert!(
         w.refused(
-            "measurement.log",
+            "measurement.add",
             json!({"day": "2026-03-04", "metric": "mood", "value": 1})
         )
         .contains("not a figure")
@@ -680,7 +680,7 @@ fn a_health_store_writes_totals_once_and_a_hand_figure_over_it_is_an_override() 
         )
     };
     w.ok(
-        "measurement.log",
+        "measurement.add",
         json!({"day": "2026-03-02", "metric": "steps", "value": 9000}),
     );
     let reread = record(
@@ -705,7 +705,7 @@ fn a_health_store_writes_totals_once_and_a_hand_figure_over_it_is_an_override() 
         json!({"system": "health", "ref": "store:apple-health"}),
     );
     w.ok(
-        "measurement.log",
+        "measurement.add",
         json!({"day": "2026-03-01", "metric": "steps", "value": 1234}),
     );
     assert_eq!(held("2026-03-01"), 1234);
@@ -1151,12 +1151,12 @@ fn the_reads_are_bounded_index_walks_formatted_in_the_members_units() {
         ("2026-03-03", 3000),
     ] {
         w.ok(
-            "measurement.log",
+            "measurement.add",
             json!({"day": day, "metric": "steps", "value": steps}),
         );
     }
     w.ok(
-        "measurement.log",
+        "measurement.add",
         json!({"day": "2026-03-02", "metric": "sleep_min", "value": 400}),
     );
     let trend = w
@@ -1250,7 +1250,7 @@ fn health_exports_totals_readings_and_workouts_as_csv_and_leaves_the_trash_out()
     let w = World::new("health_csv");
     let ada = person(&w, "Ada");
     w.ok(
-        "measurement.log",
+        "measurement.add",
         json!({"day": "2026-03-04", "metric": "steps", "value": 8000}),
     );
     let (out, text) = file(&w, json!({"what": "measurements"}));
@@ -1659,7 +1659,7 @@ fn guarded_measurement_undo_restores_only_the_value_it_wrote() {
     let w = World::new("guarded-measurement-undo");
     let person_id = person(&w, "Figure owner");
     let created = w.ok(
-        "measurement.log",
+        "measurement.add",
         json!({ "person_id": &person_id, "day": "2026-03-01", "metric": "steps", "value": 10 }),
     );
     let created_receipt = created["measurement_undo"].clone();
@@ -1675,11 +1675,11 @@ fn guarded_measurement_undo_restores_only_the_value_it_wrote() {
     );
 
     let logged = w.ok(
-        "measurement.log",
+        "measurement.add",
         json!({ "person_id": &person_id, "day": "2026-03-01", "metric": "steps", "value": 10 }),
     );
     let receipt = w.ok(
-        "measurement.log",
+        "measurement.add",
         json!({ "person_id": &person_id, "day": "2026-03-01", "metric": "steps", "value": 12 }),
     )["measurement_undo"]
         .clone();
@@ -1690,19 +1690,19 @@ fn guarded_measurement_undo_restores_only_the_value_it_wrote() {
         10.0
     );
     let noop = w.ok(
-        "measurement.log",
+        "measurement.add",
         json!({ "person_id": &person_id, "day": "2026-03-01", "metric": "steps", "value": 10 }),
     );
     assert_eq!(noop["changed"], false);
     assert_eq!(noop["measurement_undo"], Json::Null);
 
     let stale = w.ok(
-        "measurement.log",
+        "measurement.add",
         json!({ "person_id": &person_id, "day": "2026-03-01", "metric": "steps", "value": 12 }),
     )["measurement_undo"]
         .clone();
     w.ok(
-        "measurement.log",
+        "measurement.add",
         json!({ "person_id": &person_id, "day": "2026-03-01", "metric": "steps", "value": 15 }),
     );
     assert!(
@@ -1782,7 +1782,7 @@ fn offset_min_and_sleep_on_persist_and_csv_uses_stored_offset() {
         }),
     );
     w.ok(
-        "touch.log",
+        "touch.add",
         json!({
             "people": [ada],
             "kind": "Call",

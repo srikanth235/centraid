@@ -51,7 +51,7 @@ fn a_list_is_made_renamed_and_styled() {
     let w = World::new("container_style");
     let list = id(
         &w,
-        "container.create",
+        "container.add",
         json!({ "kind": "task_list", "title": "Home", "color": "petrol", "icon": "Home" }),
     );
     assert_eq!(
@@ -82,7 +82,7 @@ fn a_list_is_made_renamed_and_styled() {
     // The plain `list` kind wears the same.
     let plain = id(
         &w,
-        "container.create",
+        "container.add",
         json!({ "kind": "list", "title": "Wishes", "icon": "Gift" }),
     );
     assert_eq!(style_of(&w, &plain).1.as_deref(), Some("Gift"));
@@ -93,7 +93,7 @@ fn a_calendar_is_made_renamed_and_styled() {
     let w = World::new("container_style");
     let cal = id(
         &w,
-        "container.create",
+        "container.add",
         json!({ "kind": "calendar", "title": "Family", "color": "raspberry", "icon": "Users" }),
     );
     assert_eq!(
@@ -116,7 +116,7 @@ fn a_calendar_is_made_renamed_and_styled() {
     // An event can be put in the new calendar.
     let event = id(
         &w,
-        "event.propose",
+        "event.add",
         json!({ "title": "Dinner", "starts": "2026-03-02T19:00", "calendar_id": cal }),
     );
     assert_eq!(
@@ -130,17 +130,17 @@ fn a_colour_an_icon_or_a_kind_that_is_not_the_palettes_is_refused_with_a_sentenc
     let w = World::new("container_style");
     let list = id(
         &w,
-        "container.create",
+        "container.add",
         json!({ "kind": "task_list", "title": "P" }),
     );
     let cal = id(
         &w,
-        "container.create",
+        "container.add",
         json!({ "kind": "calendar", "title": "C" }),
     );
     let notebook = id(
         &w,
-        "container.create",
+        "container.add",
         json!({ "kind": "notebook", "title": "N" }),
     );
     for target in [&list, &cal] {
@@ -171,7 +171,7 @@ fn a_colour_an_icon_or_a_kind_that_is_not_the_palettes_is_refused_with_a_sentenc
         "{sentence}"
     );
     let sentence = w.refused(
-        "container.create",
+        "container.add",
         json!({ "kind": "calendar", "title": "X", "color": "green" }),
     );
     assert!(
@@ -179,7 +179,7 @@ fn a_colour_an_icon_or_a_kind_that_is_not_the_palettes_is_refused_with_a_sentenc
         "{sentence}"
     );
     let sentence = w.refused(
-        "container.create",
+        "container.add",
         json!({ "kind": "task_list", "title": "X", "icon": "Nope" }),
     );
     assert!(
@@ -187,7 +187,7 @@ fn a_colour_an_icon_or_a_kind_that_is_not_the_palettes_is_refused_with_a_sentenc
         "{sentence}"
     );
     let sentence = w.refused(
-        "container.create",
+        "container.add",
         json!({ "kind": "notebook", "title": "X", "icon": "Home" }),
     );
     assert!(sentence.contains("does not wear an icon"), "{sentence}");

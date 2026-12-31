@@ -32,7 +32,7 @@ fn trash_read(name: &str) -> &'static Read<Trashed> {
 
 fn container(world: &World, kind: &str) -> String {
     world.made(
-        "container.create",
+        "container.add",
         json!({ "kind": kind, "title": format!("Charter {kind}") }),
     )
 }
@@ -44,7 +44,7 @@ fn make(world: &World, kind: &str) -> Option<String> {
         "touch" => {
             let person = world.made("person.add", json!({ "title": "Touch Person" }));
             world.made(
-                "touch.log",
+                "touch.add",
                 json!({ "people": [person], "kind": "Met up", "starts": "2026-06-14T10:00:00Z" }),
             )
         }
@@ -57,7 +57,7 @@ fn make(world: &World, kind: &str) -> Option<String> {
         ),
         "folder" | "album" | "notebook" | "list" | "task_list" | "calendar" => container(world, kind),
         "widget" => world.made("vault.add_item",json!({"title":"My glass","recipe":{"size":"small","layout":"single","look":"own","parts":[{"source":"water"}]}})),
-        "task_filter" => world.made("task_filter.create", json!({ "title": "Charter filter" })),
+        "task_filter" => world.made("task_filter.add", json!({ "title": "Charter filter" })),
         "photo" => world.made(
             "photo.add",
             json!({
@@ -68,20 +68,20 @@ fn make(world: &World, kind: &str) -> Option<String> {
         "place" => world.made("place.add", json!({ "title": "Charter place" })),
         "goal" => {
             let account = world.made("account.add", json!({ "title":"Savings","type":"checking","currency":"USD"}));
-            world.made("goal.add",json!({"id":world.vault.ids().next(),"account_id":account,"title":"Trip","target_minor":50000,"currency":"USD","starting_minor":0}))
+            world.made("goal.add",json!({"id":world.vault.ids().next(),"account_id":account,"title":"Trip","target": "500.00","currency":"USD","starting": "0.00"}))
         }
         "account" => world.made(
             "account.add",
             json!({ "title": "Charter account", "type": "checking", "currency": "USD" }),
         ),
-        "txn" => {
+        "transaction" => {
             let account = world.made(
                 "account.add",
                 json!({ "title": "Txn account", "type": "checking", "currency": "USD" }),
             );
             world.made(
-                "txn.add",
-                json!({ "account_id": account, "posted_on": "2026-11-26", "amount_minor": -1250, "title": "Espresso" }),
+                "transaction.add",
+                json!({ "account_id": account, "posted_on": "2026-11-26", "amount": "12.50", "flow": "out", "title": "Espresso" }),
             )
         }
         "task" => world.made("task.add", json!({ "title": "Charter task" })),
@@ -97,10 +97,10 @@ fn make(world: &World, kind: &str) -> Option<String> {
             json!({ "metric": "weight_kg", "at": "2026-11-27T07:00:00Z", "value": 70.5 }),
         ),
         "event" => world.made(
-            "event.propose",
+            "event.add",
             json!({ "title": "Charter event", "starts": "2026-11-26T10:00", "ends": "2026-11-26T11:00", "timing": "floating" }),
         ),
-        "note" => world.made("note.create", json!({ "title": "Charter note", "body": "Words" })),
+        "note" => world.made("note.add", json!({ "title": "Charter note", "body": "Words" })),
         "thread" => world.ok(
             "thread.save_turn",
             json!({
@@ -133,7 +133,7 @@ fn make(world: &World, kind: &str) -> Option<String> {
 fn make_purged(world: &World, kind: &str) -> Option<String> {
     match kind {
         "tag" => {
-            let note = world.made("note.create", json!({ "title": "Tagged", "body": "Words" }));
+            let note = world.made("note.add", json!({ "title": "Tagged", "body": "Words" }));
             world.ok("tag.add", json!({ "id": note, "label": "charter" }));
         }
         "category" => {

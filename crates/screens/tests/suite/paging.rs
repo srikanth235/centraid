@@ -280,7 +280,7 @@ fn containers(handle: &Handle, kind: &str, many: usize) {
     for index in 0..many {
         command(
             handle,
-            "container.create",
+            "container.add",
             json!({ "kind": kind, "title": format!("Place {index:03}") }),
             &format!("{kind}-{index}"),
         );
@@ -292,7 +292,7 @@ fn notes(handle: &Handle, many: usize) -> Vec<String> {
         .map(|index| {
             command(
                 handle,
-                "note.create",
+                "note.add",
                 json!({ "title": format!("Note {index:03}"), "body": "long list" }),
                 &format!("note-{index}"),
             )["id"]
@@ -368,7 +368,7 @@ fn search_pages_are_consumed_once_when_notebooks_give_way_to_notes() {
     for index in 0..11 {
         command(
             &handle,
-            "note.create",
+            "note.add",
             json!({ "title": format!("Walk {index}"), "body": "A quiet place" }),
             &format!("walk-{index}"),
         );
@@ -543,7 +543,7 @@ fn a_quiet_calendar_list_reaches_a_far_event_and_then_ends() {
     let mut shown = last(send(&handle, &empty, tap(&lens)));
     command(
         &handle,
-        "event.propose",
+        "event.add",
         json!({ "title": "Far away", "starts": "2027-03-20T10:00", "ends": "2027-03-20T11:00",
                 "timing": "floating" }),
         "far",
@@ -838,7 +838,7 @@ fn automatic_paging_never_inserts_a_batch_above_an_open_quick_entry() {
     let handle = phone(dir.path(), "quick-rows");
     let list = command(
         &handle,
-        "container.create",
+        "container.add",
         json!({"kind":"task_list","title":"Books"}),
         "books",
     )["id"]

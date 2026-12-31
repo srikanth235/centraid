@@ -8,6 +8,7 @@ use centraid_assist::turn::VaultDoor;
 use centraid_core::assist::door::CoreDoor;
 use centraid_core::{Core, CoreConfig, Handle};
 use centraid_vault::bytes::BlobStore;
+use centraid_vault::commands::money;
 use centraid_vault::{Clock, CommandStatus, Ids, SeededIds, Vault};
 use jiff::civil::Date;
 use serde_json::{Value, json};
@@ -150,13 +151,13 @@ pub struct PhotoSeed {
 pub struct AccountSeed {
     pub title: &'static str,
     pub kind: &'static str,
-    pub opening_minor: i64,
+    pub opening: &'static str,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct BudgetSeed {
     pub category: &'static str,
-    pub amount_minor: i64,
+    pub amount: &'static str,
     pub carry: bool,
 }
 
@@ -319,13 +320,13 @@ pub struct PhotoConfig {
 pub struct AccountConfig {
     pub title: String,
     pub kind: String,
-    pub opening_minor: i64,
+    pub opening: &'static str,
 }
 
 #[derive(Debug, Clone)]
 pub struct BudgetConfig {
     pub category: String,
-    pub amount_minor: i64,
+    pub amount: &'static str,
     pub carry: bool,
 }
 
@@ -437,9 +438,18 @@ pub struct ResolvedItem {
 pub struct SplitTxnSeed {
     pub item: ResolvedItem,
     pub cat1_title: String,
-    pub amt1: i64,
+    pub amt1: String,
     pub cat2_title: String,
-    pub amt2: i64,
+    pub amt2: String,
+}
+
+impl SplitTxnSeed {
+    pub(crate) fn splits(&self) -> String {
+        format!(
+            "{}: {} out, {}: {} out",
+            self.cat1_title, self.amt1, self.cat2_title, self.amt2
+        )
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -500,7 +510,7 @@ impl SeededWorld {
         matches
             .iter()
             .find(|m| {
-                let kind_ok = m.kind == kind || (kind == "list" && m.kind == "task_list");
+                let kind_ok = m.kind == kind;
                 if !kind_ok {
                     return false;
                 }
@@ -807,22 +817,22 @@ fn base_world_config(world_idx: usize) -> WorldConfig {
             AccountConfig {
                 title: s.accounts[0].title.to_owned(),
                 kind: s.accounts[0].kind.to_owned(),
-                opening_minor: s.accounts[0].opening_minor,
+                opening: s.accounts[0].opening,
             },
             AccountConfig {
                 title: s.accounts[1].title.to_owned(),
                 kind: s.accounts[1].kind.to_owned(),
-                opening_minor: s.accounts[1].opening_minor,
+                opening: s.accounts[1].opening,
             },
             AccountConfig {
                 title: s.accounts[2].title.to_owned(),
                 kind: s.accounts[2].kind.to_owned(),
-                opening_minor: s.accounts[2].opening_minor,
+                opening: s.accounts[2].opening,
             },
             AccountConfig {
                 title: s.accounts[3].title.to_owned(),
                 kind: s.accounts[3].kind.to_owned(),
-                opening_minor: s.accounts[3].opening_minor,
+                opening: s.accounts[3].opening,
             },
         ],
         budgets: s
@@ -830,7 +840,7 @@ fn base_world_config(world_idx: usize) -> WorldConfig {
             .iter()
             .map(|b| BudgetConfig {
                 category: b.category.to_owned(),
-                amount_minor: b.amount_minor,
+                amount: b.amount,
                 carry: b.carry,
             })
             .collect(),
@@ -976,19 +986,19 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
 
     let cal_personal_id = mint();
     run(
-        "container.create",
+        "container.add",
         json!({"id": cal_personal_id, "kind": "calendar", "title": "Personal", "color": "indigo"}),
     )?;
     let cal_work_id = mint();
     run(
-        "container.create",
+        "container.add",
         json!({"id": cal_work_id, "kind": "calendar", "title": "Work", "color": "raspberry"}),
     )?;
 
     for title in &spec.task_lists {
         let id = mint();
         run(
-            "container.create",
+            "container.add",
             json!({"id": id, "kind": "task_list", "title": title}),
         )?;
         entities.list_ids.push(ResolvedItem {
@@ -1001,7 +1011,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
     for title in &spec.notebooks {
         let id = mint();
         run(
-            "container.create",
+            "container.add",
             json!({"id": id, "kind": "notebook", "title": title}),
         )?;
         entities.notebook_ids.push(ResolvedItem {
@@ -1014,7 +1024,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
     for title in &spec.folders {
         let id = mint();
         run(
-            "container.create",
+            "container.add",
             json!({"id": id, "kind": "folder", "title": title}),
         )?;
         entities.folder_ids.push(ResolvedItem {
@@ -1027,7 +1037,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
     for title in &spec.albums {
         let id = mint();
         run(
-            "container.create",
+            "container.add",
             json!({"id": id, "kind": "album", "title": title}),
         )?;
         entities.album_ids.push(ResolvedItem {
@@ -1103,12 +1113,12 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
         };
         let ts_ms =
             t.at.parse::<jiff::Timestamp>()
-                .map_err(|e| format!("touch.log at {}: {e}", t.at))?
+                .map_err(|e| format!("touch.add at {}: {e}", t.at))?
                 .as_millisecond();
         clock.set_ms(ts_ms);
         let outcome = core
             .command(
-                "touch.log",
+                "touch.add",
                 &json!({
                     "people": [person.id],
                     "kind": t.kind,
@@ -1116,10 +1126,10 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
                 }),
                 &format!("seed:touch:{touch_idx}"),
             )
-            .map_err(|e| format!("{} touch.log: {e}", spec.id))?;
+            .map_err(|e| format!("{} touch.add: {e}", spec.id))?;
         if outcome.status != CommandStatus::Executed {
             return Err(format!(
-                "{} touch.log refused: {:?}",
+                "{} touch.add refused: {:?}",
                 spec.id,
                 outcome.detail.or(outcome.reason)
             ));
@@ -1193,7 +1203,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
                 payload["guests"] = json!([{"person_id": guest.id}]);
             }
         }
-        run("event.propose", payload)?;
+        run("event.add", payload)?;
         if ev.cancelled {
             run("event.cancel", json!({"id": id}))?;
         }
@@ -1215,7 +1225,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
             let id = mint();
             let day = 19 + idx;
             run(
-                "event.propose",
+                "event.add",
                 json!({
                     "id": id,
                     "title": title,
@@ -1239,7 +1249,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
 
     let diary_ev_id = mint();
     run(
-        "event.propose",
+        "event.add",
         json!({
             "id": diary_ev_id,
             "title": spec.diary_event_title,
@@ -1358,7 +1368,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
         if let Some(j) = &note.journal_on {
             payload["journal_on"] = json!(j);
         }
-        run("note.create", payload)?;
+        run("note.add", payload)?;
         if note.starred {
             run("flag.set", json!({"id": id, "flag": "starred"}))?;
         }
@@ -1383,7 +1393,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
 
     let ambig_nt_id = mint();
     run(
-        "note.create",
+        "note.add",
         json!({
             "id": ambig_nt_id,
             "title": spec.ambiguous_topic_note_title,
@@ -1565,7 +1575,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
                 "title": acct.title,
                 "type": acct.kind,
                 "currency": spec.currency,
-                "opening_minor": acct.opening_minor,
+                "opening": acct.opening,
                 "opening_on": "2025-01-01",
                 "on_budget": acct.kind != "savings",
             }),
@@ -1582,8 +1592,13 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
     let cash_id = entities.account_ids[0].id.clone();
     let savings_id = entities.account_ids[3].id.clone();
     let is_inr = spec.currency == "INR";
-    let amt =
-        |inr_rs: i64, west_cents: i64| -> i64 { if is_inr { inr_rs * 100 } else { west_cents } };
+    let amount = |inr_rs: i64, west_cents: i64| {
+        if is_inr {
+            inr_rs.to_string()
+        } else {
+            money::decimal(west_cents, &spec.currency)
+        }
+    };
 
     let months = [
         "2025-06", "2025-09", "2025-11", "2025-12", "2026-01", "2026-02", "2026-05", "2026-06",
@@ -1592,11 +1607,12 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
     for (m_idx, ym) in months.iter().enumerate() {
         let salary_id = mint();
         run(
-            "txn.add",
+            "transaction.add",
             json!({
                 "id": salary_id,
                 "account_id": check_id,
-                "amount_minor": amt(145000, 420000),
+                "amount": amount(145000, 420000),
+                "flow": "in",
                 "posted_on": format!("{ym}-01"),
                 "title": spec.salary_label,
                 "category_id": "category:income.pay",
@@ -1604,11 +1620,12 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
         )?;
         let rent_id = mint();
         run(
-            "txn.add",
+            "transaction.add",
             json!({
                 "id": rent_id,
                 "account_id": check_id,
-                "amount_minor": -amt(52000, 145000),
+                "amount": amount(52000, 145000),
+                "flow": "out",
                 "posted_on": format!("{ym}-02"),
                 "title": spec.landlord_shop,
                 "category_id": "category:housing.rent",
@@ -1616,11 +1633,12 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
         )?;
         let g_id = mint();
         run(
-            "txn.add",
+            "transaction.add",
             json!({
                 "id": g_id,
                 "account_id": card_id,
-                "amount_minor": -amt(7200 + (m_idx as i64 % 3) * 850, 13800 + (m_idx as i64 % 3) * 1400),
+                "amount": amount(7200 + (m_idx as i64 % 3) * 850, 13800 + (m_idx as i64 % 3) * 1400),
+                "flow": "out",
                 "posted_on": format!("{ym}-06"),
                 "title": spec.grocery_shop,
                 "category_id": "category:food.groceries",
@@ -1633,11 +1651,12 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
         });
         let cafe_id = mint();
         run(
-            "txn.add",
+            "transaction.add",
             json!({
                 "id": cafe_id,
                 "account_id": card_id,
-                "amount_minor": -amt(890 + (m_idx as i64 % 4) * 160, 2400 + (m_idx as i64 % 4) * 350),
+                "amount": amount(890 + (m_idx as i64 % 4) * 160, 2400 + (m_idx as i64 % 4) * 350),
+                "flow": "out",
                 "posted_on": format!("{ym}-09"),
                 "title": spec.cafe_name,
                 "category_id": "category:food.dining",
@@ -1653,11 +1672,12 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
         for rep in 0..3 {
             let f_id = mint();
             run(
-                "txn.add",
+                "transaction.add",
                 json!({
                     "id": f_id,
                     "account_id": if rep == 0 { &cash_id } else { &card_id },
-                    "amount_minor": -amt(210 + rep as i64 * 45, 520 + rep as i64 * 80),
+                    "amount": amount(210 + rep as i64 * 45, 520 + rep as i64 * 80),
+                    "flow": "out",
                     "posted_on": format!("{ym}-{:02}", freq_day + rep * 8),
                     "title": spec.freq_shop,
                     "category_id": "category:food.dining",
@@ -1672,11 +1692,12 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
         if m_idx % 2 == 0 {
             let big_id = mint();
             run(
-                "txn.add",
+                "transaction.add",
                 json!({
                     "id": big_id,
                     "account_id": card_id,
-                    "amount_minor": -amt(18500, 31500),
+                    "amount": amount(18500, 31500),
+                    "flow": "out",
                     "posted_on": format!("{ym}-14"),
                     "title": spec.biggest_shop,
                     "category_id": "category:shopping.general",
@@ -1690,11 +1711,12 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
         }
         let util_id = mint();
         run(
-            "txn.add",
+            "transaction.add",
             json!({
                 "id": util_id,
                 "account_id": check_id,
-                "amount_minor": -amt(3100 + (m_idx as i64 % 3) * 240, 12800 + (m_idx as i64 % 3) * 1100),
+                "amount": amount(3100 + (m_idx as i64 % 3) * 240, 12800 + (m_idx as i64 % 3) * 1100),
+                "flow": "out",
                 "posted_on": format!("{ym}-12"),
                 "title": spec.utility_shop,
                 "category_id": "category:utilities.bills",
@@ -1702,11 +1724,12 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
         )?;
         let fuel_id = mint();
         run(
-            "txn.add",
+            "transaction.add",
             json!({
                 "id": fuel_id,
                 "account_id": card_id,
-                "amount_minor": -amt(2600 + (m_idx as i64 % 2) * 350, 5800 + (m_idx as i64 % 2) * 650),
+                "amount": amount(2600 + (m_idx as i64 % 2) * 350, 5800 + (m_idx as i64 % 2) * 650),
+                "flow": "out",
                 "posted_on": format!("{ym}-17"),
                 "title": spec.fuel_shop,
                 "category_id": "category:transport.fuel",
@@ -1714,11 +1737,12 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
         )?;
         let tr_id = mint();
         run(
-            "txn.add",
+            "transaction.add",
             json!({
                 "id": tr_id,
                 "account_id": cash_id,
-                "amount_minor": -amt(850, 3200),
+                "amount": amount(850, 3200),
+                "flow": "out",
                 "posted_on": format!("{ym}-19"),
                 "title": spec.transit_shop,
                 "category_id": "category:transport.transit",
@@ -1727,11 +1751,12 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
         if m_idx % 3 == 0 {
             let ph_id = mint();
             run(
-                "txn.add",
+                "transaction.add",
                 json!({
                     "id": ph_id,
                     "account_id": card_id,
-                    "amount_minor": -amt(1380, 4200),
+                    "amount": amount(1380, 4200),
+                    "flow": "out",
                     "posted_on": format!("{ym}-22"),
                     "title": spec.pharmacy_shop,
                 }),
@@ -1748,27 +1773,29 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
             let out_xfer_title = format!("To {} {ym}", spec.accounts[3].title);
             let in_xfer_title = format!("From {} {ym}", spec.accounts[1].title);
             run(
-                "txn.add",
+                "transaction.add",
                 json!({
                     "id": out_id,
                     "account_id": check_id,
-                    "amount_minor": -amt(20000, 60000),
+                    "amount": amount(20000, 60000),
+                    "flow": "out",
                     "posted_on": format!("{ym}-25"),
                     "title": out_xfer_title,
                 }),
             )?;
             run(
-                "txn.add",
+                "transaction.add",
                 json!({
                     "id": in_id,
                     "account_id": savings_id,
-                    "amount_minor": amt(20000, 60000),
+                    "amount": amount(20000, 60000),
+                    "flow": "in",
                     "posted_on": format!("{ym}-25"),
                     "title": in_xfer_title,
                 }),
             )?;
             run(
-                "txn.link_transfer",
+                "transaction.link_transfer",
                 json!({"id": out_id, "other_id": in_id}),
             )?;
             entities.linked_transfers.push(ResolvedItem {
@@ -1783,21 +1810,23 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
             let out_title = format!("{} sweep {ym}", spec.accounts[1].title);
             let in_title = format!("{} deposit {ym}", spec.accounts[3].title);
             run(
-                "txn.add",
+                "transaction.add",
                 json!({
                     "id": out_id,
                     "account_id": check_id,
-                    "amount_minor": -amt(15000, 45000),
+                    "amount": amount(15000, 45000),
+                    "flow": "out",
                     "posted_on": format!("{ym}-24"),
                     "title": out_title,
                 }),
             )?;
             run(
-                "txn.add",
+                "transaction.add",
                 json!({
                     "id": in_id,
                     "account_id": savings_id,
-                    "amount_minor": amt(15000, 45000),
+                    "amount": amount(15000, 45000),
+                    "flow": "in",
                     "posted_on": format!("{ym}-24"),
                     "title": in_title,
                 }),
@@ -1821,7 +1850,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
                 json!({
                     "month": ym,
                     "category_id": b.category,
-                    "amount_minor": b.amount_minor,
+                    "amount": b.amount,
                     "carry": b.carry,
                 }),
             )?;
@@ -1837,11 +1866,12 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
             let aid = mint();
             let posted_on = format!("2026-06-{day:02}");
             run(
-                "txn.add",
+                "transaction.add",
                 json!({
                     "id": aid,
                     "account_id": if a_idx == 0 { &cash_id } else { &card_id },
-                    "amount_minor": -amt(inr_rs, west_cents),
+                    "amount": amount(inr_rs, west_cents),
+                    "flow": "out",
                     "posted_on": posted_on,
                     "title": spec.ambiguous_shop,
                     "category_id": "category:food.dining",
@@ -1918,18 +1948,18 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
     for (o_idx, (title, day_off, inr_rs, west_cents, cat)) in spec.one_offs.iter().enumerate() {
         let oid = mint();
         let posted_on = format!("2026-06-{:02}", 3 + day_off);
-        let amount_minor = -amt(*inr_rs, *west_cents);
         let mut payload = json!({
             "id": oid,
             "account_id": card_id,
-            "amount_minor": amount_minor,
+            "amount": amount(*inr_rs, *west_cents),
+            "flow": "out",
             "posted_on": posted_on,
             "title": title,
         });
         if let Some(c) = cat {
             payload["category_id"] = json!(c);
         }
-        run("txn.add", payload)?;
+        run("transaction.add", payload)?;
         entities.unique_txn_ids.push(ResolvedItem {
             id: oid,
             kind: "transaction".to_owned(),
@@ -1942,22 +1972,19 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
         spec.split_merchants.iter().enumerate()
     {
         let sid = mint();
-        let minor = -amt(*inr_total, *west_total);
         run(
-            "txn.add",
+            "transaction.add",
             json!({
                 "id": sid,
                 "account_id": card_id,
-                "amount_minor": minor,
+                "amount": amount(*inr_total, *west_total),
+                "flow": "out",
                 "posted_on": posted_on,
                 "title": title,
             }),
         )?;
-        let (amt1, amt2) = if is_inr {
-            (*inr_a, *inr_total - *inr_a)
-        } else {
-            (*west_a / 100, (*west_total - *west_a) / 100)
-        };
+        let amt1 = amount(*inr_a, *west_a);
+        let amt2 = amount(inr_total - inr_a, west_total - west_a);
         let item = ResolvedItem {
             id: sid,
             kind: "transaction".to_owned(),
@@ -2021,7 +2048,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
                 ("resting_hr_bpm", json!(rhr)),
             ] {
                 run(
-                    "measurement.log",
+                    "measurement.add",
                     json!({"day": day, "metric": metric, "value": value}),
                 )?;
             }
@@ -2039,7 +2066,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
         let id = mint();
         let nb_id = &entities.notebook_ids[(idx + world_idx) % entities.notebook_ids.len()].id;
         run(
-            "note.create",
+            "note.add",
             json!({"id": id, "title": title, "body": body, "format": "markdown", "notebook_id": nb_id}),
         )?;
         entities.bg_note_ids.push(ResolvedItem {
@@ -2085,7 +2112,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
             let n_body = format!("{} ({}).", p.title, p.org);
             let nid = mint();
             run(
-                "note.create",
+                "note.add",
                 json!({"id": nid, "title": n_title, "body": n_body, "format": "markdown", "notebook_id": nb_id}),
             )?;
             if k == 0
@@ -2146,7 +2173,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
         let nid = mint();
         let nb_id = &entities.notebook_ids[(ei + world_idx) % entities.notebook_ids.len()].id;
         run(
-            "note.create",
+            "note.add",
             json!({"id": nid, "title": etitle, "body": ebody, "format": "markdown", "notebook_id": nb_id}),
         )?;
         entities.bg_note_ids.push(ResolvedItem {

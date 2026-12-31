@@ -25,7 +25,7 @@ pub const SHAPES: [Shape; 16] = [
     ("attached", "*", "photo", None, false, false),
     ("with", "workout", "person", None, false, false),
     ("with", "touch", "person", None, false, false),
-    ("with", "txn", "person", None, false, false),
+    ("with", "transaction", "person", None, false, false),
     ("with", "locker_item", "person", None, false, false),
     (
         "related",

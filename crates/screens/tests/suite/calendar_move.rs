@@ -10,7 +10,7 @@ use super::promise_support::{command, last, open, phone, push, read, rendered, s
 use super::room_support::status_of;
 
 fn made(handle: &Handle, input: Value, key: &str) -> String {
-    command(handle, "event.propose", input, key)["id"]
+    command(handle, "event.add", input, key)["id"]
         .as_str()
         .expect("an event")
         .to_owned()

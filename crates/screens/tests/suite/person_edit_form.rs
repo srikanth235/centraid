@@ -146,7 +146,7 @@ fn people_pickers_page_everyone_and_tick_every_existing_member() {
     let handle = phone(dir.path(), "person-pickers");
     let list = command(
         &handle,
-        "container.create",
+        "container.add",
         json!({"kind": "list", "title": "Friends"}),
         "friends",
     )["id"]

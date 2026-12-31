@@ -53,7 +53,7 @@ impl World {
 
     fn folder(&self, title: &str, parent: Option<&str>) -> String {
         self.id(
-            "container.create",
+            "container.add",
             json!({ "kind": "folder", "title": title, "parent": parent }),
         )
     }

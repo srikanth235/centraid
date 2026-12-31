@@ -229,22 +229,7 @@ fn parse_magnitude(text: &str, exponent: u32, locale: &str) -> Option<u64> {
     value.checked_mul(10_u64.checked_pow(exponent - u32::try_from(fraction.len()).ok()?)?)
 }
 
-/// A minor amount as a member types it: `231.40`, `4250` for a currency with no
-/// decimals.
-#[must_use]
-pub fn amount_text(minor: i64, exponent: u32) -> String {
-    if exponent == 0 {
-        return minor.to_string();
-    }
-    let sign = if minor < 0 { "-" } else { "" };
-    let digits = format!(
-        "{:0>width$}",
-        minor.unsigned_abs(),
-        width = exponent as usize + 1
-    );
-    let (whole, fraction) = digits.split_at(digits.len() - exponent as usize);
-    format!("{sign}{whole}.{fraction}")
-}
+pub use centraid_vault::commands::money::amount_text;
 
 pub const BUDGET_HISTORY: i32 = 6;
 

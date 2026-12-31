@@ -2861,7 +2861,7 @@ impl RoomScreen for ListStyleForm {
                         map.insert("title".to_owned(), json!(title));
                         map.insert("color".to_owned(), json!(self.color));
                         map.insert("icon".to_owned(), json!(icon));
-                        vec![Act::new("container.create", Value::Object(map))]
+                        vec![Act::new("container.add", Value::Object(map))]
                     }
                 };
                 let mut last = None;

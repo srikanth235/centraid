@@ -19,7 +19,7 @@ fn fake(runtime: &tokio::runtime::Runtime, data: &Path, condition: Condition) ->
 fn note(phone: &centraid_core::Handle, title: &str) {
     command(
         phone,
-        "note.create",
+        "note.add",
         &json!({ "title": title, "body": "a note", "format": "plain" }),
         &format!("note:{title}"),
     );

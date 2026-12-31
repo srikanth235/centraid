@@ -104,17 +104,17 @@ fn seeded() -> Vault {
 
     let across_noon = id_of(&run(
         &handle,
-        "event.propose",
+        "event.add",
         json!({ "title": "Across noon", "starts": format!("{day}T11:30"), "ends": format!("{day}T13:00"), "timing": "floating" }),
     ));
     run(
         &handle,
-        "event.propose",
+        "event.add",
         json!({ "title": "At midnight", "starts": format!("{day}T00:00"), "ends": format!("{day}T00:45"), "timing": "floating" }),
     );
     run(
         &handle,
-        "event.propose",
+        "event.add",
         json!({ "title": "Late show", "starts": format!("{day}T21:05"), "ends": format!("{next}T00:30"), "timing": "floating" }),
     );
     run(
@@ -134,7 +134,7 @@ fn seeded() -> Vault {
     );
     let note = id_of(&run(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Memo", "body": "First draft", "format": "plain" }),
     ));
     run(
@@ -264,7 +264,7 @@ fn changing_zone_updates_the_open_note_and_regroups_history_without_a_restart() 
     say_clock(&handle, false, "UTC");
     let id = id_of(&run(
         &handle,
-        "note.create",
+        "note.add",
         json!({"title":"Mint","body":"Leaves"}),
     ));
     clock.set_ms(NOW);

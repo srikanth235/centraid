@@ -92,7 +92,7 @@ fn logging_a_touch_by_the_seeded_key_adds_no_second_met_up() {
         .to_owned();
     command(
         &handle,
-        "touch.log",
+        "touch.add",
         json!({ "people": [person], "kind": "met-up", "notes": "climbing" }),
         "touch",
     );
@@ -159,7 +159,7 @@ fn a_touch_opens_to_change_its_type_its_time_and_its_note_and_to_remove_it() {
         .to_owned();
     let touch = command(
         &handle,
-        "touch.log",
+        "touch.add",
         json!({ "people": [person], "kind": "call", "starts": "2026-11-26T09:00:00.000Z" }),
         "touch",
     )["id"]
@@ -258,7 +258,7 @@ fn changing_only_a_saved_interactions_date_updates_the_picker_and_survives_reope
         .to_owned();
     let touch = command(
         &handle,
-        "touch.log",
+        "touch.add",
         json!({"people":[person],"kind":"Call","starts":"2026-11-26T09:00:00.000Z"}),
         "touch",
     )["id"]

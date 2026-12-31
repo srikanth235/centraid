@@ -22,7 +22,7 @@ fn hits(dir: &std::path::Path, table: &str, term: &str) -> i64 {
 fn event_guest_name_and_address_are_searchable_now_and_in_the_saved_version() {
     let world = World::new("event_guest_search");
     let event = world.ok(
-        "event.propose",
+        "event.add",
         json!({ "title": "Garden visit", "starts": "2026-03-02T09:00",
                 "ends": "2026-03-02T09:30", "timing": "floating", "rule": "FREQ=WEEKLY" }),
     )["id"]
@@ -80,7 +80,7 @@ fn event_guest_name_and_address_are_searchable_now_and_in_the_saved_version() {
 fn an_event_is_found_by_its_own_day_and_not_by_the_utc_one() {
     let world = World::new("event_local_day_search");
     world.ok(
-        "event.propose",
+        "event.add",
         json!({ "title": "Late call", "starts": "2026-11-30T20:00:00.000Z",
                 "ends": "2026-11-30T21:00:00.000Z", "timing": "zoned", "zone": "Asia/Kolkata" }),
     );

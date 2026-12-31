@@ -22,10 +22,7 @@ fn id_of(value: &Value) -> String {
 }
 
 fn folder(w: &World, title: &str) -> String {
-    id_of(&w.ok(
-        "container.create",
-        json!({ "kind": "folder", "title": title }),
-    ))
+    id_of(&w.ok("container.add", json!({ "kind": "folder", "title": title })))
 }
 
 fn trashed(w: &World, id: &str) -> bool {
@@ -1085,10 +1082,7 @@ fn camera_roll_merges_starred_hidden_and_albums_with_member_precedence() {
         "edge.remove",
         json!({ "from": summer, "rel": "contains", "to": id }),
     );
-    let best = id_of(&w.ok(
-        "container.create",
-        json!({ "kind": "album", "title": "Best" }),
-    ));
+    let best = id_of(&w.ok("container.add", json!({ "kind": "album", "title": "Best" })));
     w.ok(
         "edge.add",
         json!({ "from": best, "rel": "contains", "to": id }),

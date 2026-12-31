@@ -30,10 +30,7 @@ fn census_counts_shared_stills_once_and_includes_kept_live_photo_motion() {
     w.ok("blob.stage", json!({ "hash": still, "size": 11 }));
     w.ok("blob.stage", json!({ "hash": motion, "size": 12 }));
 
-    let album = w.ok(
-        "container.create",
-        json!({ "kind": "album", "title": "Keep" }),
-    )["id"]
+    let album = w.ok("container.add", json!({ "kind": "album", "title": "Keep" }))["id"]
         .as_str()
         .expect("album id")
         .to_owned();
@@ -99,10 +96,7 @@ fn a_protected_raw_photo_keeps_its_jpeg_companion_too() {
     };
     let raw = stage(b"raw file");
     let jpeg = stage(b"paired jpeg");
-    let album = w.ok(
-        "container.create",
-        json!({"kind": "album", "title": "Keep"}),
-    )["id"]
+    let album = w.ok("container.add", json!({"kind": "album", "title": "Keep"}))["id"]
         .as_str()
         .expect("album")
         .to_owned();

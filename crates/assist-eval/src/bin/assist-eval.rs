@@ -945,14 +945,14 @@ mod tests {
             detail: String::new(),
             overlap_words: Vec::new(),
         }];
-        let ir = "do(touch.log(people=ref(@m1), notes='Met Priya'))";
+        let ir = "do(touch.add(people=ref(@m1), notes='Met Priya'))";
         assert!(contains_match_handle(ir));
         assert!(!contains_match_handle("CHAT()"));
-        assert_eq!(statement_head(ir), "DO:touch.log");
+        assert_eq!(statement_head(ir), "DO:touch.add");
         assert_eq!(statement_head("CHAT()"), "CHAT");
         assert_eq!(
             canonicalize_stability_ir(ir, &matches, true),
-            "do(touch.log(people=ref(@match(person:priya nair)), notes='met priya'))"
+            "do(touch.add(people=ref(@match(person:priya nair)), notes='met priya'))"
         );
         assert_eq!(
             toggle_casing_and_punctuation("what did i spend"),

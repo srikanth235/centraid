@@ -1,4 +1,4 @@
-//! `container.create`, `container.style` and `container.move`: notebooks, folders, albums, lists,
+//! `container.add`, `container.style` and `container.move`: notebooks, folders, albums, lists,
 //! task lists and calendars.
 //!
 //! One table hosts all six and the item's own noun is its kind. A container's home is the one
@@ -8,7 +8,7 @@
 //!
 //! A list (a task list, or a list) and a calendar wear a colour of the eight-colour list palette and
 //! an icon of a short curated set, both by key; `container.style` sets or clears them and
-//! `container.create` takes them at birth. A followed calendar's colour is a key of the palette
+//! `container.add` takes them at birth. A followed calendar's colour is a key of the palette
 //! too (the party wheel) and is read, never refused, wherever it was stored.
 
 use crate::commands::entity::{home_refusal, lookup_live, move_home, name_refusal};
@@ -254,7 +254,7 @@ fn move_container(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
 pub fn definitions() -> Vec<CommandDefinition> {
     vec![
         CommandDefinition::plain(
-            "container.create",
+            "container.add",
             "container",
             concat!(
                 r#"{

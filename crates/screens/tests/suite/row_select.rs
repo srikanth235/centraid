@@ -33,22 +33,22 @@ fn a_row_menus_select_picks_that_row_on_every_list_page() {
             .to_owned()
     };
     let notebook = id_of(
-        "container.create",
+        "container.add",
         json!({ "kind": "notebook", "title": "Trips" }),
         "notebook",
     );
     let folder = id_of(
-        "container.create",
+        "container.add",
         json!({ "kind": "folder", "title": "Papers" }),
         "folder",
     );
     let note = id_of(
-        "note.create",
+        "note.add",
         json!({ "title": "Packing", "body": "Boots", "notebook_id": notebook }),
         "note",
     );
     let entry = id_of(
-        "note.create",
+        "note.add",
         json!({ "title": "", "body": "Rain", "journal_on": "2026-11-26", "mood": "calm" }),
         "entry",
     );
@@ -64,8 +64,8 @@ fn a_row_menus_select_picks_that_row_on_every_list_page() {
         "account",
     );
     let txn = id_of(
-        "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-11-24", "amount_minor": -8450, "title": "Market Fresh" }),
+        "transaction.add",
+        json!({ "account_id": account, "posted_on": "2026-11-24", "amount": "84.50", "flow": "out", "title": "Market Fresh" }),
         "txn",
     );
     let task = id_of("task.add", json!({ "title": "Pay rent" }), "task");

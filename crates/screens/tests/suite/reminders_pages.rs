@@ -21,7 +21,7 @@ fn add(handle: &centraid_core::Handle, input: Value) -> String {
 fn list(handle: &centraid_core::Handle, title: &str) -> String {
     command(
         handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "task_list", "title": title }),
         title,
     )["id"]

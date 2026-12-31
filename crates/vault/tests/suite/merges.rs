@@ -58,7 +58,7 @@ fn a_merge_inside_itself_or_across_kinds_is_refused() {
     let note = w.note("N");
     let tag_id = tag(&w, &note, "A");
     let list = w.ok(
-        "container.create",
+        "container.add",
         json!({ "kind": "list", "title": "Not a word" }),
     )["id"]
         .as_str()
@@ -117,7 +117,7 @@ fn a_place_merged_into_another_takes_every_column_that_named_it() {
         .expect("an id")
         .to_owned();
     let event = w.ok(
-        "event.propose",
+        "event.add",
         json!({ "title": "Coffee", "starts": "2026-03-05T10:00", "timing": "floating", "place_id": &loser }),
     )["id"]
         .as_str()
@@ -170,21 +170,21 @@ fn a_category_merged_into_another_files_its_parts_budget_and_rules_under_the_oth
         .expect("an id")
         .to_owned();
     let line = w.ok(
-        "txn.add",
-        json!({ "account_id": &account, "posted_on": "2026-03-02", "amount_minor": -800, "title": "Shop" }),
+        "transaction.add",
+        json!({ "account_id": &account, "posted_on": "2026-03-02", "amount": "8.00", "flow": "out", "title": "Shop" }),
     )["id"]
         .as_str()
         .expect("an id")
         .to_owned();
     w.ok(
-        "txn.split",
+        "transaction.split",
         json!({ "id": &line, "splits": [
-            { "category_id": "category:food.groceries", "amount_minor": -500 },
-            { "category_id": "category:food.dining", "amount_minor": -300 } ] }),
+            { "category_id": "category:food.groceries", "amount": "5.00", "flow": "out"},
+            { "category_id": "category:food.dining", "amount": "3.00", "flow": "out"} ] }),
     );
     w.ok(
         "budget.set",
-        json!({ "month": "2026-03", "category_id": "category:food.groceries", "amount_minor": 4_000 }),
+        json!({ "month": "2026-03", "category_id": "category:food.groceries", "amount": "40.00"}),
     );
     w.ok(
         "rule.add",
@@ -240,7 +240,7 @@ fn category_budget_overlaps_require_a_choice_before_any_merge_write_even_when_eq
     for category in [source, destination] {
         w.ok(
             "budget.set",
-            json!({ "month": "2026-03", "category_id": category, "amount_minor": 500, "carry": true }),
+            json!({ "month": "2026-03", "category_id": category, "amount": "5.00", "carry": true }),
         );
     }
     let reason = w.refused(
@@ -283,11 +283,11 @@ fn category_budget_source_and_destination_choices_keep_the_chosen_rows() {
         let destination = "category:food.dining";
         w.ok(
             "budget.set",
-            json!({ "month": "2026-03", "category_id": source, "amount_minor": 600, "carry": true }),
+            json!({ "month": "2026-03", "category_id": source, "amount": "6.00", "carry": true }),
         );
         w.ok(
             "budget.set",
-            json!({ "month": "2026-03", "category_id": destination, "amount_minor": 400, "carry": false }),
+            json!({ "month": "2026-03", "category_id": destination, "amount": "4.00", "carry": false }),
         );
         w.ok(
             "concept.merge",
@@ -314,11 +314,11 @@ fn combining_conflicting_budget_carry_requires_choice_and_sums_once() {
     let destination = "category:food.dining";
     w.ok(
         "budget.set",
-        json!({ "month": "2026-03", "category_id": source, "amount_minor": 600, "carry": true }),
+        json!({ "month": "2026-03", "category_id": source, "amount": "6.00", "carry": true }),
     );
     w.ok(
         "budget.set",
-        json!({ "month": "2026-03", "category_id": destination, "amount_minor": 400, "carry": false }),
+        json!({ "month": "2026-03", "category_id": destination, "amount": "4.00", "carry": false }),
     );
     let reason = w.refused(
         "concept.merge",
@@ -358,7 +358,7 @@ fn a_task_list_merged_into_another_brings_its_tasks_and_headings() {
     let w = World::new("merge_task_lists");
     let list = |title: &str| {
         w.ok(
-            "container.create",
+            "container.add",
             json!({ "kind": "task_list", "title": title }),
         )["id"]
             .as_str()
@@ -405,7 +405,7 @@ fn a_task_list_merged_into_another_brings_its_tasks_and_headings() {
 fn a_name_already_in_the_same_place_is_refused_whatever_its_case() {
     let w = World::new("merge_names");
     let made = |kind: &str, title: &str| {
-        w.ok("container.create", json!({ "kind": kind, "title": title }))["id"]
+        w.ok("container.add", json!({ "kind": kind, "title": title }))["id"]
             .as_str()
             .expect("an id")
             .to_owned()
@@ -414,7 +414,7 @@ fn a_name_already_in_the_same_place_is_refused_whatever_its_case() {
     let trips = made("notebook", "Trips");
     for refused in [
         w.refused(
-            "container.create",
+            "container.add",
             json!({ "kind": "notebook", "title": " travel " }),
         ),
         w.refused("entity.retitle", json!({ "id": &trips, "title": "TRAVEL" })),
@@ -426,7 +426,7 @@ fn a_name_already_in_the_same_place_is_refused_whatever_its_case() {
         json!({ "id": &travel, "title": "travel" }),
     );
     w.ok(
-        "container.create",
+        "container.add",
         json!({ "kind": "notebook", "title": "Travel", "parent": &trips }),
     );
     made("list", "Travel");

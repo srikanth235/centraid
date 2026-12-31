@@ -454,7 +454,7 @@ fn a_page_that_rereads_when_the_backup_moves_never_shows_an_older_standing() {
 
     phone
         .command(
-            "note.create",
+            "note.add",
             &json!({ "title": "Boat trip", "body": "", "format": "plain" }),
             "note-1",
         )

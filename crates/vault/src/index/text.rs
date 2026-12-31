@@ -84,7 +84,7 @@ pub(super) fn fields(connection: &Connection, id: &str, kind: Kind) -> Result<Fi
                AND t.effective_on=(SELECT max(effective_on) FROM money_repeat_term v WHERE v.repeat_id=r.id))",
             "SELECT NULL WHERE ?1 IS NOT NULL",
         ),
-        Kind::Txn => (
+        Kind::Transaction => (
             "SELECT memo FROM txn WHERE id=?1 UNION ALL SELECT memo FROM txn_split WHERE txn_id=?1",
             "SELECT c.title FROM txn_split s JOIN entity c ON c.id=s.category_id AND c.deleted_at IS NULL WHERE s.txn_id=?1 UNION ALL SELECT a.title FROM txn t JOIN entity a ON a.id=t.account_id AND a.deleted_at IS NULL WHERE t.id=?1 UNION ALL SELECT check_number FROM txn WHERE id=?1 UNION ALL SELECT stated_title FROM source WHERE entity_id=?1",
         ),
@@ -124,7 +124,7 @@ pub(super) fn fields(connection: &Connection, id: &str, kind: Kind) -> Result<Fi
             "SELECT strftime('%Y-%m-%d',taken_at/1000+coalesce(offset_min,0)*60,'unixepoch') FROM photo WHERE id=?1"
         }
         Kind::Note => "SELECT journal_on FROM note WHERE id=?1",
-        Kind::Txn => "SELECT posted_on FROM txn WHERE id=?1",
+        Kind::Transaction => "SELECT posted_on FROM txn WHERE id=?1",
         Kind::Workout | Kind::Touch => {
             "SELECT strftime('%Y-%m-%d',starts/1000+coalesce(offset_min,0)*60,'unixepoch') FROM activity WHERE id=?1"
         }
@@ -150,7 +150,7 @@ pub(super) fn fields(connection: &Connection, id: &str, kind: Kind) -> Result<Fi
             .facets
             .push_str(&format!("\n{}", phone_digits(connection, sql, id)?));
     }
-    if kind == Kind::Txn {
+    if kind == Kind::Transaction {
         let bytes = crate::id::parse_id_bytes(id)?;
         let row:Option<(i64,String,String)> = connection.query_row("SELECT t.amount_minor,a.currency,e.title FROM txn t JOIN account a ON a.id=t.account_id JOIN entity e ON e.id=a.id WHERE t.id=?1", [bytes], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
         let Some((minor, currency, account)) = row else {

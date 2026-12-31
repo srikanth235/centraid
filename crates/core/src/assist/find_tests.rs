@@ -85,7 +85,7 @@ fn local_time(starts: &str) -> String {
 
 fn a_calendar(vault: &Vaulted) {
     let standup = vault.made(
-        "event.propose",
+        "event.add",
         json!({"title": "Standup", "starts": "2026-10-05T09:30", "ends": "2026-10-05T10:15",
                "timing": "floating", "rule": "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"}),
     );
@@ -99,23 +99,23 @@ fn a_calendar(vault: &Vaulted) {
                "starts": "2026-11-07T11:00", "ends": "2026-11-07T11:30"}),
     );
     vault.made(
-        "event.propose",
+        "event.add",
         json!({"title": "Rent", "starts": "2026-09-24", "ends": "2026-09-24",
                "timing": "all-day", "rule": "FREQ=MONTHLY"}),
     );
     vault.made(
-        "event.propose",
+        "event.add",
         json!({"title": "New York sync", "starts": "2026-10-19T13:00:00.000Z",
                "ends": "2026-10-19T14:00:00.000Z", "timing": "zoned",
                "zone": "America/New_York", "rule": "FREQ=WEEKLY"}),
     );
     vault.made(
-        "event.propose",
+        "event.add",
         json!({"title": "Old class", "starts": "2026-10-19T07:00", "ends": "2026-10-19T08:00",
                "timing": "floating", "rule": "FREQ=DAILY;COUNT=3"}),
     );
     vault.made(
-        "event.propose",
+        "event.add",
         json!({"title": "Dentist", "starts": "2026-10-28T17:30", "ends": "2026-10-28T18:15",
                "timing": "floating"}),
     );
@@ -172,7 +172,7 @@ fn chat_places_repeating_events_on_the_days_a_plain_walk_does() {
         let expected = by_hand(&day);
         all += expected.len();
 
-        let listed = vault.ask(&read("event", &[("start", &day)]));
+        let listed = vault.ask(&read("event", &[("starts", &day)]));
         let chat: BTreeSet<(String, String)> = listed
             .cards
             .iter()
@@ -184,14 +184,14 @@ fn chat_places_repeating_events_on_the_days_a_plain_walk_does() {
         assert_eq!(chat, expected, "Chat on {day}");
         assert_eq!(listed.working_set.total_count, expected.len() as u64);
 
-        let count = vault.ask(&counted(read("event", &[("start", &day)]), None));
+        let count = vault.ask(&counted(read("event", &[("starts", &day)]), None));
         let said = match expected.len() {
             1 => "1 event".to_owned(),
             many => format!("{many} events"),
         };
         assert_eq!(count.summary.as_deref(), Some(said.as_str()), "{day}");
     }
-    let whole = read("event", &[("start", "2026-10-19..2026-11-10")]);
+    let whole = read("event", &[("starts", "2026-10-19..2026-11-10")]);
     let count = vault.ask(&counted(whole.clone(), None));
     assert_eq!(
         count.summary.as_deref(),
@@ -214,7 +214,7 @@ fn a_time_of_day_window_holds_only_what_overlaps_it() {
     let vault = Vaulted::new();
     a_calendar(&vault);
     let during = |window: &str| {
-        let result = vault.ask(&read("event", &[("start", window)]));
+        let result = vault.ask(&read("event", &[("starts", window)]));
         titles(&result)
             .into_iter()
             .map(str::to_owned)
@@ -248,7 +248,7 @@ fn a_repeating_event_outside_a_date_window_shows_its_next_day_or_its_last() {
     }
     let upcoming = vault.ask(&read(
         "event",
-        &[("query", "Standup"), ("start_from", "2026-10-28T10:30")],
+        &[("query", "Standup"), ("starts_from", "2026-10-28T10:30")],
     ));
     assert!(
         upcoming.cards[0].subtitle.starts_with("2026-10-30T09:30"),
@@ -263,12 +263,12 @@ fn a_merged_list_pages_forward_and_back_and_keeps_its_ids() {
     a_calendar(&vault);
     for hour in 10..17 {
         vault.made(
-            "event.propose",
+            "event.add",
             json!({"title": format!("Call {hour}"), "starts": format!("2026-10-30T{hour}:00"),
                    "ends": format!("2026-10-30T{hour}:30"), "timing": "floating"}),
         );
     }
-    let first = vault.ask(&read("event", &[("start", "2026-10-30")]));
+    let first = vault.ask(&read("event", &[("starts", "2026-10-30")]));
     assert_eq!(first.working_set.total_count, 8);
     assert_eq!(first.working_set.entity_ids.len(), 8);
     assert_eq!(first.next_page_count, Some(2));
@@ -285,7 +285,7 @@ fn a_merged_list_pages_forward_and_back_and_keeps_its_ids() {
     state.working_sets.last_mut().unwrap().cursor = second.working_set.cursor.clone();
     let back = page("prev", &state);
     assert_eq!(titles(&back), titles_of(&first.cards));
-    let mut latest = read("event", &[("start", "2026-10-30")]);
+    let mut latest = read("event", &[("starts", "2026-10-30")]);
     latest.sort = Some("newest".to_owned());
     latest.limit = Some(2);
     assert_eq!(titles(&vault.ask(&latest)), ["Call 16", "Call 15"]);
@@ -299,7 +299,7 @@ fn titles_of(cards: &[centraid_assist::result::Card]) -> Vec<&str> {
 fn a_search_that_finds_nothing_tries_the_words_that_do() {
     let vault = Vaulted::new();
     vault.made(
-        "event.propose",
+        "event.add",
         json!({"title": "Lisbon trip", "starts": "2026-11-05", "timing": "all-day"}),
     );
     vault.made("task.add", json!({"title": "Book the dentist"}));
@@ -317,7 +317,7 @@ fn a_search_that_finds_nothing_tries_the_words_that_do() {
     );
     let dated = vault.ask(&read(
         "event",
-        &[("query", "Fly to Lisbon"), ("start", "2026-12-01")],
+        &[("query", "Fly to Lisbon"), ("starts", "2026-12-01")],
     ));
     assert!(dated.cards.is_empty(), "{:?}", dated.cards);
     let count = vault.ask(&counted(read("event", &[("query", "Fly to Lisbon")]), None));
@@ -334,10 +334,10 @@ fn the_items_under_one_are_listed_by_position() {
         vault.made("task.add", json!({"title": title, "parent_id": list}));
     }
     vault.made("task.add", json!({"title": "Elsewhere"}));
-    let under = vault.ask(&read("task", &[("parent", &list)]));
+    let under = vault.ask(&read("task", &[("parent_id", &list)]));
     assert_eq!(titles(&under), ["Oat milk", "Coffee beans", "Lemons"]);
     assert_eq!(under.working_set.total_count, 3);
-    let count = vault.ask(&counted(read("task", &[("parent", &list)]), None));
+    let count = vault.ask(&counted(read("task", &[("parent_id", &list)]), None));
     assert_eq!(count.summary.as_deref(), Some("3 tasks"));
 }
 
@@ -361,12 +361,12 @@ fn a_photo_of_a_person_is_found_by_their_name_and_a_search_by_an_items_words() {
     );
 
     vault.made(
-        "note.create",
+        "note.add",
         json!({"title": "Where things are",
                "body": "Passports are in the drawer.\n- The spare keys hang behind the [[Hall cupboard|cupboard]] door.\nBatteries are upstairs."}),
     );
     vault.made(
-        "note.create",
+        "note.add",
         json!({"title": "Car", "body": "Spare wheel under the boot."}),
     );
     let door = vault.core.assist_door();
@@ -393,7 +393,7 @@ fn cards_name_balances_accounts_and_changes_in_words() {
     let account = vault.made(
         "account.add",
         json!({"title": "HDFC Savings", "type": "checking", "currency": "INR",
-               "opening_minor": 100_000, "opening_on": "2026-10-01"}),
+               "opening": "1000.00", "opening_on": "2026-10-01"}),
     );
     let listed = vault.ask(&read("account", &[("query", "HDFC")]));
     assert_eq!(listed.cards[0].said, "₹1,000.00, checking");
@@ -411,10 +411,11 @@ fn cards_name_balances_accounts_and_changes_in_words() {
     };
     let render = |step| super::reply::change::test_row(&vault.core, ZONE, step);
     let spent = preview(
-        "txn.add",
+        "transaction.add",
         &[
             ("title", "Coffee"),
-            ("amount_minor", "450.00 INR"),
+            ("amount", "450.00"),
+            ("flow", "in"),
             ("posted_on", "2026-10-28"),
         ],
     );
@@ -424,7 +425,7 @@ fn cards_name_balances_accounts_and_changes_in_words() {
     assert!(!account.is_empty());
 
     let event = vault.made(
-        "event.propose",
+        "event.add",
         json!({"title": "Dentist", "starts": "2026-10-29T17:30", "ends": "2026-10-29T18:15",
                "timing": "floating"}),
     );
@@ -447,7 +448,7 @@ fn cards_name_balances_accounts_and_changes_in_words() {
         "{row:?}"
     );
     let logged = preview(
-        "measurement.log",
+        "measurement.add",
         &[
             ("day", "2026-10-28"),
             ("metric", "sleep_min"),
@@ -464,27 +465,27 @@ fn a_time_keeps_only_what_is_on_then_and_free_time_is_told_apart() {
     let vault = Vaulted::new();
     a_calendar(&vault);
     vault.made(
-        "event.propose",
+        "event.add",
         json!({"title": "Lunch hold", "starts": "2026-10-28T13:00", "ends": "2026-10-28T14:00",
                "timing": "floating", "availability": "free"}),
     );
     vault.made(
-        "event.propose",
+        "event.add",
         json!({"title": "Holiday", "starts": "2026-10-28", "ends": "2026-10-28",
                "timing": "all-day"}),
     );
     vault.made(
-        "event.propose",
+        "event.add",
         json!({"title": "Called off", "starts": "2026-10-28T13:00", "ends": "2026-10-28T14:00",
                "timing": "floating", "status": "cancelled"}),
     );
     vault.made(
-        "event.propose",
+        "event.add",
         json!({"title": "Offsite", "starts": "2026-10-27", "ends": "2026-10-29",
                "timing": "all-day"}),
     );
     let at = |value: &str| {
-        let mut plan = read("event", &[("start", value)]);
+        let mut plan = read("event", &[("starts", value)]);
         plan.marks_free_time = true;
         let result = vault.ask(&plan);
         result
@@ -522,16 +523,16 @@ fn a_time_keeps_only_what_is_on_then_and_free_time_is_told_apart() {
 fn an_event_with_no_end_keeps_its_hour_busy() {
     let vault = Vaulted::new();
     vault.made(
-        "event.propose",
+        "event.add",
         json!({"title": "Brunch", "starts": "2026-10-25T11:00", "timing": "floating"}),
     );
     vault.made(
-        "event.propose",
+        "event.add",
         json!({"title": "Call", "starts": "2026-10-25T08:30:00.000Z", "timing": "zoned",
                "zone": "Asia/Kolkata"}),
     );
     let at = |value: &str| {
-        let mut plan = read("event", &[("start", value)]);
+        let mut plan = read("event", &[("starts", value)]);
         plan.marks_free_time = true;
         vault
             .ask(&plan)
@@ -548,7 +549,7 @@ fn an_event_with_no_end_keeps_its_hour_busy() {
     }
     let count = |value: &str| {
         vault
-            .ask(&counted(read("event", &[("start", value)]), None))
+            .ask(&counted(read("event", &[("starts", value)]), None))
             .summary
             .unwrap()
     };
@@ -565,28 +566,28 @@ fn before_and_after_a_time_keep_the_rest_of_the_day() {
         ("Dinner", "2026-10-25T19:00", "2026-10-25T21:00"),
     ] {
         vault.made(
-            "event.propose",
+            "event.add",
             json!({"title": title, "starts": starts, "ends": ends, "timing": "floating"}),
         );
     }
     vault.made(
-        "event.propose",
+        "event.add",
         json!({"title": "Yoga", "starts": "2026-10-18T07:00", "ends": "2026-10-18T07:30",
                "timing": "floating", "rule": "FREQ=WEEKLY"}),
     );
     vault.made(
-        "event.propose",
+        "event.add",
         json!({"title": "Holiday", "starts": "2026-10-25", "timing": "all-day"}),
     );
     let on_the_day = |side: &str, time: &str| {
         let at = format!("2026-10-25T{time}");
-        let plan = read("event", &[("start", "2026-10-25"), (side, at.as_str())]);
+        let plan = read("event", &[("starts", "2026-10-25"), (side, at.as_str())]);
         let result = vault.ask(&plan);
         let mut found: Vec<String> = result.cards.iter().map(|c| c.title.clone()).collect();
         found.sort();
         found
     };
-    for side in ["start_from", "start_after"] {
+    for side in ["starts_from", "starts_after"] {
         assert_eq!(on_the_day(side, "16:00"), ["Dinner", "Holiday"], "{side}");
         assert_eq!(
             on_the_day(side, "14:30"),
@@ -594,14 +595,14 @@ fn before_and_after_a_time_keep_the_rest_of_the_day() {
             "{side}"
         );
     }
-    for side in ["start_before", "start_through"] {
+    for side in ["starts_before", "starts_through"] {
         assert_eq!(
             on_the_day(side, "12:00"),
             ["Breakfast", "Holiday", "Yoga"],
             "{side}"
         );
     }
-    let earlier = vault.ask(&read("event", &[("start_before", "2026-10-25T12:00")]));
+    let earlier = vault.ask(&read("event", &[("starts_before", "2026-10-25T12:00")]));
     assert!(!titles(&earlier).contains(&"Dinner"));
     assert!(titles(&earlier).contains(&"Breakfast"));
 }
@@ -610,7 +611,7 @@ fn before_and_after_a_time_keep_the_rest_of_the_day() {
 fn a_note_of_widening_is_only_for_words_that_carried_meaning() {
     let vault = Vaulted::new();
     vault.made(
-        "event.propose",
+        "event.add",
         json!({"title": "Lisbon trip", "starts": "2026-11-05", "timing": "all-day"}),
     );
     let quiet = vault.ask(&read("event", &[("query", "the trip to Lisbon")]));

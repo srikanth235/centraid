@@ -73,8 +73,42 @@ pub(in crate::commands) fn account_change(
 }
 
 #[derive(Deserialize)]
+struct TermsInput {
+    first: String,
+    annual_rate_bps: i64,
+    payment: String,
+    payment_day: i64,
+    paying_account_id: String,
+}
+
+impl TermsInput {
+    fn terms(self, currency: &str) -> Result<Terms> {
+        Ok(Terms {
+            first_minor: money::parse(&self.first, currency)?,
+            annual_rate_bps: self.annual_rate_bps,
+            payment_minor: money::parse(&self.payment, currency)?,
+            payment_day: self.payment_day,
+            paying_account_id: Some(self.paying_account_id),
+        })
+    }
+}
+
+impl Terms {
+    #[must_use]
+    pub fn input(&self, currency: &str) -> Value {
+        json!({
+            "first": money::decimal(self.first_minor, currency),
+            "annual_rate_bps": self.annual_rate_bps,
+            "payment": money::decimal(self.payment_minor, currency),
+            "payment_day": self.payment_day,
+            "paying_account_id": self.paying_account_id,
+        })
+    }
+}
+
+#[derive(Deserialize)]
 struct SetTerms {
-    terms: Option<Terms>,
+    terms: Option<TermsInput>,
     #[serde(default)]
     clear: bool,
 }
@@ -85,7 +119,11 @@ fn checked_terms(ctx: &CommandCtx<'_, '_>) -> Result<(Loan, Option<Terms>)> {
     if input.clear == input.terms.is_some() {
         return Err(refused("Enter the loan terms or choose to remove them."));
     }
-    if let Some(terms) = input.terms.as_ref() {
+    let terms = input
+        .terms
+        .map(|value| value.terms(&loan.currency))
+        .transpose()?;
+    if let Some(terms) = &terms {
         let payer = terms
             .paying_account_id
             .as_deref()
@@ -99,7 +137,7 @@ fn checked_terms(ctx: &CommandCtx<'_, '_>) -> Result<(Loan, Option<Terms>)> {
             .unwrap_or(terms.first_minor);
         terms.instalment(basis, 0).map_err(refused)?;
     }
-    Ok((loan, input.terms))
+    Ok((loan, terms))
 }
 
 pub(super) fn set(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
@@ -128,9 +166,8 @@ pub(super) fn set(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
 #[derive(Deserialize)]
 struct Payment {
     posted_on: String,
-    expected_owed_minor: i64,
-    #[serde(default)]
-    extra_minor: i64,
+    expected_owed: String,
+    extra: Option<String>,
 }
 
 fn available(connection: &Connection, id: &str, month: &str) -> Result<()> {
@@ -216,12 +253,18 @@ fn checked_payment(ctx: &CommandCtx<'_, '_>) -> Result<Posting> {
     let owed = loan
         .still_to_pay_minor()
         .ok_or_else(|| refused("Enter the loan balance before recording a payment."))?;
-    if owed != input.expected_owed_minor {
+    if owed != money::parse(&input.expected_owed, &loan.currency)? {
         return Err(refused(
             "The loan balance has changed, so check the payment again.",
         ));
     }
-    let instalment = terms.instalment(owed, input.extra_minor).map_err(refused)?;
+    let extra = input
+        .extra
+        .as_deref()
+        .map(|raw| money::parse(raw, &loan.currency))
+        .transpose()?
+        .unwrap_or_default();
+    let instalment = terms.instalment(owed, extra).map_err(refused)?;
     Ok(Posting {
         loan,
         payer,
@@ -267,7 +310,12 @@ impl Lines {
 pub(super) fn pay(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     let posting = checked_payment(ctx)?;
     let (_, mut result) = posting.write(ctx)?;
-    result["payment"] = json!(posting.instalment);
+    let currency = &posting.loan.currency;
+    result["payment"] = json!({
+        "amount": money::decimal(posting.instalment.amount_minor, currency),
+        "interest": money::decimal(posting.instalment.interest_minor, currency),
+        "principal": money::decimal(posting.instalment.principal_minor, currency),
+    });
     Ok(result)
 }
 
@@ -348,18 +396,18 @@ impl Posting {
             interest_id: ctx.next_id(),
         };
         (ctx.apply)(
-            "txn.transfer",
+            "transaction.transfer",
             json!({
                 "id":lines.outflow_id,"other_id":lines.inflow_id,
                 "account_id":payer,"to_account_id":loan.id,"posted_on":day,
-                "title":loan.title,"amount_minor":instalment.amount_minor
+                "title":loan.title,"amount":money::decimal(instalment.amount_minor, &loan.currency)
             }),
         )?;
         (ctx.apply)(
-            "txn.add",
+            "transaction.add",
             json!({
                 "id":lines.interest_id,"account_id":loan.id,"posted_on":day,
-                "amount_minor":-instalment.interest_minor,"title":"Interest","category_id":category
+                "amount":money::decimal(instalment.interest_minor, &loan.currency),"flow":"out","title":"Interest","category_id":category
             }),
         )?;
         let result = lines.record(ctx, loan, true)?;
@@ -459,8 +507,8 @@ pub(super) fn undo(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
 pub(super) fn check(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let checked = match ctx.command {
         "account.set_loan" => checked_terms(ctx).map(drop),
-        "txn.pay_loan" => checked_payment(ctx).map(drop),
-        "txn.import_loan_payment" => checked_import(ctx).map(drop),
+        "transaction.pay_loan" => checked_payment(ctx).map(drop),
+        "transaction.import_loan_payment" => checked_import(ctx).map(drop),
         _ => checked_undo(ctx).map(drop),
     };
     match checked {

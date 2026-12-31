@@ -222,7 +222,7 @@ fn a_file_is_nowhere_but_on_its_item() {
     let handle = &phone.handle;
     command(
         handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Quillmark ledger", "body": "made up", "format": "plain" }),
         "note",
     );

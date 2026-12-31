@@ -420,12 +420,64 @@ mod tests {
         let recs = generate_split_scaled(Split::Train, schema, 46, &BTreeSet::new(), true)
             .expect("smoke train");
         let mut actions = BTreeSet::new();
+        let mut folded = BTreeSet::new();
+        let mut flows = BTreeSet::new();
         let mut views = BTreeSet::new();
         for rec in &recs {
             let stmt = parse_statement(&rec.target_ir).expect("parse stmt");
             match stmt {
                 Statement::Do(steps) => {
                     for s in steps {
+                        for (name, value) in &s.args {
+                            assert!(!name.ends_with("_minor"), "{}.{name}", s.op);
+                            if let Some(field) = centraid_domain::chat::write_field(&s.op, name)
+                                && field.unit == Some("major")
+                            {
+                                assert!(matches!(value, DoValue::Number(_)), "{}.{name}", s.op);
+                            }
+                        }
+                        let has = |key| s.args.iter().any(|(name, _)| name == key);
+                        match s.op.as_str() {
+                            "transaction.add" => {
+                                let field = |key: &str| {
+                                    s.args.iter().find(|(name, _)| name == key).map(|(_, v)| v)
+                                };
+                                assert!(
+                                    matches!(field("amount"), Some(DoValue::Number(value)) if !value.starts_with('-'))
+                                );
+                                let Some(DoValue::Ident(flow)) = field("flow") else {
+                                    panic!("transaction.add must name a flow");
+                                };
+                                flows.insert(flow.clone());
+                            }
+                            "note.append" | "note.remove_item" | "note.toggle_item" => {
+                                let items = s.args.iter().find(|(name, _)| name == "items");
+                                assert!(
+                                    matches!(items, Some((_, DoValue::StrList(entries))) if !entries.is_empty() && entries.iter().all(|i| !i.trim().is_empty())),
+                                    "{}",
+                                    s.op
+                                );
+                            }
+                            "account.edit" if has("opening") => {
+                                folded.insert("opening");
+                            }
+                            "account.edit" => {
+                                folded.insert("account details");
+                            }
+                            "photo.edit" if has("place_id") => {
+                                folded.insert("photo place");
+                            }
+                            "photo.edit" if has("taken_at") => {
+                                folded.insert("photo date");
+                            }
+                            "budget.set" if has("amount") => {
+                                folded.insert("budget amount");
+                            }
+                            "budget.set" if has("carry") => {
+                                folded.insert("carry alone");
+                            }
+                            _ => {}
+                        }
                         actions.insert(s.op);
                     }
                 }
@@ -455,6 +507,19 @@ mod tests {
         assert!(
             missing_actions.is_empty(),
             "missing curated actions in smoke train: {missing_actions:?}"
+        );
+        assert_eq!(flows, BTreeSet::from(["in".to_owned(), "out".to_owned()]));
+        assert_eq!(
+            folded,
+            BTreeSet::from([
+                "opening",
+                "account details",
+                "photo place",
+                "photo date",
+                "budget amount",
+                "carry alone"
+            ]),
+            "smoke train must retain each operation folded into an edit"
         );
         assert!(
             missing_views.is_empty(),

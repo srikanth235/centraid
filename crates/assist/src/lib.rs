@@ -2,6 +2,7 @@
 
 pub mod ast;
 pub mod bundle;
+mod catalogue;
 pub mod check;
 pub mod escape;
 pub mod exec;
@@ -29,7 +30,3 @@ mod turn_render;
 
 pub use turn_guards::asks_to_restore;
 pub use turn_input::time_in_digits;
-
-mod hashes {
-    include!(concat!(env!("OUT_DIR"), "/assist_hashes.rs"));
-}

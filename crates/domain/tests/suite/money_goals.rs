@@ -6,11 +6,11 @@ use centraid_domain::{
 use serde_json::{Value, json};
 
 fn account(world: &World, currency: &str) -> String {
-    world.made("account.add",json!({"title":format!("Wallet {}",world.vault.ids().next()),"type":"checking","currency":currency,"opening_on":"2026-10-01","opening_minor":1000}))
+    world.made("account.add",json!({"title":format!("Wallet {}",world.vault.ids().next()),"type":"checking","currency":currency,"opening_on":"2026-10-01","opening": "10.00"}))
 }
 
 fn plan(world: &World, account: &str) -> Value {
-    json!({"id":world.vault.ids().next(),"account_id":account,"title":"Road trip","currency":"USD","by_day":"2027-03-01","target_minor":80000,"starting_minor":42000,"monthly_minor":5000})
+    json!({"id":world.vault.ids().next(),"account_id":account,"title":"Road trip","currency":"USD","by_day":"2027-03-01","target": "800.00","starting": "420.00","monthly": "50.00"})
 }
 
 fn held(world: &World, account: &str) -> Option<i64> {
@@ -37,17 +37,17 @@ fn holds_more_than_the_balance_and_keeps_goals_separate_from_payments() {
     assert_eq!(row.still_to_go_minor(), 38000);
     assert_eq!(row.monthly_minor, Some(5000));
     assert_eq!(held(&w, &home), Some(42000));
-    let entry = json!({"id":id,"entry_id":w.vault.ids().next(),"day":"2026-11-21","amount_minor":3000,"expected_rev":row.rev});
+    let entry = json!({"id":id,"entry_id":w.vault.ids().next(),"day":"2026-11-21","amount": "30.00", "flow": "in","expected_rev":row.rev});
     w.ok("goal.record", entry.clone());
     assert!(w.run("goal.record", entry).reason.is_some());
     let mut second = plan(&w, &home);
-    second["starting_minor"] = json!(2000);
+    second["starting"] = json!("20.00");
     second["title"] = json!("Bike");
     let bike = w.made("goal.add", second);
     assert_eq!(held(&w, &home), Some(47000));
     w.ok(
         "goal.record",
-        json!({"id":id,"entry_id":w.vault.ids().next(),"day":"2026-11-23","amount_minor":-2501}),
+        json!({"id":id,"entry_id":w.vault.ids().next(),"day":"2026-11-23","amount": "25.01", "flow": "out"}),
     );
     let rows = w
         .reader()
@@ -67,9 +67,9 @@ fn holds_more_than_the_balance_and_keeps_goals_separate_from_payments() {
         0
     );
     data["account_id"] = json!(other);
-    data["target_minor"] = json!(40000);
+    data["target"] = json!("400.00");
     data["by_day"] = Value::Null;
-    data.as_object_mut().unwrap().remove("monthly_minor");
+    data.as_object_mut().unwrap().remove("monthly");
     data["expected_rev"] = json!(row.rev);
     w.ok("goal.edit", data.clone());
     assert!(w.run("goal.edit", data).reason.is_some());
@@ -96,9 +96,9 @@ fn invalid_dates_currency_and_overdraw_cannot_change_a_goal() {
     for (key, value) in [
         ("title", json!("  ")),
         ("currency", json!("EUR")),
-        ("starting_minor", json!(-1)),
-        ("target_minor", json!(0)),
-        ("monthly_minor", json!(-10)),
+        ("starting", json!("-0.01")),
+        ("target", json!("0.00")),
+        ("monthly", json!("-0.10")),
         ("by_day", json!("2027-02-29")),
     ] {
         let mut input = plan(&w, &home);
@@ -111,7 +111,7 @@ fn invalid_dates_currency_and_overdraw_cannot_change_a_goal() {
     saved["currency"] = json!("EUR");
     assert!(w.run("goal.edit", saved).reason.is_some());
     for value in [0, -42001, i64::MAX] {
-        let input = json!({"id":id,"entry_id":w.vault.ids().next(),"amount_minor":value,"day":"2026-11-01"});
+        let input = json!({"id":id,"entry_id":w.vault.ids().next(),"amount": centraid_vault::commands::money::magnitude(value, "USD"), "flow": centraid_vault::commands::money::flow(value),"day":"2026-11-01"});
         assert!(w.run("goal.record", input).reason.is_some());
     }
     assert_eq!(held(&w, &home), Some(42000));

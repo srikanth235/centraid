@@ -76,7 +76,7 @@ impl Rig {
     fn write(&self, title: &str) {
         self.core
             .command(
-                "note.create",
+                "note.add",
                 &serde_json::json!({"title": title, "body": "Written after the condition started."}),
                 title,
             )

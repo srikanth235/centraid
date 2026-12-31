@@ -479,17 +479,33 @@ fn comma_int(mut n: u64) -> String {
     groups.join(",")
 }
 
+pub(super) fn money_subtitle(stored: &str) -> String {
+    amount(stored).map_or_else(String::new, |(money, day)| format!("{money} · {day}"))
+}
+
 fn amount(facts: &str) -> Option<(String, &str)> {
-    let (money, day) = facts.split_once(" · ")?;
-    let (minor, code) = money.split_once(" minor units ")?;
+    let (minor, code, day) = centraid_domain::chat_query::money_fact(facts)?;
     let exponent = u32::from(centraid_domain::money::minor_units(code));
-    let amount = centraid_domain::money::Amount::new(minor.parse().ok()?, code, exponent);
+    let amount = centraid_domain::money::Amount::new(minor, code, exponent);
     Some((centraid_domain::money::format(&amount, "en"), day))
 }
 
 #[cfg(test)]
 mod tests {
     use super::Said;
+
+    #[test]
+    fn money_subtitles_use_the_currency_and_never_echo_storage_values() {
+        assert_eq!(
+            super::money_subtitle("-2400 minor units USD · 2026-12-08"),
+            "-$24.00 · 2026-12-08"
+        );
+        assert_eq!(
+            super::money_subtitle("1400000 minor units INR · 2026-12"),
+            "₹14,000.00 · 2026-12"
+        );
+        assert!(super::money_subtitle("2400 minor units").is_empty());
+    }
 
     #[test]
     fn answers_use_the_phone_clock_for_single_times_and_event_ranges() {

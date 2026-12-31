@@ -821,7 +821,7 @@ fn a_source_is_of_a_kind_its_system_yields_and_names_a_device_only_where_its_sys
         "person",
     ));
     // Only a system that names a device may name one on a source.
-    let txn = w.entity(34, "txn", "T");
+    let txn = w.entity(34, "transaction", "T");
     w.refuses(&source(
         1025,
         "s6",
@@ -829,7 +829,7 @@ fn a_source_is_of_a_kind_its_system_yields_and_names_a_device_only_where_its_sys
         "statement",
         "'phone-1'",
         &txn,
-        "txn",
+        "transaction",
     ));
     w.takes(&source(
         1026,
@@ -838,7 +838,7 @@ fn a_source_is_of_a_kind_its_system_yields_and_names_a_device_only_where_its_sys
         "statement",
         "NULL",
         &txn,
-        "txn",
+        "transaction",
     ));
     // A record is one source of an origin: the key is the record's id and the install.
     w.refuses(&source(
@@ -965,7 +965,7 @@ fn the_owner_is_nobodys_record_and_a_purged_rows_source_never_takes_a_row_again(
 fn a_split_goes_to_a_category_and_a_reading_is_one_of_its_metric() {
     let w = World::new("rules_money_health");
     let account = w.entity(19, "account", "A");
-    let txn = w.entity(20, "txn", "T");
+    let txn = w.entity(20, "transaction", "T");
     let person = w.entity(21, "person", "P");
     let note = w.entity(22, "note", "N");
     let food_dining = id_blob("category:food.dining");
@@ -1036,7 +1036,7 @@ fn an_account_a_line_a_transfer_a_budget_and_a_rule_hold_the_rules_money_states(
     w.takes(&acct(&a2, ""));
     // A line: a day, the closed sets of status and origin, both halves of what was charged or neither.
     let line = |n: u64, a: &str, cols: &str, vals: &str| {
-        let t = w.entity(n, "txn", "T");
+        let t = w.entity(n, "transaction", "T");
         format!(
             "INSERT INTO txn (id, account_id, posted_on, amount_minor{cols}) VALUES ({t}, {a}, '2026-03-01', -300{vals})"
         )
@@ -1056,7 +1056,11 @@ fn an_account_a_line_a_transfer_a_budget_and_a_rule_hold_the_rules_money_states(
         ", original_amount_minor, original_currency, entered",
         ", 5, 'EUR', 'hand'",
     ));
-    let (h1, h2, h3) = (id(46), w.entity(47, "txn", "T2"), w.entity(48, "txn", "T3"));
+    let (h1, h2, h3) = (
+        id(46),
+        w.entity(47, "transaction", "T2"),
+        w.entity(48, "transaction", "T3"),
+    );
     w.takes(&format!(
         "INSERT INTO txn (id, account_id, posted_on, amount_minor, entered) VALUES ({h2}, {a2}, '2026-03-01', 300, 'hand')"
     ));
@@ -1073,7 +1077,7 @@ fn an_account_a_line_a_transfer_a_budget_and_a_rule_hold_the_rules_money_states(
         ),
         "origin never changes",
     );
-    let stated = w.entity(49, "txn", "T4");
+    let stated = w.entity(49, "transaction", "T4");
     w.takes(&format!(
         "INSERT INTO txn (id, account_id, posted_on, amount_minor) VALUES ({stated}, {a2}, '2026-03-01', -4)"
     ));
@@ -1143,7 +1147,7 @@ fn an_account_a_line_a_transfer_a_budget_and_a_rule_hold_the_rules_money_states(
         "INSERT INTO transfer (outflow_id, inflow_id) VALUES ({h1}, {h2})"
     ));
     // Reusing either leg (in same or opposite role) is refused.
-    let extra_in = w.entity(50, "txn", "T5");
+    let extra_in = w.entity(50, "transaction", "T5");
     w.takes(&format!(
         "INSERT INTO txn (id, account_id, posted_on, amount_minor, entered) VALUES ({extra_in}, {a2}, '2026-03-01', 300, 'hand')"
     ));
@@ -1151,7 +1155,7 @@ fn an_account_a_line_a_transfer_a_budget_and_a_rule_hold_the_rules_money_states(
         &format!("INSERT INTO transfer (outflow_id, inflow_id) VALUES ({h1}, {extra_in})"),
         "UNIQUE",
     );
-    let extra_out = w.entity(51, "txn", "T6");
+    let extra_out = w.entity(51, "transaction", "T6");
     w.takes(&format!(
         "INSERT INTO txn (id, account_id, posted_on, amount_minor, entered) VALUES ({extra_out}, {a1}, '2026-03-01', -300, 'hand')"
     ));
@@ -3326,10 +3330,10 @@ fn transfer_enforces_distinct_accounts_signs_uniqueness_and_immutability_of_link
         "INSERT INTO account (id, type, currency) VALUES ({checking}, 'checking', 'USD');
          INSERT INTO account (id, type, currency) VALUES ({savings}, 'savings', 'USD');"
     ));
-    let out_chk = w.entity(542, "txn", "Out");
-    let in_sav = w.entity(543, "txn", "In");
-    let in_chk = w.entity(544, "txn", "InChk");
-    let out_sav = w.entity(545, "txn", "OutSav");
+    let out_chk = w.entity(542, "transaction", "Out");
+    let in_sav = w.entity(543, "transaction", "In");
+    let in_chk = w.entity(544, "transaction", "InChk");
+    let out_sav = w.entity(545, "transaction", "OutSav");
     w.takes(&format!(
         "INSERT INTO txn (id, account_id, posted_on, amount_minor) VALUES ({out_chk}, {checking}, '2026-03-01', -500);
          INSERT INTO txn (id, account_id, posted_on, amount_minor) VALUES ({in_sav}, {savings}, '2026-03-01', 500);
@@ -3355,8 +3359,8 @@ fn transfer_enforces_distinct_accounts_signs_uniqueness_and_immutability_of_link
         "INSERT INTO transfer (outflow_id, inflow_id) VALUES ({out_chk}, {in_sav})"
     ));
     // Reusing either leg is refused.
-    let extra_in_sav = w.entity(546, "txn", "ExtraIn");
-    let extra_out_chk = w.entity(547, "txn", "ExtraOut");
+    let extra_in_sav = w.entity(546, "transaction", "ExtraIn");
+    let extra_out_chk = w.entity(547, "transaction", "ExtraOut");
     w.takes(&format!(
         "INSERT INTO txn (id, account_id, posted_on, amount_minor) VALUES ({extra_in_sav}, {savings}, '2026-03-01', 200);
          INSERT INTO txn (id, account_id, posted_on, amount_minor) VALUES ({extra_out_chk}, {checking}, '2026-03-01', -200);"

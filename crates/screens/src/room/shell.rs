@@ -888,7 +888,7 @@ mod tests {
         let handle = vault(dir.path(), "aging");
         made(
             &handle,
-            "note.create",
+            "note.add",
             serde_json::json!({ "title": "Plans", "body": "" }),
         );
         for (key, registry) in [

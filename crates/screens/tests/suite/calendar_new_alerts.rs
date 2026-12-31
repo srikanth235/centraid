@@ -56,7 +56,7 @@ fn leads(handle: &Handle, title: &str) -> Vec<i64> {
 
 fn work(handle: &Handle) -> String {
     let made = json!({ "kind": "calendar", "title": "Work" });
-    command(handle, "container.create", made, "work")["id"]
+    command(handle, "container.add", made, "work")["id"]
         .as_str()
         .expect("a calendar")
         .to_owned()

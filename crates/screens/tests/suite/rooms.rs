@@ -1216,7 +1216,7 @@ fn a_covered_room_is_not_reloaded_but_is_built_again_when_uncovered() {
             &commands,
             &owner,
             &centraid_vault::commands::Command::new(
-                "note.create",
+                "note.add",
                 json!({"title":"First note", "body":"Seed"}),
             ),
         )
@@ -1244,7 +1244,7 @@ fn a_covered_room_is_not_reloaded_but_is_built_again_when_uncovered() {
             &commands,
             &owner,
             &centraid_vault::commands::Command::new(
-                "note.create",
+                "note.add",
                 json!({"title":"Added while covered", "body":"Fresh"}),
             ),
         )
@@ -1442,7 +1442,7 @@ fn alert_settings_opens_the_remedy_for_the_displayed_warning() {
     );
     let event = super::room_support::command(
         &handle,
-        "event.propose",
+        "event.add",
         json!({ "title": "Dinner", "timing": "floating", "reminders": [10],
                 "starts": "2099-01-05T18:00", "ends": "2099-01-05T19:00" }),
         "event",
@@ -1524,7 +1524,7 @@ fn an_items_page_says_notifications_are_off_only_when_an_alert_is_still_to_come(
     let plain = made("task.add", json!({ "title": "Milk" }));
     let event = |day: &str| {
         made(
-            "event.propose",
+            "event.add",
             json!({ "title": "Dinner", "timing": "floating", "reminders": [10],
                     "starts": format!("{day}T18:00"), "ends": format!("{day}T19:00") }),
         )

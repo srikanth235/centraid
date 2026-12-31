@@ -151,14 +151,14 @@ impl World {
 
     pub fn notebook(&self, title: &str) -> String {
         self.made(
-            "container.create",
+            "container.add",
             json!({ "kind": "notebook", "title": title }),
         )
     }
 
     pub fn note(&self, title: &str, notebook: &str) -> String {
         self.made(
-            "note.create",
+            "note.add",
             json!({ "title": title, "notebook_id": notebook }),
         )
     }
@@ -396,7 +396,7 @@ impl World {
         for offset in 0..shape.transactions {
             let id = make_entity(
                 100_000 + offset,
-                "txn",
+                "transaction",
                 &format!("Transaction {offset:04}"),
                 None,
                 false,

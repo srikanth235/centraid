@@ -30,7 +30,7 @@ fn an_item_is_linked_mentioned_tagged_attached_and_listed_on_a_persons_page_like
     );
     let ada = w.person("Ada");
     let note = w.ok(
-        "note.create",
+        "note.add",
         json!({ "title": "Money", "body": "Where I bank: [[Acme Bank]]" }),
     )["id"]
         .as_str()

@@ -1695,7 +1695,7 @@ impl RoomScreen for LockerDetailRoom {
                 "document" => format!("docs/doc/{id}"),
                 "photo" => format!("photos/photo/{id}"),
                 "account" => format!("money/account/{id}"),
-                "txn" => format!("money/txn/{id}"),
+                "transaction" => format!("money/txn/{id}"),
                 "locker_item" => format!("locker/item/{id}"),
                 _ => return Outcome::default(),
             };

@@ -1040,12 +1040,12 @@ fn a_reopened_list_says_when_as_its_own_app_does() {
         ),
         add("task.add", "bare", json!({"title": "Call Ana"})),
         add(
-            "event.propose",
+            "event.add",
             "lunch",
             json!({"title": "Lunch", "starts": "2030-03-05T11:15", "ends": "2030-03-05T12:30", "timing": "floating", "location": "Café Lume"}),
         ),
         add(
-            "event.propose",
+            "event.add",
             "holiday",
             json!({"title": "Holiday", "starts": "2030-03-05", "timing": "all-day"}),
         ),
@@ -1094,7 +1094,7 @@ fn hiding_a_calendar_withholds_its_chat_cards_and_showing_it_restores_them() {
     let h = phone(dir.path(), "event");
     let event = command(
         &h,
-        "event.propose",
+        "event.add",
         json!({
             "title":"Office hours", "location":"Café Lume", "timing":"floating",
             "starts":"2026-11-26T12:00","ends":"2026-11-26T13:00"
@@ -2256,7 +2256,7 @@ impl Model for Healthy {
         _: &mut dyn FnMut(&str),
     ) -> Result<GenerateOutput, ModelError> {
         Ok(GenerateOutput {
-            text: centraid_domain::chat_dialect::select_cols("*", "tasks"),
+            text: centraid_domain::chat_dialect::select_cols("*", "task"),
             decision_prob: Some(1.0),
             tokens_generated: 1,
         })

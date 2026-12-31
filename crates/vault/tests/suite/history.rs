@@ -3,7 +3,7 @@
 //!
 //! Kind rows are seeded through the commit guard so each assertion isolates history encoding and
 //! restoration from app-specific input validation. Shared commands (`note.*`, `entity.*`,
-//! `container.create`, `flag.*`, `history.*`) run through the registry. What is asserted is rows
+//! `container.add`, `flag.*`, `history.*`) run through the registry. What is asserted is rows
 //! and values, never time.
 
 use crate::common;
@@ -144,7 +144,7 @@ impl World {
             .to_owned()
     }
 
-    /// A note as the notes lane's `note.create` will make one: the entity in its home, then the
+    /// A note as the notes lane's `note.add` will make one: the entity in its home, then the
     /// kind row.
     fn note(&self, title: &str, body: &str, notebook: Option<&str>) -> String {
         self.make(
@@ -160,7 +160,7 @@ impl World {
 
     fn container(&self, kind: &str, title: &str, parent: Option<&str>) -> String {
         self.id_of(
-            "container.create",
+            "container.add",
             json!({"kind": kind, "title": title, "parent": parent}),
         )
     }

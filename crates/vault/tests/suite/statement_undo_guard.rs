@@ -19,14 +19,14 @@ fn undo_without_seq_cannot_revert_a_statement_line() {
         json!({
             "external_id": "csv:stable-1",
             "posted_on": "2026-03-02",
-            "amount_minor": amount_minor,
+            "amount": centraid_vault::commands::money::magnitude(amount_minor, "USD"), "flow": centraid_vault::commands::money::flow(amount_minor),
             "description": description,
             "source": "csv",
             "status": "posted"
         })
     };
     let imported = world.ok(
-        "txn.import",
+        "transaction.import",
         json!({ "account_id": account, "rows": [row(-420, "Cafe")] }),
     );
     let id = imported["created_ids"][0]
@@ -38,7 +38,7 @@ fn undo_without_seq_cannot_revert_a_statement_line() {
         "statement"
     );
     world.ok(
-        "txn.import",
+        "transaction.import",
         json!({ "account_id": account, "rows": [row(-400, "Cafe revised")] }),
     );
     let revisions = world.one::<i64>("SELECT COUNT(*) FROM revision WHERE entity_id = ?1", &[&id]);

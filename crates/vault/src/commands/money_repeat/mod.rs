@@ -62,7 +62,74 @@ pub struct Term {
     pub payment: Payment,
 }
 
+#[derive(Deserialize)]
+struct PaymentInput {
+    title: String,
+    amount: String,
+    flow: money::Flow,
+    to_amount: Option<String>,
+    category_id: Option<String>,
+    memo: Option<String>,
+}
+
+impl PaymentInput {
+    fn payment(self, connection: &Connection, accounts: &Accounts) -> Result<Payment> {
+        let currency = money::account_currency(connection, &accounts.account_id)?;
+        let to_amount_minor = match self.to_amount {
+            Some(raw) => {
+                let id = accounts
+                    .to_account_id
+                    .as_deref()
+                    .ok_or_else(|| refused("Choose the account receiving the transfer."))?;
+                Some(money::parse(
+                    &raw,
+                    &money::account_currency(connection, id)?,
+                )?)
+            }
+            None => None,
+        };
+        Ok(Payment {
+            title: self.title,
+            amount_minor: self.flow.amount(&self.amount, &currency)?,
+            to_amount_minor,
+            category_id: self.category_id,
+            memo: self.memo,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct TermInput {
+    starts_on: String,
+    rrule: String,
+    mode: Mode,
+    payment: PaymentInput,
+}
+
+impl TermInput {
+    fn term(self, connection: &Connection, accounts: &Accounts) -> Result<Term> {
+        let mut term = Term {
+            starts_on: self.starts_on,
+            rrule: self.rrule,
+            mode: self.mode,
+            payment: self.payment.payment(connection, accounts)?,
+        };
+        term.validate(connection, accounts)?;
+        Ok(term)
+    }
+}
+
 impl Term {
+    #[must_use]
+    pub fn input(&self, currency: &str, to_currency: Option<&str>) -> Value {
+        json!({
+            "starts_on": self.starts_on,
+            "rrule": self.rrule,
+            "mode": self.mode,
+            "payment": self.payment.input(currency, to_currency),
+        })
+    }
+
     pub fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             starts_on: row.get("starts_on")?,
@@ -265,6 +332,27 @@ impl Accounts {
 }
 
 impl Payment {
+    #[must_use]
+    pub fn input(&self, currency: &str, to_currency: Option<&str>) -> Value {
+        let to_amount = match self.to_amount_minor {
+            Some(amount) => {
+                let Some(code) = to_currency else {
+                    return Value::Null;
+                };
+                Some(money::decimal(amount, code))
+            }
+            None => None,
+        };
+        json!({
+            "title": self.title,
+            "amount": money::magnitude(self.amount_minor, currency),
+            "flow": money::flow(self.amount_minor),
+            "to_amount": to_amount,
+            "category_id": self.category_id,
+            "memo": self.memo,
+        })
+    }
+
     fn validate(&mut self, connection: &Connection, accounts: &Accounts) -> Result<()> {
         self.title = money::squash(&self.title);
         if self.title.is_empty() || self.title.chars().count() > 200 {
@@ -331,8 +419,9 @@ impl Payment {
             }
         }
         let id = ctx.next_id();
+        let currency = money::account_currency(ctx.connection(), &accounts.account_id)?;
         let mut input = json!({"id": id, "account_id": accounts.account_id, "posted_on": day,
-            "title": self.title, "amount_minor": self.amount_minor});
+            "title": self.title, "amount": money::magnitude(self.amount_minor, &currency)});
         if let Some(memo) = &self.memo {
             input["memo"] = json!(memo);
         }
@@ -340,17 +429,18 @@ impl Payment {
             let other = ctx.next_id();
             input["to_account_id"] = json!(to);
             input["other_id"] = json!(other);
-            input["amount_minor"] = json!(-self.amount_minor);
             if let Some(amount) = self.to_amount_minor {
-                input["to_amount_minor"] = json!(amount);
+                let code = money::account_currency(ctx.connection(), to)?;
+                input["to_amount"] = json!(money::decimal(amount, &code));
             }
-            (ctx.apply)("txn.transfer", input)?;
+            (ctx.apply)("transaction.transfer", input)?;
             Ok(Some((id, Some(other))))
         } else {
+            input["flow"] = json!(money::flow(self.amount_minor));
             if let Some(category) = &self.category_id {
                 input["category_id"] = json!(category);
             }
-            (ctx.apply)("txn.add", input)?;
+            (ctx.apply)("transaction.add", input)?;
             Ok(Some((id, None)))
         }
     }
@@ -412,17 +502,17 @@ fn receipt(id: &str, rev: i64) -> Value {
 }
 
 #[derive(Deserialize)]
-struct NewRepeat {
+struct NewRepeat<T> {
     #[serde(flatten)]
     accounts: Accounts,
-    term: Term,
+    term: T,
 }
 
-fn new_repeat(ctx: &CommandCtx<'_, '_>) -> Result<NewRepeat> {
-    let NewRepeat { accounts, mut term } = ctx.parse_input()?;
+fn new_repeat(ctx: &CommandCtx<'_, '_>) -> Result<NewRepeat<Term>> {
+    let NewRepeat { accounts, term }: NewRepeat<TermInput> = ctx.parse_input()?;
     let connection = ctx.connection();
     accounts.validate_new(connection)?;
-    term.validate(connection, &accounts)?;
+    let term = term.term(connection, &accounts)?;
     Ok(NewRepeat { accounts, term })
 }
 
@@ -451,7 +541,7 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
 
 #[derive(Deserialize)]
 struct Edit {
-    term: Term,
+    term: TermInput,
 }
 
 fn edited(ctx: &CommandCtx<'_, '_>) -> Result<(Held, Term, String)> {
@@ -459,8 +549,8 @@ fn edited(ctx: &CommandCtx<'_, '_>) -> Result<(Held, Term, String)> {
     if held.stopped_on.is_some() {
         return Err(refused("This payment has stopped repeating."));
     }
-    let Edit { mut term } = ctx.parse_input()?;
-    term.validate(ctx.connection(), &held.accounts)?;
+    let Edit { term } = ctx.parse_input()?;
+    let term = term.term(ctx.connection(), &held.accounts)?;
     let effective = tomorrow(ctx)?;
     if payment_days(&term.rrule, &term.starts_on, &effective, "9999-12-31", 1).is_empty() {
         return Err(refused("Choose a repeat with a payment still to come."));
@@ -534,19 +624,19 @@ impl Decision {
 }
 
 #[derive(Deserialize)]
-struct Response {
+struct Response<T> {
     day: String,
     decision: String,
-    payment: Option<Payment>,
+    payment: Option<T>,
 }
 
-fn response(ctx: &CommandCtx<'_, '_>) -> Result<(Held, Response)> {
+fn response(ctx: &CommandCtx<'_, '_>) -> Result<(Held, Response<Payment>)> {
     let held = Held::load(ctx)?;
     let Response {
         day,
         decision,
-        mut payment,
-    } = ctx.parse_input()?;
+        payment,
+    }: Response<PaymentInput> = ctx.parse_input()?;
     let connection = ctx.connection();
     let id = parse_id_bytes(&held.accounts.id)?;
     if !money::is_day(connection, &day)?
@@ -579,6 +669,9 @@ fn response(ctx: &CommandCtx<'_, '_>) -> Result<(Held, Response)> {
     if (decision == "change") != payment.is_some() {
         return Err(refused("Give the changed payment its details."));
     }
+    let mut payment = payment
+        .map(|value| value.payment(connection, &held.accounts))
+        .transpose()?;
     if let Some(value) = payment.as_mut() {
         value.validate(connection, &held.accounts)?;
     }
@@ -733,13 +826,13 @@ fn restore(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
 
 fn check(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let checked = match ctx.command {
-        "txn.add_repeat" => new_repeat(ctx).map(drop),
-        "txn.edit_repeat" => edited(ctx).map(drop),
-        "txn.respond_repeat" => response(ctx).map(drop),
-        "txn.restore_repeat" => undo(ctx).map(drop),
-        "txn.import_repeat" => portable::check(ctx),
+        "transaction.add_repeat" => new_repeat(ctx).map(drop),
+        "transaction.edit_repeat" => edited(ctx).map(drop),
+        "transaction.respond_repeat" => response(ctx).map(drop),
+        "transaction.restore_repeat" => undo(ctx).map(drop),
+        "transaction.import_repeat" => portable::check(ctx),
         _ => Held::load(ctx).and_then(|held| {
-            if ctx.command == "txn.stop_repeat" && held.stopped_on.is_some() {
+            if ctx.command == "transaction.stop_repeat" && held.stopped_on.is_some() {
                 Err(refused("This payment has already stopped repeating."))
             } else {
                 Ok(())

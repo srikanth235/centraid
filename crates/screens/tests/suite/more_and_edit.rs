@@ -25,7 +25,7 @@ fn an_event_and_a_reminder_keep_share_and_trash_under_more() {
     let handle = phone(dir.path(), "more-and-edit");
     let event = id_of(&command(
         &handle,
-        "event.propose",
+        "event.add",
         json!({
             "title": "Dentist",
             "starts": "2026-11-27T09:00",
@@ -62,7 +62,7 @@ fn an_editor_is_named_for_what_it_does_not_for_the_record() {
     let handle = phone(dir.path(), "editor-titles");
     let event = id_of(&command(
         &handle,
-        "event.propose",
+        "event.add",
         json!({
             "title": "Lunch with Ana",
             "starts": "2026-11-27T12:00",
@@ -101,8 +101,8 @@ fn a_transaction_sets_its_category_and_tags_on_the_page_and_keeps_tag_in_more() 
     ));
     let txn = id_of(&command(
         &handle,
-        "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-11-10", "amount_minor": -500, "title": "Coffee" }),
+        "transaction.add",
+        json!({ "account_id": account, "posted_on": "2026-11-10", "amount": "5.00", "flow": "out", "title": "Coffee" }),
         "txn",
     ));
     let page = text(&open(&handle, &format!("money/txn/{txn}"), false));
@@ -128,7 +128,7 @@ fn a_canceled_event_says_so_and_offers_nothing_that_needs_it_live() {
     let handle = phone(dir.path(), "canceled-event");
     let event = id_of(&command(
         &handle,
-        "event.propose",
+        "event.add",
         json!({ "title": "Dentist", "starts": "2026-11-27T09:00", "ends": "2026-11-27T10:00", "timing": "floating", "reminders": [30] }),
         "event",
     ));
@@ -158,7 +158,7 @@ fn editing_one_day_hints_at_no_time_only_all_day_and_asks_before_dropping_change
     let handle = phone(dir.path(), "one-day");
     let event = id_of(&command(
         &handle,
-        "event.propose",
+        "event.add",
         json!({ "title": "Standup", "starts": "2026-11-27T09:00", "ends": "2026-11-27T10:00", "timing": "floating", "rule": "FREQ=DAILY" }),
         "event",
     ));

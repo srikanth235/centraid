@@ -19,10 +19,23 @@ struct Plan {
     title: String,
     account_id: String,
     currency: String,
-    target_minor: i64,
+    target: String,
     by_day: Option<String>,
-    starting_minor: i64,
-    monthly_minor: Option<i64>,
+    starting: String,
+    monthly: Option<String>,
+}
+
+impl Plan {
+    fn figures(&self) -> Result<(i64, i64, Option<i64>)> {
+        Ok((
+            money::parse(&self.target, &self.currency)?,
+            money::parse(&self.starting, &self.currency)?,
+            self.monthly
+                .as_deref()
+                .map(|v| money::parse(v, &self.currency))
+                .transpose()?,
+        ))
+    }
 }
 
 #[derive(Deserialize)]
@@ -30,7 +43,19 @@ struct Deposit {
     id: String,
     entry_id: String,
     day: String,
-    amount_minor: i64,
+    amount: String,
+    flow: money::Flow,
+}
+
+impl Deposit {
+    fn amount(&self, ctx: &CommandCtx<'_, '_>) -> Result<i64> {
+        let currency: String = ctx.connection().query_row(
+            "SELECT a.currency FROM entity e JOIN account a ON a.id=e.parent_id WHERE e.id=?1",
+            [parse_id_bytes(&self.id)?],
+            |row| row.get(0),
+        )?;
+        self.flow.amount(&self.amount, &currency)
+    }
 }
 
 fn check_plan(ctx: &CommandCtx<'_, '_>, new: bool) -> Result<Option<String>> {
@@ -46,10 +71,8 @@ fn check_plan(ctx: &CommandCtx<'_, '_>, new: bool) -> Result<Option<String>> {
     if money::squash(&plan.title).is_empty() {
         return Ok(Some("Give the goal a name.".into()));
     }
-    if plan.target_minor <= 0
-        || plan.starting_minor < 0
-        || plan.monthly_minor.is_some_and(|v| v <= 0)
-    {
+    let (target, starting, monthly) = plan.figures()?;
+    if target == 0 || monthly == Some(0) {
         return Ok(Some(
             "Enter a positive target and monthly amount, and start from zero or more.".into(),
         ));
@@ -78,7 +101,7 @@ fn check_plan(ctx: &CommandCtx<'_, '_>, new: bool) -> Result<Option<String>> {
         {
             return Ok(Some(sentence));
         }
-        return check_total(ctx, &plan.id, Some(plan.starting_minor), 0);
+        return check_total(ctx, &plan.id, Some(starting), 0);
     }
     Ok(None)
 }
@@ -113,7 +136,8 @@ fn check_entry(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if !money::is_live(db, &entry.id, Kind::Goal)? {
         return Ok(Some("Choose a goal that is still here.".into()));
     }
-    if !money::is_day(db, &entry.day)? || entry.amount_minor == 0 {
+    let amount = entry.amount(ctx)?;
+    if !money::is_day(db, &entry.day)? || amount == 0 {
         return Ok(Some(
             "Enter a date and a nonzero amount for this entry.".into(),
         ));
@@ -127,20 +151,15 @@ fn check_entry(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     {
         return Ok(Some("Use a new identifier for this entry.".into()));
     }
-    check_total(ctx, &entry.id, None, entry.amount_minor)
+    check_total(ctx, &entry.id, None, amount)
 }
 
 fn save_plan(ctx: &CommandCtx<'_, '_>, new: bool) -> Result<Json> {
     let plan: Plan = ctx.parse_input()?;
     let id = &plan.id;
     let title = money::squash(&plan.title);
-    let values = params![
-        parse_id_bytes(id)?,
-        plan.target_minor,
-        plan.by_day,
-        plan.starting_minor,
-        plan.monthly_minor
-    ];
+    let (target, starting, monthly) = plan.figures()?;
+    let values = params![parse_id_bytes(id)?, target, plan.by_day, starting, monthly];
     if new {
         ctx.insert_entity_in(id, Kind::Goal, &title, Some(&plan.account_id))?;
         ctx.connection().execute("INSERT INTO goal(id,target_minor,by_day,starting_minor,monthly_minor) VALUES(?1,?2,?3,?4,?5)",values)?;
@@ -168,7 +187,7 @@ fn record(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             parse_id_bytes(&entry.id)?,
             parse_id_bytes(&entry.entry_id)?,
             entry.day,
-            entry.amount_minor
+            entry.amount(ctx)?
         ],
     )?;
     ctx.touch(&entry.id)?;
@@ -182,14 +201,14 @@ fn record(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 pub fn definitions() -> Vec<CommandDefinition> {
     const NEW: &[CommandCondition] = &[CommandCondition {
         predicate: "new_goal_has_a_name_and_account",
-        check: |ctx| check_plan(ctx, true),
+        check: |ctx| money::checked(check_plan(ctx, true)),
     }];
     const EDIT: &[CommandCondition] = &[
         STALE_GUARD[0],
         STALE_GUARD[1],
         CommandCondition {
             predicate: "goal_stays_in_one_currency",
-            check: |ctx| check_plan(ctx, false),
+            check: |ctx| money::checked(check_plan(ctx, false)),
         },
     ];
     const RECORD: &[CommandCondition] = &[
@@ -197,7 +216,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
         STALE_GUARD[1],
         CommandCondition {
             predicate: "goal_has_the_amount_to_take",
-            check: check_entry,
+            check: |ctx| money::checked(check_entry(ctx)),
         },
     ];
     vec![
@@ -211,8 +230,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
     "account_id",
     "currency",
     "title",
-    "target_minor",
-    "starting_minor"
+    "target",
+    "starting"
   ],
   "additionalProperties": false,
   "properties": {
@@ -234,21 +253,15 @@ pub fn definitions() -> Vec<CommandDefinition> {
       "minLength": 1,
       "maxLength": 100
     },
-    "target_minor": {
-      "type": "integer"
-    },
-    "starting_minor": {
-      "type": "integer"
-    },
+    "target": { "type": "string", "minLength": 1 },
+    "starting": { "type": "string", "minLength": 1 },
     "by_day": {
       "type": [
         "string",
         "null"
       ]
     },
-    "monthly_minor": {
-      "type":"integer"
-    }
+    "monthly": { "type": "string", "minLength": 1 }
   }
 }"#,
             Idempotency::Once,
@@ -265,8 +278,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
     "account_id",
     "currency",
     "title",
-    "target_minor",
-    "starting_minor"
+    "target",
+    "starting"
   ],
   "additionalProperties": false,
   "properties": {
@@ -288,21 +301,15 @@ pub fn definitions() -> Vec<CommandDefinition> {
       "minLength": 1,
       "maxLength": 100
     },
-    "target_minor": {
-      "type": "integer"
-    },
-    "starting_minor": {
-      "type": "integer"
-    },
+    "target": { "type": "string", "minLength": 1 },
+    "starting": { "type": "string", "minLength": 1 },
     "by_day": {
       "type": [
         "string",
         "null"
       ]
     },
-    "monthly_minor": {
-      "type":"integer"
-    },
+    "monthly": { "type": "string", "minLength": 1 },
     "expected_rev": {
       "type": "integer",
       "minimum": 0
@@ -322,7 +329,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
     "id",
     "entry_id",
     "day",
-    "amount_minor"
+    "amount", "flow"
   ],
   "additionalProperties": false,
   "properties": {
@@ -335,9 +342,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
     "day": {
       "type": "string"
     },
-    "amount_minor": {
-      "type": "integer"
-    },
+    "amount": { "type": "string", "minLength": 1 },
+    "flow": { "type": "string", "enum": ["in", "out"] },
     "expected_rev": {
       "type": "integer",
       "minimum": 0

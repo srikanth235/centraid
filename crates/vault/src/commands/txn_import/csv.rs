@@ -84,7 +84,7 @@ pub struct CsvProfile {
     pub amounts: AmountSpec,
 }
 
-/// The layout persisted by `txn.import` in the account origin config. It is deliberately smaller than
+/// The layout persisted by `transaction.import` in the account origin config. It is deliberately smaller than
 /// [`CsvProfile`]: the columns are re-detected from the file, which is
 /// deterministic; what is kept is the fingerprint that says "this is the same
 /// bank's layout" and the decisions a member made that detection cannot.

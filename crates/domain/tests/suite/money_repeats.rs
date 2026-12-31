@@ -15,16 +15,16 @@ fn repeat_lists_are_keyset_pages_and_a_window_never_has_more_than_a_year_of_days
     for i in 0..109 {
         let id = world.vault.ids().next();
         world.ok(
-            "txn.add_repeat",
+            "transaction.add_repeat",
             json!({"id":id,"account_id":account,
             "term":{"mode":"ask","starts_on":"2025-01-31","rrule":"FREQ=MONTHLY",
-                    "payment":{"title":format!("Expense {i}"),"amount_minor":-990}}}),
+                    "payment":{"title":format!("Expense {i}"),"amount": "9.90", "flow": "out"}}}),
         );
         ids.insert(id);
     }
     let skipped = ids.first().unwrap();
     world.ok(
-        "txn.respond_repeat",
+        "transaction.respond_repeat",
         json!({"id":skipped,"expected_rev":1,"day":"2025-02-28","decision":"skip"}),
     );
     let reader = world.reader();
@@ -76,10 +76,10 @@ fn only_confirmation_clears_expected_and_a_linked_bill_remains_the_alert() {
     );
     let id = world.vault.ids().next();
     let result = world.ok(
-        "txn.add_repeat",
+        "transaction.add_repeat",
         json!({"id":id,"account_id":account,
         "term":{"mode":"auto","starts_on":"2026-01-01","rrule":"FREQ=MONTHLY",
-                "payment":{"title":"Music","amount_minor":-14900}}}),
+                "payment":{"title":"Music","amount": "149.00", "flow": "out"}}}),
     );
     let hand = result["added"][0]["txn_id"].as_str().unwrap();
     let reader = world.reader();
@@ -95,14 +95,14 @@ fn only_confirmation_clears_expected_and_a_linked_bill_remains_the_alert() {
     world.ok("follow.statement",json!({
         "origin":{"ref":account,"fills":account,"label":"Card"},
         "records":[{"external_id":"csv:music","fields":{"title":"MUSIC LTD","posted_on":"2026-01-02",
-            "amount_minor":-14900,"line":{"memo":"Membership","imported_from":"csv"}}}]
+            "amount": "149.00", "flow": "out","line":{"memo":"Membership","imported_from":"csv"}}}]
     }));
     let rows = reader.run(&money::TXN_ACTIVITY, &Args::new()).unwrap().rows;
     assert_eq!(rows.len(), 2);
     assert_eq!(rows.iter().filter(|r| r.expected).count(), 1);
     let statement = &rows.iter().find(|r| r.entered == "statement").unwrap().id;
     world.ok(
-        "txn.dismiss_match",
+        "transaction.dismiss_match",
         json!({"hand_id":hand,"statement_id":statement}),
     );
     assert!(detail().expected);
@@ -112,13 +112,13 @@ fn only_confirmation_clears_expected_and_a_linked_bill_remains_the_alert() {
         "capture":{"tags":["bill"],"links":[statement]}}),
     );
     world.ok(
-        "txn.add_repeat",
+        "transaction.add_repeat",
         json!({"id":world.vault.ids().next(),"account_id":account,"source_id":statement,
         "term":{"mode":"ask","starts_on":"2026-02-01","rrule":"FREQ=MONTHLY",
-                "payment":{"title":"Music","amount_minor":-14900}}}),
+                "payment":{"title":"Music","amount": "149.00", "flow": "out"}}}),
     );
     world.ok(
-        "txn.confirm_match",
+        "transaction.confirm_match",
         json!({"hand_id":hand,"statement_id":statement}),
     );
     assert!(!detail().expected);

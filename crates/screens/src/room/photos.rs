@@ -2427,10 +2427,7 @@ impl RoomScreen for PhotoViewer {
                 }
             }
             "place:remove" => {
-                let act = Act::new(
-                    "photo.set_place",
-                    json!({ "id": self.id, "place_id": null }),
-                );
+                let act = Act::new("photo.edit", json!({ "id": self.id, "place_id": null }));
                 match e.door.act(&act) {
                     Ok(done) => Outcome::done(&done.sentence, done.undo),
                     Err(refused) => Outcome::refuse(&refused.0),
@@ -3243,7 +3240,7 @@ impl RoomScreen for NewAlbumForm {
             }
             let id = mint_uuid_v7(e.door.now_ms());
             let act = Act::new(
-                "container.create",
+                "container.add",
                 json!({ "id": id, "kind": "album", "title": name }),
             );
             let out = if self.photos.is_empty() {
@@ -3923,7 +3920,7 @@ fn put_at(
         .filter(|photo| photo.place_id.as_deref() != place)
         .map(|photo| {
             Act::new(
-                "photo.set_place",
+                "photo.edit",
                 json!({
                     "id": photo.id, "place_id": place, "expected_rev": photo.revision,
                 }),

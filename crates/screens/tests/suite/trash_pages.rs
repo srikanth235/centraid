@@ -46,7 +46,7 @@ fn every_app_trash_says_how_long_it_keeps_things() {
     let seeds = [
         (
             "calendar",
-            "event.propose",
+            "event.add",
             json!({ "title": "Lunch", "starts": "2026-11-26T12:00", "ends": "2026-11-26T13:00", "timing": "floating" }),
         ),
         ("docs", "document.create_text", json!({ "title": "Lease" })),
@@ -62,12 +62,12 @@ fn every_app_trash_says_how_long_it_keeps_things() {
         ),
         (
             "money",
-            "txn.add",
-            json!({ "account_id": account, "posted_on": "2026-11-26", "amount_minor": -1250, "title": "Espresso" }),
+            "transaction.add",
+            json!({ "account_id": account, "posted_on": "2026-11-26", "amount": "12.50", "flow": "out", "title": "Espresso" }),
         ),
         (
             "notes",
-            "note.create",
+            "note.add",
             json!({ "title": "Packing", "body": "Boots" }),
         ),
         ("people", "person.add", json!({ "title": "Priya Nair" })),
@@ -123,8 +123,8 @@ fn every_app_trash_says_how_long_it_keeps_things() {
 
     let unnamed = command(
         &handle,
-        "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-11-26", "amount_minor": -1 }),
+        "transaction.add",
+        json!({ "account_id": account, "posted_on": "2026-11-26", "amount": "0.01", "flow": "out"}),
         "unnamed",
     )["id"]
         .clone();
@@ -153,15 +153,15 @@ fn trashing_from_a_sheet_or_a_page_closes_it_and_offers_undo() {
             .to_owned()
     };
     let calendar = id_of(
-        "container.create",
+        "container.add",
         json!({ "kind": "calendar", "title": "Work" }),
     );
     let list = id_of(
-        "container.create",
+        "container.add",
         json!({ "kind": "task_list", "title": "Chores" }),
     );
     let folder = id_of(
-        "container.create",
+        "container.add",
         json!({ "kind": "folder", "title": "Papers" }),
     );
     for (under, page, confirm, yes) in [
@@ -223,7 +223,7 @@ fn a_trash_confirm_says_it_cannot_be_undone_once() {
     );
     let event = command(
         &handle,
-        "event.propose",
+        "event.add",
         json!({ "title": "Old", "starts": "2026-11-26T12:00", "ends": "2026-11-26T13:00", "timing": "floating" }),
         "event",
     );
@@ -268,7 +268,7 @@ fn body_only_notes_keep_their_first_line_through_the_delete_question() {
     for name in ["Packing list", "Packing for Lisbon"] {
         let id = seeded(
             &handle,
-            "note.create",
+            "note.add",
             json!({"title": "", "body": format!("{name}\nPassport")}),
             name,
         );
@@ -295,13 +295,13 @@ fn a_trashed_item_opens_read_only_with_restore_and_delete_forever() {
     let items = [
         (
             "notes",
-            "note.create",
+            "note.add",
             json!({ "title": "Packing", "body": "- [ ] Passport\n- [x] Charger" }),
             "Charger",
         ),
         (
             "calendar",
-            "event.propose",
+            "event.add",
             json!({ "title": "Lunch", "starts": "2026-11-27T12:00", "ends": "2026-11-27T13:00",
                     "timing": "floating", "location": "Cafe Lisboa" }),
             "Cafe Lisboa",
@@ -314,8 +314,8 @@ fn a_trashed_item_opens_read_only_with_restore_and_delete_forever() {
         ),
         (
             "money",
-            "txn.add",
-            json!({ "account_id": account, "posted_on": "2026-11-26", "amount_minor": -1250,
+            "transaction.add",
+            json!({ "account_id": account, "posted_on": "2026-11-26", "amount": "12.50", "flow": "out",
                     "title": "Espresso" }),
             "12.50",
         ),
@@ -416,7 +416,7 @@ fn a_holder_says_what_it_is_and_what_went_with_it() {
         (
             "notes",
             "notebook",
-            "note.create",
+            "note.add",
             "Its 2 notes",
             "Notebook, 2 notes",
         ),
@@ -438,7 +438,7 @@ fn a_holder_says_what_it_is_and_what_went_with_it() {
     for (app, kind, add, goes, line) in holders {
         let holder = seeded(
             &handle,
-            "container.create",
+            "container.add",
             json!({ "kind": kind, "title": "Travel" }),
             kind,
         );
@@ -573,8 +573,8 @@ fn money_trash_never_promises_to_erase_an_account_with_a_restored_payment() {
     let add = |title| {
         seeded(
             &handle,
-            "txn.add",
-            json!({"account_id":account,"posted_on":"2026-11-26","amount_minor":-1250,"title":title}),
+            "transaction.add",
+            json!({"account_id":account,"posted_on":"2026-11-26","amount": "12.50", "flow": "out","title":title}),
             title,
         )
     };

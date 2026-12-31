@@ -15,7 +15,7 @@ fn live_home_counts_cover_all_parents_and_exclude_the_actual_owner_starters_and_
     let notebook = world.notebook("A notebook");
     for index in 0..60 {
         world.ok(
-            "note.create",
+            "note.add",
             json!({
                 "title": format!("Ordinary note {index:02}"),
                 "body": "fixture body",
@@ -39,7 +39,7 @@ fn live_home_counts_cover_all_parents_and_exclude_the_actual_owner_starters_and_
     }
     for title in ["This note is yours", "Link with [["] {
         world.ok(
-            "note.create",
+            "note.add",
             json!({
                 "title": title,
                 "body": "A trusted teaching note",
@@ -90,7 +90,7 @@ fn live_home_counts_cover_all_parents_and_exclude_the_actual_owner_starters_and_
 #[test]
 fn every_kind_can_coexist_without_losing_home_or_replacement_counts() {
     let world = World::new("all-live-kinds");
-    world.ok("note.create", json!({"title":"Member note"}));
+    world.ok("note.add", json!({"title":"Member note"}));
     let db = rusqlite::Connection::open(world.vault.path()).unwrap();
     db.execute_batch(
         "PRAGMA foreign_keys=ON;
@@ -137,7 +137,7 @@ fn every_kind_can_coexist_without_losing_home_or_replacement_counts() {
             "reading",
             "task",
             "touch",
-            "txn",
+            "transaction",
             "workout"
         ],
     );
@@ -230,7 +230,7 @@ fn a_vault_holds_something_of_the_members_own_once_they_wrote_kept_or_changed_it
     assert!(own(&new), "a contact the member changed here");
 
     let written = World::new("own-note");
-    let note = written.made("note.create", json!({ "title": "Mine" }));
+    let note = written.made("note.add", json!({ "title": "Mine" }));
     assert!(own(&written));
     written.ok("entity.trash", json!({ "id": note }));
     assert!(own(&written), "Trash still holds it");

@@ -330,8 +330,7 @@ fn a_system_that_cannot_retire_is_refused_with_a_sentence_and_nothing_stops() {
 #[test]
 fn a_statement_is_an_accounts_one_origin_names_no_device_and_is_never_stopped() {
     let f = Follow::new("retire_statement");
-    let line =
-        |title: &str| json!({ "title": title, "posted_on": "2026-03-02", "amount_minor": -450 });
+    let line = |title: &str| json!({ "title": title, "posted_on": "2026-03-02", "amount": "4.50", "flow": "out"});
     // The account is the home, and an account has fields of its own: the member names it.
     let origin = |reference: &str, account: Option<&str>| json!({ "ref": reference, "label": "Everyday", "device_id": "phone-1", "fills": account });
     let sentence = f.refused(
@@ -377,7 +376,10 @@ fn a_statement_is_an_accounts_one_origin_names_no_device_and_is_never_stopped() 
         1
     );
     assert_eq!(
-        f.count("SELECT COUNT(*) FROM entity WHERE kind = 'txn'", &[]),
+        f.count(
+            "SELECT COUNT(*) FROM entity WHERE kind = 'transaction'",
+            &[]
+        ),
         1
     );
     // A later pass that does not name the account finds it by the origin's own ref.
@@ -388,7 +390,10 @@ fn a_statement_is_an_accounts_one_origin_names_no_device_and_is_never_stopped() 
         false,
     );
     assert_eq!(
-        f.count("SELECT COUNT(*) FROM entity WHERE kind = 'txn'", &[]),
+        f.count(
+            "SELECT COUNT(*) FROM entity WHERE kind = 'transaction'",
+            &[]
+        ),
         2
     );
     // And it is never stopped.

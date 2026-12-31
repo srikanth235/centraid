@@ -690,7 +690,7 @@ impl RoomScreen for ReviewRoom {
             .and_then(|rest| rest.split_once('/'))
         {
             (
-                "txn.dismiss_match",
+                "transaction.dismiss_match",
                 words::match_dismissed(EN),
                 hand.to_owned(),
                 statement.to_owned(),
@@ -702,7 +702,7 @@ impl RoomScreen for ReviewRoom {
             && let Some((hand, statement)) = self.asking.take()
         {
             (
-                "txn.confirm_match",
+                "transaction.confirm_match",
                 words::match_confirmed(EN),
                 hand,
                 statement,
@@ -797,7 +797,7 @@ impl RoomScreen for DifferentRoom {
             return Outcome::default();
         };
         let action = Act::new(
-            "txn.reconsider_match",
+            "transaction.reconsider_match",
             json!({"hand_id": hand, "statement_id": statement}),
         );
         match e.door.act(&action) {

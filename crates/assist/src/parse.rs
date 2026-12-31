@@ -837,7 +837,19 @@ fn validate_do_step(
                 TemporalSpec::parse(t).map_err(|e| ParseError::Schema(e.to_string()))?;
             }
             DoValue::Interval(iv) => {
-                IntervalSpec::parse(iv).map_err(|e| ParseError::Schema(e.to_string()))?;
+                if !centraid_domain::chat::accepts_interval(&card.op, arg_name) {
+                    return Err(ParseError::Schema(format!(
+                        "no interval on {}.{arg_name}",
+                        card.op
+                    )));
+                }
+                let delta =
+                    IntervalSpec::parse(iv).map_err(|e| ParseError::Schema(e.to_string()))?;
+                if arg_name == "ends" && !(1..=1440).contains(&delta.total_minutes()) {
+                    return Err(ParseError::Schema(
+                        "event duration must be positive and at most a day".into(),
+                    ));
+                }
             }
             DoValue::Ref(RefTarget::Step(n)) => {
                 if usize::from(*n) == 0 || usize::from(*n) > step_idx {
@@ -880,19 +892,7 @@ fn validate_do_step(
         }
     }
 
-    let is_task_due_only =
-        card.op == "task.add" && seen_keys.len() == 1 && seen_keys.contains("due");
-    if !is_task_due_only {
-        for req in card.fields.iter().filter(|f| f.required) {
-            if !seen_keys.contains(req.name.as_str()) {
-                return Err(ParseError::Schema(format!(
-                    "missing required field `{}` on `{}`",
-                    req.name, card.op
-                )));
-            }
-        }
-    }
-    Ok(())
+    crate::schema::validate_arguments(card, &seen_keys).map_err(ParseError::Schema)
 }
 
 struct Parser<'a> {
@@ -1810,33 +1810,29 @@ mod tests {
     fn round5_statements_parse_and_validate_against_schema() {
         let schema = AssistSchema::compiled();
         let stmts = [
-            dialect::select_where("*", "tasks", "status = 'open' AND during('overdue')"),
+            dialect::select_where("*", "task", "status = 'open' AND during('overdue')"),
             dialect::select_where(
                 "day, value",
-                "daily_figures",
+                "measurement",
                 "metric = 'steps' AND (during('last monday') OR during('last tuesday'))",
             ),
             format!(
                 "{} ORDER BY amount DESC LIMIT 1",
-                dialect::select_where(
-                    "*",
-                    "transactions",
-                    "flow = 'spending' AND during('this year')"
-                )
+                dialect::select_where("*", "transaction", "flow = 'out' AND during('this year')")
             ),
             format!(
-                "{} GROUP BY category",
+                "{} GROUP BY category_id",
                 dialect::select_where(
-                    "category, sum(amount)",
-                    "transactions",
+                    "category_id, sum(amount)",
+                    "transaction",
                     "(about('groceries') OR about('fuel')) AND during('last month')"
                 )
             ),
-            dialect::select_where("*", "events", "during('day after tomorrow')"),
+            dialect::select_where("*", "event", "during('day after tomorrow')"),
             dialect::select_where(
                 "sum(amount)",
-                "transactions",
-                "flow = 'spending' AND about('electricity')",
+                "transaction",
+                "flow = 'out' AND about('electricity')",
             ),
             dialect::eval_expr("18% * 2450"),
             dialect::eval_expr("10 km in mi"),
@@ -1847,8 +1843,8 @@ mod tests {
             dialect::eval_with(
                 &[&dialect::select_where(
                     "sum(amount)",
-                    "transactions",
-                    "flow = 'spending' AND during('this month')",
+                    "transaction",
+                    "flow = 'out' AND during('this month')",
                 )],
                 "$1 / days('this month')",
             ),
@@ -1856,28 +1852,28 @@ mod tests {
                 &[
                     &dialect::select_where(
                         "sum(amount)",
-                        "transactions",
-                        "flow = 'spending' AND during('december')",
+                        "transaction",
+                        "flow = 'out' AND during('december')",
                     ),
                     &dialect::select_where(
                         "sum(amount)",
-                        "transactions",
-                        "flow = 'spending' AND about('groceries') AND during('december')",
+                        "transaction",
+                        "flow = 'out' AND about('groceries') AND during('december')",
                     ),
                 ],
                 "($2 / $1) in %",
             ),
             "do(event.edit(id=ref('coffee'), starts=at('today 17:00')))".to_owned(),
             "do(note.append(id=ref('groceries'), items=['milk', 'eggs']))".to_owned(),
-            "do(task.edit(id=ref('dentist call'), shift=interval '2 hours'))".to_owned(),
+            "do(task.edit(id=ref('dentist call'), due=interval '2 hours'))".to_owned(),
             "do(entity.trash(id=ref('pick up dry cleaning')))".to_owned(),
             dialect::select_where("*", "vault", "about('passport')"),
             dialect::select_scalar("free_at('tomorrow 14:30')"),
             format!(
                 "do(event.cancel(id={}))",
-                dialect::subquery_ids("events", Some("during('tomorrow')"))
+                dialect::subquery_ids("event", Some("during('tomorrow')"))
             ),
-            "do(note.create(title='Packing list'), flag.set/starred(id=$1))".to_owned(),
+            "do(note.add(title='Packing list'), flag.set/starred(id=$1))".to_owned(),
             "OPEN(\"locker.wall\")".to_owned(),
             "CHAT()".to_owned(),
             "MORE()".to_owned(),
@@ -1899,17 +1895,22 @@ mod tests {
     fn invented_columns_and_trap_ops_fail_validation() {
         let schema = AssistSchema::compiled();
         for bad in [
-            dialect::select_where("*", "daily_figures", "query = 'christmas'"),
+            dialect::select_where("*", "measurement", "query = 'christmas'"),
+            "do(task.edit(id=ref('dry cleaning'), shift=interval '2 hours'))".to_owned(),
+            "do(task.add(title='Call Leo', due=interval '1 hour'))".to_owned(),
+            "do(event.add(title='Call Leo', ends=interval '-1 hour'))".to_owned(),
+            "do(event.edit(id=ref('Call Leo'), ends=interval '2 days'))".to_owned(),
+            "do(transaction.add(title='Blue Bottle Coffee', amount=42))".to_owned(),
             "do(reminder.remove(id=ref('dry cleaning')))".to_owned(),
             "do(reading.add(at=at('06:00')))".to_owned(),
             "do(note.edit(id=ref('lisbon'), body='new body'))".to_owned(),
-            dialect::select_where("*", "transactions", "flow = 'expense'"),
+            dialect::select_where("*", "transaction", "flow = 'expense'"),
             "do(entity.empty_trash(due_only=true, due_only=true))".to_owned(),
-            "do(container.create(title='Tahoe Trip'))".to_owned(),
+            "do(container.add(title='Tahoe Trip'))".to_owned(),
             "do(person.save_contact_point(id=ref('Maya'), value='maya@example.org'))".to_owned(),
             "do(task.add(rule='FREQ=DAILY'))".to_owned(),
             dialect::eval_expr("$1 + 5"),
-            dialect::eval_with(&[&format!("{} * FROM notes", dialect::SELECT_KW)], "$1 + 1"),
+            dialect::eval_with(&[&format!("{} * FROM note", dialect::SELECT_KW)], "$1 + 1"),
         ] {
             let parsed = parse_statement(&bad).expect("parses syntactically");
             assert!(
@@ -1919,7 +1920,7 @@ mod tests {
         }
         for good in [
             "do(task.add(due=at('tomorrow')))",
-            "do(transaction.add(title='Blue Bottle Coffee', amount=42))",
+            "do(transaction.add(title='Blue Bottle Coffee', amount=42, flow=out))",
         ] {
             let parsed = parse_statement(good).expect("parses syntactically");
             validate_statement(&parsed, schema)

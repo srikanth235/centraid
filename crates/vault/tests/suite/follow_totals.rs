@@ -112,7 +112,7 @@ fn a_figure_the_member_overrode_survives_the_next_read_and_clear_gives_the_store
     let health = origin(&f, "health", "Health");
     assert_eq!(write(&f, &health, &[("steps", 4000.0)]), Ok(1));
     f.ok(
-        "measurement.log",
+        "measurement.add",
         json!({ "day": DAY, "metric": "steps", "value": 4500 }),
     );
     assert_eq!(
@@ -162,7 +162,7 @@ fn an_override_survives_a_disconnect_and_a_second_store_correcting_the_same_day(
         Ok(2)
     );
     f.ok(
-        "measurement.log",
+        "measurement.add",
         json!({ "day": DAY, "metric": "steps", "value": 1250 }),
     );
     f.ok("follow.stop", json!({ "system": "health", "ref": "Phone" }));
@@ -194,7 +194,7 @@ fn an_override_survives_a_disconnect_and_a_second_store_correcting_the_same_day(
 fn a_hand_figure_typed_before_the_store_states_the_day_becomes_an_override() {
     let f = Follow::new("totals_hand_first");
     f.ok(
-        "measurement.log",
+        "measurement.add",
         json!({ "day": DAY, "metric": "steps", "value": 3000 }),
     );
     assert_eq!(figure(&f), (3000.0, None, None));
@@ -208,7 +208,7 @@ fn a_hand_figure_typed_before_the_store_states_the_day_becomes_an_override() {
     assert_eq!(figure(&f).0, 4000.0);
 
     f.ok(
-        "measurement.log",
+        "measurement.add",
         json!({ "day": "2026-03-03", "metric": "steps", "value": 10 }),
     );
     f.ok(

@@ -689,8 +689,8 @@ fn a_file_opens_on_the_account_that_holds_it_and_says_so_in_any_other() {
         .to_owned();
     command(
         &handle,
-        "txn.add",
-        json!({ "account_id": other, "posted_on": "2026-11-01", "amount_minor": -100, "title": "Tea" }),
+        "transaction.add",
+        json!({ "account_id": other, "posted_on": "2026-11-01", "amount": "1.00", "flow": "out", "title": "Tea" }),
         "tea",
     );
     let again = csv_preview(&handle, &file);

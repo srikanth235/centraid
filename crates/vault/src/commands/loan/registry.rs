@@ -25,11 +25,11 @@ pub fn definitions() -> Vec<CommandDefinition> {
                     "expected_rev":{"type":"integer","minimum":0},
                     "clear":{"type":"boolean"},
                     "terms":{"type":"object","additionalProperties":false,
-                        "required":["first_minor","annual_rate_bps","payment_minor","payment_day","paying_account_id"],
+                        "required":["first","annual_rate_bps","payment","payment_day","paying_account_id"],
                         "properties":{
-                            "first_minor":{"type":"integer"},
+                            "first":{"type":"string","minLength":1},
                             "annual_rate_bps":{"type":"integer"},
-                            "payment_minor":{"type":"integer"},
+                            "payment":{"type":"string","minLength":1},
                             "payment_day":{"type":"integer"},
                             "paying_account_id":{"type":"string","minLength":1}
                         }
@@ -41,17 +41,17 @@ pub fn definitions() -> Vec<CommandDefinition> {
             actions::set,
         ),
         CommandDefinition::plain(
-            "txn.pay_loan",
-            "txn",
+            "transaction.pay_loan",
+            "transaction",
             r#"{
                 "type":"object","additionalProperties":false,
-                "required":["id","expected_rev","expected_owed_minor","posted_on"],
+                "required":["id","expected_rev","expected_owed","posted_on"],
                 "properties":{
                     "id":{"type":"string","minLength":1},
                     "expected_rev":{"type":"integer","minimum":0},
-                    "expected_owed_minor":{"type":"integer"},
+                    "expected_owed":{"type":"string","minLength":1},
                     "posted_on":{"type":"string","minLength":10,"maxLength":10},
-                    "extra_minor":{"type":"integer"}
+                    "extra":{"type":"string","minLength":1}
                 }
             }"#,
             Idempotency::Once,
@@ -59,8 +59,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
             actions::pay,
         ),
         CommandDefinition::plain(
-            "txn.import_loan_payment",
-            "txn",
+            "transaction.import_loan_payment",
+            "transaction",
             r#"{
                 "type":"object","additionalProperties":false,
                 "required":["id","expected_rev","month","outflow_id","inflow_id","interest_id"],
@@ -78,8 +78,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
             actions::import,
         ),
         CommandDefinition::plain(
-            "txn.undo_loan_payment",
-            "txn",
+            "transaction.undo_loan_payment",
+            "transaction",
             r#"{
                 "type":"object","additionalProperties":false,
                 "required":["id","expected_rev","month","outflow_id"],

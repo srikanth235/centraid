@@ -647,7 +647,7 @@ impl<'a> SqliteDoor<'a> {
                         crate::snippet::snippet_of(&crate::snippet::unheaded(&c.body), &tokens)
                             .map(|found| (found, MatchedIn::Text));
                     text.or_else(|| {
-                        if c.kind == "txn" {
+                        if c.kind == "transaction" {
                             serde_json::from_str::<serde_json::Value>(&c.summary)
                                 .ok()
                                 .and_then(|s| {

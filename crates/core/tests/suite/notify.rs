@@ -145,7 +145,7 @@ impl World {
     fn event(&self, n: u64, starts: &str) -> String {
         let e = id(n);
         self.run(
-            "event.propose",
+            "event.add",
             json!({ "id": e, "title": "Dentist", "starts": starts, "timing": "zoned", "zone": "UTC" }),
         );
         e
@@ -206,7 +206,7 @@ fn an_event_notice_carries_its_place_and_a_task_or_a_bare_event_carries_none() {
     world.run("place.add", json!({ "id": place, "title": "Home" }));
     let home = id(1);
     world.run(
-        "event.propose",
+        "event.add",
         json!({ "id": home, "title": "Dinner", "starts": "2026-11-27T15:00:00.000Z",
                 "timing": "zoned", "zone": "UTC", "place_id": place }),
     );
@@ -766,11 +766,11 @@ fn a_payment_that_asks_sounds_on_its_day_until_it_is_answered_and_can_be_snoozed
     );
     let term = |mode: &str, title: &str| {
         json!({"starts_on": "2026-11-27", "rrule": "FREQ=MONTHLY", "mode": mode,
-               "payment": {"title": title, "amount_minor": -3_200_000}})
+               "payment": {"title": title, "amount": "32000.00", "flow": "out"}})
     };
     for (id, mode, title) in [(&repeat, "ask", "Rent"), (&added, "auto", "Gym")] {
         world.run(
-            "txn.add_repeat",
+            "transaction.add_repeat",
             json!({"id": id, "account_id": account, "term": term(mode, title)}),
         );
     }
@@ -837,7 +837,7 @@ fn a_payment_that_asks_sounds_on_its_day_until_it_is_answered_and_can_be_snoozed
     assert_eq!(snoozed.all[0].fire_at_ms, rang + HOUR);
 
     let answer = |day: &str, rev: i64| json!({"id": repeat, "expected_rev": rev, "day": day, "decision": "skip"});
-    world.run("txn.respond_repeat", answer("2026-11-27", 1));
+    world.run("transaction.respond_repeat", answer("2026-11-27", 1));
     let answered = world.set(&scheduler, rang);
     assert_eq!(answered.all[0].reminder_id, "2026-12-27");
     assert!(answered.live_ids.is_empty());
@@ -892,7 +892,7 @@ fn production_notify_launch_advances_a_repeating_alert_before_reading_it() {
     world.handle.attach_notify(Arc::new(English));
     let event = id(300);
     world.run(
-        "event.propose",
+        "event.add",
         json!({
             "id": event,
             "title": "Weekly",
@@ -1419,7 +1419,7 @@ fn past_floating_alerts_do_not_consume_the_future_pending_cap() {
     ] {
         let event = id(n);
         world.run(
-            "event.propose",
+            "event.add",
             json!({
                 "id": event,
                 "title": format!("Floating {n}"),

@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use centraid_domain::chat::{ArgumentRule, argument_rule};
+
 use crate::exec::reference_accepts;
 use crate::ground::VaultMatch;
 use crate::lex::LexedTurn;
@@ -56,34 +58,20 @@ impl HandlePools {
     }
 }
 
-fn kind_matches(candidate: &str, expected: &str) -> bool {
-    candidate == expected
-        || matches!(
-            (expected, candidate),
-            ("transaction", "txn")
-                | ("txn", "transaction")
-                | ("list", "task_list")
-                | ("task_list", "list")
-        )
-}
-
 fn about_accepts(table_kind: &str, match_kind: &str) -> bool {
     match table_kind {
         "vault" => true,
         "transaction" | "budget" => matches!(
             match_kind,
-            "transaction" | "txn" | "category" | "account" | "person" | "place"
+            "transaction" | "category" | "account" | "person" | "place"
         ),
         "photo" => matches!(match_kind, "photo" | "album" | "place" | "person"),
         "event" => matches!(match_kind, "event" | "place" | "person"),
-        "task" => matches!(
-            match_kind,
-            "task" | "task_list" | "list" | "person" | "place"
-        ),
+        "task" => matches!(match_kind, "task" | "task_list" | "person" | "place"),
         "note" => matches!(match_kind, "note" | "notebook" | "person" | "place"),
         "document" => matches!(match_kind, "document" | "folder" | "person" | "place"),
         "person" => matches!(match_kind, "person" | "place"),
-        other => kind_matches(match_kind, other),
+        other => match_kind == other,
     }
 }
 
@@ -212,7 +200,6 @@ pub fn compile_gbnf_with_prev(
     rules.push(r#"ref-str ::= "ref(" sql-str ")""#.to_owned());
     rules.push(r#"at-expr ::= "at(" at-temporal-lit ")""#.to_owned());
     rules.push(r#"bool-lit ::= "true" | "false""#.to_owned());
-    rules.push(r#"contact-point-kind ::= "'phone'" | "'email'" | "'address'" | "'url'" | "'handle'" | "'social'" | "'im'""#.to_owned());
     rules.push(r#"cmp-eq ::= " = " | " != ""#.to_owned());
     rules.push(r#"cmp-ord ::= " = " | " != " | " < " | " <= " | " > " | " >= ""#.to_owned());
 
@@ -239,6 +226,7 @@ pub fn compile_gbnf_with_prev(
         let sel_cols = build_select_cols_rule(table);
         let where_rules = build_where_rules(
             table,
+            lexed,
             &mut enum_pool,
             focus_kind,
             matches,
@@ -364,8 +352,22 @@ pub fn compile_gbnf_with_prev(
                 if let FieldType::Enum(vals) = &f.field_type
                     && !vals.is_empty()
                 {
-                    let erule = format!("aenum-{idx}-{f_idx}");
-                    let alts: Vec<String> = vals.iter().map(|v| gbnf_str(v)).collect();
+                    let contact = card.op == "person.save_contact_point" && f.name == "kind";
+                    let erule = if contact {
+                        "contact-point-kind".to_owned()
+                    } else {
+                        format!("aenum-{idx}-{f_idx}")
+                    };
+                    let alts: Vec<String> = vals
+                        .iter()
+                        .map(|v| {
+                            if contact {
+                                gbnf_str(&format!("'{v}'"))
+                            } else {
+                                gbnf_str(v)
+                            }
+                        })
+                        .collect();
                     rules.push(format!("{erule} ::= {}", alts.join(" | ")));
                 }
             }
@@ -590,8 +592,18 @@ fn push_eval_expr_rules(suffix: &str, regs: &[&str], rules: &mut Vec<String>) {
     ));
 }
 
+fn field_numbers(lexed: &LexedTurn, name: &str) -> String {
+    let values: Vec<_> = lexed.converted_numbers(name).map(gbnf_str).collect();
+    if values.is_empty() {
+        "num-lit".to_owned()
+    } else {
+        format!("(num-lit | {})", values.join(" | "))
+    }
+}
+
 fn build_where_rules(
     table: &crate::schema::TableDef,
+    lexed: &LexedTurn,
     enum_pool: &mut BTreeSet<(String, Vec<String>)>,
     focus_kind: Option<&str>,
     matches: &[VaultMatch],
@@ -604,15 +616,13 @@ fn build_where_rules(
         atoms.push("\"during(\" during-lit \")\"".to_owned());
     }
     if table.searchable {
-        let about_handles = matching_handles_with_prev(matches, prev_results, |mk| {
-            about_accepts(&table.kind_id, mk)
-        });
+        let about_handles =
+            matching_handles_with_prev(matches, prev_results, |mk| about_accepts(&table.name, mk));
         let about_rule = pools.intern_about(about_handles);
         let tbl_handles = matching_handles_with_prev(matches, prev_results, |mk| {
-            table.kind_id == "vault" || kind_matches(mk, &table.kind_id)
+            table.name == "vault" || mk == table.name
         });
-        let tbl_allow_it = focus_kind
-            .is_some_and(|fk| table.kind_id == "vault" || kind_matches(fk, &table.kind_id));
+        let tbl_allow_it = focus_kind.is_some_and(|fk| table.name == "vault" || fk == table.name);
         let tbl_ref_rule = pools.intern_ref(tbl_handles, tbl_allow_it);
         atoms.push(format!("\"about(\" {about_rule} \")\""));
         atoms.push(format!("\"NOT about(\" {about_rule} \")\""));
@@ -642,7 +652,11 @@ fn build_where_rules(
                 atoms.push(format!("{} cmp-ord money-lit", gbnf_str(&col.name)));
             }
             ColType::Number => {
-                atoms.push(format!("{} cmp-ord num-lit", gbnf_str(&col.name)));
+                atoms.push(format!(
+                    "{} cmp-ord {}",
+                    gbnf_str(&col.name),
+                    field_numbers(lexed, &col.name)
+                ));
             }
             ColType::Text => {
                 atoms.push(format!("{} cmp-eq sql-str", gbnf_str(&col.name)));
@@ -652,10 +666,12 @@ fn build_where_rules(
                 ));
             }
             ColType::LinkRef(target_kind) => {
-                let link_handles = matching_handles_with_prev(matches, prev_results, |mk| {
-                    kind_matches(mk, target_kind)
-                });
-                let link_allow_it = focus_kind.is_some_and(|fk| kind_matches(fk, target_kind));
+                let accepts = |kind: &str| {
+                    kind == target_kind
+                        || (table.name == "task" && col.name == "parent_id" && kind == "task_list")
+                };
+                let link_handles = matching_handles_with_prev(matches, prev_results, accepts);
+                let link_allow_it = focus_kind.is_some_and(accepts);
                 let link_ref_rule = pools.intern_ref(link_handles, link_allow_it);
                 atoms.push(format!("{} \" = \" {link_ref_rule}", gbnf_str(&col.name)));
                 atoms.push(format!(
@@ -700,8 +716,10 @@ fn build_do_rule_indexed(
         return;
     }
 
+    let argument_rule = argument_rule(&card.op);
     let mut req_parts = Vec::new();
     let mut opt_parts = Vec::new();
+    let mut standalone = None;
     for (f_idx, f) in card.fields.iter().enumerate() {
         let val_rule = do_field_value_rule(
             &card.op,
@@ -717,58 +735,63 @@ fn build_do_rule_indexed(
             pools,
         );
         let pair = format!("{} \"=\" {val_rule}", gbnf_str(&f.name));
+        if matches!(argument_rule, ArgumentRule::Standalone(key) if f.name == key) {
+            standalone = Some(pair.clone());
+        }
         if f.required {
             req_parts.push(pair);
         } else {
-            opt_parts.push(pair);
+            opt_parts.push((f.name.as_str(), pair));
         }
     }
 
-    let opt_head = if opt_parts.is_empty() {
-        None
-    } else {
-        for j in (0..opt_parts.len()).rev() {
-            let opt_rule = format!("{rule_name}-opt-{j}");
-            if j + 1 == opt_parts.len() {
-                rules.push(format!("{opt_rule} ::= {}", opt_parts[j]));
+    let mut suffix = None;
+    let mut needed = None;
+    for (j, (key, pair)) in opt_parts.iter().enumerate().rev() {
+        let choice = match &suffix {
+            Some(rest) => format!("{pair} (\", \" {rest})?"),
+            None => pair.clone(),
+        };
+        if let ArgumentRule::AtLeastOne(keys) = argument_rule {
+            let branch = if keys.contains(key) {
+                Some(choice.clone())
             } else {
-                let next_rule = format!("{rule_name}-opt-{}", j + 1);
-                rules.push(format!(
-                    "{opt_rule} ::= {} (\", \" {next_rule})? | {next_rule}",
-                    opt_parts[j]
-                ));
+                needed.as_ref().map(|next| format!("{pair} \", \" {next}"))
+            };
+            if let Some(branch) = branch {
+                let rule = format!("{rule_name}-need-{j}");
+                let either = match &needed {
+                    Some(next) => format!("{branch} | {next}"),
+                    None => branch,
+                };
+                rules.push(format!("{rule} ::= {either}"));
+                needed = Some(rule);
             }
         }
-        Some(format!("{rule_name}-opt-0"))
-    };
+        let rule = format!("{rule_name}-opt-{j}");
+        let either = match &suffix {
+            Some(next) => format!("{choice} | {next}"),
+            None => choice,
+        };
+        rules.push(format!("{rule} ::= {either}"));
+        suffix = Some(rule);
+    }
 
     let open = gbnf_str(&format!("{}(", card.op));
-    let body = match (req_parts.is_empty(), opt_head) {
-        (true, None) => String::new(),
-        (true, Some(opt)) => format!("({opt})?"),
-        (false, None) => {
-            let req_seq = req_parts.join(" \", \" ");
-            if card.op == "task.add" {
-                format!("({req_seq} | \"due=\" at-expr)")
-            } else {
-                req_seq
-            }
-        }
-        (false, Some(opt)) => {
-            let req_seq = req_parts.join(" \", \" ");
-            if card.op == "task.add" {
-                format!("({req_seq} (\", \" {opt})? | \"due=\" at-expr)")
-            } else {
-                format!("{req_seq} (\", \" {opt})?")
-            }
-        }
-    };
-
-    if body.is_empty() {
-        rules.push(format!("{rule_name} ::= {open} \")\""));
-    } else {
-        rules.push(format!("{rule_name} ::= {open} {body} \")\""));
+    let mut body = req_parts.join(" \", \" ");
+    if let Some(needed) = needed {
+        body = format!("{body} \", \" {needed}");
+    } else if let Some(suffix) = suffix {
+        body = if body.is_empty() {
+            format!("({suffix})?")
+        } else {
+            format!("{body} (\", \" {suffix})?")
+        };
     }
+    if let Some(alternative) = standalone {
+        body = format!("({body} | {alternative})");
+    }
+    rules.push(format!("{rule_name} ::= {open} {body} \")\""));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -785,8 +808,8 @@ fn do_field_value_rule(
     prev_results: &[VaultMatch],
     pools: &mut HandlePools,
 ) -> String {
-    if field.name == "shift" {
-        return "interval-lit".to_owned();
+    if centraid_domain::chat::accepts_interval(op, &field.name) {
+        return "(at-expr | interval-lit)".to_owned();
     }
     if field.name == "items" && matches!(field.field_type, FieldType::Set) {
         return "str-list".to_owned();
@@ -804,7 +827,7 @@ fn do_field_value_rule(
         }
         FieldType::Date => "at-expr".to_owned(),
         FieldType::Money => "money-lit".to_owned(),
-        FieldType::Number => "num-lit".to_owned(),
+        FieldType::Number => field_numbers(lexed, &field.name),
         FieldType::Bool => "bool-lit".to_owned(),
         FieldType::Text => "sql-str".to_owned(),
         FieldType::Phone => {
@@ -903,7 +926,7 @@ mod tests {
         ];
         let gbnf = compile_gbnf(schema, &lexed, &[], None, &matches);
         assert!(gbnf.contains("root ::="));
-        assert!(gbnf.contains("select-tasks ::="));
+        assert!(gbnf.contains("select-task ::="));
         assert!(gbnf.contains("eval-stmt ::="));
         assert!(gbnf.contains("do-call ::="));
         assert!(gbnf.contains("temporal-lit ::="));
@@ -923,7 +946,7 @@ mod tests {
             "{gbnf}"
         );
         assert!(gbnf.contains(r#""kind" "=" contact-point-kind"#), "{gbnf}");
-        assert!(gbnf.contains(r#""parts" "=" sql-str"#), "{gbnf}");
+        assert!(gbnf.contains(r#""splits" "=" sql-str"#), "{gbnf}");
     }
 
     #[test]
@@ -977,5 +1000,91 @@ mod tests {
         let no_prev = compile_gbnf(schema, &lexed, &[], None, &[]);
         assert!(!no_prev.contains("\"$prev\""), "{no_prev}");
         assert!(!no_prev.contains("\"@r1\""), "{no_prev}");
+    }
+
+    #[test]
+    fn read_and_write_numbers_use_only_conversions_for_the_current_field() {
+        let lexed = LexedTurn::extract("ran 5 km in 25 min", &[], None);
+        let grammar = compile_gbnf(AssistSchema::compiled(), &lexed, &[], None, &[]);
+        for (field, value) in [("distance_m", "5000"), ("moving_s", "1500")] {
+            for operator in [r#""=""#, "cmp-ord"] {
+                let expected = format!(r#""{field}" {operator} (num-lit | "{value}")"#);
+                assert!(grammar.contains(&expected), "{expected}");
+            }
+            let numbers = grammar
+                .lines()
+                .find(|line| line.starts_with("num-lit ::="))
+                .unwrap();
+            assert!(!numbers.contains(value));
+        }
+    }
+
+    #[test]
+    fn grammar_keeps_each_write_inside_its_field_set() {
+        let schema = AssistSchema::compiled();
+        let lexed = LexedTurn::extract("change a reminder", &[], None);
+        let grammar = compile_gbnf(schema, &lexed, &[], None, &[]);
+        let lines_for = |op: &str| {
+            let open = format!(" ::= \"{op}(\"");
+            let rule = grammar
+                .lines()
+                .find_map(|line| line.split_once(&open).map(|(head, _)| head))
+                .unwrap();
+            grammar
+                .lines()
+                .filter(|line| {
+                    line.strip_prefix(rule)
+                        .is_some_and(|s| s.starts_with(" ::=") || s.starts_with('-'))
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        for (table, key) in [
+            ("account", "balance"),
+            ("budget", "spent"),
+            ("budget", "remaining"),
+            ("transaction", "transfer"),
+            ("task", "repeating"),
+            ("event", "repeating"),
+            ("person", "last_touch_at"),
+        ] {
+            assert!(build_select_cols_rule(schema.table(table).unwrap()).contains(&gbnf_str(key)));
+            let mut checked = 0;
+            for card in schema
+                .actions
+                .iter()
+                .filter(|a| a.op.split_once('.').is_some_and(|(kind, _)| kind == table))
+            {
+                assert!(
+                    !lines_for(&card.op).contains(&format!("{} \"=\"", gbnf_str(key))),
+                    "{}.{key}",
+                    card.op
+                );
+                checked += 1;
+            }
+            assert!(checked > 0, "{table}");
+        }
+        for op in ["transaction.add", "transaction.edit"] {
+            assert!(lines_for(op).contains(r#""flow" "=""#));
+        }
+        for action in &schema.actions {
+            let own = lines_for(&action.op);
+            for field in &action.fields {
+                assert!(
+                    own.contains(&format!("{} \"=\"", gbnf_str(&field.name))),
+                    "{}.{}",
+                    action.op,
+                    field.name
+                );
+            }
+        }
+        assert!(!lines_for("note.edit").contains("\"body\""));
+        assert!(lines_for("note.add").contains("\"body\""));
+        assert!(!lines_for("task.add").contains("\"shift\""));
+        assert!(!lines_for("task.edit").contains("\"shift\""));
+        assert!(!lines_for("task.add").contains("interval-lit"));
+        assert!(lines_for("task.edit").contains("interval-lit"));
+        assert!(lines_for("event.edit").contains("interval-lit"));
+        assert!(lines_for("budget.set").contains("-need-"));
     }
 }

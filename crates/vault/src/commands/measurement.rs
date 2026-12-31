@@ -14,7 +14,7 @@
 //! figure and the unit it is kept in. No list of metrics, and no match on one, decides a shape here;
 //! the table's own key refuses a metric that is not a daily total.
 //!
-//! - **Written by hand** (`measurement.log`, `measurement.clear`): allowed while a health store is
+//! - **Written by hand** (`measurement.add`, `measurement.clear`): allowed while a health store is
 //!   followed. A figure typed over a store's day is an override: `value` differs from `stated`,
 //!   what the store last said, and the next read keeps it. `measurement.clear` on a store's day
 //!   puts `value` back to `stated`; on a hand-only figure it deletes the row.
@@ -699,7 +699,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
             clear,
         ),
         CommandDefinition::plain(
-            "measurement.log",
+            "measurement.add",
             "measurement",
             r#"{
           "type": "object",

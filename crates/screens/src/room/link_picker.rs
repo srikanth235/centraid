@@ -285,7 +285,7 @@ fn named_in(kind: &str) -> String {
         "task" => shared::link_in_reminder(EN),
         "touch" => shared::link_in_touch(EN),
         "workout" => shared::link_in_workout(EN),
-        "txn" => shared::link_in_payment(EN),
+        "transaction" => shared::link_in_payment(EN),
         "document" => shared::link_in_document(EN),
         _ => shared::link_in_note(EN),
     }
@@ -302,7 +302,7 @@ pub(super) fn kind_word(kind: &str) -> String {
         "event" => shared::link_kind_event(EN),
         "photo" => shared::link_kind_photo(EN),
         "task" => shared::link_kind_task(EN),
-        "transaction" | "txn" => shared::link_kind_transaction(EN),
+        "transaction" => shared::link_kind_transaction(EN),
         "workout" => shared::link_kind_workout(EN),
         "locker_item" => shared::link_kind_locker_item(EN),
         "touch" => shared::link_kind_touch(EN),

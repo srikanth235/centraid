@@ -33,7 +33,7 @@ pub(in crate::assist) fn fields(
     };
     let offered: &[&str] = match card.command.as_str() {
         "task.add" => &["due", "parent_id"],
-        "txn.add" => &["category_id"],
+        "transaction.add" => &["category_id"],
         _ => &[],
     };
     for field in &card.fields {
@@ -52,7 +52,24 @@ pub(in crate::assist) fn fields(
             _ if raw.is_empty() => empty(name),
             wire::AssistFieldKind::Moment => say::opening(&change::day_of(cx, &raw)),
             wire::AssistFieldKind::Choice => facts::name_of(reads, &raw).unwrap_or_default(),
-            _ if field.field_type == FieldType::Money => amount(&raw).unwrap_or(raw.clone()),
+            _ if field.field_type == FieldType::Money => {
+                let slot = |name: &str| call.slots.get(name).and_then(text);
+                let code = slot("currency").or_else(|| {
+                    reads
+                        .rows(
+                            &money::CURRENCY_OF,
+                            &Args::new()
+                                .text("account", slot("account_id").unwrap_or_default())
+                                .text("id", slot("id").unwrap_or_default()),
+                        )
+                        .into_iter()
+                        .next()
+                        .map(|row| row.currency)
+                });
+                code.as_deref()
+                    .and_then(|code| super::super::changes::decimal_text(&raw, code))
+                    .unwrap_or_else(|| raw.clone())
+            }
             _ => raw.clone(),
         };
         if said.is_empty() {
@@ -200,21 +217,11 @@ pub(super) fn label(name: &str) -> String {
         "calendar_id" => words::reply_label_calendar(),
         "location" | "location_name" | "place_id" => words::reply_label_place(),
         _ => {
-            let plain = name
-                .trim_end_matches("_id")
-                .trim_end_matches("_minor")
-                .replace('_', " ");
+            let plain = name.trim_end_matches("_id").replace('_', " ");
             return say::opening(&plain);
         }
     }
     .to_owned()
-}
-
-fn amount(raw: &str) -> Option<String> {
-    let (amount, currency) = raw.split_once(' ')?;
-    let exponent = u32::from(centraid_domain::money::minor_units(currency));
-    let minor = centraid_domain::money::parse_signed(amount, exponent, "en")?;
-    Some(say::money(minor, currency))
 }
 
 fn text(value: &SlotValue) -> Option<String> {

@@ -101,30 +101,34 @@ fn needs_owner_confirmation(command: &str, action_name: &str) -> bool {
 
 fn app_for_prefix(prefix: &str) -> &'static str {
     match prefix {
-        "task" | "list" | "reminders" => "reminders",
+        "task" | "task_list" | "reminders" => "reminders",
         "event" | "occurrence" | "calendar" => "calendar",
         "person" | "people" => "people",
         "note" | "notebook" | "notes" => "notes",
         "doc" | "document" | "docs" => "docs",
-        "txn" | "transaction" | "category" | "rule" | "account" | "budget" | "checkpoint"
-        | "money" => "money",
-        "health" | "workout" | "measurement" | "daily_figure" | "health_entry" => "health",
+        "transaction" | "category" | "rule" | "account" | "budget" | "checkpoint" | "money" => {
+            "money"
+        }
+        "health" | "workout" | "measurement" | "health_entry" => "health",
         "asset" | "album" | "photo" | "photos" => "photos",
         _ => "",
     }
 }
 
-fn paired_undo(app: &str, command: &str, entity_id: &str) -> wire::AssistUndo {
-    if matches!(command, "rule.edit" | "rule.delete") {
+fn declared_action(op: &str) -> Option<&'static centraid_domain::ActionDecl> {
+    centraid_domain::ACTIONS
+        .iter()
+        .find(|decl| decl.name() == op)
+}
+
+fn paired_undo(app: &str, action: &str, entity_id: &str) -> wire::AssistUndo {
+    if matches!(action, "rule.edit" | "rule.delete") {
         return wire::AssistUndo::default();
     }
-    let pair = centraid_domain::ACTIONS
-        .iter()
-        .find(|a| a.command == command)
-        .and_then(|decl| match decl.inverse {
-            centraid_domain::action::Inverse::Pair(name) => Some(name),
-            _ => None,
-        });
+    let pair = declared_action(action).and_then(|decl| match decl.inverse {
+        centraid_domain::action::Inverse::Pair(name) => Some(name),
+        _ => None,
+    });
     match pair {
         Some(name) if !entity_id.is_empty() => wire::AssistUndo {
             app: app.to_owned(),
@@ -141,21 +145,15 @@ fn paired_undo(app: &str, command: &str, entity_id: &str) -> wire::AssistUndo {
 }
 
 pub(super) fn resolve_op(op: &str) -> (&'static str, String, String) {
-    let canonical_op = op
-        .strip_prefix("transaction.")
-        .map(|rest| format!("txn.{rest}"));
-    if let Some(decl) = centraid_domain::ACTIONS.iter().find(|a| {
-        a.command == op
-            || canonical_op.as_deref() == Some(a.command)
-            || a.name() == op
-            || canonical_op.as_deref() == Some(a.name().as_str())
-    }) {
-        let app = app_for_prefix(decl.kind);
-        return (app, decl.name().to_owned(), decl.command.to_owned());
+    if let Some(decl) = declared_action(op) {
+        return (
+            app_for_prefix(decl.kind),
+            decl.name(),
+            decl.command.to_owned(),
+        );
     }
-    let resolved = canonical_op.unwrap_or_else(|| op.to_owned());
-    let app = app_for_prefix(resolved.split('.').next().unwrap_or_default());
-    (app, String::new(), resolved)
+    let app = app_for_prefix(op.split('.').next().unwrap_or_default());
+    (app, String::new(), op.to_owned())
 }
 
 fn slot_text(slots: &BTreeMap<String, SlotValue>, key: &str) -> Option<String> {
@@ -215,7 +213,7 @@ pub(super) fn proposal_to_wire(
             .or_else(|| slot_text(&call.slots, "starts"))
             .unwrap_or_default();
         let named = if kind == "entity" { "item" } else { &kind };
-        let summary = step_phrase(&command, &verb, named, &title);
+        let summary = step_phrase(&command, &verb, named, &title, &call.slots);
         verbs.push(verb.clone());
         steps.push(wire::AssistPendingStep {
             verb,
@@ -288,10 +286,7 @@ fn touch_people_named(conn: &centraid_vault::rusqlite::Connection, touch_id: &st
 }
 
 fn human_kind_label(kind: &str) -> String {
-    match kind {
-        "txn" => "transaction".to_owned(),
-        other => other.replace('_', " "),
-    }
+    kind.replace('_', " ")
 }
 
 fn non_locker_trash_kinds() -> Vec<String> {
@@ -301,55 +296,6 @@ fn non_locker_trash_kinds() -> Vec<String> {
         .filter(|k| k.has_trash() && *k != centraid_vault::model::Kind::LockerItem)
         .map(|k| k.as_str().to_owned())
         .collect()
-}
-
-fn map_empty_trash_kind(raw: &str) -> Result<Vec<&'static str>, CheckError> {
-    let norm = raw.trim().to_ascii_lowercase().replace(['-', ' '], "_");
-    match norm.as_str() {
-        "" | "all" | "everything" | "trash" | "bin" | "rubbish" => Ok(Vec::new()),
-        "locker" | "locker_item" | "locker_items" => Err(CheckError::Other(
-            "Locker changes must be made in Locker.".to_owned(),
-        )),
-        "note" | "notes" => Ok(vec!["note"]),
-        "task" | "tasks" | "reminder" | "reminders" | "todo" | "todos" => Ok(vec!["task"]),
-        "document" | "documents" | "doc" | "docs" | "file" | "files" => Ok(vec!["document"]),
-        "photo" | "photos" | "picture" | "pictures" => Ok(vec!["photo"]),
-        "person" | "people" | "contact" | "contacts" => Ok(vec!["person"]),
-        "txn" | "txns" | "transaction" | "transactions" | "payment" | "payments" => Ok(vec!["txn"]),
-        "account" | "accounts" => Ok(vec!["account"]),
-        "album" | "albums" => Ok(vec!["album"]),
-        "folder" | "folders" => Ok(vec!["folder"]),
-        "notebook" | "notebooks" => Ok(vec!["notebook"]),
-        "list" => Ok(vec!["list"]),
-        "lists" => Ok(vec!["list", "task_list"]),
-        "task_list" | "task_lists" => Ok(vec!["task_list"]),
-        "container" | "containers" => Ok(vec![
-            "notebook",
-            "folder",
-            "album",
-            "list",
-            "task_list",
-            "calendar",
-        ]),
-        "event" | "events" => Ok(vec!["event"]),
-        "place" | "places" => Ok(vec!["place"]),
-        "workout" | "workouts" => Ok(vec!["workout"]),
-        "touch" | "touches" => Ok(vec!["touch"]),
-        "calendar" | "calendars" => Ok(vec!["calendar"]),
-        "thread" | "threads" | "chat" | "chats" => Ok(vec!["thread"]),
-        "reading" | "readings" => Ok(vec!["reading"]),
-        other => match centraid_vault::model::Kind::parse(other) {
-            Some(k) if k.has_trash() => Ok(vec![k.as_str()]),
-            Some(k) => Err(CheckError::Other(format!(
-                "a {} has no trash to empty",
-                k.noun()
-            ))),
-            None => Err(CheckError::Other(format!(
-                "`{}` is not a kind of thing in this vault",
-                raw.trim()
-            ))),
-        },
-    }
 }
 
 fn today_iso(tz: &str, now_ms: i64) -> Result<String, CheckError> {
@@ -432,7 +378,7 @@ fn entity_context_line(
 ) -> Option<String> {
     let id_bytes = centraid_vault::id::try_parse_id_bytes(id)?;
     match kind {
-        "transaction" | "txn" => {
+        "transaction" => {
             let q = centraid_domain::chat_query::txn_context(id_bytes.to_vec());
             let (minor, currency, posted_on, account_title): (i64, String, String, String) = conn
                 .query_row(
@@ -481,43 +427,66 @@ fn entity_context_line(
     }
 }
 
+struct RecurringEvent {
+    rule: String,
+    starts: String,
+    timing: String,
+    zone: Option<String>,
+}
+
 fn event_rule_row(
     conn: &centraid_vault::rusqlite::Connection,
     id: &str,
-) -> Option<(String, String, String, Option<String>)> {
-    let id_bytes = centraid_vault::id::try_parse_id_bytes(id)?;
-    let q = centraid_domain::chat_query::event_rule(id_bytes.to_vec());
-    let (rule, starts, timing, zone): (Option<String>, String, String, Option<String>) = conn
+) -> centraid_vault::Result<Option<RecurringEvent>> {
+    let q =
+        centraid_domain::chat_query::event_rule(centraid_vault::id::parse_id_bytes(id)?.to_vec());
+    let row = conn
         .query_row(
             &q.sql,
             centraid_vault::rusqlite::params_from_iter(super::query::values(&q.binds)),
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| {
+                let Some(rule) = r
+                    .get::<_, Option<String>>(0)?
+                    .filter(|s| !s.trim().is_empty())
+                else {
+                    return Ok(None);
+                };
+                Ok(Some(RecurringEvent {
+                    rule,
+                    starts: r.get(1)?,
+                    timing: r.get(2)?,
+                    zone: r.get(3)?,
+                }))
+            },
         )
-        .ok()?;
-    let rule = rule.filter(|r| !r.trim().is_empty())?;
-    Some((rule, starts, timing, zone))
+        .optional()?;
+    Ok(row.flatten())
 }
 
 fn resolve_event_occurrence_start(
-    conn: &centraid_vault::rusqlite::Connection,
-    id: &str,
+    series: &RecurringEvent,
     occ_day: &str,
-) -> Result<Option<String>, CheckError> {
-    let Some((rule, starts, timing, zone_name)) = event_rule_row(conn, id) else {
-        return Ok(None);
-    };
-    let semantics = centraid_vault::time::recurrence::Semantics::from_stored(Some(&timing));
+) -> Result<String, CheckError> {
+    let semantics = centraid_vault::time::recurrence::Semantics::from_stored(Some(&series.timing));
     let Some((from, to)) = centraid_vault::time::occurrence::search_window(occ_day, 2) else {
         return Err(CheckError::Other(format!(
             "Couldn't check occurrences on {occ_day}."
         )));
     };
-    let zone = zone_name
+    let zone = series
+        .zone
         .as_deref()
-        .and_then(|name| centraid_vault::time::zone::FireZone::named(name).ok());
-    let mut input = centraid_vault::time::recurrence::ExpandInput::new(&rule, &starts, &from, &to)
-        .with_semantics(semantics)
-        .at_most(16);
+        .map(centraid_vault::time::zone::FireZone::named)
+        .transpose()
+        .map_err(|_| CheckError::Other("Check this event’s time zone in Calendar.".to_owned()))?;
+    let mut input = centraid_vault::time::recurrence::ExpandInput::new(
+        &series.rule,
+        &series.starts,
+        &from,
+        &to,
+    )
+    .with_semantics(semantics)
+    .at_most(16);
     input.zone = zone.as_ref();
     let hit = centraid_vault::time::recurrence::expand(&input)
         .into_iter()
@@ -538,7 +507,7 @@ fn resolve_event_occurrence_start(
             occ.wall_start.chars().take(10).collect()
         }
     };
-    Ok(Some(key))
+    Ok(key)
 }
 
 fn owner_person_of_child(
@@ -582,7 +551,13 @@ fn owner_person_of_child(
 }
 
 /// What a step does, in words: never a command's own name.
-fn step_phrase(command: &str, verb: &str, kind: &str, title: &str) -> String {
+fn step_phrase(
+    command: &str,
+    verb: &str,
+    kind: &str,
+    title: &str,
+    slots: &BTreeMap<String, SlotValue>,
+) -> String {
     let quoted = if title.is_empty() {
         String::new()
     } else {
@@ -599,11 +574,11 @@ fn step_phrase(command: &str, verb: &str, kind: &str, title: &str) -> String {
         "entity.purge" if title.is_empty() => "permanently delete".to_owned(),
         "entity.purge" => format!("permanently delete{quoted}"),
         "entity.trash" if title.is_empty() => "move to Trash".to_owned(),
-        "touch.log" if title.is_empty() => "log a catch-up".to_owned(),
-        "touch.log" => format!("log a catch-up with {title}"),
+        "touch.add" if title.is_empty() => "log a catch-up".to_owned(),
+        "touch.add" => format!("log a catch-up with {title}"),
         "touch.edit" if title.is_empty() => "edit a catch-up".to_owned(),
         "touch.edit" => format!("edit the catch-up with {title}"),
-        "measurement.log" | "reading.add" => format!("log {figure}"),
+        "measurement.add" | "reading.add" => format!("log {figure}"),
         "measurement.clear" => format!("clear {figure}"),
         "reading.edit" => format!("edit {figure}"),
         "person.save_contact_point" => format!("save contact details for {person}"),
@@ -621,12 +596,24 @@ fn step_phrase(command: &str, verb: &str, kind: &str, title: &str) -> String {
         "event.respond" => format!("reply to event{quoted}"),
         "event.edit_occurrence" => format!("edit one day of event{quoted}"),
         "event.split" => format!("edit this and later days of event{quoted}"),
+        "budget.set" if slots.contains_key("carry") && !slots.contains_key("amount") => {
+            format!("set budget rollover{quoted}")
+        }
         "budget.set" => format!("set budget{quoted}"),
-        "budget.set_carry" => format!("set budget rollover{quoted}"),
-        "checkpoint.record" => format!("record balance{quoted}"),
-        "account.set_opening" => format!("set opening balance{quoted}"),
-        "txn.link_transfer" => format!("mark as a transfer{quoted}"),
-        "txn.unlink_transfer" => format!("unmark the transfer{quoted}"),
+        "checkpoint.add" => format!("record balance{quoted}"),
+        "account.edit"
+            if slots.contains_key("opening")
+                && slots.keys().all(|key| {
+                    matches!(
+                        key.as_str(),
+                        "id" | "opening" | "opening_on" | "opening_owed"
+                    )
+                }) =>
+        {
+            format!("set opening balance{quoted}")
+        }
+        "transaction.link_transfer" => format!("mark as a transfer{quoted}"),
+        "transaction.unlink_transfer" => format!("unmark the transfer{quoted}"),
         _ => format!(
             "{} {}{quoted}",
             verb.replace('_', " "),
@@ -758,6 +745,11 @@ impl CoreDoor {
                 )));
             }
             let (app, mut action_name, mut command) = resolve_op(&call.op);
+            if action_name.is_empty() && command != "history.restore_many" {
+                return Ok(Some(CheckError::Other(
+                    "Choose an available action.".to_owned(),
+                )));
+            }
             if needs_owner_confirmation(&command, &action_name) {
                 return Ok(Some(CheckError::Other(
                     "This action requires owner confirmation in its app.".to_owned(),
@@ -851,82 +843,55 @@ impl CoreDoor {
             let mut occ_rewrite: Option<(&'static str, String)> = None;
             let mut cancels_whole_series = false;
             if matches!(command.as_str(), "event.cancel" | "event.edit") {
-                let occ_date = input_map.remove("occurrence_date").and_then(|v| {
-                    v.as_str()
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned)
-                });
-                let event_id = input_map
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-                    .unwrap_or_default();
-                let is_recurring =
-                    !event_id.is_empty() && event_rule_row(outer.connection(), &event_id).is_some();
-                if is_recurring {
-                    if let Some(occ_day) = occ_date.as_deref().filter(|d| is_iso_day(d))
-                        && (command == "event.cancel" || !input_map.contains_key("rule"))
-                    {
-                        let orig = match resolve_event_occurrence_start(
-                            outer.connection(),
-                            &event_id,
-                            occ_day,
-                        ) {
-                            Ok(Some(key)) => key,
-                            Ok(None) => String::new(),
+                let date = input_map.remove("occurrence_date");
+                if let Some(id) = input_map.get("id").and_then(Value::as_str)
+                    && let Some(series) = event_rule_row(outer.connection(), id)?
+                {
+                    let cancel = command == "event.cancel";
+                    if let Some(value) = date {
+                        let Some(day) = value.as_str().map(str::trim).filter(|day| is_iso_day(day))
+                        else {
+                            return Ok(Some(CheckError::Other(
+                                "Which occurrence should I change?".to_owned(),
+                            )));
+                        };
+                        let allowed = if cancel {
+                            input_map
+                                .keys()
+                                .all(|key| matches!(key.as_str(), "id" | "expected_rev"))
+                        } else {
+                            let target = declared_action("event.edit_occurrence");
+                            let source = declared_action("event.edit");
+                            input_map.keys().all(|key| {
+                                [source, target].into_iter().all(|decl| {
+                                    decl.is_some_and(|d| {
+                                        d.input.iter().any(|f| f.name == key && !f.screen)
+                                    })
+                                })
+                            })
+                        };
+                        if !allowed {
+                            return Ok(Some(CheckError::Other(
+                                "That change would affect the whole series. Do you want to change every occurrence?".to_owned(),
+                            )));
+                        }
+                        let original = match resolve_event_occurrence_start(&series, day) {
+                            Ok(key) => key,
                             Err(err) => return Ok(Some(err)),
                         };
-                        if !orig.is_empty() {
-                            let formatted_day = super::said::Said::human_iso_date(occ_day)
-                                .unwrap_or_else(|| occ_day.to_owned());
-                            let was_cancel = command == "event.cancel";
-                            if was_cancel {
-                                command = "event.edit_occurrence".to_owned();
-                                action_name = "edit_occurrence".to_owned();
-                                let kept_rev = input_map.get("expected_rev").cloned();
-                                input_map.clear();
-                                input_map.insert("id".to_owned(), Value::String(event_id));
-                                input_map.insert("original_start".to_owned(), Value::String(orig));
-                                input_map
-                                    .insert("action".to_owned(), Value::String("skip".to_owned()));
-                                if let Some(rev) = kept_rev {
-                                    input_map.insert("expected_rev".to_owned(), rev);
-                                }
-                                occ_rewrite = Some(("cancel", formatted_day));
-                            } else {
-                                const ALLOWED: &[&str] = &[
-                                    "id",
-                                    "title",
-                                    "description",
-                                    "starts",
-                                    "ends",
-                                    "timing",
-                                    "zone",
-                                    "url",
-                                    "conference_url",
-                                    "location",
-                                    "lat",
-                                    "lon",
-                                    "place_id",
-                                    "expected_rev",
-                                ];
-                                let can_override =
-                                    input_map.keys().all(|k| ALLOWED.contains(&k.as_str()));
-                                if can_override {
-                                    command = "event.edit_occurrence".to_owned();
-                                    action_name = "edit_occurrence".to_owned();
-                                    input_map
-                                        .insert("original_start".to_owned(), Value::String(orig));
-                                    input_map.insert(
-                                        "action".to_owned(),
-                                        Value::String("override".to_owned()),
-                                    );
-                                    occ_rewrite = Some(("edit", formatted_day));
-                                }
-                            }
-                        }
-                    } else if command == "event.cancel" {
+                        let label = super::said::Said::human_iso_date(day)
+                            .unwrap_or_else(|| day.to_owned());
+                        let (verb, action) = if cancel {
+                            ("cancel", "skip")
+                        } else {
+                            ("edit", "override")
+                        };
+                        command = "event.edit_occurrence".to_owned();
+                        action_name.clone_from(&command);
+                        input_map.insert("original_start".to_owned(), Value::String(original));
+                        input_map.insert("action".to_owned(), Value::String(action.to_owned()));
+                        occ_rewrite = Some((verb, label));
+                    } else if cancel {
                         cancels_whole_series = true;
                     }
                 }
@@ -947,18 +912,32 @@ impl CoreDoor {
                 pre_images.insert(target_id.to_owned(), digest);
             }
 
-            let is_create = mints_id(&command);
+            let is_create = mints_id(&action_name);
             if is_create && let Some(Value::String(title)) = input_map.get_mut("title") {
                 *title = super::reply::opening(title);
             }
             let mut resolved_call = call.clone();
             if matches!(mode, ExecutionMode::Preview { .. }) {
+                if command == "touch.edit"
+                    && input_map.get("append").and_then(Value::as_bool) == Some(true)
+                    && !input_map.contains_key("expected_rev")
+                    && let Some(id) = input_map.get("id").and_then(Value::as_str)
+                {
+                    let rev = Value::from(centraid_vault::history::edit_version(
+                        outer.connection(),
+                        id,
+                    )?);
+                    resolved_call
+                        .slots
+                        .insert("expected_rev".to_owned(), SlotValue::Json(rev.clone()));
+                    input_map.insert("expected_rev".to_owned(), rev);
+                }
                 for key in ["account_id", "posted_on", "opening_on", "day"] {
                     let should_keep = match key {
                         "opening_on" => {
-                            matches!(command.as_str(), "account.add" | "account.set_opening")
+                            matches!(command.as_str(), "account.add" | "account.edit")
                         }
-                        "day" => command == "checkpoint.record",
+                        "day" => command == "checkpoint.add",
                         _ => true,
                     };
                     if should_keep
@@ -1049,16 +1028,16 @@ impl CoreDoor {
                         .get("id")
                         .and_then(Value::as_str)
                         .or(target_id_hint.as_deref())?;
-                    if command == "txn.split" {
+                    if command == "transaction.split" {
                         entity_context_line(
                             outer.connection(),
-                            "txn",
+                            "transaction",
                             target_id,
                             preview_said.as_ref(),
                         )
                     } else if command == "entity.trash"
                         && let Some(ent) = &pre_entity
-                        && matches!(ent.kind.as_str(), "transaction" | "txn" | "event" | "task")
+                        && matches!(ent.kind.as_str(), "transaction" | "event" | "task")
                     {
                         entity_context_line(
                             outer.connection(),
@@ -1209,10 +1188,10 @@ impl CoreDoor {
                         if is_primary_target && observed_title.is_empty() && title != "Item" {
                             observed_title = title.to_owned();
                         }
-                        let is_note_patch = command == "note.edit"
-                            && (call.slots.contains_key("append")
-                                || call.slots.contains_key("remove_item")
-                                || call.slots.contains_key("toggle_item"));
+                        let is_note_patch = matches!(
+                            command.as_str(),
+                            "note.append" | "note.remove_item" | "note.toggle_item"
+                        );
                         let skip_removed_dump = is_hard_delete_op && after.is_null();
                         if !is_note_patch && !skip_removed_dump {
                             let diff = super::changes::describe(&previous, &after);
@@ -1222,15 +1201,46 @@ impl CoreDoor {
                         }
                         Ok(())
                     })?;
-                    if command == "note.edit" {
-                        if let Some(SlotValue::Text(item)) = call.slots.get("append") {
-                            row_changes.push(format!("Adds to note: \"{}\"", item.trim()));
+                    if command == "transaction.split" {
+                        let splits = centraid_domain::read::door::run_on(
+                            outer.connection(),
+                            &centraid_domain::apps::money::TXN_SPLITS,
+                            &centraid_domain::read::Args::new().text("txn", &step_id),
+                        )
+                        .map_err(|error| {
+                            centraid_vault::VaultError::Invariant {
+                                context: error.to_string(),
+                            }
+                        })?;
+                        for split in splits.rows {
+                            row_changes.push(format!(
+                                "split: {} → {}",
+                                split.amount_minor,
+                                split.category_title.replace(['\r', '\n'], " ")
+                            ));
                         }
-                        if let Some(SlotValue::Text(item)) = call.slots.get("remove_item") {
-                            row_changes.push(format!("Removes from note: \"{}\"", item.trim()));
-                        }
-                        if let Some(SlotValue::Text(item)) = call.slots.get("toggle_item") {
-                            row_changes.push(format!("Toggles on note: \"{}\"", item.trim()));
+                    }
+                    let note_items =
+                        input_map
+                            .get("items")
+                            .and_then(Value::as_array)
+                            .map(|items| {
+                                items
+                                    .iter()
+                                    .filter_map(Value::as_str)
+                                    .map(str::trim)
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            });
+                    if let Some(item) = &note_items {
+                        let label = match command.as_str() {
+                            "note.append" => Some("Adds to note"),
+                            "note.remove_item" => Some("Removes from note"),
+                            "note.toggle_item" => Some("Toggles on note"),
+                            _ => None,
+                        };
+                        if let Some(label) = label {
+                            row_changes.push(format!("{label}: \"{item}\""));
                         }
                     }
                     if matches!(
@@ -1297,7 +1307,7 @@ impl CoreDoor {
                             "Permanently deletes from Trash (cannot be undone)".to_owned(),
                         );
                     }
-                    if command == "checkpoint.record"
+                    if command == "checkpoint.add"
                         && let Some(day) = input_map.get("day").and_then(Value::as_str)
                     {
                         let label = said
@@ -1537,7 +1547,7 @@ impl CoreDoor {
                         .map(super::said::Said::human_metric_title)
                         .or_else(|| merge_names.as_ref().map(|(_, into)| into.clone()))
                         .or_else(|| {
-                            matches!(command.as_str(), "budget.set" | "budget.set_carry")
+                            (command == "budget.set")
                                 .then(|| input_map.get("category_id").and_then(Value::as_str))
                                 .flatten()
                                 .and_then(|id| {
@@ -1549,7 +1559,7 @@ impl CoreDoor {
                                 .filter(|s| !s.is_empty())
                         })
                         .or_else(|| {
-                            (command == "checkpoint.record")
+                            (command == "checkpoint.add")
                                 .then(|| input_map.get("account_id").and_then(Value::as_str))
                                 .flatten()
                                 .and_then(|id| {
@@ -1651,24 +1661,24 @@ impl CoreDoor {
                         } else {
                             "empty Trash".to_owned()
                         }
-                    } else if command == "note.edit"
-                        && let Some(SlotValue::Text(item)) = call.slots.get("append")
+                    } else if let Some(item) = &note_items
+                        && matches!(
+                            command.as_str(),
+                            "note.append" | "note.remove_item" | "note.toggle_item"
+                        )
                     {
+                        let (action, relation) = match command.as_str() {
+                            "note.append" => ("add", "to"),
+                            "note.remove_item" => ("remove", "from"),
+                            _ => ("toggle", "on"),
+                        };
                         if title.is_empty() {
-                            format!("add \"{}\"", item.trim())
+                            format!("{action} \"{item}\"")
                         } else {
-                            format!("add \"{}\" to \"{title}\"", item.trim())
-                        }
-                    } else if command == "note.edit"
-                        && let Some(SlotValue::Text(item)) = call.slots.get("remove_item")
-                    {
-                        if title.is_empty() {
-                            format!("remove \"{}\"", item.trim())
-                        } else {
-                            format!("remove \"{}\" from \"{title}\"", item.trim())
+                            format!("{action} \"{item}\" {relation} \"{title}\"")
                         }
                     } else {
-                        step_phrase(&command, &verb, &kind, &title)
+                        step_phrase(&command, &verb, &kind, &title, &call.slots)
                     };
                     if is_undo && row_changes.is_empty() {
                         if input_map.contains_key("trash_items") {
@@ -1687,8 +1697,8 @@ impl CoreDoor {
                                 .unwrap_or_else(|| starts.to_owned());
                             when_parts.push(formatted);
                         }
-                    } else if command.starts_with("txn.") {
-                        if let Some(minor) = input_map.get("amount_minor").and_then(Value::as_i64) {
+                    } else if command.starts_with("transaction.") {
+                        if let Some(amount) = input_map.get("amount").and_then(Value::as_str) {
                             let code = input_map
                                 .get("currency")
                                 .and_then(Value::as_str)
@@ -1714,14 +1724,10 @@ impl CoreDoor {
                                     .map(|row| row.currency)
                                 })
                                 .filter(|c| !c.is_empty());
-                            if let Some(code) = code {
-                                let exp = u32::from(centraid_domain::money::minor_units(&code));
-                                let amt = centraid_domain::money::Amount::new(
-                                    minor.saturating_abs(),
-                                    &code,
-                                    exp,
-                                );
-                                when_parts.push(centraid_domain::money::format(&amt, "en"));
+                            if let Some(code) = code
+                                && let Some(shown) = super::changes::decimal_text(amount, &code)
+                            {
+                                when_parts.push(shown);
                             }
                         }
                         if let Some(posted) = input_map.get("posted_on").and_then(Value::as_str) {
@@ -1731,7 +1737,7 @@ impl CoreDoor {
                                 .unwrap_or_else(|| posted.to_owned());
                             when_parts.push(formatted);
                         }
-                        if command == "txn.add"
+                        if command == "transaction.add"
                             && let Some(account) =
                                 input_map.get("account_id").and_then(Value::as_str)
                         {
@@ -1810,7 +1816,7 @@ impl CoreDoor {
                         Ok(())
                     })?;
                     if !already_taken {
-                        let fallback = paired_undo(app, &command, &step_id);
+                        let fallback = paired_undo(app, &action_name, &step_id);
                         receipts.push(super::changes::Receipt {
                             touched,
                             fallback,
@@ -2547,7 +2553,7 @@ fn expand_bulk_calls(
         };
 
         if let Some(key) = target_key {
-            let keep_as_ids = resolve_op(&call.op).2 == "txn.categorize" && key == "ids";
+            let keep_as_ids = resolve_op(&call.op).2 == "transaction.categorize" && key == "ids";
             let found = match call.slots.get(key) {
                 Some(SlotValue::HandleList(handles)) => Some(handles.clone()),
                 Some(SlotValue::Find(inner)) => {
@@ -2581,7 +2587,14 @@ fn expand_bulk_calls(
         }
         out.push(call);
     }
-    if out.len() > MAX_ATOMIC_STEPS {
+    let steps = out
+        .iter()
+        .map(|call| match call.slots.get("items") {
+            Some(SlotValue::Json(Value::Array(items))) => items.len().max(1),
+            _ => 1,
+        })
+        .sum::<usize>();
+    if steps > MAX_ATOMIC_STEPS {
         return Err(CheckError::Other(
             "action chain exceeds maximum step limit".to_owned(),
         ));
@@ -2589,13 +2602,9 @@ fn expand_bulk_calls(
     Ok(out)
 }
 
-fn mints_id(command: &str) -> bool {
-    command.ends_with(".add")
-        || command.ends_with(".create")
-        || centraid_domain::ACTIONS
-            .iter()
-            .filter(|a| a.command == command)
-            .any(|a| a.input.iter().any(|f| f.name == "id" && f.minted))
+fn mints_id(action: &str) -> bool {
+    declared_action(action)
+        .is_some_and(|decl| decl.input.iter().any(|f| f.name == "id" && f.minted))
 }
 
 fn resolve_slots(
@@ -2608,10 +2617,8 @@ fn resolve_slots(
     now_ms: i64,
 ) -> Result<Map<String, Value>, CheckError> {
     let mut out = Map::new();
-    let fields = centraid_domain::ACTIONS
-        .iter()
-        .find(|decl| decl.command == command && decl.name() == action_name)
-        .map_or(&[][..], |decl| decl.input);
+    let action = declared_action(action_name);
+    let fields = action.map_or(&[][..], |decl| decl.input);
     for (key, value) in slots {
         if fields.iter().any(|field| field.screen && field.name == key) {
             return Err(CheckError::Other(
@@ -2638,21 +2645,18 @@ fn resolve_slots(
         };
         out.insert(key.clone(), resolved);
     }
-    if let Some(action) = centraid_domain::ACTIONS
-        .iter()
-        .find(|a| !action_name.is_empty() && a.name() == action_name)
-        .or_else(|| {
-            centraid_domain::ACTIONS
-                .iter()
-                .find(|a| a.command == command)
-        })
-    {
+    if let Some(action) = action {
         for &(fixed_key, fixed_json) in action.chat_fixed {
-            if let Ok(parsed) = serde_json::from_str::<Value>(fixed_json) {
-                out.insert(fixed_key.to_owned(), parsed);
+            let parsed = serde_json::from_str::<Value>(fixed_json)
+                .map_err(|_| CheckError::Other(centraid_vault::error::COULD_NOT_SAVE.to_owned()))?;
+            if out.get(fixed_key).is_some_and(|value| value != &parsed) {
+                return Err(CheckError::Other(
+                    "This value conflicts with the chosen action.".to_owned(),
+                ));
             }
+            out.insert(fixed_key.to_owned(), parsed);
         }
-        if matches!(command, "event.propose" | "event.edit")
+        if matches!(command, "event.add" | "event.edit")
             && let Some(raw_guests) = out.remove("guests")
         {
             let guest_obj = |s: &str| -> Value {
@@ -2744,8 +2748,11 @@ fn resolve_slots(
                 Value::String(format!("{new_day}{time_part}")),
             );
         }
-        if matches!(command, "event.propose" | "event.edit")
-            && let Some(raw_dur) = out.remove("duration_min")
+        if matches!(command, "event.add" | "event.edit")
+            && let Some(delta) = out
+                .get("ends")
+                .and_then(Value::as_str)
+                .and_then(|s| centraid_assist::temporal::IntervalSpec::parse(s).ok())
         {
             let resolved_start = out
                 .get("starts")
@@ -2763,18 +2770,15 @@ fn resolve_slots(
             if resolved_start.as_deref().is_none_or(|s| !s.contains('T')) {
                 return Err(CheckError::NeedsTime);
             }
-            let mins = raw_dur
-                .as_f64()
-                .or_else(|| raw_dur.as_str().and_then(parse_duration_min));
-            if let Some(m) = mins.filter(|m| m.is_finite() && *m > 0.0 && *m <= 1440.0)
-                && !out.contains_key("ends")
-                && let Some(starts_str) = resolved_start.as_deref()
-                && let Some(ends_str) = add_minutes_iso(starts_str, m.round() as i64)
-            {
-                out.insert("ends".to_owned(), Value::String(ends_str));
-            }
+            let minutes = delta.total_minutes();
+            let ends = resolved_start
+                .as_deref()
+                .filter(|_| (1..=1440).contains(&minutes))
+                .and_then(|s| add_minutes_iso(s, minutes))
+                .ok_or(CheckError::NeedsTime)?;
+            out.insert("ends".to_owned(), Value::String(ends));
         }
-        if matches!(command, "document.edit" | "document.create")
+        if matches!(command, "document.edit" | "document.add")
             && let Some(exp) = out.get("expires_on").and_then(Value::as_str)
             && !is_iso_day(exp)
         {
@@ -2782,7 +2786,7 @@ fn resolve_slots(
                 field: "expires_on".to_owned(),
             });
         }
-        if matches!(command, "event.propose" | "event.edit") {
+        if matches!(command, "event.add" | "event.edit") {
             let timing = out.get("timing").and_then(Value::as_str);
             for field in ["starts", "ends"] {
                 if let Some(val) = out.get(field).and_then(Value::as_str) {
@@ -2797,126 +2801,24 @@ fn resolve_slots(
                 }
             }
         }
-        if command == "note.edit" {
-            let raw_append = out.remove("append");
-            let raw_remove = out.remove("remove_item");
-            let raw_toggle = out.remove("toggle_item");
-            let has_patch = raw_append.is_some() || raw_remove.is_some() || raw_toggle.is_some();
-            if out.contains_key("body") && !has_patch {
-                return Err(CheckError::WholeNoteReplace);
-            }
-            if has_patch && let Some(id) = out.get("id").and_then(Value::as_str) {
-                let mut current = super::query::note_body(conn, id)
-                    .map_err(CheckError::Other)?
-                    .unwrap_or_default();
-                let strip_marker = |line: &str| -> String {
-                    line.trim()
-                        .trim_start_matches("- [ ] ")
-                        .trim_start_matches("- [x] ")
-                        .trim_start_matches("- [X] ")
-                        .trim_start_matches("- ")
-                        .trim_start_matches("* ")
-                        .trim()
-                        .to_lowercase()
-                };
-                if let Some(item) = raw_append
-                    .as_ref()
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    let item_lower = item.to_lowercase();
-                    if current.lines().any(|line| strip_marker(line) == item_lower) {
-                        return Err(CheckError::DuplicateItem {
-                            item: item.to_owned(),
-                        });
-                    }
-                    let is_checklist = current.contains("- [ ] ")
-                        || current.contains("- [x] ")
-                        || current.contains("- [X] ");
-                    let line = if is_checklist {
-                        format!("- [ ] {item}")
-                    } else {
-                        item.to_owned()
-                    };
-                    current = if current.trim().is_empty() {
-                        line
-                    } else if current.ends_with('\n') {
-                        format!("{current}{line}")
-                    } else {
-                        format!("{current}\n{line}")
-                    };
-                }
-                if let Some(item) = raw_remove
-                    .as_ref()
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    let item_lower = item.to_lowercase();
-                    let mut removed = false;
-                    let kept: Vec<&str> = current
-                        .lines()
-                        .filter(|line| {
-                            if !removed && strip_marker(line) == item_lower {
-                                removed = true;
-                                false
-                            } else {
-                                true
-                            }
-                        })
-                        .collect();
-                    if !removed {
-                        return Err(CheckError::MissingItem {
-                            item: item.to_owned(),
-                        });
-                    }
-                    current = kept.join("\n");
-                }
-                if let Some(item) = raw_toggle
-                    .as_ref()
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    let item_lower = item.to_lowercase();
-                    let mut toggled = false;
-                    let lines: Vec<String> = current
-                        .lines()
-                        .map(|line| {
-                            if !toggled && strip_marker(line) == item_lower {
-                                toggled = true;
-                                let trimmed = line.trim_start();
-                                let indent = &line[..line.len() - trimmed.len()];
-                                if let Some(rest) = trimmed.strip_prefix("- [ ] ") {
-                                    format!("{indent}- [x] {rest}")
-                                } else if let Some(rest) = trimmed
-                                    .strip_prefix("- [x] ")
-                                    .or_else(|| trimmed.strip_prefix("- [X] "))
-                                {
-                                    format!("{indent}- [ ] {rest}")
-                                } else if let Some(rest) = trimmed
-                                    .strip_prefix("- ")
-                                    .or_else(|| trimmed.strip_prefix("* "))
-                                {
-                                    format!("{indent}- [x] {rest}")
-                                } else {
-                                    format!("{indent}- [x] {trimmed}")
-                                }
-                            } else {
-                                line.to_owned()
-                            }
-                        })
-                        .collect();
-                    if !toggled {
-                        return Err(CheckError::MissingItem {
-                            item: item.to_owned(),
-                        });
-                    }
-                    current = lines.join("\n");
-                }
-                out.insert("body".to_owned(), Value::String(current));
-            }
+        if command == "note.edit" && out.contains_key("body") {
+            return Err(CheckError::WholeNoteReplace);
+        }
+        if matches!(
+            command,
+            "note.append" | "note.remove_item" | "note.toggle_item"
+        ) && let Some(id) = out.get("id").and_then(Value::as_str)
+            && let Some(value) = out.get("items")
+            && let Some(body) = super::query::note_body(conn, id).map_err(CheckError::Other)?
+        {
+            use centraid_vault::commands::note::{ItemError, patched_body};
+            let items: Vec<String> = serde_json::from_value(value.clone())
+                .map_err(|_| CheckError::Other("Choose the items to change.".to_owned()))?;
+            patched_body(&body, command, &items).map_err(|error| match error {
+                ItemError::Duplicate(item) => CheckError::DuplicateItem { item },
+                ItemError::Missing(item) => CheckError::MissingItem { item },
+                other => CheckError::Other(other.to_string()),
+            })?;
         }
         if matches!(command, "workout.log" | "workout.edit")
             && let Some(raw_with) = out.remove("with")
@@ -2933,7 +2835,7 @@ fn resolve_slots(
                 out.insert("with".to_owned(), Value::Array(ids));
             }
         }
-        if matches!(command, "touch.log" | "touch.edit")
+        if matches!(command, "touch.add" | "touch.edit")
             && let Some(raw_people) = out.remove("people")
         {
             let ids: Vec<Value> = match raw_people {
@@ -2947,29 +2849,6 @@ fn resolve_slots(
             if !ids.is_empty() {
                 out.insert("people".to_owned(), Value::Array(ids));
             }
-        }
-        if command == "touch.edit"
-            && let Some(raw_append) = out.remove("append_notes")
-            && let Some(item) = raw_append.as_str().map(str::trim).filter(|s| !s.is_empty())
-            && let Some(id) = out.get("id").and_then(Value::as_str)
-            && let Some(id_bytes) = centraid_vault::id::try_parse_id_bytes(id)
-        {
-            let q = centraid_domain::chat_query::touch_notes(id_bytes.to_vec());
-            let existing: String = conn
-                .query_row(
-                    &q.sql,
-                    centraid_vault::rusqlite::params_from_iter(super::query::values(&q.binds)),
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(|e| CheckError::Other(e.to_string()))?
-                .unwrap_or_default();
-            let merged = if existing.trim().is_empty() {
-                item.to_owned()
-            } else {
-                format!("{}\n{item}", existing.trim_end())
-            };
-            out.insert("notes".to_owned(), Value::String(merged));
         }
         if command == "event.add_guest"
             && !out.contains_key("person_id")
@@ -3090,7 +2969,7 @@ fn resolve_slots(
                 }
             }
         }
-        if matches!(command, "account.add" | "account.set_opening") {
+        if matches!(command, "account.add" | "account.edit") {
             if let Some(day) = out
                 .get("opening_on")
                 .and_then(Value::as_str)
@@ -3100,12 +2979,9 @@ fn resolve_slots(
                 out.insert("opening_on".to_owned(), Value::String(day));
             } else {
                 let has_nonzero = out
-                    .get("opening_minor")
-                    .and_then(|v| {
-                        v.as_i64()
-                            .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
-                    })
-                    .is_some_and(|n| n != 0);
+                    .get("opening")
+                    .and_then(Value::as_str)
+                    .is_some_and(|amount| amount.bytes().any(|c| matches!(c, b'1'..=b'9')));
                 let missing_on = out
                     .get("opening_on")
                     .is_none_or(|v| v.is_null() || v.as_str().is_some_and(|s| s.trim().is_empty()));
@@ -3117,7 +2993,7 @@ fn resolve_slots(
                 }
             }
         }
-        if command == "checkpoint.record" {
+        if command == "checkpoint.add" {
             if let Some(day) = out
                 .get("day")
                 .and_then(Value::as_str)
@@ -3132,7 +3008,7 @@ fn resolve_slots(
                 out.insert("day".to_owned(), Value::String(today_iso(tz, now_ms)?));
             }
         }
-        if command == "txn.add" {
+        if command == "transaction.add" {
             let needs_account = out
                 .get("account_id")
                 .and_then(Value::as_str)
@@ -3174,7 +3050,7 @@ fn resolve_slots(
                 );
             }
         }
-        if matches!(command, "measurement.log" | "measurement.clear") {
+        if matches!(command, "measurement.add" | "measurement.clear") {
             if let Some(day) = out
                 .get("day")
                 .and_then(Value::as_str)
@@ -3186,116 +3062,38 @@ fn resolve_slots(
                 out.insert("day".to_owned(), Value::String(today_iso(tz, now_ms)?));
             }
         }
-        if command == "txn.categorize" {
-            if !out.contains_key("ids")
-                && let Some(id) = out.remove("id")
-            {
-                out.insert("ids".to_owned(), Value::Array(vec![id]));
-            } else if let Some(Value::String(s)) = out.get("ids").cloned() {
-                out.insert("ids".to_owned(), Value::Array(vec![Value::String(s)]));
-            }
-        }
-        if command == "txn.split"
-            && let Some(Value::String(raw_parts)) = out.get("splits").cloned()
+        if command == "transaction.categorize"
+            && let Some(Value::String(id)) = out.get("ids").cloned()
         {
-            let txn_id = out
-                .get("id")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| {
-                    CheckError::Other("Choose which transaction to split.".to_owned())
-                })?;
-            let id_bytes = centraid_vault::id::try_parse_id_bytes(txn_id).ok_or_else(|| {
-                CheckError::Other("I couldn't find that transaction to split.".to_owned())
-            })?;
-            let existing_minor = {
-                let q = centraid_domain::chat_query::txn_amount_minor(id_bytes.to_vec());
-                conn.query_row(
-                    &q.sql,
-                    centraid_vault::rusqlite::params_from_iter(super::query::values(&q.binds)),
-                    |r| r.get::<_, i64>(0),
-                )
-                .optional()
-                .map_err(|e| CheckError::Other(e.to_string()))?
-                .ok_or_else(|| {
-                    CheckError::Other("I couldn't find that transaction to split.".to_owned())
-                })?
-            };
-            let currency = centraid_domain::read::door::run_on(
-                conn,
-                &centraid_domain::apps::money::CURRENCY_OF,
-                &centraid_domain::read::Args::new()
-                    .text("account", "")
-                    .text("id", txn_id),
-            )
-            .map_err(|e| CheckError::Other(e.to_string()))?
-            .rows
-            .into_iter()
-            .next()
-            .map(|row| row.currency)
-            .unwrap_or_default();
-            let parsed = parse_txn_split_parts(conn, &raw_parts, existing_minor, &currency)?;
+            out.insert("ids".to_owned(), Value::Array(vec![Value::String(id)]));
+        }
+        if command == "transaction.split"
+            && let Some(raw_parts) = out.get("splits").and_then(Value::as_str)
+        {
+            let parsed = parse_txn_split_parts(conn, raw_parts)?;
             out.insert("splits".to_owned(), Value::Array(parsed));
         }
-        let txn_edit_explicit_plus = command == "txn.edit"
-            && out
-                .get("amount_minor")
-                .and_then(Value::as_str)
-                .is_some_and(|s| s.trim_start().starts_with('+'));
         if command == "entity.empty_trash" {
-            let mut resolved_kinds = BTreeSet::new();
-            let mut all_non_locker = false;
-            if let Some(raw_kinds) = out.remove("kinds") {
-                let Some(arr) = raw_kinds.as_array() else {
-                    return Err(CheckError::Other(
-                        "`kinds` must be a list of kinds.".to_owned(),
-                    ));
-                };
-                out.remove("kind");
-                out.remove("with_kind");
-                for item in arr {
-                    let Some(s) = item.as_str() else {
-                        return Err(CheckError::Other(
-                            "Each kind in `kinds` must be a string.".to_owned(),
-                        ));
-                    };
-                    let mapped = map_empty_trash_kind(s)?;
-                    if mapped.is_empty() {
-                        all_non_locker = true;
-                    } else {
-                        for k in mapped {
-                            resolved_kinds.insert(k.to_owned());
-                        }
-                    }
-                }
-            } else {
-                let kind_val = out.remove("kind");
-                let with_kind_val = out.remove("with_kind");
-                if kind_val.is_none() && with_kind_val.is_none() {
-                    all_non_locker = true;
-                } else {
-                    for val in [kind_val, with_kind_val].into_iter().flatten() {
-                        if let Some(s) = val.as_str() {
-                            let mapped = map_empty_trash_kind(s)?;
-                            if mapped.is_empty() {
-                                all_non_locker = true;
-                            } else {
-                                for k in mapped {
-                                    resolved_kinds.insert(k.to_owned());
-                                }
-                            }
-                        }
-                    }
-                }
+            let invalid = || CheckError::Other("Choose which Trash to empty.".to_owned());
+            if out.contains_key("kinds") || out.contains_key("with_kind") {
+                return Err(invalid());
             }
-            let kinds_vec: Vec<Value> = if all_non_locker || resolved_kinds.is_empty() {
-                non_locker_trash_kinds()
+            let kinds_vec = match out.remove("kind") {
+                None => non_locker_trash_kinds()
                     .into_iter()
                     .map(Value::String)
-                    .collect()
-            } else {
-                resolved_kinds.into_iter().map(Value::String).collect()
+                    .collect(),
+                Some(Value::String(kind)) => {
+                    let k = centraid_domain::chat::KINDS
+                        .iter()
+                        .find(|k| k.id == kind)
+                        .ok_or_else(invalid)?;
+                    let entity = centraid_vault::model::Kind::parse(k.id)
+                        .filter(|k| k.has_trash() && *k != centraid_vault::model::Kind::LockerItem)
+                        .ok_or_else(invalid)?;
+                    vec![Value::from(entity.as_str())]
+                }
+                _ => return Err(invalid()),
             };
             out.insert("kinds".to_owned(), Value::Array(kinds_vec));
         }
@@ -3373,47 +3171,6 @@ fn resolve_slots(
             };
             use centraid_domain::action::Ty;
             let typed = match field.ty {
-                Ty::Int if field.name.ends_with("_minor") && text.contains(' ') => {
-                    let (amount, code) = text
-                        .split_once(' ')
-                        .ok_or_else(|| CheckError::Other("Use one currency per amount.".into()))?;
-                    let named = |key: &str| {
-                        out.get(key)
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned()
-                    };
-                    let actual = if let Some(currency) = out.get("currency").and_then(Value::as_str)
-                    {
-                        currency.to_owned()
-                    } else {
-                        centraid_domain::read::door::run_on(
-                            conn,
-                            &centraid_domain::apps::money::CURRENCY_OF,
-                            &centraid_domain::read::Args::new()
-                                .text("account", named("account_id"))
-                                .text("id", named("id")),
-                        )
-                        .map_err(|e| CheckError::Other(e.to_string()))?
-                        .rows
-                        .into_iter()
-                        .next()
-                        .map(|row| row.currency)
-                        .unwrap_or_default()
-                    };
-                    if actual != code {
-                        return Err(CheckError::Other(format!(
-                            "The amount is in {code}, but this record uses {actual}."
-                        )));
-                    }
-                    Value::from(
-                        super::query::minor_value(
-                            amount,
-                            centraid_domain::money::minor_units(code),
-                        )
-                        .map_err(CheckError::Other)?,
-                    )
-                }
                 Ty::Int if action.kind == "task" && field.name == "priority" => {
                     Value::from(match text.trim().to_ascii_lowercase().as_str() {
                         "high" | "urgent" | "important" => 1i64,
@@ -3458,25 +3215,6 @@ fn resolve_slots(
             };
             out.insert(field.name.into(), typed);
         }
-        if command == "txn.edit"
-            && !txn_edit_explicit_plus
-            && let Some(id) = out.get("id").and_then(Value::as_str).map(str::to_owned)
-            && let Some(parsed) = out.get("amount_minor").and_then(Value::as_i64)
-            && parsed > 0
-            && let Some(id_bytes) = centraid_vault::id::try_parse_id_bytes(&id)
-            && let Ok(Some(existing_minor)) = {
-                let q = centraid_domain::chat_query::txn_amount_minor(id_bytes.to_vec());
-                conn.query_row(
-                    &q.sql,
-                    centraid_vault::rusqlite::params_from_iter(super::query::values(&q.binds)),
-                    |r| r.get::<_, i64>(0),
-                )
-                .optional()
-            }
-            && existing_minor < 0
-        {
-            out.insert("amount_minor".to_owned(), Value::from(-parsed));
-        }
     }
     Ok(out)
 }
@@ -3484,8 +3222,6 @@ fn resolve_slots(
 fn parse_txn_split_parts(
     conn: &centraid_vault::rusqlite::Connection,
     raw: &str,
-    existing_minor: i64,
-    currency: &str,
 ) -> Result<Vec<Value>, CheckError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -3493,7 +3229,6 @@ fn parse_txn_split_parts(
             "Give each category and amount for the split.".to_owned(),
         ));
     }
-    let exponent = centraid_domain::money::minor_units(currency);
     let q = centraid_domain::chat_query::live_categories(500);
     let mut stmt = conn
         .prepare_cached(&q.sql)
@@ -3555,203 +3290,25 @@ fn parse_txn_split_parts(
         }
     };
 
-    if trimmed.starts_with('[') {
-        let items: Vec<Value> = serde_json::from_str(trimmed).map_err(|_| {
-            CheckError::Other(
-                "Use parts like 'Groceries: 400, Dining out: 200' to split a payment.".to_owned(),
-            )
-        })?;
-        if items.is_empty() {
-            return Err(CheckError::Other(
-                "Give at least one category and amount for the split.".to_owned(),
-            ));
-        }
-        let mut out = Vec::with_capacity(items.len());
-        for item in items {
-            let obj = item.as_object().ok_or_else(|| {
-                CheckError::Other("Each split part must specify a category and amount.".to_owned())
-            })?;
-            let raw_cat = obj
-                .get("category_id")
-                .or_else(|| obj.get("category"))
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let category_id = resolve_cat(raw_cat)?;
-            let amount_minor = if let Some(m) = obj.get("amount_minor").and_then(Value::as_i64) {
-                if existing_minor < 0 && m > 0 { -m } else { m }
-            } else if let Some(a) = obj.get("amount").and_then(Value::as_str) {
-                let (m, signed) = parse_split_amount(a, exponent, currency)?;
-                if existing_minor < 0 && !signed && m > 0 {
-                    -m
-                } else {
-                    m
-                }
-            } else if let Some(n) = obj.get("amount").and_then(Value::as_f64) {
-                let (m, signed) = parse_split_amount(&n.to_string(), exponent, currency)?;
-                if existing_minor < 0 && !signed && m > 0 {
-                    -m
-                } else {
-                    m
-                }
-            } else {
-                return Err(CheckError::Other(
-                    "Each split part needs an amount.".to_owned(),
-                ));
+    let invalid = || {
+        CheckError::Other(
+            "Give each category, amount and direction, like Groceries: 400 out.".to_owned(),
+        )
+    };
+    trimmed
+        .split(',')
+        .map(|segment| {
+            let (category, amount_flow) = segment.rsplit_once(':').ok_or_else(invalid)?;
+            let mut terms = amount_flow.split_whitespace();
+            let (Some(amount), Some(flow @ ("in" | "out")), None) =
+                (terms.next(), terms.next(), terms.next())
+            else {
+                return Err(invalid());
             };
-            let mut part = serde_json::Map::new();
-            part.insert("category_id".to_owned(), Value::String(category_id));
-            part.insert("amount_minor".to_owned(), Value::from(amount_minor));
-            if let Some(memo) = obj.get("memo").and_then(Value::as_str) {
-                part.insert("memo".to_owned(), Value::String(memo.to_owned()));
-            }
-            out.push(Value::Object(part));
-        }
-        return Ok(out);
-    }
-
-    let segments = split_txn_part_segments(trimmed);
-    if segments.is_empty() {
-        return Err(CheckError::Other(
-            "Give each category and amount for the split.".to_owned(),
-        ));
-    }
-    let mut out = Vec::with_capacity(segments.len());
-    for (idx, seg) in segments.into_iter().enumerate() {
-        let mut s = seg.trim();
-        if idx > 0 {
-            let lower = s.to_ascii_lowercase();
-            if lower.starts_with("and ") {
-                s = s[4..].trim();
-            }
-        }
-        let (cat_name, amount_str) = parse_split_segment(s, exponent, currency)?;
-        let category_id = resolve_cat(cat_name)?;
-        let (raw_minor, signed) = parse_split_amount(amount_str, exponent, currency)?;
-        let amount_minor = if existing_minor < 0 && !signed && raw_minor > 0 {
-            -raw_minor
-        } else {
-            raw_minor
-        };
-        out.push(serde_json::json!({
-            "category_id": category_id,
-            "amount_minor": amount_minor
-        }));
-    }
-    Ok(out)
-}
-
-fn split_txn_part_segments(raw: &str) -> Vec<&str> {
-    let bytes = raw.as_bytes();
-    let mut parts = Vec::new();
-    let mut start = 0usize;
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let b = bytes[i];
-        let is_sep = match b {
-            b';' | b'+' => true,
-            b',' => {
-                let prev_digit = i > 0 && bytes[i - 1].is_ascii_digit();
-                let next_3_digits = bytes
-                    .get(i + 1..i + 4)
-                    .is_some_and(|sl| sl.iter().all(u8::is_ascii_digit))
-                    && bytes.get(i + 4).is_none_or(|c| !c.is_ascii_digit());
-                !(prev_digit && next_3_digits)
-            }
-            _ => false,
-        };
-        if is_sep {
-            let seg = raw[start..i].trim();
-            if !seg.is_empty() {
-                parts.push(seg);
-            }
-            start = i + 1;
-        }
-        i += 1;
-    }
-    let tail = raw[start..].trim();
-    if !tail.is_empty() {
-        parts.push(tail);
-    }
-    parts
-}
-
-fn parse_split_amount(raw: &str, exponent: u8, currency: &str) -> Result<(i64, bool), CheckError> {
-    let mut s = raw.trim().to_owned();
-    for sym in ["₹", "$", "€", "£"] {
-        s = s.replace(sym, "");
-    }
-    s = s.replace(',', "").trim().to_owned();
-    if !currency.is_empty() {
-        let upper = s.to_ascii_uppercase();
-        if let Some(rest) = upper.strip_prefix(&currency.to_ascii_uppercase()) {
-            s = s[s.len() - rest.len()..].trim().to_owned();
-        } else if let Some(rest) = upper.strip_suffix(&currency.to_ascii_uppercase()) {
-            s = s[..rest.len()].trim().to_owned();
-        }
-    }
-    let signed = s.starts_with('-') || s.starts_with('+');
-    let minor = super::query::minor_value(&s, exponent).map_err(CheckError::Other)?;
-    Ok((minor, signed))
-}
-
-fn parse_split_segment<'a>(
-    seg: &'a str,
-    exponent: u8,
-    currency: &str,
-) -> Result<(&'a str, &'a str), CheckError> {
-    if let Some((lhs, rhs)) = seg.split_once(':').or_else(|| seg.split_once('=')) {
-        let l = lhs.trim();
-        let r = rhs.trim();
-        if parse_split_amount(r, exponent, currency).is_ok() && !l.is_empty() {
-            return Ok((l, r));
-        }
-        if parse_split_amount(l, exponent, currency).is_ok() && !r.is_empty() {
-            return Ok((r, l));
-        }
-    }
-    let mut tokens: Vec<(usize, usize, &str)> = Vec::new();
-    let mut in_tok = false;
-    let mut tok_start = 0usize;
-    for (idx, ch) in seg.char_indices() {
-        if ch.is_whitespace() {
-            if in_tok {
-                tokens.push((tok_start, idx, &seg[tok_start..idx]));
-                in_tok = false;
-            }
-        } else if !in_tok {
-            tok_start = idx;
-            in_tok = true;
-        }
-    }
-    if in_tok {
-        tokens.push((tok_start, seg.len(), &seg[tok_start..]));
-    }
-    if tokens.len() >= 2 {
-        let first = tokens[0];
-        if parse_split_amount(first.2, exponent, currency).is_ok() {
-            let mut rest = seg[first.1..].trim();
-            let lower = rest.to_ascii_lowercase();
-            for prep in ["for ", "on ", "under ", "to ", "in "] {
-                if lower.starts_with(prep) {
-                    rest = rest[prep.len()..].trim();
-                    break;
-                }
-            }
-            if !rest.is_empty() {
-                return Ok((rest, first.2));
-            }
-        }
-        let last = tokens[tokens.len() - 1];
-        if parse_split_amount(last.2, exponent, currency).is_ok() {
-            let rest = seg[..last.0].trim();
-            if !rest.is_empty() {
-                return Ok((rest, last.2));
-            }
-        }
-    }
-    Err(CheckError::Other(format!(
-        "Couldn't read split part \"{seg}\". Use 'Category: amount'."
-    )))
+            let category_id = resolve_cat(category)?;
+            Ok(serde_json::json!({ "category_id": category_id, "amount": amount, "flow": flow }))
+        })
+        .collect()
 }
 
 fn split_qty_unit(raw: &str) -> Option<(f64, String)> {
@@ -3794,17 +3351,6 @@ fn is_iso_day(text: &str) -> bool {
         && text[0..4].parse::<i32>().is_ok()
         && matches!(text[5..7].parse::<u32>(), Ok(1..=12))
         && matches!(text[8..10].parse::<u32>(), Ok(1..=31))
-}
-
-fn parse_duration_min(raw: &str) -> Option<f64> {
-    let (val, unit) = split_qty_unit(raw)?;
-    let mult = match unit.as_str() {
-        "" | "m" | "min" | "mins" | "minute" | "minutes" => 1.0,
-        "h" | "hr" | "hrs" | "hour" | "hours" => 60.0,
-        "s" | "sec" | "secs" | "second" | "seconds" => 1.0 / 60.0,
-        _ => return None,
-    };
-    Some(val * mult)
 }
 
 fn parse_duration_s(raw: &str, field_name: &str) -> Result<i64, String> {
@@ -4208,7 +3754,7 @@ mod tests {
         let note_preview = door
             .dry_run_savepoint(
                 &[ActCall {
-                    op: "note.create".to_owned(),
+                    op: "note.add".to_owned(),
                     slots: BTreeMap::from([(
                         "title".to_owned(),
                         SlotValue::Text("Garden ideas".to_owned()),
@@ -4233,6 +3779,22 @@ mod tests {
                 SlotValue::Handle(Handle::Entity(note_id.clone())),
             )]),
         }];
+        let mut bare = archive_call.clone();
+        bare[0].op = "flag.set".to_owned();
+        assert!(door.dry_run_savepoint(&bare, "UTC").is_err());
+        let mut conflicting = archive_call.clone();
+        conflicting[0]
+            .slots
+            .insert("flag".to_owned(), SlotValue::Enum("starred".to_owned()));
+        assert!(door.dry_run_savepoint(&conflicting, "UTC").is_err());
+        assert_eq!(
+            super::paired_undo("notes", "flag.set/archived", &note_id).action,
+            "flag.clear/archived"
+        );
+        assert_eq!(
+            super::paired_undo("notes", "flag.set/starred", &note_id).action,
+            "flag.clear/starred"
+        );
         let preview = door.dry_run_savepoint(&archive_call, "UTC").unwrap();
         let committed = door.commit_pending(&preview.proposal, "UTC").unwrap();
         assert!(matches!(committed, CommitOutcome::Applied { .. }));
@@ -4306,7 +3868,7 @@ mod tests {
         let ana_id = committed_entities[0].entity_id.clone();
 
         let event_call = vec![ActCall {
-            op: "event.propose".to_owned(),
+            op: "event.add".to_owned(),
             slots: BTreeMap::from([
                 (
                     "title".to_owned(),
@@ -4430,7 +3992,7 @@ mod tests {
         let (_dir, handle) = open_test_core();
         let door = handle.assist_door();
         let calls = vec![ActCall {
-            op: "event.propose".to_owned(),
+            op: "event.add".to_owned(),
             slots: BTreeMap::from([
                 (
                     "title".to_owned(),
@@ -4463,7 +4025,7 @@ mod tests {
         let door = handle.assist_door();
 
         let create_note = vec![ActCall {
-            op: "note.create".to_owned(),
+            op: "note.add".to_owned(),
             slots: BTreeMap::from([
                 (
                     "title".to_owned(),
@@ -4487,13 +4049,16 @@ mod tests {
         let note_id = committed_entities[0].entity_id.clone();
 
         let append_call = vec![ActCall {
-            op: "note.edit".to_owned(),
+            op: "note.append".to_owned(),
             slots: BTreeMap::from([
                 (
                     "id".to_owned(),
                     SlotValue::Handle(Handle::Entity(note_id.clone())),
                 ),
-                ("append".to_owned(), SlotValue::Text("Compass".to_owned())),
+                (
+                    "items".to_owned(),
+                    SlotValue::Json(serde_json::json!(["Compass", "Rope"])),
+                ),
             ]),
         }];
         let detailed = door
@@ -4524,15 +4089,22 @@ mod tests {
             body.contains("- [ ] Compass"),
             "missing appended item: {body}"
         );
+        assert!(
+            body.ends_with("- [ ] Compass\n- [ ] Rope"),
+            "lost item order: {body}"
+        );
 
         let dup_call = vec![ActCall {
-            op: "note.edit".to_owned(),
+            op: "note.append".to_owned(),
             slots: BTreeMap::from([
                 (
                     "id".to_owned(),
                     SlotValue::Handle(Handle::Entity(note_id.clone())),
                 ),
-                ("append".to_owned(), SlotValue::Text("headlamp".to_owned())),
+                (
+                    "items".to_owned(),
+                    SlotValue::Json(serde_json::json!(["headlamp"])),
+                ),
             ]),
         }];
         let err = door
@@ -4559,15 +4131,15 @@ mod tests {
         assert_eq!(err, CheckError::WholeNoteReplace);
 
         let toggle_call = vec![ActCall {
-            op: "note.edit".to_owned(),
+            op: "note.toggle_item".to_owned(),
             slots: BTreeMap::from([
                 (
                     "id".to_owned(),
                     SlotValue::Handle(Handle::Entity(note_id.clone())),
                 ),
                 (
-                    "toggle_item".to_owned(),
-                    SlotValue::Text("headlamp".to_owned()),
+                    "items".to_owned(),
+                    SlotValue::Json(serde_json::json!(["headlamp"])),
                 ),
             ]),
         }];
@@ -4582,15 +4154,15 @@ mod tests {
         );
 
         let remove_call = vec![ActCall {
-            op: "note.edit".to_owned(),
+            op: "note.remove_item".to_owned(),
             slots: BTreeMap::from([
                 (
                     "id".to_owned(),
                     SlotValue::Handle(Handle::Entity(note_id.clone())),
                 ),
                 (
-                    "remove_item".to_owned(),
-                    SlotValue::Text("compass".to_owned()),
+                    "items".to_owned(),
+                    SlotValue::Json(serde_json::json!(["compass"])),
                 ),
             ]),
         }];
@@ -4606,7 +4178,7 @@ mod tests {
         );
 
         let create_ev = vec![ActCall {
-            op: "event.propose".to_owned(),
+            op: "event.add".to_owned(),
             slots: BTreeMap::from([
                 (
                     "title".to_owned(),
@@ -4692,7 +4264,7 @@ mod tests {
         );
 
         let dateless_dur = vec![ActCall {
-            op: "event.propose".to_owned(),
+            op: "event.add".to_owned(),
             slots: BTreeMap::from([
                 (
                     "title".to_owned(),
@@ -4702,10 +4274,7 @@ mod tests {
                     "starts".to_owned(),
                     SlotValue::Text("2026-12-19".to_owned()),
                 ),
-                (
-                    "duration_min".to_owned(),
-                    SlotValue::Text("60 min".to_owned()),
-                ),
+                ("ends".to_owned(), SlotValue::Text("60 minutes".to_owned())),
             ]),
         }];
         let err = door
@@ -4762,7 +4331,7 @@ mod tests {
         );
 
         let timed_dur = vec![ActCall {
-            op: "event.propose".to_owned(),
+            op: "event.add".to_owned(),
             slots: BTreeMap::from([
                 (
                     "title".to_owned(),
@@ -4772,10 +4341,7 @@ mod tests {
                     "starts".to_owned(),
                     SlotValue::Text("2026-12-19T10:00".to_owned()),
                 ),
-                (
-                    "duration_min".to_owned(),
-                    SlotValue::Text("60 min".to_owned()),
-                ),
+                ("ends".to_owned(), SlotValue::Text("60 minutes".to_owned())),
             ]),
         }];
         let timed_preview = door
@@ -4793,15 +4359,15 @@ mod tests {
         );
 
         let note_edit = vec![ActCall {
-            op: "note.edit".to_owned(),
+            op: "note.append".to_owned(),
             slots: BTreeMap::from([
                 (
                     "id".to_owned(),
                     SlotValue::Handle(Handle::Entity(note_id.clone())),
                 ),
                 (
-                    "append".to_owned(),
-                    SlotValue::Text("sunglasses".to_owned()),
+                    "items".to_owned(),
+                    SlotValue::Json(serde_json::json!(["sunglasses"])),
                 ),
             ]),
         }];
@@ -4863,10 +4429,8 @@ mod tests {
             op: "transaction.add".to_owned(),
             slots: BTreeMap::from([
                 ("title".to_owned(), SlotValue::Text("Lunch".to_owned())),
-                (
-                    "amount_minor".to_owned(),
-                    SlotValue::Text("-45000".to_owned()),
-                ),
+                ("amount".to_owned(), SlotValue::Text("450".to_owned())),
+                ("flow".to_owned(), SlotValue::Text("out".to_owned())),
             ]),
         }];
         let preview = door.dry_run_savepoint(&calls, "Asia/Kolkata").unwrap();
@@ -4910,7 +4474,7 @@ mod tests {
         let person_id = person.output["id"].as_str().unwrap().to_owned();
         let note = handle
             .command(
-                "note.create",
+                "note.add",
                 &serde_json::json!({ "title": "Lisbon trip", "body": "Tickets" }),
                 "seed-lisbon-note",
             )
@@ -4919,7 +4483,7 @@ mod tests {
 
         let door = handle.assist_door();
         let touch_calls = vec![ActCall {
-            op: "touch.log".to_owned(),
+            op: "touch.add".to_owned(),
             slots: BTreeMap::from([
                 (
                     "people".to_owned(),
@@ -5108,7 +4672,7 @@ mod tests {
                         "category_id": cat_id,
                         "month": ym,
                         "currency": "INR",
-                        "amount_minor": 2_000_000,
+                        "amount": "20000.00",
                         "carry": true
                     }),
                     key,
@@ -5121,13 +4685,13 @@ mod tests {
         ] {
             handle
                 .command(
-                    "txn.add",
+                    "transaction.add",
                     &serde_json::json!({
                         "account_id": acct_id,
                         "title": "Market",
-                        "amount_minor": minor,
+                        "amount": centraid_vault::commands::money::magnitude(minor, "USD"), "flow": centraid_vault::commands::money::flow(minor),
                         "posted_on": day,
-                        "splits": [{ "category_id": cat_id, "amount_minor": minor }]
+                        "splits": [{ "category_id": cat_id, "amount": centraid_vault::commands::money::magnitude(minor, "USD"), "flow": centraid_vault::commands::money::flow(minor)}]
                     }),
                     key,
                 )
@@ -5136,8 +4700,8 @@ mod tests {
         let door = handle.assist_door();
         let ir = centraid_domain::chat_dialect::select_where(
             "*",
-            "budgets",
-            "category = 'Groceries' AND during('this month')",
+            "budget",
+            "category_id = ref('Groceries') AND during('this month')",
         );
         let out = run_scripted_turn(
             &door,
@@ -5200,11 +4764,11 @@ mod tests {
             .unwrap();
         let yday_id = handle
             .command(
-                "txn.add",
+                "transaction.add",
                 &serde_json::json!({
                     "account_id": acct_id,
                     "title": "Uber",
-                    "amount_minor": -31_000,
+                    "amount": "310.00", "flow": "out",
                     "posted_on": yday.to_string()
                 }),
                 "b3-tx-1",
@@ -5216,11 +4780,11 @@ mod tests {
             .to_owned();
         let older_id = handle
             .command(
-                "txn.add",
+                "transaction.add",
                 &serde_json::json!({
                     "account_id": acct_id,
                     "title": "Uber",
-                    "amount_minor": -22_000,
+                    "amount": "220.00", "flow": "out",
                     "posted_on": older.to_string()
                 }),
                 "b3-tx-2",
@@ -5373,11 +4937,11 @@ mod tests {
         for idx in 0..3 {
             handle
                 .command(
-                    "txn.add",
+                    "transaction.add",
                     &serde_json::json!({
                         "account_id": acct_id,
                         "title": "Small Cafe",
-                        "amount_minor": -10_000,
+                        "amount": "100.00", "flow": "out",
                         "posted_on": today.to_string()
                     }),
                     &format!("b4-small-{idx}"),
@@ -5386,11 +4950,11 @@ mod tests {
         }
         handle
             .command(
-                "txn.add",
+                "transaction.add",
                 &serde_json::json!({
                     "account_id": acct_id,
                     "title": "Big Store",
-                    "amount_minor": -100_000,
+                    "amount": "1000.00", "flow": "out",
                     "posted_on": today.to_string()
                 }),
                 "b4-big",
@@ -5398,7 +4962,7 @@ mod tests {
             .unwrap();
         handle
             .command(
-                "note.create",
+                "note.add",
                 &serde_json::json!({
                     "title": "Friday reflections",
                     "body": "Quiet evening walk",
@@ -5410,7 +4974,7 @@ mod tests {
 
         let door = handle.assist_door();
 
-        let bday_ir = centraid_domain::chat_dialect::select_where("*", "people", "during('june')");
+        let bday_ir = centraid_domain::chat_dialect::select_where("*", "person", "during('june')");
         let bday_out = run_scripted_turn(
             &door,
             &mut SessionState::default(),
@@ -5428,8 +4992,8 @@ mod tests {
 
         let spent_ir = centraid_domain::chat_dialect::select_where(
             "title, sum(amount)",
-            "transactions",
-            "flow = 'spending' GROUP BY title ORDER BY amount DESC LIMIT 1",
+            "transaction",
+            "flow = 'out' GROUP BY title ORDER BY amount DESC LIMIT 1",
         );
         let spent_out = run_scripted_turn(
             &door,
@@ -5449,7 +5013,7 @@ mod tests {
         }
 
         let diary_ir =
-            centraid_domain::chat_dialect::select_where("*", "notes", "journal_on = at('friday')");
+            centraid_domain::chat_dialect::select_where("*", "note", "journal_on = at('friday')");
         let diary_out = run_scripted_turn(
             &door,
             &mut SessionState::default(),
@@ -5478,7 +5042,7 @@ mod tests {
         let ev_prev = door
             .dry_run_savepoint(
                 &[ActCall {
-                    op: "event.propose".to_owned(),
+                    op: "event.add".to_owned(),
                     slots: BTreeMap::from([
                         (
                             "title".to_owned(),
@@ -5501,7 +5065,7 @@ mod tests {
 
         handle
             .command(
-                "note.create",
+                "note.add",
                 &serde_json::json!({
                     "title": "Groceries",
                     "body": "- [ ] Rice\n- [ ] Milk"
@@ -5679,11 +5243,11 @@ mod tests {
         ] {
             handle
                 .command(
-                    "txn.add",
+                    "transaction.add",
                     &serde_json::json!({
                         "account_id": acct_id,
                         "title": title,
-                        "amount_minor": minor,
+                        "amount": centraid_vault::commands::money::magnitude(minor, "USD"), "flow": centraid_vault::commands::money::flow(minor),
                         "posted_on": day
                     }),
                     key,
@@ -5711,7 +5275,7 @@ mod tests {
         let ev_prev = door
             .dry_run_savepoint(
                 &[ActCall {
-                    op: "event.propose".to_owned(),
+                    op: "event.add".to_owned(),
                     slots: BTreeMap::from([
                         ("title".to_owned(), SlotValue::Text("Team sync".to_owned())),
                         (
@@ -5731,8 +5295,8 @@ mod tests {
 
         let since_ir = centraid_domain::chat_dialect::select_where(
             "sum(amount)",
-            "transactions",
-            &format!("flow = 'spending' AND during('{prev_month_name}')"),
+            "transaction",
+            &format!("flow = 'out' AND during('{prev_month_name}')"),
         );
         let since_out = run_scripted_turn(
             &door,
@@ -5813,7 +5377,7 @@ mod tests {
         }
 
         let doc_ir =
-            centraid_domain::chat_dialect::select_where("*", "transactions", "about('Cafe Lume')");
+            centraid_domain::chat_dialect::select_where("*", "transaction", "about('Cafe Lume')");
         let doc_out = run_scripted_turn(
             &door,
             &mut SessionState::default(),
@@ -5857,7 +5421,7 @@ mod tests {
         );
         let urgent_ir = centraid_domain::chat_dialect::select_where(
             "*",
-            "tasks",
+            "task",
             "status = 'open' ORDER BY priority DESC LIMIT 1",
         );
         let urgent_out = run_scripted_turn(
@@ -5934,7 +5498,7 @@ mod tests {
         let (_dir, handle) = open_test_core();
         let list = handle
             .command(
-                "container.create",
+                "container.add",
                 &serde_json::json!({ "kind": "task_list", "title": "Errands" }),
                 "ta-list-errands",
             )
@@ -5985,7 +5549,7 @@ mod tests {
         let idx = matches.iter().position(|m| m.title == "Errands").unwrap() + 1;
         let list_ir = centraid_domain::chat_dialect::select_where(
             "*",
-            "tasks",
+            "task",
             &format!("status = 'open' AND about(@m{idx})"),
         );
         let list_out = run_scripted_turn(
@@ -6007,7 +5571,7 @@ mod tests {
             other => panic!("{other:?}"),
         }
 
-        let km_ir = centraid_domain::chat_dialect::select_cols("sum(distance)", "workouts");
+        let km_ir = centraid_domain::chat_dialect::select_cols("sum(distance_m)", "workout");
         let km_out = run_scripted_turn(
             &door,
             &mut SessionState::default(),
@@ -6037,15 +5601,11 @@ mod tests {
         let engine = centraid_assist::turn::TurnEngine::compiled();
 
         let eq_model = MarginScriptedModel {
-            primary_ir: centraid_domain::chat_dialect::select_where(
-                "*",
-                "tasks",
-                "status = 'open'",
-            ),
+            primary_ir: centraid_domain::chat_dialect::select_where("*", "task", "status = 'open'"),
             primary_prob: 0.72,
             alt_ir: Some(centraid_domain::chat_dialect::select_where(
                 "*",
-                "tasks",
+                "task",
                 "priority = 1",
             )),
             alt_prob: Some(0.25),
@@ -6082,15 +5642,11 @@ mod tests {
         }
 
         let dom_model = MarginScriptedModel {
-            primary_ir: centraid_domain::chat_dialect::select_where(
-                "*",
-                "tasks",
-                "status = 'open'",
-            ),
+            primary_ir: centraid_domain::chat_dialect::select_where("*", "task", "status = 'open'"),
             primary_prob: 0.75,
             alt_ir: Some(centraid_domain::chat_dialect::select_where(
                 "*",
-                "notes",
+                "note",
                 "about('passport')",
             )),
             alt_prob: Some(0.10),
@@ -6127,11 +5683,11 @@ mod tests {
         }
 
         let neg_model = MarginScriptedModel {
-            primary_ir: centraid_domain::chat_dialect::select_cols("*", "tasks"),
+            primary_ir: centraid_domain::chat_dialect::select_cols("*", "task"),
             primary_prob: 0.75,
             alt_ir: Some(centraid_domain::chat_dialect::select_where(
                 "*",
-                "notes",
+                "note",
                 "about('passport')",
             )),
             alt_prob: Some(0.10),
@@ -6260,7 +5816,7 @@ mod tests {
             &door,
             &mut SessionState::default(),
             "set place of sunset pier to baga beach",
-            &format!("do(photo.set_place(id=ref(@m{ph_idx}), place_id=ref(@m{pl_idx})))"),
+            &format!("do(photo.edit(id=ref(@m{ph_idx}), place_id=ref(@m{pl_idx})))"),
             "UTC",
         );
         match sp_out {
@@ -6268,7 +5824,7 @@ mod tests {
                 pending: Some(p), ..
             } => {
                 assert!(p.ready, "{p:?}");
-                assert_eq!(p.calls[0].op, "photo.set_place");
+                assert_eq!(p.calls[0].op, "photo.edit");
             }
             other => panic!("{other:?}"),
         }
@@ -6282,8 +5838,8 @@ mod tests {
             + 1;
         let read_ir = centraid_domain::chat_dialect::select_where(
             "*",
-            "photos",
-            &format!("at_place = ref(@m{r_idx})"),
+            "photo",
+            &format!("place_id = ref(@m{r_idx})"),
         );
         let read_out = run_scripted_turn(
             &door,
@@ -6321,7 +5877,7 @@ mod tests {
             .to_owned();
         let touch_id = handle
             .command(
-                "touch.log",
+                "touch.add",
                 &serde_json::json!({
                     "people": [person_id],
                     "kind": "call",
@@ -6430,11 +5986,11 @@ mod tests {
             .unwrap();
         let txn_id = handle
             .command(
-                "txn.add",
+                "transaction.add",
                 &serde_json::json!({
                     "account_id": acct_id,
                     "title": "BigBasket",
-                    "amount_minor": -60_000,
+                    "amount": "600.00", "flow": "out",
                     "posted_on": today.to_string()
                 }),
                 "st2-txn",
@@ -6457,7 +6013,7 @@ mod tests {
             &mut SessionState::default(),
             prompt,
             &format!(
-                "do(transaction.split(id=ref(@m{txn_idx}), parts='Groceries: 400, Eating out: 200'))"
+                "do(transaction.split(id=ref(@m{txn_idx}), splits='Groceries: 400 out, Eating out: 200 out'))"
             ),
             "UTC",
         );
@@ -6468,6 +6024,17 @@ mod tests {
             other => panic!("{other:?}"),
         };
         assert_eq!(prop.calls[0].op, "transaction.split");
+        let shown = door.dry_run_savepoint_detailed(&prop.calls, "UTC").unwrap();
+        let row = test_row(&handle, "UTC", &shown.steps[0]);
+        let date = super::super::said::Said::human_iso_date(&today.to_string()).unwrap();
+        assert!(
+            row.details[0].contains(&date) && row.details[0].contains("₹600.00"),
+            "{row:?}"
+        );
+        assert_eq!(
+            &row.details[1..],
+            &["Groceries: -₹400.00", "Eating out: -₹200.00"]
+        );
         let committed = door.commit_pending(&prop, "UTC").unwrap();
         assert!(matches!(committed, CommitOutcome::Applied { .. }));
         let splits: Vec<(String, i64)> = handle
@@ -6491,11 +6058,11 @@ mod tests {
     }
 
     #[test]
-    fn empty_trash_skips_locker_normalizes_aliases_and_summarizes() {
+    fn empty_trash_skips_locker_rejects_aliases_and_summarizes() {
         let (_dir, handle) = open_test_core();
         let note_id = handle
             .command(
-                "note.create",
+                "note.add",
                 &serde_json::json!({ "title": "Draft memo", "body": "throw away" }),
                 "et-note",
             )
@@ -6541,6 +6108,35 @@ mod tests {
         );
         assert!(refused.is_err());
 
+        for (name, value) in [
+            ("kind", serde_json::json!("  ")),
+            ("kind", Value::Null),
+            ("kinds", serde_json::json!([])),
+            ("kinds", serde_json::json!(["all", "note"])),
+        ] {
+            let invalid = ActCall {
+                op: "entity.empty_trash".to_owned(),
+                slots: BTreeMap::from([(name.to_owned(), SlotValue::Json(value))]),
+            };
+            assert!(door.dry_run_savepoint_detailed(&[invalid], "UTC").is_err());
+        }
+        for (said, ir) in [
+            ("empty Trash", "do(entity.empty_trash())"),
+            (
+                "empty the notes trash",
+                "do(entity.empty_trash(kind='note'))",
+            ),
+        ] {
+            match run_scripted_turn(&door, &mut SessionState::default(), said, ir, "UTC") {
+                centraid_assist::turn::TurnOutcome::Answered {
+                    pending: Some(p), ..
+                } if p.ready => {
+                    assert_eq!(p.calls[0].op, "entity.empty_trash");
+                }
+                other => panic!("{said}: {other:?}"),
+            }
+        }
+
         let preview_all = door
             .dry_run_savepoint_detailed(
                 &[ActCall {
@@ -6570,7 +6166,7 @@ mod tests {
                 }],
                 "UTC",
             )
-            .is_ok()
+            .is_err()
         );
         assert!(
             door.dry_run_savepoint_detailed(
@@ -6578,7 +6174,7 @@ mod tests {
                     op: "entity.empty_trash".to_owned(),
                     slots: BTreeMap::from([(
                         "kind".to_owned(),
-                        SlotValue::Text("notes".to_owned()),
+                        SlotValue::Text("note".to_owned()),
                     )]),
                 }],
                 "UTC",
@@ -6634,6 +6230,41 @@ mod tests {
             "{:?}",
             empty_preview.steps[0]
         );
+    }
+
+    #[test]
+    fn deleting_a_category_names_the_category_on_the_confirmation_card() {
+        use crate::assist::reply::{Context, change};
+        let (_dir, handle) = open_test_core();
+        let id = handle
+            .command(
+                "category.add",
+                &serde_json::json!({"title": "Treats"}),
+                "add-treats",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let preview = handle
+            .assist_door()
+            .dry_run_savepoint_detailed(
+                &[ActCall {
+                    op: "category.delete".to_owned(),
+                    slots: BTreeMap::from([("id".to_owned(), SlotValue::Text(id))]),
+                }],
+                "UTC",
+            )
+            .unwrap();
+        let step = &preview.steps[0];
+        let cx = Context::new("UTC", 0, false, false).unwrap();
+        assert_eq!(test_row(&handle, "UTC", step).title, "Treats");
+        assert_eq!(
+            change::asks(&cx, &[change::Step::of(step)], 1, false),
+            "Delete this category?"
+        );
+        assert!(step.destructive);
     }
 
     #[test]
@@ -6767,7 +6398,7 @@ mod tests {
 
         let touch_id = handle
             .command(
-                "touch.log",
+                "touch.add",
                 &serde_json::json!({
                     "people": [into_id],
                     "kind": "call",
@@ -6786,8 +6417,9 @@ mod tests {
                     op: "touch.edit".to_owned(),
                     slots: BTreeMap::from([
                         ("id".to_owned(), SlotValue::Text(touch_id)),
+                        ("append".to_owned(), SlotValue::Bool(true)),
                         (
-                            "append_notes".to_owned(),
+                            "notes".to_owned(),
                             SlotValue::Text("Follow-up sent".to_owned()),
                         ),
                     ]),
@@ -6819,10 +6451,7 @@ mod tests {
                         ),
                         ("type".to_owned(), SlotValue::Text("checking".to_owned())),
                         ("currency".to_owned(), SlotValue::Text("INR".to_owned())),
-                        (
-                            "opening_minor".to_owned(),
-                            SlotValue::Text("100000".to_owned()),
-                        ),
+                        ("opening".to_owned(), SlotValue::Text("1000".to_owned())),
                     ]),
                 }],
                 "Asia/Kolkata",
@@ -6842,11 +6471,11 @@ mod tests {
             .to_owned();
         let txn_id = handle
             .command(
-                "txn.add",
+                "transaction.add",
                 &serde_json::json!({
                     "account_id": acct_id,
                     "title": "Store",
-                    "amount_minor": -289_900,
+                    "amount": "2899.00", "flow": "out",
                     "posted_on": "2026-11-13"
                 }),
                 "cc-txn",
@@ -6934,7 +6563,7 @@ mod tests {
 
         let ev_id = handle
             .command(
-                "event.propose",
+                "event.add",
                 &serde_json::json!({
                     "title": "Standup",
                     "starts": "2026-12-28T09:00",
@@ -6969,6 +6598,41 @@ mod tests {
             cancel_one.steps[0].summary,
             "cancel 30 Dec 2026 occurrence of \"Standup\""
         );
+        let occurrence = |day: &str, field: &str, value: SlotValue| ActCall {
+            op: "event.edit".to_owned(),
+            slots: BTreeMap::from([
+                ("id".to_owned(), SlotValue::Text(ev_id.clone())),
+                (
+                    "occurrence_date".to_owned(),
+                    SlotValue::Text(day.to_owned()),
+                ),
+                (field.to_owned(), value),
+            ]),
+        };
+        let edit = occurrence(
+            "2026-12-30",
+            "title",
+            SlotValue::Text("Short standup".to_owned()),
+        );
+        let one = door.dry_run_savepoint_detailed(&[edit], "UTC").unwrap();
+        assert!(one.steps[0].summary.contains("30 Dec 2026 occurrence"));
+        for call in [
+            occurrence("2026-12-30", "travel_min", SlotValue::Json(Value::from(15))),
+            occurrence(
+                "2026-12-30",
+                "status",
+                SlotValue::Enum("tentative".to_owned()),
+            ),
+            occurrence(
+                "2026-12-30",
+                "rule",
+                SlotValue::Text("FREQ=WEEKLY".to_owned()),
+            ),
+            occurrence("bad day", "title", SlotValue::Text("All".to_owned())),
+            occurrence("2026-12-20", "title", SlotValue::Text("All".to_owned())),
+        ] {
+            assert!(door.dry_run_savepoint_detailed(&[call], "UTC").is_err());
+        }
         let cancel_all = door
             .dry_run_savepoint_detailed(
                 &[ActCall {
@@ -7036,11 +6700,11 @@ mod tests {
             .to_owned();
         let uber_txn_id = handle
             .command(
-                "txn.add",
+                "transaction.add",
                 &serde_json::json!({
                     "account_id": acct_id,
                     "title": "Uber",
-                    "amount_minor": -25_000,
+                    "amount": "250.00", "flow": "out",
                     "posted_on": today_s
                 }),
                 "p1b-txn",
@@ -7052,7 +6716,7 @@ mod tests {
             .to_owned();
         handle
             .command(
-                "event.propose",
+                "event.add",
                 &serde_json::json!({
                     "title": "Dentist",
                     "starts": format!("{tomorrow_s}T10:00"),
@@ -7075,13 +6739,13 @@ mod tests {
         let reorder_model = MarginScriptedModel {
             primary_ir: centraid_domain::chat_dialect::select_where(
                 "*",
-                "tasks",
+                "task",
                 "status = 'open' ORDER BY due ASC",
             ),
             primary_prob: 0.50,
             alt_ir: Some(centraid_domain::chat_dialect::select_where(
                 "*",
-                "tasks",
+                "task",
                 "about('errand') ORDER BY due DESC",
             )),
             alt_prob: Some(0.30),
@@ -7119,13 +6783,13 @@ mod tests {
         let refine_model = MarginScriptedModel {
             primary_ir: centraid_domain::chat_dialect::select_where(
                 "*",
-                "tasks",
+                "task",
                 "status = 'open' AND priority = 1",
             ),
             primary_prob: 0.68,
             alt_ir: Some(centraid_domain::chat_dialect::select_where(
                 "*",
-                "tasks",
+                "task",
                 "status = 'open'",
             )),
             alt_prob: Some(0.25),
@@ -7164,14 +6828,14 @@ mod tests {
         let cat_model = MarginScriptedModel {
             primary_ir: centraid_domain::chat_dialect::select_where(
                 "*",
-                "transactions",
+                "transaction",
                 "about('uber')",
             ),
             primary_prob: 0.68,
             alt_ir: Some(centraid_domain::chat_dialect::select_where(
                 "*",
-                "transactions",
-                "category = 'Uber'",
+                "transaction",
+                "category_id = ref('Uber')",
             )),
             alt_prob: Some(0.25),
         };
@@ -7207,15 +6871,11 @@ mod tests {
         }
 
         let empty_alt_model = MarginScriptedModel {
-            primary_ir: centraid_domain::chat_dialect::select_where(
-                "*",
-                "tasks",
-                "status = 'open'",
-            ),
+            primary_ir: centraid_domain::chat_dialect::select_where("*", "task", "status = 'open'"),
             primary_prob: 0.68,
             alt_ir: Some(centraid_domain::chat_dialect::select_where(
                 "*",
-                "tasks",
+                "task",
                 "about('groceries')",
             )),
             alt_prob: Some(0.25),
@@ -7253,13 +6913,13 @@ mod tests {
         let conflict_model = MarginScriptedModel {
             primary_ir: centraid_domain::chat_dialect::select_where(
                 "*",
-                "events",
+                "event",
                 "during('tomorrow')",
             ),
             primary_prob: 0.75,
             alt_ir: Some(centraid_domain::chat_dialect::select_where(
                 "*",
-                "events",
+                "event",
                 "during('today')",
             )),
             alt_prob: Some(0.20),
@@ -7417,7 +7077,7 @@ mod tests {
             &door,
             &mut SessionState::default(),
             xmas_prompt,
-            &format!("do(photo.set_place(id=ref(@m{metro_idx}), place_id=ref(@m{goa_idx})))"),
+            &format!("do(photo.edit(id=ref(@m{metro_idx}), place_id=ref(@m{goa_idx})))"),
             "UTC",
         );
         match xmas_out {
@@ -7425,7 +7085,7 @@ mod tests {
                 pending: Some(p), ..
             } => {
                 assert!(p.ready, "{p:?}");
-                assert_eq!(p.calls[0].op, "photo.set_place");
+                assert_eq!(p.calls[0].op, "photo.edit");
                 assert_eq!(
                     p.calls[0].slots.get("id"),
                     Some(&SlotValue::Handle(Handle::Entity(metro_xmas_id)))
@@ -7459,7 +7119,7 @@ mod tests {
             &door,
             &mut SessionState::default(),
             studio_prompt,
-            &format!("do(photo.set_place(id=ref(@m{studio_idx}), place_id=ref(@m{hampi_idx})))"),
+            &format!("do(photo.edit(id=ref(@m{studio_idx}), place_id=ref(@m{hampi_idx})))"),
             "UTC",
         );
         match studio_out {
@@ -7500,7 +7160,7 @@ mod tests {
             .to_owned();
         let touch_id = handle
             .command(
-                "touch.log",
+                "touch.add",
                 &serde_json::json!({
                     "people": [person_id],
                     "kind": "call",
@@ -7535,6 +7195,21 @@ mod tests {
             other => panic!("{other:?}"),
         };
         assert_eq!(prop.calls[0].op, "touch.edit");
+        assert!(centraid_domain::chat::write_field("touch.edit", "append").is_none());
+        assert_eq!(
+            prop.calls[0].slots.get("append"),
+            Some(&SlotValue::Bool(true))
+        );
+        assert_eq!(
+            prop.calls[0].slots.get("notes"),
+            Some(&SlotValue::Text("we talked about the wedding".to_owned()))
+        );
+        assert!(prop.calls[0].slots.contains_key("expected_rev"));
+        let mut blank = prop.calls.clone();
+        blank[0]
+            .slots
+            .insert("notes".to_owned(), SlotValue::Text("  ".to_owned()));
+        assert!(door.dry_run_savepoint(&blank, "UTC").is_err());
         let preview = door.dry_run_savepoint_detailed(&prop.calls, "UTC").unwrap();
         assert!(
             test_row(&handle, "UTC", &preview.steps[0])
@@ -7568,6 +7243,10 @@ mod tests {
         assert_eq!(
             saved_notes,
             "Caught up over tea\nwe talked about the wedding"
+        );
+        assert!(
+            door.dry_run_savepoint(&prop.calls, "UTC").is_err(),
+            "a stale append must not write twice"
         );
     }
 
@@ -7611,20 +7290,20 @@ mod tests {
                     "category_id": cat_id,
                     "month": ym,
                     "currency": "INR",
-                    "amount_minor": 1_400_000
+                    "amount": "14000.00"
                 }),
                 "p1c-b-set",
             )
             .unwrap();
         handle
             .command(
-                "txn.add",
+                "transaction.add",
                 &serde_json::json!({
                     "account_id": acct_id,
                     "title": "Bistro",
-                    "amount_minor": -308_000,
+                    "amount": "3080.00", "flow": "out",
                     "posted_on": today.to_string(),
-                    "splits": [{ "category_id": cat_id, "amount_minor": -308_000 }]
+                    "splits": [{ "category_id": cat_id, "amount": "3080.00", "flow": "out"}]
                 }),
                 "p1c-b-txn",
             )
@@ -7637,7 +7316,7 @@ mod tests {
                     kind: "budget".to_owned(),
                     filters: BTreeMap::from([
                         (
-                            "category".to_owned(),
+                            "category_id".to_owned(),
                             SlotValue::Text("Dining out".to_owned()),
                         ),
                         ("month".to_owned(), SlotValue::Text(ym)),
@@ -7659,8 +7338,8 @@ mod tests {
 
         let ir = centraid_domain::chat_dialect::select_where(
             "sum(spent)",
-            "budgets",
-            "category = 'Dining out' AND during('this month')",
+            "budget",
+            "category_id = ref('Dining out') AND during('this month')",
         );
         let mut state = SessionState::default();
         let out = run_scripted_turn(
@@ -7736,7 +7415,7 @@ mod tests {
                     "category_id": cat_id,
                     "month": ym,
                     "currency": "USD",
-                    "amount_minor": 50_000,
+                    "amount": "500.00",
                     "carry": false
                 }),
                 "c12-budget",
@@ -7744,11 +7423,11 @@ mod tests {
             .unwrap();
         let txn1_id = handle
             .command(
-                "txn.add",
+                "transaction.add",
                 &serde_json::json!({
                     "account_id": acct_id,
                     "title": "Transfer out",
-                    "amount_minor": -10_000,
+                    "amount": "100.00", "flow": "out",
                     "posted_on": today.to_string()
                 }),
                 "c12-t1",
@@ -7760,11 +7439,11 @@ mod tests {
             .to_owned();
         let txn2_id = handle
             .command(
-                "txn.add",
+                "transaction.add",
                 &serde_json::json!({
                     "account_id": acct2_id,
                     "title": "Transfer in",
-                    "amount_minor": 10_000,
+                    "amount": "100.00", "flow": "in",
                     "posted_on": today.to_string()
                 }),
                 "c12-t2",
@@ -7776,7 +7455,7 @@ mod tests {
             .to_owned();
         handle
             .command(
-                "txn.link_transfer",
+                "transaction.link_transfer",
                 &serde_json::json!({ "id": txn1_id, "other_id": txn2_id }),
                 "c12-link",
             )
@@ -7787,13 +7466,10 @@ mod tests {
         let open_prev = door
             .dry_run_savepoint_detailed(
                 &[ActCall {
-                    op: "account.set_opening".to_owned(),
+                    op: "account.edit".to_owned(),
                     slots: BTreeMap::from([
                         ("id".to_owned(), SlotValue::Text(acct_id.clone())),
-                        (
-                            "opening_minor".to_owned(),
-                            SlotValue::Json(serde_json::json!(250_000)),
-                        ),
+                        ("opening".to_owned(), SlotValue::Text("2500".to_owned())),
                     ]),
                 }],
                 "Asia/Kolkata",
@@ -7811,13 +7487,10 @@ mod tests {
         let open_trunc = door
             .dry_run_savepoint_detailed(
                 &[ActCall {
-                    op: "account.set_opening".to_owned(),
+                    op: "account.edit".to_owned(),
                     slots: BTreeMap::from([
                         ("id".to_owned(), SlotValue::Text(acct_id.clone())),
-                        (
-                            "opening_minor".to_owned(),
-                            SlotValue::Json(serde_json::json!(300_000)),
-                        ),
+                        ("opening".to_owned(), SlotValue::Text("3000".to_owned())),
                         (
                             "opening_on".to_owned(),
                             SlotValue::Text("2026-11-15T10:30:00Z".to_owned()),
@@ -7839,7 +7512,7 @@ mod tests {
         let carry_prev = door
             .dry_run_savepoint_detailed(
                 &[ActCall {
-                    op: "budget.set_carry".to_owned(),
+                    op: "budget.set".to_owned(),
                     slots: BTreeMap::from([
                         ("category_id".to_owned(), SlotValue::Text(cat_id.clone())),
                         ("month".to_owned(), SlotValue::Text(ym)),
@@ -7872,13 +7545,10 @@ mod tests {
         let cp_prev = door
             .dry_run_savepoint_detailed(
                 &[ActCall {
-                    op: "checkpoint.record".to_owned(),
+                    op: "checkpoint.add".to_owned(),
                     slots: BTreeMap::from([
                         ("account_id".to_owned(), SlotValue::Text(acct_id.clone())),
-                        (
-                            "balance_minor".to_owned(),
-                            SlotValue::Json(serde_json::json!(310_000)),
-                        ),
+                        ("balance".to_owned(), SlotValue::Text("3100".to_owned())),
                     ]),
                 }],
                 "Asia/Kolkata",
@@ -7905,17 +7575,14 @@ mod tests {
         let cp_trunc = door
             .dry_run_savepoint_detailed(
                 &[ActCall {
-                    op: "checkpoint.record".to_owned(),
+                    op: "checkpoint.add".to_owned(),
                     slots: BTreeMap::from([
                         ("account_id".to_owned(), SlotValue::Text(acct_id)),
                         (
                             "day".to_owned(),
                             SlotValue::Text("2026-12-20T09:00:00Z".to_owned()),
                         ),
-                        (
-                            "balance_minor".to_owned(),
-                            SlotValue::Json(serde_json::json!(320_000)),
-                        ),
+                        ("balance".to_owned(), SlotValue::Text("3200".to_owned())),
                     ]),
                 }],
                 "UTC",
@@ -8130,7 +7797,7 @@ mod tests {
         let (_dir, handle) = open_test_core();
         let album_id = handle
             .command(
-                "container.create",
+                "container.add",
                 &serde_json::json!({ "kind": "album", "title": "Goa Trip" }),
                 "c12-album",
             )
@@ -8172,7 +7839,7 @@ mod tests {
 
         let note_id = handle
             .command(
-                "note.create",
+                "note.add",
                 &serde_json::json!({ "title": "Old Draft" }),
                 "c12-note",
             )
@@ -8207,7 +7874,7 @@ mod tests {
             .unwrap();
         let ev1_id = handle
             .command(
-                "event.propose",
+                "event.add",
                 &serde_json::json!({
                     "title": "Team Lunch",
                     "starts": "2026-12-28T12:00",
@@ -8247,7 +7914,7 @@ mod tests {
             .unwrap();
         let ev2_id = handle
             .command(
-                "event.propose",
+                "event.add",
                 &serde_json::json!({
                     "title": "Board Sync",
                     "starts": "2026-12-29T15:00",
@@ -8275,7 +7942,7 @@ mod tests {
             .unwrap();
         let ev3_id = handle
             .command(
-                "event.propose",
+                "event.add",
                 &serde_json::json!({
                     "title": "Uninvited",
                     "starts": "2026-12-30T15:00",
@@ -8316,7 +7983,7 @@ mod tests {
 
         handle
             .command(
-                "measurement.log",
+                "measurement.add",
                 &serde_json::json!({ "day": "2026-12-20", "metric": "steps", "value": 9000.0 }),
                 "c12-steps",
             )

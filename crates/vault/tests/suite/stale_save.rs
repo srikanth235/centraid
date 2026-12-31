@@ -189,14 +189,14 @@ fn app_editor_saves_refuse_stale_revisions_for_documents_accounts_and_filed_line
         .expect("card account")
         .to_owned();
     let line = w.ok(
-        "txn.add",
-        json!({ "account_id": &cash, "posted_on": "2026-03-05", "amount_minor": -1200, "title": "Ticket" }),
+        "transaction.add",
+        json!({ "account_id": &cash, "posted_on": "2026-03-05", "amount": "12.00", "flow": "out", "title": "Ticket" }),
     )["id"]
         .as_str()
         .expect("transaction id")
         .to_owned();
     w.the_four_facts(
-        "txn.edit",
+        "transaction.edit",
         &line,
         |rev, title| {
             let account_id = if title == "elsewhere" || title == "again" {
@@ -256,7 +256,7 @@ fn app_editor_saves_refuse_stale_revisions_for_locker_and_event() {
     assert_eq!(trashed.predicate.as_deref(), Some("stale_trashed"));
 
     let event = w.ok(
-        "event.propose",
+        "event.add",
         json!({ "title": "Review", "starts": "2026-03-05T10:00", "ends": "2026-03-05T10:30", "timing": "floating" }),
     )["id"]
         .as_str()
@@ -315,7 +315,7 @@ fn locker_edit_refuses_a_head_advanced_by_the_shared_retitle_surface() {
 fn occurrence_edit_refuses_a_stale_series_head_without_counting_the_occurrence_as_a_revision() {
     let w = World::new();
     let series = w.ok(
-        "event.propose",
+        "event.add",
         json!({
             "title": "Weekly review",
             "starts": "2026-03-02T09:00",

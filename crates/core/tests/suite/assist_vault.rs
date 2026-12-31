@@ -159,13 +159,13 @@ fn revise_confirm_reopen_and_undo_preserve_the_actual_change() {
 #[test]
 fn checklist_reads_past_the_card_excerpt_without_expanding_the_card() {
     let s = common::chat::sample();
-    let q = centraid_domain::chat_dialect::select_where("*", "notes", "about('Packing list')");
+    let q = centraid_domain::chat_dialect::select_where("*", "note", "about('Packing list')");
     install(&s, &[&q]);
     let id = s.start("notes");
     let body = format!("{}- [ ] Passport", "- [x] Socks\n".repeat(60));
     s.handle
         .command(
-            "note.create",
+            "note.add",
             &serde_json::json!({"title":"Packing list", "body":body}),
             "long-packing-list",
         )
@@ -179,9 +179,9 @@ fn checklist_reads_past_the_card_excerpt_without_expanding_the_card() {
 #[test]
 fn filtered_keyset_survives_insertion_and_scopes_exclusions() {
     let s = common::chat::sample();
-    let q1 = centraid_domain::chat_dialect::select_where("*", "notes", "about('Orchard')");
-    let q2 = centraid_domain::chat_dialect::select_where("*", "notes", "about('Orchard')");
-    let q3 = centraid_domain::chat_dialect::select_where("count(*)", "notes", "about('Orchard')");
+    let q1 = centraid_domain::chat_dialect::select_where("*", "note", "about('Orchard')");
+    let q2 = centraid_domain::chat_dialect::select_where("*", "note", "about('Orchard')");
+    let q3 = centraid_domain::chat_dialect::select_where("count(*)", "note", "about('Orchard')");
     let m = install(&s, &[&q1, &q2, &q3]);
     let id = s.start("notes");
     for i in 0..20 {
@@ -193,7 +193,7 @@ fn filtered_keyset_survives_insertion_and_scopes_exclusions() {
         assert_eq!(
             s.handle
                 .command(
-                    "note.create",
+                    "note.add",
                     &serde_json::json!({"title":title,"body":"Old text"}),
                     &format!("seed-note-{i}")
                 )
@@ -210,7 +210,7 @@ fn filtered_keyset_survives_insertion_and_scopes_exclusions() {
     assert!(first.chips.is_empty());
     s.handle
         .command(
-            "note.create",
+            "note.add",
             &serde_json::json!({"title":"Orchard newest","body":"New text"}),
             "after-page",
         )
@@ -244,23 +244,23 @@ fn totals_and_means_keep_account_currencies_separate() {
             .unwrap();
         let id = &created.output["id"];
         for amount in amounts {
-            let row=s.handle.command("txn.add",&serde_json::json!({"account_id":id,"posted_on":"2026-03-02","amount_minor":amount,"title":"Perfume receipt"}),&format!("txn-{iso}-{amount}")).unwrap();
+            let row=s.handle.command("transaction.add",&serde_json::json!({"account_id":id,"posted_on":"2026-03-02","amount": centraid_vault::commands::money::magnitude(amount, iso), "flow": centraid_vault::commands::money::flow(amount),"title":"Perfume receipt"}),&format!("txn-{iso}-{amount}")).unwrap();
             assert_eq!(row.status, centraid_core::CommandStatus::Executed);
         }
     }
     let q1 = centraid_domain::chat_dialect::select_where(
         "*",
-        "transactions",
+        "transaction",
         "about('Perfume') AND during('2026-03-02')",
     );
     let q2 = centraid_domain::chat_dialect::select_where(
         "sum(amount)",
-        "transactions",
+        "transaction",
         "about('Perfume') AND during('2026-03-02')",
     );
     let q3 = centraid_domain::chat_dialect::select_where(
         "avg(amount)",
-        "transactions",
+        "transaction",
         "about('Perfume') AND during('2026-03-02')",
     );
     install(&s, &[&q1, &q2, &q3]);
@@ -301,17 +301,17 @@ fn a_money_total_that_names_no_date_is_for_this_month_and_says_so() {
         let row = s
             .handle
             .command(
-                "txn.add",
-                &serde_json::json!({"account_id":id,"posted_on":day,"amount_minor":amount,"title":"Window receipt"}),
+                "transaction.add",
+                &serde_json::json!({"account_id":id,"posted_on":day,"amount": centraid_vault::commands::money::magnitude(amount, "USD"), "flow": centraid_vault::commands::money::flow(amount),"title":"Window receipt"}),
                 &format!("txn-window-{day}"),
             )
             .unwrap();
         assert_eq!(row.status, centraid_core::CommandStatus::Executed);
     }
-    let q1 = centraid_domain::chat_dialect::select_where("*", "transactions", "about('Window')");
+    let q1 = centraid_domain::chat_dialect::select_where("*", "transaction", "about('Window')");
     let q2 = centraid_domain::chat_dialect::select_where(
         "sum(amount)",
-        "transactions",
+        "transaction",
         "about('Window')",
     );
     install(&s, &[&q1, &q2]);
@@ -328,12 +328,12 @@ fn health_reads_like_any_other_app() {
     let s = common::chat::sample();
     s.handle
         .command(
-            "measurement.log",
+            "measurement.add",
             &serde_json::json!({"day":today(),"metric":"steps","value":1234}),
             "health-seed",
         )
         .unwrap();
-    let q = centraid_domain::chat_dialect::select_cols("*", "daily_figures");
+    let q = centraid_domain::chat_dialect::select_cols("*", "measurement");
     install(&s, &[&q]);
     let id = s.start("");
     let shown = s.send(id, 1, "Show my daily Health figures");
@@ -343,8 +343,8 @@ fn health_reads_like_any_other_app() {
 #[test]
 fn true_count_exceeds_cached_id_limit_and_history_is_recorded_once() {
     let s = common::chat::sample();
-    let q1 = centraid_domain::chat_dialect::select_where("*", "notes", "about('Compass')");
-    let q2 = centraid_domain::chat_dialect::select_where("count(*)", "notes", "about('Compass')");
+    let q1 = centraid_domain::chat_dialect::select_where("*", "note", "about('Compass')");
+    let q2 = centraid_domain::chat_dialect::select_where("count(*)", "note", "about('Compass')");
     let model = install(&s, &[&q1, &q2]);
     s.handle
         .with_vault(|v| {
@@ -441,7 +441,7 @@ fn unified_proposal_card_incomplete_pill_edit_to_ready_and_confirm() {
     let list = s
         .handle
         .command(
-            "container.create",
+            "container.add",
             &serde_json::json!({"kind":"task_list","title":"Errands"}),
             "errands",
         )
@@ -480,11 +480,11 @@ fn composable_bulk_do_find_calc_find_chat_find_and_open_locker_wall() {
     for (idx, amount) in [1200, 1800].into_iter().enumerate() {
         s.handle
             .command(
-                "txn.add",
+                "transaction.add",
                 &serde_json::json!({
                     "account_id": acct_id,
                     "posted_on": "2026-03-02",
-                    "amount_minor": amount,
+                    "amount": centraid_vault::commands::money::magnitude(amount, "USD"), "flow": centraid_vault::commands::money::flow(amount),
                     "title": format!("Coffee {idx}")
                 }),
                 &format!("txn-composable-{idx}"),
@@ -504,13 +504,13 @@ fn composable_bulk_do_find_calc_find_chat_find_and_open_locker_wall() {
     let bulk_do = format!(
         "do(task.complete(id={}))",
         centraid_domain::chat_dialect::subquery_ids(
-            "tasks",
+            "task",
             Some("about('Overdue') AND status = 'open'")
         )
     );
     let coffee_sum = centraid_domain::chat_dialect::select_where(
         "sum(amount)",
-        "transactions",
+        "transaction",
         "about('Coffee') AND during('2026-03-02')",
     );
     install(
@@ -583,7 +583,7 @@ fn stale_cancelled_and_replayed_chat_actions_only_affect_confirmed_reminders() {
     let decision = format!(
         "do(task.complete(id={}))",
         centraid_domain::chat_dialect::subquery_ids(
-            "tasks",
+            "task",
             Some("about('Harborrun') AND status = 'open'")
         )
     );
@@ -670,11 +670,11 @@ fn a_category_is_found_by_its_key_as_well_as_its_title() {
         let row = s
             .handle
             .command(
-                "txn.add",
+                "transaction.add",
                 &serde_json::json!({
                     "account_id": account.output["id"],
                     "posted_on": "2026-03-02",
-                    "amount_minor": -450,
+                    "amount": "4.50", "flow": "out",
                     "title": title,
                     "category_id": category,
                 }),
@@ -692,13 +692,13 @@ fn a_category_is_found_by_its_key_as_well_as_its_title() {
     }
     let about = centraid_domain::chat_dialect::select_where(
         "*",
-        "transactions",
+        "transaction",
         "about('transport') AND during('2026-03-02')",
     );
     let column = centraid_domain::chat_dialect::select_where(
         "*",
-        "transactions",
-        "category = 'transport' AND during('2026-03-02')",
+        "transaction",
+        "category_id = ref('transport') AND during('2026-03-02')",
     );
     install(&s, &[&about, &column]);
     let id = s.start("money");

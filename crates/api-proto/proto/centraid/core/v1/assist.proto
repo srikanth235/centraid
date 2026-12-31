@@ -435,7 +435,7 @@ enum AssistNotice {
 
 // A reference to one real item, which the room reads and draws as its own app does.
 message AssistCard {
-  // The entity's kind: `task`, `event`, `txn`.
+  // The entity's kind: `task`, `event`, `transaction`.
   string entity = 1;
   string id = 2;
   // `home` for what the items are from: a list, an album, a category.

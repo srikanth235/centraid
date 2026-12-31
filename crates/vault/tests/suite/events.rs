@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 fn standup(w: &World) -> String {
     w.ok(
-        "event.propose",
+        "event.add",
         json!({ "title": "Standup", "starts": "2026-03-02T09:00", "ends": "2026-03-02T09:30",
                 "zone": "Europe/Paris", "rule": "FREQ=WEEKLY" }),
     )["id"]
@@ -22,7 +22,7 @@ fn standup(w: &World) -> String {
 }
 
 fn event(w: &World, input: Value) -> String {
-    w.ok("event.propose", input)["id"]
+    w.ok("event.add", input)["id"]
         .as_str()
         .expect("an id")
         .to_owned()
@@ -95,7 +95,7 @@ fn a_zoned_time_is_the_instant_its_wall_clock_is_and_a_skipped_clock_is_refused(
         Some("zoned Europe/Paris")
     );
     let sentence = w.refused(
-        "event.propose",
+        "event.add",
         json!({ "title": "Gap", "starts": "2026-03-29T02:30", "zone": "Europe/Paris" }),
     );
     assert!(
@@ -132,7 +132,7 @@ fn a_floating_time_is_a_wall_clock_to_the_minute_and_an_all_day_one_a_date() {
         Some("2026-03-05T12:00 2026-03-05T13:00 -")
     );
     let sentence = w.refused(
-        "event.propose",
+        "event.add",
         json!({ "title": "Odd", "starts": "2026-03-05T12:00:30", "timing": "floating" }),
     );
     assert!(sentence.contains("to the minute"), "{sentence}");
@@ -151,19 +151,19 @@ fn a_floating_time_is_a_wall_clock_to_the_minute_and_an_all_day_one_a_date() {
         Some("all-day 2026-03-05 2026-03-07")
     );
     let sentence = w.refused(
-        "event.propose",
+        "event.add",
         json!({ "title": "Mixed", "starts": "2026-03-05T09:00", "timing": "all-day" }),
     );
     assert!(sentence.contains("date"), "{sentence}");
     // A zone belongs to a zoned time alone.
     let sentence = w.refused(
-        "event.propose",
+        "event.add",
         json!({ "title": "Zoned all-day", "starts": "2026-03-05", "timing": "all-day", "zone": "Europe/Paris" }),
     );
     assert!(sentence.contains("zone"), "{sentence}");
     // An event ends after it starts.
     let sentence = w.refused(
-        "event.propose",
+        "event.add",
         json!({ "title": "Backwards", "starts": "2026-03-05T10:00", "ends": "2026-03-05T09:00", "timing": "floating" }),
     );
     assert!(sentence.contains("end after"), "{sentence}");
@@ -223,7 +223,7 @@ fn the_calendar_is_the_events_home_and_a_move_is_the_shared_verb() {
         "{sentence}"
     );
     let sentence = w.refused(
-        "event.propose",
+        "event.add",
         json!({ "title": "Lost", "starts": "2026-03-05", "calendar_id": &project }),
     );
     assert!(
@@ -681,7 +681,7 @@ fn a_day_of_a_series_is_skipped_moved_and_put_back_by_its_wall_clock() {
 fn a_day_with_its_own_timing_keeps_it_and_one_that_states_the_series_own_stores_none() {
     let w = World::new("event_day_timing");
     let id = w.ok(
-        "event.propose",
+        "event.add",
         json!({ "title": "Holiday", "starts": "2026-03-02", "ends": "2026-03-02", "rule": "FREQ=WEEKLY" }),
     )["id"]
         .as_str()
@@ -1065,7 +1065,7 @@ fn an_event_takes_ten_alerts_and_one_that_came_with_more_keeps_them() {
     };
     let refused = |name: &str, input: Value| w.refused(name, input);
     let limit = "An event can have up to 10 alerts.";
-    assert!(refused("event.propose", with((1..=11).collect())).contains(limit));
+    assert!(refused("event.add", with((1..=11).collect())).contains(limit));
     let id = event(&w, with((1..=10).collect()));
     let edit = |leads: Vec<i64>| json!({ "id": &id, "reminders": leads });
     assert!(refused("event.edit", edit((1..=11).collect())).contains(limit));
@@ -1109,7 +1109,7 @@ fn a_new_event_starts_with_the_alert_chosen_for_its_kind_or_its_calendar() {
     let w = World::new("event_new_alerts");
     let calendar = |title: &str| {
         w.ok(
-            "container.create",
+            "container.add",
             json!({ "kind": "calendar", "title": title }),
         )["id"]
             .as_str()
@@ -1184,7 +1184,7 @@ fn a_default_alert_out_of_range_or_for_a_calendar_that_is_gone_is_refused() {
     );
     assert!(said.contains("That calendar is no longer here."), "{said}");
     let work = w.ok(
-        "container.create",
+        "container.add",
         json!({ "kind": "calendar", "title": "Work" }),
     )["id"]
         .as_str()
@@ -1276,14 +1276,14 @@ fn event_coords_conference_url_and_attachments_propose_edit_occurrence_and_split
     let w = World::new("event_tier2");
     assert!(
         w.refused(
-            "event.propose",
+            "event.add",
             json!({ "title": "Bad coords", "starts": "2026-03-02T09:00", "lat": 37.7 })
         )
         .contains("Enter both latitude and longitude.")
     );
     assert!(
         w.refused(
-            "event.propose",
+            "event.add",
             json!({ "title": "Bad conf", "starts": "2026-03-02T09:00", "conference_url": "   " })
         )
         .contains("conference link")

@@ -268,7 +268,7 @@ fn a_kill_at_any_point_of_a_change_leaves_no_copy_and_never_an_old_password() {
     }
     let note = json!({ "title": "A note", "body": "words" });
     assert_eq!(
-        seen_while(&both, || both.run("note.create", &note)),
+        seen_while(&both, || both.run("note.add", &note)),
         [true, true],
         "a change that is not Locker's leaves the copy alone"
     );

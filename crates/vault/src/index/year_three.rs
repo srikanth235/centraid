@@ -206,7 +206,7 @@ fn changing_one_occurrence_updates_its_posting_and_missing_hints_recover_after_r
     };
     let id = command(
         &vault,
-        "event.propose",
+        "event.add",
         json!({
             "title":"Botany", "starts":"2026-01-01", "rule":"FREQ=DAILY"
         }),

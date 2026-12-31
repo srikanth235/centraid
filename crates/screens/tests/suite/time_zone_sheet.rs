@@ -33,7 +33,7 @@ fn show(handle: &Handle, key: &str) -> wire::RoomShown {
 fn an_event(handle: &Handle, title: &str, starts: &str, ends: &str, zone: &str) -> String {
     let made =
         json!({ "title": title, "starts": starts, "ends": ends, "timing": "zoned", "zone": zone });
-    command(handle, "event.propose", made, title)["id"]
+    command(handle, "event.add", made, title)["id"]
         .as_str()
         .expect("an id")
         .to_owned()

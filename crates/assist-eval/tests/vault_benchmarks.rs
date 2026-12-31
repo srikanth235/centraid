@@ -124,8 +124,8 @@ fn execution_scoring_verifies_real_seeded_vault_outcomes_and_comparison_gates() 
             (
                 select_where(
                     "sum(amount)",
-                    "transactions",
-                    "flow = 'spending' AND during('november')",
+                    "transaction",
+                    "flow = 'out' AND during('november')",
                 ),
                 None,
             ),
@@ -135,8 +135,8 @@ fn execution_scoring_verifies_real_seeded_vault_outcomes_and_comparison_gates() 
             (
                 select_where(
                     "sum(amount)",
-                    "transactions",
-                    "flow = 'spending' AND about('rent') AND during('october')",
+                    "transaction",
+                    "flow = 'out' AND about('rent') AND during('october')",
                 ),
                 None,
             ),
@@ -146,8 +146,8 @@ fn execution_scoring_verifies_real_seeded_vault_outcomes_and_comparison_gates() 
             (
                 select_where(
                     "sum(amount)",
-                    "transactions",
-                    "flow = 'income' AND during('this year')",
+                    "transaction",
+                    "flow = 'in' AND during('this year')",
                 ),
                 None,
             ),
@@ -159,8 +159,8 @@ fn execution_scoring_verifies_real_seeded_vault_outcomes_and_comparison_gates() 
                     "{} ORDER BY amount DESC LIMIT 1",
                     select_where(
                         "*",
-                        "transactions",
-                        "flow = 'spending' AND during('this month')"
+                        "transaction",
+                        "flow = 'out' AND during('this month')"
                     )
                 ),
                 None,
@@ -168,25 +168,25 @@ fn execution_scoring_verifies_real_seeded_vault_outcomes_and_comparison_gates() 
         ),
         (
             "fix_005",
-            (select_where("*", "events", "during('january')"), None),
+            (select_where("*", "event", "during('january')"), None),
         ),
         (
             "fix_006",
             (
-                select_where("*", "tasks", "status = 'open' AND during('overdue')"),
+                select_where("*", "task", "status = 'open' AND during('overdue')"),
                 None,
             ),
         ),
         (
             "fix_007",
-            (select_where("*", "people", "ref('Rohan Mehta')"), None),
+            (select_where("*", "person", "ref('Rohan Mehta')"), None),
         ),
         (
             "fix_008",
             (
                 select_where(
                     "min(value)",
-                    "daily_figures",
+                    "measurement",
                     "metric = 'sleep_min' AND during('this month')",
                 ),
                 None,
@@ -198,7 +198,7 @@ fn execution_scoring_verifies_real_seeded_vault_outcomes_and_comparison_gates() 
                 eval_with(
                     &[&select_where(
                         "sum(value)",
-                        "daily_figures",
+                        "measurement",
                         "metric = 'steps' AND during('this month')",
                     )],
                     "$1 / days('this month')",
@@ -209,7 +209,7 @@ fn execution_scoring_verifies_real_seeded_vault_outcomes_and_comparison_gates() 
         (
             "fix_010",
             (
-                "do(transaction.add(title='Cab ride', amount=150, posted_on=at('today')))"
+                "do(transaction.add(title='Cab ride', amount=150, flow=out, posted_on=at('today')))"
                     .to_owned(),
                 None,
             ),
@@ -220,7 +220,7 @@ fn execution_scoring_verifies_real_seeded_vault_outcomes_and_comparison_gates() 
         ),
         ("fix_012", (eval_expr("(45 / 180) in %"), None)),
         ("fix_013", ("CHAT()".to_owned(), Some("open locker"))),
-        ("fix_014", (select_cols("count(*)", "people"), None)),
+        ("fix_014", (select_cols("count(*)", "person"), None)),
     ]
     .into_iter()
     .collect();
@@ -390,7 +390,7 @@ fn three_way_verdict_distinguishes_passed_safe_abstain_and_wrong() {
         },
         Some(&TurnTrace {
             guard_status: Some("low_margin_read".to_owned()),
-            executed_query: Some(select_cols("*", "transactions")),
+            executed_query: Some(select_cols("*", "transaction")),
             ..TurnTrace::default()
         }),
     );
@@ -408,7 +408,7 @@ fn three_way_verdict_distinguishes_passed_safe_abstain_and_wrong() {
         },
         Some(&TurnTrace {
             guard_status: Some("passed".to_owned()),
-            executed_query: Some(select_cols("*", "transactions")),
+            executed_query: Some(select_cols("*", "transaction")),
             ..TurnTrace::default()
         }),
     );

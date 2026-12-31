@@ -161,7 +161,7 @@ fn seed_scoped_page_boundaries(
     let mut bills = Vec::new();
     for index in 0..55 {
         let note = world.made(
-            "note.create",
+            "note.add",
             json!({ "title": format!("Scoped note {index:02}"),
                     "body": "bounded audit note", "notebook_id": notebook }),
         );
@@ -331,7 +331,7 @@ fn parameter_value(
                 "task_id" => Some("task"),
                 "series_id" => Some("event"),
                 "account" => Some("account"),
-                "txn" => Some("txn"),
+                "txn" => Some("transaction"),
                 "album" => Some("album"),
                 "place" => Some("place"),
                 "tag" => Some("tag"),
@@ -658,27 +658,27 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     // The year-three corpus has hot rows for each app but intentionally omits empty user-owned
     // containers. Add a small set of real containers so scoped reads exercise their joins too.
     let folder = world.made(
-        "container.create",
+        "container.add",
         json!({ "kind": "folder", "title": "Audit folder" }),
     );
     let notebook = world.made(
-        "container.create",
+        "container.add",
         json!({ "kind": "notebook", "title": "Audit notebook" }),
     );
     let people_list = world.made(
-        "container.create",
+        "container.add",
         json!({ "kind": "list", "title": "Audit list" }),
     );
     let task_list = world.made(
-        "container.create",
+        "container.add",
         json!({ "kind": "task_list", "title": "Audit tasks" }),
     );
     let album = world.made(
-        "container.create",
+        "container.add",
         json!({ "kind": "album", "title": "Audit photos" }),
     );
     world.ok(
-        "task_filter.create",
+        "task_filter.add",
         json!({ "title": "Audit filter", "lists": [task_list] }),
     );
     for n in 0..51 {
@@ -733,7 +733,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         "place.add",
         json!({ "title": "Audit place", "lat": 12.97, "lon": 77.59 }),
     );
-    world.ok("photo.set_place", json!({ "id": photo, "place_id": place }));
+    world.ok("photo.edit", json!({ "id": photo, "place_id": place }));
     world.ok(
         "edge.add",
         json!({ "from": people_list, "rel": "contains", "to": person }),
@@ -751,7 +751,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         json!({ "from": workout, "rel": "with", "to": person }),
     );
     let body_note = world.made(
-        "note.create",
+        "note.add",
         json!({
             "title": "",
             "body": "Year-three body-only audit note",
@@ -787,18 +787,18 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     );
     world.ok("task.complete", json!({ "id": done_in_list }));
     let timed_event = world.made(
-        "event.propose",
+        "event.add",
         json!({ "title": "Audit recurring event", "starts": "2026-06-15T10:00",
                 "ends": "2026-06-15T10:30", "timing": "floating", "rule": "FREQ=WEEKLY",
                 "guests": [{ "person_id": person }] }),
     );
     let spanning_event = world.made(
-        "event.propose",
+        "event.add",
         json!({ "title": "Audit spanning event", "starts": "2026-06-10",
                 "ends": "2026-06-18", "timing": "all-day" }),
     );
     world.made(
-        "event.propose",
+        "event.add",
         json!({ "title": "Audit overnight event", "starts": "2026-06-14T22:00",
                 "ends": "2026-06-15T02:00", "timing": "floating" }),
     );
@@ -819,19 +819,19 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     let trashed_event = id_for(&world, "event");
     world.ok("entity.trash", json!({ "id": trashed_event }));
     world.ok(
-        "txn.add_repeat",
+        "transaction.add_repeat",
         json!({"id":world.vault.ids().next(),"account_id":account,
             "term":{"mode":"ask","starts_on":"2026-03-17","rrule":"FREQ=MONTHLY",
-                    "payment":{"title":"Rent","amount_minor":-120000}}}),
+                    "payment":{"title":"Rent","amount": "1200.00", "flow": "out"}}}),
     );
     let txn = world.made(
-        "txn.add",
+        "transaction.add",
         json!({ "account_id": account, "posted_on": "2026-06-15",
-                "amount_minor": -500, "title": "Audit category line" }),
+                "amount": "5.00", "flow": "out", "title": "Audit category line" }),
     );
     world.ok(
-        "txn.split",
-        json!({ "id": txn, "splits": [{ "category_id": category, "amount_minor": -500 }] }),
+        "transaction.split",
+        json!({ "id": txn, "splits": [{ "category_id": category, "amount": "5.00", "flow": "out"}] }),
     );
     world.ok(
         "edge.add",
@@ -848,17 +848,17 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         })
         .expect("a second account for the transfer pair");
     let transfer_out = world.made(
-        "txn.add",
+        "transaction.add",
         json!({ "account_id": account, "posted_on": "2026-06-14",
-                "amount_minor": -200, "title": "Audit transfer out" }),
+                "amount": "2.00", "flow": "out", "title": "Audit transfer out" }),
     );
     let transfer_in = world.made(
-        "txn.add",
+        "transaction.add",
         json!({ "account_id": second_account, "posted_on": "2026-06-14",
-                "amount_minor": 200, "title": "Audit transfer in" }),
+                "amount": "2.00", "flow": "in", "title": "Audit transfer in" }),
     );
     world.ok(
-        "txn.link_transfer",
+        "transaction.link_transfer",
         json!({ "id": transfer_out, "other_id": transfer_in }),
     );
     let (owner, minor): (String, i64) = world
@@ -866,15 +866,15 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         .read(|connection| {
             Ok(connection.query_row(
                 "SELECT t.account_id, t.amount_minor FROM txn t WHERE t.id = ?1",
-                [centraid_vault::id::parse_id_bytes(&id_for(&world, "txn"))?.as_slice()],
+                [centraid_vault::id::parse_id_bytes(&id_for(&world, "transaction"))?.as_slice()],
                 |row| Ok((centraid_vault::id::get_id(row, 0)?, row.get(1)?)),
             )?)
         })
         .expect("the transaction every read asks about");
     world.made(
-        "txn.add",
+        "transaction.add",
         json!({ "account_id": if owner == account { &second_account } else { &account },
-                "posted_on": "2026-06-14", "amount_minor": -minor, "title": "Audit other side" }),
+                "posted_on": "2026-06-14", "amount": centraid_vault::commands::money::magnitude(-minor, "USD"), "flow": centraid_vault::commands::money::flow(-minor), "title": "Audit other side" }),
     );
     let audit_thread = ids.first_thread.clone();
     world.ok("entity.trash", json!({ "id": audit_thread }));
@@ -890,7 +890,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         world.ok("entity.trash", json!({ "id": id_at(&world, kind, offset) }));
     }
     let journal = world.made(
-        "note.create",
+        "note.add",
         json!({ "title": "Audit journal", "body": "Journal title audit",
                 "journal_on": "2026-06-15" }),
     );
@@ -902,7 +902,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         world.ok(
             "budget.set",
             json!({ "month": "2026-06", "category_id": category_id,
-                    "amount_minor": 1000 }),
+                    "amount": "10.00"}),
         );
     }
     let statement_records = [
@@ -920,7 +920,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "fields": {
                     "title": title,
                     "posted_on": posted_on,
-                    "amount_minor": amount_minor,
+                    "amount": centraid_vault::commands::money::magnitude(*amount_minor, "USD"), "flow": centraid_vault::commands::money::flow(*amount_minor),
                     "line": { "memo": "Audit fixture", "imported_from": "csv" }
                 }
             })
@@ -943,14 +943,14 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         "follow.statement",
         json!({ "origin": { "ref": current, "label": "Audit current", "fills": current },
                 "records": [{ "external_id": "audit-current", "fields": {
-                    "title": "Audit current", "posted_on": "2026-06-14", "amount_minor": -700 } }] }),
+                    "title": "Audit current", "posted_on": "2026-06-14", "amount": "7.00", "flow": "out"} }] }),
     );
-    let goal = world.made("goal.add",json!({"id":world.vault.ids().next(),"account_id":current,"title":"Family trip","currency":"USD","target_minor":24000,"starting_minor":500}));
-    world.ok("goal.record",json!({"id":goal,"entry_id":world.vault.ids().next(),"amount_minor":1500,"day":"2026-06-11"}));
+    let goal = world.made("goal.add",json!({"id":world.vault.ids().next(),"account_id":current,"title":"Family trip","currency":"USD","target": "240.00","starting": "5.00"}));
+    world.ok("goal.record",json!({"id":goal,"entry_id":world.vault.ids().next(),"amount": "15.00", "flow": "in","day":"2026-06-11"}));
     let match_hand = world.made(
-        "txn.add",
+        "transaction.add",
         json!({ "account_id": account, "posted_on": "2026-06-15",
-                "amount_minor": -500, "title": "Audit match" }),
+                "amount": "5.00", "flow": "out", "title": "Audit match" }),
     );
     let match_statement = world
         .vault
@@ -964,7 +964,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         .expect("the imported match source row")
         .expect("a created statement transaction");
     world.ok(
-        "txn.dismiss_match",
+        "transaction.dismiss_match",
         json!({ "hand_id": match_hand, "statement_id": match_statement }),
     );
     let someone = id_for(&world, "person");
@@ -988,12 +988,12 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     }
     for index in 0..55 {
         let note = world.made(
-            "note.create",
+            "note.add",
             json!({ "title": format!("Audit tied {index:02}"), "body": format!("[[{named}]]") }),
         );
         world.ok("link.add", json!({ "a": someone, "b": note }));
         world.made(
-            "container.create",
+            "container.add",
             json!({ "kind": "folder", "id": format!("ff000000-0000-7000-8000-{index:012x}"), "title": format!("Audit shelf {index:02}"), "parent": shelf }),
         );
         world.ok(
@@ -1006,16 +1006,16 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         .map(|offset| id_at(&world, "person", offset))
         .collect();
     let catch_up = world.made(
-        "touch.log",
+        "touch.add",
         json!({ "people": participants, "kind": "Met up", "starts": "2026-06-14T10:00:00Z" }),
     );
     assert!(!catch_up.is_empty());
     let trashed_person = world.made("person.add", json!({ "title": "Audit archived person" }));
     world.ok("entity.trash", json!({ "id": trashed_person }));
     let trashed_txn = world.made(
-        "txn.add",
+        "transaction.add",
         json!({ "account_id": account, "posted_on": "2026-06-20",
-                "amount_minor": -17, "title": "Audit trashed transaction" }),
+                "amount": "0.17", "flow": "out", "title": "Audit trashed transaction" }),
     );
     world.ok("entity.trash", json!({ "id": trashed_txn }));
     let trashed_reading = world.made(
@@ -1024,12 +1024,12 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     );
     world.ok("entity.trash", json!({ "id": trashed_reading }));
     let trashed_shelf = world.made(
-        "container.create",
+        "container.add",
         json!({ "kind": "folder", "title": "Audit trashed shelf" }),
     );
     for index in 0..55 {
         world.made(
-            "container.create",
+            "container.add",
             json!({ "kind": "folder", "title": format!("Audit trashed {index:02}"), "parent": trashed_shelf }),
         );
     }
@@ -1312,7 +1312,7 @@ fn library_windows_seek_from_the_nearer_end_only_with_a_current_count() {
     };
 
     let world = World::new("photo-windows");
-    world.made("note.create", json!({"title":"With an attachment"}));
+    world.made("note.add", json!({"title":"With an attachment"}));
     let mut db = Connection::open(world.vault.path()).expect("fixture");
     db.execute_batch(
         "PRAGMA foreign_keys=ON;

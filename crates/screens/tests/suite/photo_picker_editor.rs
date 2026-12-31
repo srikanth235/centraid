@@ -88,7 +88,7 @@ fn a_photo_already_in_the_album_is_faded_not_chosen_and_a_picked_one_is_chosen()
     photo(&handle, "Outside");
     let album = command(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "album", "title": "Coorg trip" }),
         "album",
     )["id"]

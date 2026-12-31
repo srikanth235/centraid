@@ -23,8 +23,8 @@ fn a_transaction_lists_and_previews_its_earlier_versions() {
         .to_owned();
     let txn = command(
         &handle,
-        "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-11-26", "amount_minor": -1250, "title": "Espresso" }),
+        "transaction.add",
+        json!({ "account_id": account, "posted_on": "2026-11-26", "amount": "12.50", "flow": "out", "title": "Espresso" }),
         "txn",
     )["id"]
         .as_str()
@@ -33,7 +33,7 @@ fn a_transaction_lists_and_previews_its_earlier_versions() {
     clock.advance_ms(A_SITTING);
     command(
         &handle,
-        "txn.edit",
+        "transaction.edit",
         json!({ "id": txn, "title": "Third Wave Coffee" }),
         "edit",
     );
@@ -108,8 +108,8 @@ fn every_row_of_a_versions_page_reads_its_title_strongly() {
         .to_owned();
     let txn = command(
         &handle,
-        "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-11-26", "amount_minor": -1250, "title": "Espresso" }),
+        "transaction.add",
+        json!({ "account_id": account, "posted_on": "2026-11-26", "amount": "12.50", "flow": "out", "title": "Espresso" }),
         "txn",
     )["id"]
         .as_str()
@@ -118,7 +118,7 @@ fn every_row_of_a_versions_page_reads_its_title_strongly() {
     clock.advance_ms(A_SITTING);
     command(
         &handle,
-        "txn.edit",
+        "transaction.edit",
         json!({ "id": txn, "title": "Third Wave Coffee" }),
         "edit",
     );
@@ -156,8 +156,8 @@ fn a_budget_row_and_a_transaction_category_row_open_their_pages() {
         .to_owned();
     let txn = command(
         &handle,
-        "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-11-26", "amount_minor": -1250, "title": "Espresso" }),
+        "transaction.add",
+        json!({ "account_id": account, "posted_on": "2026-11-26", "amount": "12.50", "flow": "out", "title": "Espresso" }),
         "txn",
     )["id"]
         .as_str()
@@ -165,14 +165,14 @@ fn a_budget_row_and_a_transaction_category_row_open_their_pages() {
         .to_owned();
     command(
         &handle,
-        "txn.categorize",
+        "transaction.categorize",
         json!({"ids": [txn], "category_id": category}),
         "categorize",
     );
     command(
         &handle,
         "budget.set",
-        json!({"month": "2026-11", "category_id": category, "amount_minor": 12345}),
+        json!({"month": "2026-11", "category_id": category, "amount": "123.45"}),
         "budget",
     );
 
@@ -232,8 +232,8 @@ fn the_totals_note_sits_above_the_review_banner_on_iphone_and_below_it_on_androi
         .to_owned();
     command(
         &handle,
-        "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-11-26", "amount_minor": -1250, "title": "Espresso", "status": "pending" }),
+        "transaction.add",
+        json!({ "account_id": account, "posted_on": "2026-11-26", "amount": "12.50", "flow": "out", "title": "Espresso", "status": "pending" }),
         "txn",
     );
     let order = |text: &str| {

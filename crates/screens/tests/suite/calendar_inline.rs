@@ -14,7 +14,7 @@ fn event(h: &Handle, key: &str, fields: Value) -> String {
     row.as_object_mut()
         .unwrap()
         .extend(fields.as_object().unwrap().clone());
-    command(h, "event.propose", row, key)["id"]
+    command(h, "event.add", row, key)["id"]
         .as_str()
         .expect("event")
         .to_owned()
@@ -545,7 +545,7 @@ fn only_a_members_own_solo_event_can_be_changed_inline() {
     let other = command(&h, "person.add", json!({"title":"Alex"}), "other");
     let own = command(
         &h,
-        "container.create",
+        "container.add",
         json!({"kind":"calendar","title":"Personal"}),
         "calendar",
     );
@@ -741,7 +741,7 @@ fn losing_eligibility_refuses_an_open_edit_and_keeps_the_draft_while_discard_is_
         let h = phone(dir.path(), change);
         let cal = command(
             &h,
-            "container.create",
+            "container.add",
             json!({"kind":"calendar","title":"Personal"}),
             "calendar",
         );

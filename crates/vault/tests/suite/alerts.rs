@@ -1207,7 +1207,7 @@ fn a_reminder_the_phones_own_app_rings_at_its_place_is_left_to_it_until_the_memb
     use centraid_vault::alerts::places::{self, Turn};
     let w = World::new("alerts_phone_place");
     let list = w.ok(
-        "container.create",
+        "container.add",
         json!({ "kind": "task_list", "title": "Errands" }),
     )["id"]
         .as_str()

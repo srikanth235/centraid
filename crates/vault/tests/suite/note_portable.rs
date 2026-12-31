@@ -283,7 +283,7 @@ fn an_archive_imported_into_another_vault_gives_the_notes_back_with_their_links_
 fn a_table_code_and_a_picture_leave_as_markdown_and_come_back_whole() {
     let a = world("portable_rich_a");
     let body = "| Day | Place |\n| --- | ---: |\n| Mon | a \\| b |\n\n```sh\nls # [[Not a link]] #nottag\n```\n\n![The dock](asset:PIC)\nand a [map](https://m.org)";
-    let made = a.ok("note.create", json!({ "title": "Trip (1)", "body": "x" }));
+    let made = a.ok("note.add", json!({ "title": "Trip (1)", "body": "x" }));
     let id = made["id"].as_str().unwrap();
     let hash = a.vault().blobs().unwrap().put(b"\x89PNG").unwrap();
     let added = a.ok(

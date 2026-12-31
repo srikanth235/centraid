@@ -128,7 +128,7 @@ fn an_event_with_an_unreadable_rule_keeps_its_anchor_and_edits_and_trashes_clean
     let w = World::new("stored_rules");
     let event = id(
         &w,
-        "event.propose",
+        "event.add",
         json!({ "title": "Standup", "starts": "2026-03-02T09:00", "ends": "2026-03-02T09:15",
                 "timing": "floating", "rule": "FREQ=DAILY" }),
     );
@@ -266,7 +266,7 @@ fn the_write_boundaries_still_refuse_a_rule_the_member_states() {
         );
         assert_eq!(refused.status, CommandStatus::Failed, "{rule}");
         let refused = w.run(
-            "event.propose",
+            "event.add",
             json!({ "title": "Bad", "starts": "2026-03-02T09:00", "timing": "floating",
                     "rule": rule }),
         );

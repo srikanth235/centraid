@@ -48,15 +48,14 @@
 //!    written down**: [`ActionEntry::surface`] derives it from those same facts,
 //!    so the two cannot disagree. It is a card when the action has no inverse
 //!    (a `log` is the one append-only exception), acts on many items, requires a
-//!    sealed value, or requires a value chat has no word for (a property with no
-//!    `aliases`). Two direct actions are never the same (verb, kind, qualifier).
+//!    sealed value, or requires a value outside the writable fields. Each combination
+//!    of verb, kind and qualifier names at most one direct action.
 //!    The assistant's kind and verb tables (`centraid-assist`'s `build.rs`) are
 //!    generated from these fields and the `kinds` block, so the catalog and the
 //!    chat surface cannot drift.
 //! 6. **An input property may be `x-minted`** (an id the core mints when the
 //!    caller states none: Locker seals a secret against its row's id, so the id
-//!    must exist before the write) **or carry `aliases`** (the names chat and the
-//!    training harness say it under: `title` is `name`, `effort_minutes` is `effort`).
+//!    must exist before the write). An `x-chat` input is writable under its own name.
 
 use std::collections::BTreeSet;
 
@@ -154,34 +153,6 @@ impl ActionEntry {
             .or_else(|| properties.contains_key("id").then_some("id"))
     }
 
-    /// The names chat says an input property under: its `aliases`.
-    #[must_use]
-    pub fn aliases_of(&self, property: &str) -> Vec<&str> {
-        self.input
-            .get("properties")
-            .and_then(|properties| properties.get(property))
-            .and_then(|schema| schema.get("aliases"))
-            .and_then(Value::as_array)
-            .map(|names| names.iter().filter_map(Value::as_str).collect())
-            .unwrap_or_default()
-    }
-
-    /// The property chat's `name` means: its own name or one of its aliases.
-    #[must_use]
-    pub fn property_named(&self, name: &str) -> Option<&str> {
-        let properties = self.input.get("properties")?.as_object()?;
-        properties
-            .keys()
-            .find(|property| self.aliases_of(property).contains(&name))
-            .map(String::as_str)
-            .or_else(|| {
-                properties
-                    .keys()
-                    .find(|property| *property == name)
-                    .map(String::as_str)
-            })
-    }
-
     /// The value an input property can only take: a `const` or a one-valued
     /// `enum` (`flag: starred`, `rel: contains`).
     #[must_use]
@@ -208,7 +179,7 @@ impl ActionEntry {
             || self.constant_of(property).is_some()
             || property == "flag"
             || self.default_of(property).is_some()
-            || !self.aliases_of(property).is_empty()
+            || self.input["properties"][property]["x-chat"] == true
     }
 
     /// WHAT THE CONVERSATION SURFACE DOES WITH THIS ACTION, derived and never
@@ -784,43 +755,6 @@ fn parse_queries(raw: &Value) -> KitResult<Vec<QueryEntry>> {
     Ok(queries)
 }
 
-/// An input property's `aliases` are a list of distinct words, and no word is
-/// two properties' name or alias, so a name chat says reaches one property.
-fn check_aliases(
-    who: &str,
-    properties: Option<&serde_json::Map<String, Value>>,
-    refuse: &dyn Fn(String) -> KitError,
-) -> KitResult<()> {
-    let Some(properties) = properties else {
-        return Ok(());
-    };
-    let mut seen: Vec<(&str, &str)> = Vec::new();
-    for (property, schema) in properties {
-        let Some(aliases) = schema.get("aliases") else {
-            continue;
-        };
-        let Some(aliases) = aliases.as_array() else {
-            return Err(refuse(format!(
-                "{who} gives \"{property}\" `aliases` that are not a list of words"
-            )));
-        };
-        for alias in aliases {
-            let Some(alias) = alias.as_str().filter(|alias| !alias.trim().is_empty()) else {
-                return Err(refuse(format!(
-                    "{who} gives \"{property}\" an alias that is not a word"
-                )));
-            };
-            if let Some((_, other)) = seen.iter().find(|(seen, _)| *seen == alias) {
-                return Err(refuse(format!(
-                    "{who}: \"{alias}\" is an alias of both \"{other}\" and \"{property}\""
-                )));
-            }
-            seen.push((alias, property));
-        }
-    }
-    Ok(())
-}
-
 /// A snake_case word: lowercase letters and digits, `_` between them.
 fn is_snake(word: &str) -> bool {
     !word.is_empty()
@@ -927,25 +861,21 @@ fn parse_action_class(
             )));
         }
     };
-    if let Some(qualifier) = &qualifier {
-        let names_it = |name: &str| {
-            properties.is_some_and(|properties| {
-                properties.contains_key(name)
-                    || properties.values().any(|schema| {
-                        schema
-                            .get("aliases")
-                            .and_then(Value::as_array)
-                            .is_some_and(|aliases| aliases.iter().any(|alias| alias == name))
-                    })
-            })
-        };
-        if !names_it(qualifier) {
-            return Err(refuse(format!(
-                "{who} is `{verb}:{qualifier}` and no property of its input is, or is also called, \"{qualifier}\""
-            )));
+    if let Some(qualifier) = &qualifier
+        && !properties.is_some_and(|fields| fields.contains_key(qualifier))
+    {
+        return Err(refuse(format!("{who} has no input named {qualifier}")));
+    }
+    if let Some(fields) = properties {
+        for (name, schema) in fields {
+            if schema.get("aliases").is_some() {
+                return Err(refuse(format!("{who}: {name} must keep its input name")));
+            }
+            if schema.get("x-chat").is_some_and(|v| !v.is_boolean()) {
+                return Err(refuse(format!("{who}: {name} needs a boolean x-chat flag")));
+            }
         }
     }
-    check_aliases(&who, properties, &refuse)?;
     let command = required_string(entry, "command", path).map_err(|_| {
         refuse(format!(
             "{who} must declare the vault \"command\" it invokes"
@@ -1493,7 +1423,7 @@ mod tests {
         // a required sealed value: a card; an optional one does not make it one
         let input = |required: &str| {
             format!(
-                r#", "input": {{"type": "object", "properties": {{"secret": {{"type": "string", "aliases": ["secret"]}}, "title": {{"type": "string", "aliases": ["name"]}}}}, "required": [{required}]}}"#
+                r#", "input": {{"type": "object", "properties": {{"secret": {{"type": "string", "x-chat": true}}, "title": {{"type": "string", "x-chat": true}}}}, "required": [{required}]}}"#
             )
         };
         let shaped = |required: &str, sealed: &str| {
@@ -1531,7 +1461,7 @@ mod tests {
                 .replace("\"verb\": \"create\"", &format!("\"verb\": \"{verb}\""))
                 .replace(
                     "\"input\": {}",
-                    r#""input": {"type": "object", "properties": {"cadence": {"type": "integer", "aliases": ["cadence"]}}}"#,
+                    r#""input": {"type": "object", "properties": {"cadence": {"type": "integer", "x-chat": true}}}"#,
                 )
         };
         let one = minimal(&format!(
@@ -1586,7 +1516,9 @@ mod tests {
             );
             parse_manifest(&minimal(&format!(r#", "actions": [{entry}]"#)))
         };
-        assert!(shaped(r#"{"a": {"type": "string", "aliases": ["x"]}, "b": {"type": "string", "aliases": ["y"]}}"#).is_ok());
+        assert!(shaped(r#"{"a": {"type": "string", "x-chat": true}, "b": {"type": "string", "x-chat": false}}"#).is_ok());
+        assert!(shaped(r#"{"a": {"type": "string", "aliases": ["x"]}, "b": {"type": "string", "aliases": ["y"]}}"#).is_err());
+        assert!(shaped(r#"{"a": {"type": "string", "x-chat": "yes"}}"#).is_err());
         assert!(shaped(r#"{"a": {"type": "string", "aliases": ["x"]}, "b": {"type": "string", "aliases": ["x"]}}"#).is_err());
         assert!(shaped(r#"{"a": {"type": "string", "aliases": "x"}}"#).is_err());
         let minted = shaped(r#"{"id": {"type": "string", "x-minted": true}}"#).unwrap();

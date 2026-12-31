@@ -47,7 +47,7 @@ fn every_text_field_compiles_its_wikilinks() {
     let ben = person(&w, "Ben");
     let event = id_of(
         &w.ok(
-            "event.propose",
+            "event.add",
             json!({ "title": "Dinner", "starts": "2026-03-02T19:00", "ends": "2026-03-02T21:00",
                     "zone": "Europe/Paris", "rule": "FREQ=WEEKLY",
                     "description": "Bring [[Ana]]" }),
@@ -91,7 +91,7 @@ fn every_text_field_compiles_its_wikilinks() {
 
     let touch = id_of(
         &w.ok(
-            "touch.log",
+            "touch.add",
             json!({ "people": [&ana], "kind": "Met up", "notes": "With [[Ben]]" }),
         ),
         "id",
@@ -116,8 +116,8 @@ fn every_text_field_compiles_its_wikilinks() {
     );
     let txn = id_of(
         &w.ok(
-            "txn.add",
-            json!({ "account_id": account, "posted_on": "2026-03-01", "amount_minor": -500,
+            "transaction.add",
+            json!({ "account_id": account, "posted_on": "2026-03-01", "amount": "5.00", "flow": "out",
                     "title": "Lunch", "memo": "Paid [[Ben]] back" }),
         ),
         "id",
@@ -235,7 +235,7 @@ fn removing_a_mention_writes_the_title_back_in_whichever_field_holds_it() {
     let ana = person(&w, "Ana");
     let event = id_of(
         &w.ok(
-            "event.propose",
+            "event.add",
             json!({ "title": "Dinner", "starts": "2026-03-02T19:00", "zone": "Europe/Paris",
                     "rule": "FREQ=WEEKLY", "description": "Bring [[Ana]] and [[Ana]]" }),
         ),
@@ -274,8 +274,8 @@ fn removing_a_mention_writes_the_title_back_in_whichever_field_holds_it() {
     );
     let txn = id_of(
         &w.ok(
-            "txn.add",
-            json!({ "account_id": account, "posted_on": "2026-03-01", "amount_minor": -1,
+            "transaction.add",
+            json!({ "account_id": account, "posted_on": "2026-03-01", "amount": "0.01", "flow": "out",
                     "memo": "[[Ana]]" }),
         ),
         "id",
@@ -367,7 +367,7 @@ fn a_pin_survives_an_undo_a_restored_version_and_a_trash_restore() {
     let second = person(&w, "Alex");
     let note = id_of(
         &w.ok(
-            "note.create",
+            "note.add",
             json!({ "title": "Call", "body": "Ring [[Alex]]",
                     "mentions": [{ "title": "Alex", "id": &second }] }),
         ),
@@ -442,7 +442,7 @@ fn every_prose_field_of_an_item_takes_a_pin_in_its_own_slot() {
 
     let note = id_of(
         &w.ok(
-            "note.create",
+            "note.add",
             json!({ "title": "", "body": "A good day", "journal_on": "2026-03-02",
                     "mood": "Glad for [[Lia]]", "mentions": pin }),
         ),
@@ -453,7 +453,7 @@ fn every_prose_field_of_an_item_takes_a_pin_in_its_own_slot() {
 
     let event = id_of(
         &w.ok(
-            "event.propose",
+            "event.add",
             json!({ "title": "Dinner", "starts": "2026-03-02T19:00", "zone": "Europe/Paris",
                     "location": "At [[Lia]]'s", "mentions": pin }),
         ),
@@ -524,7 +524,7 @@ fn hand_typed_wikilink_is_pinned_when_target_is_renamed_without_touching_note() 
     let alex = person(&w, "Alex");
     let note = id_of(
         &w.ok(
-            "note.create",
+            "note.add",
             json!({ "title": "Meetup", "body": "Met with [[Alex]] today" }),
         ),
         "id",
@@ -558,16 +558,16 @@ fn hand_typed_wikilink_is_pinned_when_target_is_renamed_without_touching_note() 
 fn wikilink_aliases_anchors_and_embeds_resolve_and_unlink_cleanly() {
     let w = World::new("mention_alias_anchor_embed");
     let hotel = id_of(
-        &w.ok("note.create", json!({ "title": "Hotel", "body": "" })),
+        &w.ok("note.add", json!({ "title": "Hotel", "body": "" })),
         "id",
     );
     let plan = id_of(
-        &w.ok("note.create", json!({ "title": "Plan", "body": "" })),
+        &w.ok("note.add", json!({ "title": "Plan", "body": "" })),
         "id",
     );
     let note = id_of(
         &w.ok(
-            "note.create",
+            "note.add",
             json!({
                 "title": "Trip",
                 "body": "Stay at [[Hotel|the hotel]], check [[Plan#Day 1]], and ![[Hotel#Map|hotel map]]."
@@ -602,7 +602,7 @@ fn separate_picks_with_the_same_spelling_survive_edits_and_unlink_independently(
     let b = person(&w, "Alex");
     let note = id_of(
         &w.ok(
-            "note.create",
+            "note.add",
             json!({
                 "title":"Call","body":"[[Alex]] then [[Alex]]",
                 "mentions":[{"title":"Alex","id":a},{"title":"Alex","id":b}]
@@ -625,12 +625,12 @@ fn separate_picks_with_the_same_spelling_survive_edits_and_unlink_independently(
 fn a_link_follows_its_note_through_trash_and_back_whatever_is_edited_meanwhile() {
     let w = World::new("mention_trash_follows");
     let plan = id_of(
-        &w.ok("note.create", json!({ "title": "Old plan", "body": "x" })),
+        &w.ok("note.add", json!({ "title": "Old plan", "body": "x" })),
         "id",
     );
     let note = id_of(
         &w.ok(
-            "note.create",
+            "note.add",
             json!({ "title": "Trip", "body": "See [[Old plan]]" }),
         ),
         "id",
@@ -654,7 +654,7 @@ fn a_link_follows_its_note_through_trash_and_back_whatever_is_edited_meanwhile()
 
     w.ok("entity.trash", json!({ "ids": [&plan] }));
     let again = id_of(
-        &w.ok("note.create", json!({ "title": "Old plan", "body": "y" })),
+        &w.ok("note.add", json!({ "title": "Old plan", "body": "y" })),
         "id",
     );
     let mut both = vec![Some(plan.clone()), Some(again)];
@@ -666,13 +666,13 @@ fn a_link_follows_its_note_through_trash_and_back_whatever_is_edited_meanwhile()
 fn a_link_typed_while_its_note_is_in_trash_is_mended_by_the_restore() {
     let w = World::new("mention_restore_mends");
     let plan = id_of(
-        &w.ok("note.create", json!({ "title": "Old plan", "body": "x" })),
+        &w.ok("note.add", json!({ "title": "Old plan", "body": "x" })),
         "id",
     );
     w.ok("entity.trash", json!({ "ids": [&plan] }));
     let note = id_of(
         &w.ok(
-            "note.create",
+            "note.add",
             json!({ "title": "Trip", "body": "See [[old plan]]" }),
         ),
         "id",

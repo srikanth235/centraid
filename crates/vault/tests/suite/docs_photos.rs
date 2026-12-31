@@ -71,7 +71,7 @@ fn document(w: &World, title: &str, seed: &str, folder: Option<&str>) -> String 
 
 fn folder(w: &World, title: &str, parent: Option<&str>) -> String {
     id_of(&w.ok(
-        "container.create",
+        "container.add",
         json!({ "kind": "folder", "title": title, "parent": parent }),
     ))
 }
@@ -993,7 +993,7 @@ fn a_named_place_attaches_by_the_members_choice_and_is_found_by_its_name() {
         w.one::<Option<String>>("SELECT place_id FROM photo WHERE id = ?1", &[&id]),
         None
     );
-    w.ok("photo.set_place", json!({ "id": id, "place_id": tower }));
+    w.ok("photo.edit", json!({ "id": id, "place_id": tower }));
     assert_eq!(hits(&w, "eiffel", &id), 1);
     w.ok("place.locate", json!({ "id": tower, "locality": "Paris" }));
     assert_eq!(hits(&w, "paris", &id), 1);
@@ -1002,14 +1002,14 @@ fn a_named_place_attaches_by_the_members_choice_and_is_found_by_its_name() {
     // The place is on the map as its own point, and the photograph keeps its own.
     assert!(on_map(&w, &tower) && on_map(&w, &id));
     // Setting the place leaves where it was taken alone; clearing it clears only the name.
-    w.ok("photo.set_place", json!({ "id": id }));
+    w.ok("photo.edit", json!({ "id": id, "place_id": null }));
     assert_eq!(hits(&w, "eiffel", &id), 0);
     assert_eq!(
         w.one::<f64>("SELECT lat FROM photo WHERE id = ?1", &[&id]),
         48.8584
     );
     assert!(
-        w.refused("photo.set_place", json!({ "id": id, "place_id": id }))
+        w.refused("photo.edit", json!({ "id": id, "place_id": id }))
             .contains("not a place")
     );
     // A photograph taken at a place the member names at add time is attached; a trashed one is not.
@@ -1021,9 +1021,41 @@ fn a_named_place_attaches_by_the_members_choice_and_is_found_by_its_name() {
     w.ok("entity.trash", json!({ "id": tower }));
     assert!(!on_map(&w, &tower));
     assert!(
-        w.refused("photo.set_place", json!({ "id": id, "place_id": tower }))
+        w.refused("photo.edit", json!({ "id": id, "place_id": tower }))
             .contains("Restore “Tour Eiffel” from Trash first.")
     );
+}
+
+#[test]
+fn a_photo_edit_keeps_an_omitted_place_and_undo_restores_it_with_the_capture() {
+    let w = world("photo_edit_place");
+    let id = id_of(&photo(&w, "At home", json!({})));
+    let home = place(&w, "Home", json!({}));
+    let named = || w.one::<Option<String>>("SELECT place_id FROM photo WHERE id = ?1", &[&id]);
+    let offset = || w.one::<Option<i64>>("SELECT offset_min FROM photo WHERE id = ?1", &[&id]);
+    let mut input = json!({ "id":id, "place_id":id, "offset_min":180, "expected_rev":0 });
+    assert!(
+        w.refused("photo.edit", input.clone())
+            .contains("not a place")
+    );
+    assert_eq!(offset(), None);
+    input["place_id"] = json!(home);
+    assert_eq!(w.ok("photo.edit", input.clone())["rev"], 1);
+    input["expected_rev"] = json!(1);
+    let same = w.ok("photo.edit", input);
+    assert_eq!(same["changed"], false);
+    assert_eq!(same["rev"], 1);
+
+    let seq = w.one::<i64>("SELECT MAX(seq) FROM revision WHERE entity_id=?1", &[&id]);
+    w.ok(
+        "photo.edit",
+        json!({"id":id, "offset_min":120, "expected_rev":1}),
+    );
+    assert_eq!(offset(), Some(120));
+    assert_eq!(named().as_deref(), Some(home.as_str()));
+    w.ok("history.restore_version", json!({"id":id, "seq":seq}));
+    assert_eq!(offset(), None);
+    assert_eq!(named(), None);
 }
 
 #[test]
@@ -1054,13 +1086,13 @@ fn photo_edit_revision_guard_refuses_a_stale_capture_form() {
 
     let destination = place(&w, "Guarded place", json!({}));
     let placed = w.ok(
-        "photo.set_place",
+        "photo.edit",
         json!({ "id": id, "place_id": destination, "expected_rev": 1 }),
     );
     assert!(placed["rev"].as_i64().is_some());
     assert!(
         w.refused(
-            "photo.set_place",
+            "photo.edit",
             json!({ "id": id, "place_id": null, "expected_rev": 1 })
         )
         .contains("changed")
@@ -1626,7 +1658,7 @@ fn derive_image_tiers_respects_existing_blob_derivatives_without_re_deriving() {
 #[test]
 fn captures_use_one_home_and_preserve_provenance_when_filed_or_albumed() {
     let w = world("dp_unified_containment");
-    let txn = w.bare(centraid_vault::model::Kind::Txn, "Coffee", None);
+    let txn = w.bare(centraid_vault::model::Kind::Transaction, "Coffee", None);
     let docs_folder = folder(&w, "Receipts", None);
     let album = w.container("album", "Spending");
 
@@ -2140,7 +2172,7 @@ fn an_undo_brings_a_holder_and_what_it_held_back_in_any_order() {
     let w = world("dp_undo_any_order");
     let calendar = w.container("calendar", "Family");
     let event = id_of(&w.ok(
-        "event.propose",
+        "event.add",
         json!({ "title": "Birthday", "starts": "2026-03-05", "calendar_id": calendar }),
     ));
     trash_then_undo_backwards(&w, &calendar, &[event]);
@@ -2152,7 +2184,7 @@ fn an_undo_brings_a_holder_and_what_it_held_back_in_any_order() {
 
     let notebook = w.container("notebook", "Ideas");
     let note = id_of(&w.ok(
-        "note.create",
+        "note.add",
         json!({ "title": "One", "body": "text", "notebook_id": notebook }),
     ));
     trash_then_undo_backwards(&w, &notebook, &[note]);
@@ -2188,7 +2220,7 @@ fn what_is_held_by_a_trashed_holder_is_still_not_restored_without_it() {
     let w = world("dp_undo_child_only");
     let calendar = w.container("calendar", "Family");
     let event = id_of(&w.ok(
-        "event.propose",
+        "event.add",
         json!({ "title": "Birthday", "starts": "2026-03-05", "calendar_id": calendar }),
     ));
     w.ok("entity.trash", json!({ "id": calendar }));

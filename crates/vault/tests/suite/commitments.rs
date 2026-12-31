@@ -762,9 +762,12 @@ fn every_kind_has_exactly_one_host_and_the_hosts_are_exactly_the_composite_casca
                     "{host} carries its own kind, a lookup row"
                 );
             } else {
+                let mut hosted = Kind::ALL.iter().filter(|kind| kind.host() == host);
+                let name = hosted.next().expect("one kind per dedicated host").as_str();
+                assert!(hosted.next().is_none(), "{host} holds more than one kind");
                 assert!(
-                    sql.contains(&format!("kind TEXT GENERATED ALWAYS AS ('{host}') VIRTUAL")),
-                    "{host} is its own kind, generated and never written"
+                    sql.contains(&format!("kind TEXT GENERATED ALWAYS AS ('{name}') VIRTUAL")),
+                    "{host} must generate its declared kind {name}"
                 );
             }
         }

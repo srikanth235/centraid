@@ -38,7 +38,7 @@ fn seeded_keys(handle: &centraid_core::Handle) -> Vec<String> {
         .to_owned();
     let note = command(
         handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Architecture memo", "body": "Keep it short.", "format": "plain" }),
         "n1",
     )["id"]
@@ -47,7 +47,7 @@ fn seeded_keys(handle: &centraid_core::Handle) -> Vec<String> {
         .to_owned();
     let event = command(
         handle,
-        "event.propose",
+        "event.add",
         json!({
             "title": "Design review",
             "starts": "2026-11-26T10:00",

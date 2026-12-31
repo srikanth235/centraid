@@ -242,7 +242,7 @@ pub fn rows(b: &mut Build<'_>, selecting: bool) -> Vec<wire::RoomBlock> {
         .into_iter()
         .enumerate()
         .map(|(index, (kind, targets))| {
-            let heading = if kind == "txn" && !more {
+            let heading = if kind == "transaction" && !more {
                 shared::search_matches(EN, targets.len() as u64)
             } else {
                 kind_heading(&kind)
@@ -342,7 +342,7 @@ pub(crate) fn kind_icon(kind: &str) -> &'static str {
         "place" => "MapPin",
         "photo" => "Image",
         "locker_item" => "Key",
-        "txn" | "account" => "Coin",
+        "transaction" | "account" => "Coin",
         "goal" => "Flag",
         "workout" => "Gym",
         "folder" => "Folder",
@@ -564,7 +564,7 @@ pub fn everywhere(b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
         );
         let kind = home::kind_label(&best.entity);
         let said = row.meta == kind || row.meta.starts_with(&format!("{kind} · "));
-        if !said && !matches!(best.entity.as_str(), "document" | "txn") {
+        if !said && !matches!(best.entity.as_str(), "document" | "transaction") {
             let reason = std::mem::take(&mut row.meta);
             let highlights = std::mem::take(&mut row.meta_highlights);
             if reason.is_empty() {

@@ -25,7 +25,7 @@ fn the_command_list_is_the_registry() {
         "entity.move",
         "flag.set",
         "tag.add",
-        "container.create",
+        "container.add",
     ] {
         assert!(live.contains(&name), "`{name}` is not registered");
     }
@@ -53,13 +53,13 @@ const GROUPS: [&str; 21] = [
     "reminder",
     "rule",
     "tag",
-    "txn",
+    "transaction",
     "vault",
 ];
 
 /// The closed list of verbs. A new verb is a decision of its own: it is added here, in the change
 /// that adds the command.
-const VERBS: [&str; 133] = [
+const VERBS: [&str; 131] = [
     "add",
     "add_date",
     "add_guest",
@@ -69,6 +69,7 @@ const VERBS: [&str; 133] = [
     "add_relationship",
     "add_repeat",
     "advance_cursor",
+    "append",
     "apply",
     "apply_repeat",
     "asset_add",
@@ -85,7 +86,6 @@ const VERBS: [&str; 133] = [
     "confirm_match",
     "contacts",
     "counts",
-    "create",
     "create_pdf",
     "create_text",
     "delete",
@@ -132,7 +132,6 @@ const VERBS: [&str; 133] = [
     "organize",
     "pay_loan",
     "prefer_contact_point",
-    "propose",
     "purge",
     "reconsider_match",
     "record",
@@ -141,6 +140,7 @@ const VERBS: [&str; 133] = [
     "remove",
     "remove_contact_point",
     "remove_date",
+    "remove_item",
     "remove_org",
     "remove_field",
     "add_mention",
@@ -166,15 +166,12 @@ const VERBS: [&str; 133] = [
     "section_remove",
     "set",
     "set_avatar",
-    "set_carry",
     "set_birthday_alerts",
     "set_cover",
     "set_field",
     "set_loan",
     "set_new_alerts",
-    "set_opening",
     "set_passkey",
-    "set_place",
     "set_relationship",
     "set_signature",
     "settle_proposal",
@@ -186,6 +183,7 @@ const VERBS: [&str; 133] = [
     "stop_repeat",
     "style",
     "take_stated",
+    "toggle_item",
     "totp_code",
     "transfer",
     "trash",

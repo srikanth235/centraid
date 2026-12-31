@@ -86,7 +86,7 @@ fn notes_and_home_agree_on_starters_after_saves_and_same_title_creates() {
     check(0);
     let own = command(
         &handle,
-        "note.create",
+        "note.add",
         json!({"title":title,"body":body}),
         "mine",
     );
@@ -559,19 +559,19 @@ fn note_rich_links_distinguish_live_missing_and_trashed_targets() {
     let handle = phone(dir.path(), "rich-target-states");
     let live = command(
         &handle,
-        "note.create",
+        "note.add",
         json!({"title": "Live plan", "body": "Here", "format": "markdown"}),
         "live",
     );
     let old = command(
         &handle,
-        "note.create",
+        "note.add",
         json!({"title": "Old plan", "body": "Before", "format": "markdown"}),
         "old",
     );
     let note = command(
         &handle,
-        "note.create",
+        "note.add",
         json!({"title": "Trip", "body": "Read [[Live plan]], [[Old plan]], and [[Unwritten]].\n- [ ] Pack", "format": "markdown"}),
         "trip",
     );
@@ -744,7 +744,7 @@ fn starred_says_the_same_date_as_recents() {
 
     let note = command(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Lisbon trip", "body": "Flights" }),
         "note-star-date",
     );
@@ -828,7 +828,7 @@ fn a_folder_is_renamed_from_its_page_and_its_row_and_names_its_path_only_when_ne
         if let Some(parent) = parent {
             input["parent"] = json!(parent);
         }
-        command(&handle, "container.create", input, key)["id"]
+        command(&handle, "container.add", input, key)["id"]
             .as_str()
             .expect("folder id")
             .to_owned()
@@ -929,7 +929,7 @@ fn notes_roll_over_in_place_without_editing_or_replacing_the_draft() {
     let handle = phone_at(dir.path(), "notes-midnight", clock.clone());
     let id = command(
         &handle,
-        "note.create",
+        "note.add",
         json!({"title":"Spring","body":"Seedlings"}),
         "garden",
     )["id"]
@@ -1014,13 +1014,13 @@ fn notes_after_starred_are_headed_notes_and_alone_they_have_no_heading() {
     let handle = phone(dir.path(), "notes-heading");
     let first = command(
         &handle,
-        "note.create",
+        "note.add",
         json!({"title":"Lisbon trip","body":"Flights"}),
         "note-1",
     );
     command(
         &handle,
-        "note.create",
+        "note.add",
         json!({"title":"Groceries","body":"Milk"}),
         "note-2",
     );
@@ -1220,7 +1220,7 @@ fn a_note_and_its_attachments_page_both_show_files_beyond_the_first_fifty() {
     let handle = phone(dir.path(), "note-asset-pages");
     let id = command(
         &handle,
-        "note.create",
+        "note.add",
         json!({"title":"Charts","body":"At sea"}),
         "new-note",
     )["id"]
@@ -1259,7 +1259,7 @@ fn inline_and_list_note_files_open_the_owned_bytes_and_handle_preview_results() 
     let handle = phone(dir.path(), "note-file-open");
     let note = command(
         &handle,
-        "note.create",
+        "note.add",
         json!({"title":"Charts","body":"Anchor"}),
         "note",
     )["id"]
@@ -1336,7 +1336,7 @@ fn note_files_must_still_belong_to_the_open_live_note() {
     let create = |name: &str| {
         command(
             &handle,
-            "note.create",
+            "note.add",
             json!({"title":name,"body":"Anchor"}),
             name,
         )["id"]
@@ -1435,7 +1435,7 @@ fn a_tap_plays_local_media_from_the_document_list_and_keeps_details_and_selectio
     let handle = phone(dir.path(), "docs-direct");
     let folder = command(
         &handle,
-        "container.create",
+        "container.add",
         json!({"kind":"folder","title":"Studio"}),
         "studio",
     )["id"]

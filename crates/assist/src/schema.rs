@@ -1,61 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use centraid_domain::chat::{ChatKind, KINDS};
+use centraid_domain::chat::{ArgumentRule, KindSchema, argument_rule, field_priority_rank, kinds};
+pub use centraid_domain::chat::{ColType, ColumnDef, TableDef};
 
-use crate::manifest::{
-    ActionCard, CatalogManifest, FieldCard, FieldType, GuideCard, is_tautological_action_gloss,
-};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ColType {
-    Id,
-    Text,
-    Number,
-    Money,
-    Date,
-    Bool,
-    Enum(&'static [&'static str]),
-    LinkRef(&'static str),
-}
-
-impl ColType {
-    #[must_use]
-    pub fn is_aggregatable(self) -> bool {
-        matches!(self, Self::Number | Self::Money)
-    }
-
-    #[must_use]
-    pub fn is_comparable(self) -> bool {
-        matches!(self, Self::Number | Self::Money | Self::Date)
-    }
-
-    #[must_use]
-    pub fn is_groupable(self) -> bool {
-        matches!(self, Self::Enum(_) | Self::Bool | Self::Date | Self::Text)
-    }
-
-    #[must_use]
-    pub fn is_sortable(self) -> bool {
-        matches!(self, Self::Date | Self::Number | Self::Money | Self::Text)
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct ColumnDef {
-    pub name: String,
-    pub ty: ColType,
-    pub unit: Option<&'static str>,
-}
-
-#[derive(Debug, Clone)]
-pub struct TableDef {
-    pub name: String,
-    pub kind_id: String,
-    pub app: &'static str,
-    pub primary_date: Option<String>,
-    pub searchable: bool,
-    pub columns: Vec<ColumnDef>,
-}
+use crate::manifest::{ActionCard, CatalogManifest, FieldType, GuideCard};
 
 #[derive(Debug, Clone)]
 pub struct AssistSchema {
@@ -64,40 +12,23 @@ pub struct AssistSchema {
     pub guides: Vec<GuideCard>,
 }
 
-const FLOW_VALUES: &[&str] = &["spending", "income", "transfer"];
-const VAULT_KIND_VALUES: &[&str] = &[
-    "person",
-    "event",
-    "task",
-    "note",
-    "document",
-    "photo",
-    "album",
-    "transaction",
-    "workout",
-    "account",
-    "category",
-];
-
 impl AssistSchema {
     #[must_use]
     pub fn from_domain_and_catalog(base_catalog: &CatalogManifest) -> Self {
-        let mut tables = Vec::new();
-        for kind in KINDS {
-            if kind.id == "locker_item" {
-                continue;
-            }
-            tables.push(table_from_kind(kind));
-        }
-        tables.push(vault_search_table());
-
-        let actions = curate_actions(&base_catalog.actions);
-        let guides = base_catalog.guides.clone();
-
+        let tables = kinds()
+            .iter()
+            .filter_map(|kind| kind.table.clone())
+            .collect();
+        let actions = base_catalog
+            .actions
+            .iter()
+            .filter(|card| crate::manifest::compiled_manifest().action(&card.op) == Some(*card))
+            .cloned()
+            .collect();
         Self {
             tables,
             actions,
-            guides,
+            guides: base_catalog.guides.clone(),
         }
     }
 
@@ -126,510 +57,173 @@ impl AssistSchema {
     }
 
     #[must_use]
-    pub fn table_of_kind(&self, kind: &str) -> Option<&TableDef> {
-        self.tables.iter().find(|t| t.kind_id == kind)
-    }
-
-    #[must_use]
     pub fn action(&self, op: &str) -> Option<&ActionCard> {
         self.actions.iter().find(|a| a.op == op)
     }
 
     #[must_use]
     pub fn render_static_prefix(&self) -> String {
-        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-        for t in &self.tables {
-            for c in &t.columns {
-                if let ColType::Enum(vals) = c.ty
-                    && !vals.is_empty()
-                {
-                    let spec = vals.join("|");
-                    *counts.entry(spec).or_insert(0) += 1;
-                }
-            }
-        }
-        for a in &self.actions {
-            for f in &a.fields {
-                if let FieldType::Enum(vals) = &f.field_type
-                    && !vals.is_empty()
-                {
-                    let spec = vals.join("|");
-                    *counts.entry(spec).or_insert(0) += 1;
-                }
-            }
-        }
-
-        let mut shared: BTreeMap<String, String> = BTreeMap::new();
-        let mut enum_defs = Vec::new();
-        for (spec, cnt) in &counts {
-            if *cnt >= 2 {
-                let tag = format!("E{}", enum_defs.len() + 1);
-                enum_defs.push(format!("{tag}=[{spec}]"));
-                shared.insert(spec.clone(), tag);
-            }
-        }
-
         let mut lines = vec![
             "<|im_start|>system".to_owned(),
-            "Translate to one Centraid statement. Never invent columns, ops, or values. Emit CLARIFY() if ambiguous, missing target/date, or unsupported."
-                .to_owned(),
+            "One Centraid statement. Never invent. CLARIFY() if ambiguous, missing target/date or unsupported.".to_owned(),
             centraid_domain::chat_dialect::READS_SYNTAX_GUIDE.to_owned(),
             centraid_domain::chat_dialect::SCALAR_SYNTAX_GUIDE.to_owned(),
-            "PREDICATES: during(t), about('text'|@mN), NOT about('text'|@mN), ref('name'|@mN|it), NOT ref('name'|@mN). Use fitting @mN; ignore unrelated MATCHES. Dates: 'last monday', 'day after tomorrow', 'this year', 'overdue'."
-                .to_owned(),
+            "during(t), [NOT] about('text'|@mN), [NOT] ref('name'|@mN|it). Ignore unrelated MATCHES.".to_owned(),
             centraid_domain::chat_dialect::WRITES_SYNTAX_GUIDE.to_owned(),
-            "OTHER: OPEN(\"id\") | MORE() | CHAT() | CLARIFY() | UNDO() | CANCEL()".to_owned(),
+            "MORE() CHAT() UNDO() CANCEL()".to_owned(),
+            "kind R=read A=do(<kind>.add(...)) E=do(<kind>.edit(id=..., ...)) *=required on add or explicit op. d=date m=money in major units n=number b=bool id/r=ref. task=reminder.".to_owned(),
         ];
-        if !enum_defs.is_empty() {
-            lines.push(format!("ENUMS: {}", enum_defs.join("; ")));
+        let mut ordinary = BTreeSet::new();
+        for kind in kinds() {
+            let add = kind
+                .add
+                .is_some_and(|a| self.action(&a.op).is_some() && ordinary.insert(a.op.as_str()));
+            let edit = kind
+                .edit
+                .is_some_and(|a| self.action(&a.op).is_some() && ordinary.insert(a.op.as_str()));
+            if kind.table.is_some() || add || edit {
+                lines.push(render_kind(kind, add, edit));
+            }
         }
-        lines.push("VIEWS:".to_owned());
-        for t in &self.tables {
-            lines.push(render_create_view(t, &shared));
+        let mut operations: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+        for card in &self.actions {
+            if ordinary.contains(card.op.as_str()) {
+                continue;
+            }
+            let fields: Vec<_> = card
+                .fields
+                .iter()
+                .map(|f| render_field(&f.name, &f.field_type, f.required))
+                .collect();
+            let mut signature = format!("({})", fields.join(","));
+            if let ArgumentRule::AtLeastOne(keys) = argument_rule(&card.op) {
+                signature.push_str(" needs ");
+                signature.push_str(&keys.join(" or "));
+            }
+            operations.entry(signature).or_default().push(&card.op);
         }
-        lines.push("ACTIONS:".to_owned());
-        for a in &self.actions {
-            lines.push(render_action(a, &shared));
+        for (signature, ops) in operations {
+            lines.push(format!("{}{signature}", ops.join("|")));
         }
-        lines.push("GUIDES:".to_owned());
-        for g in &self.guides {
-            lines.push(format!("OPEN(\"{}\") // {}", g.id, g.gloss));
-        }
+        lines.push(format!(
+            "OPEN(\"id\"): {}",
+            self.guides
+                .iter()
+                .map(|g| g.id.as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+        ));
         lines.push("<|im_end|>".to_owned());
         lines.join("\n")
     }
 }
 
-fn table_from_kind(kind: &ChatKind) -> TableDef {
-    let table_name = kind.plural.replace(' ', "_");
-    let mut columns = Vec::new();
-    let mut seen = BTreeSet::new();
-
-    let mut push_col = |name: String, ty: ColType, unit: Option<&'static str>| {
-        if seen.insert(name.clone()) {
-            columns.push(ColumnDef { name, ty, unit });
-        }
-    };
-
-    if kind.id != "daily_figure" {
-        push_col("id".to_owned(), ColType::Id, None);
-    }
-
-    if kind.name_source.0 == "entity" {
-        let name_col = if matches!(
-            kind.id,
-            "person" | "account" | "category" | "album" | "notebook" | "folder" | "list"
-        ) {
-            "name"
-        } else {
-            "title"
-        };
-        push_col(name_col.to_owned(), ColType::Text, None);
-    } else if kind.id == "budget" {
-        push_col("category".to_owned(), ColType::Text, None);
-    } else if kind.id == "rule" {
-        push_col("match_text".to_owned(), ColType::Text, None);
-    }
-
-    let primary_date = kind.date.map(|(date_name, _)| {
-        let col = date_name.replace(' ', "_");
-        push_col(col.clone(), ColType::Date, None);
-        col
-    });
-
-    if kind.id == "event" {
-        push_col("day".to_owned(), ColType::Text, None);
-    }
-    if kind.id == "transaction" {
-        push_col("flow".to_owned(), ColType::Enum(FLOW_VALUES), None);
-        push_col("month".to_owned(), ColType::Text, None);
-    }
-    if kind.id == "person" {
-        push_col("reconnect".to_owned(), ColType::Bool, None);
-        push_col("birthday".to_owned(), ColType::Date, None);
-        push_col("phone".to_owned(), ColType::Text, None);
-        push_col("email".to_owned(), ColType::Text, None);
-    }
-    if matches!(kind.id, "event" | "task") {
-        push_col("repeating".to_owned(), ColType::Bool, None);
-    }
-    if kind.id == "budget" {
-        push_col("spent".to_owned(), ColType::Money, None);
-        push_col("remaining".to_owned(), ColType::Money, None);
-    }
-    if kind.id == "account" {
-        push_col("balance".to_owned(), ColType::Money, None);
-    }
-
-    for field in kind.fields {
-        let col_name = match (kind.id, field.name) {
-            ("event", "duration") => "duration_min",
-            ("person", "cadence") => "cadence_days",
-            (_, other) => other,
-        };
-        let ty = match field.kind {
-            "number" => ColType::Number,
-            "money" => ColType::Money,
-            "bool" => ColType::Bool,
-            "date" => ColType::Date,
-            "enum" => ColType::Enum(enum_slice_for(kind.id, field.name)),
-            _ => ColType::Text,
-        };
-        push_col(col_name.to_owned(), ty, field.unit);
-    }
-
-    for link in kind.links {
-        if let Some(col_name) = executable_link_col_name(kind.id, link.via, link.kind) {
-            push_col(col_name.to_owned(), ColType::LinkRef(link.kind), None);
-        }
-    }
-    if matches!(kind.id, "photo" | "event") {
-        push_col("at_place".to_owned(), ColType::LinkRef("place"), None);
-    }
-
-    let searchable = kind.id != "daily_figure";
-
-    TableDef {
-        name: table_name,
-        kind_id: kind.id.to_owned(),
-        app: kind.app,
-        primary_date,
-        searchable,
-        columns,
-    }
-}
-
-fn vault_search_table() -> TableDef {
-    TableDef {
-        name: "vault".to_owned(),
-        kind_id: "vault".to_owned(),
-        app: "vault",
-        primary_date: Some("date".to_owned()),
-        searchable: true,
-        columns: vec![
-            ColumnDef {
-                name: "kind".to_owned(),
-                ty: ColType::Enum(VAULT_KIND_VALUES),
-                unit: None,
-            },
-            ColumnDef {
-                name: "title".to_owned(),
-                ty: ColType::Text,
-                unit: None,
-            },
-            ColumnDef {
-                name: "date".to_owned(),
-                ty: ColType::Date,
-                unit: None,
-            },
-            ColumnDef {
-                name: "starred".to_owned(),
-                ty: ColType::Bool,
-                unit: None,
-            },
-        ],
-    }
-}
-
-fn executable_link_col_name(kind_id: &str, via: &str, target_kind: &str) -> Option<&'static str> {
-    match (kind_id, via, target_kind) {
-        ("event", "attendee", "person") => Some("with_person"),
-        ("task" | "note", "about", "person") => Some("about_person"),
-        ("task", "subtask", "task") => Some("parent_task"),
-        ("task", "list_column", "list") => Some("in_list"),
-        ("document", "folder_column", "folder") => Some("in_folder"),
-        ("note", "entry", "notebook") => Some("in_notebook"),
-        ("photo", "entry", "album") => Some("in_album"),
-        ("photo", "depicts", "person") => Some("with_person"),
-        _ => None,
-    }
-}
-
-fn enum_slice_for(kind_id: &str, field_name: &str) -> &'static [&'static str] {
-    static CACHE: std::sync::OnceLock<
-        BTreeMap<(&'static str, &'static str), &'static [&'static str]>,
-    > = std::sync::OnceLock::new();
-    let map = CACHE.get_or_init(|| {
-        let mut m = BTreeMap::new();
-        for kind in KINDS {
-            for f in kind.fields {
-                if f.kind == "enum" && !f.values.is_empty() {
-                    let leaked_strs: Vec<&'static str> = f.values.iter().map(|(k, _)| *k).collect();
-                    let slice: &'static [&'static str] = Box::leak(leaked_strs.into_boxed_slice());
-                    m.insert((kind.id, f.name), slice);
-                }
-            }
-        }
-        m
-    });
-    map.get(&(kind_id, field_name)).copied().unwrap_or(&[])
-}
-
-fn curate_actions(base: &[ActionCard]) -> Vec<ActionCard> {
-    let mut out = Vec::new();
-    for card in base {
-        if !is_curated_chat_action(&card.op) {
+fn render_kind(kind: &KindSchema, add: bool, edit: bool) -> String {
+    let mut line = kind.id.to_owned();
+    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
+    for field in kind.fields() {
+        if field.name == "id" {
             continue;
         }
-        let mut cloned = card.clone();
-        if cloned.op == "note.edit" {
-            cloned.fields.retain(|f| {
-                !matches!(
-                    f.name.as_str(),
-                    "body" | "append" | "remove_item" | "toggle_item" | "format" | "properties"
-                )
-            });
+        let mut types: Vec<(String, FieldType)> = Vec::new();
+        if let Some(c) = field.read {
+            types.push(("R".to_owned(), FieldType::from(c.ty)));
         }
-        if cloned.op == "note.create" {
-            cloned
-                .fields
-                .retain(|f| !matches!(f.name.as_str(), "format" | "properties"));
-        }
-        if cloned.op == "entity.empty_trash" {
-            cloned.fields.retain(|f| f.name == "kind");
-            for f in &mut cloned.fields {
-                if f.name == "kind" {
-                    f.field_type = FieldType::Enum(
-                        [
-                            "task",
-                            "note",
-                            "document",
-                            "photo",
-                            "person",
-                            "transaction",
-                            "account",
-                        ]
-                        .into_iter()
-                        .map(str::to_owned)
-                        .collect(),
-                    );
+        for (tag, slot) in [
+            ('A', field.add.filter(|_| add)),
+            ('E', field.edit.filter(|_| edit)),
+        ] {
+            if let Some(slot) = slot {
+                let ty = FieldType::from(slot.ty);
+                if let Some((tags, _)) = types.iter_mut().find(|(_, t)| *t == ty) {
+                    tags.push(tag);
+                } else {
+                    types.push((tag.to_string(), ty));
                 }
             }
         }
-        if matches!(cloned.op.as_str(), "person.add_date" | "person.edit_date") {
-            for f in &mut cloned.fields {
-                if f.name == "kind" {
-                    f.field_type = FieldType::Enum(
-                        ["birthday", "anniversary", "other"]
-                            .into_iter()
-                            .map(str::to_owned)
-                            .collect(),
-                    );
-                }
+        for (tags, ty) in types {
+            let required = tags.contains('A') && field.required_on_add();
+            let mut slot = render_field(field.name, &ty, required);
+            if ty == FieldType::Number
+                && let Some(unit) = field
+                    .read
+                    .and_then(|c| c.unit)
+                    .or_else(|| field.add.and_then(|c| c.unit))
+                    .or_else(|| field.edit.and_then(|c| c.unit))
+                && !field.name.ends_with(&format!("_{unit}"))
+            {
+                slot.push_str(&format!("[{unit}]"));
+            }
+            if let Some((_, fields)) = groups.iter_mut().find(|(key, _)| *key == tags) {
+                fields.push(slot);
+            } else {
+                groups.push((tags, vec![slot]));
             }
         }
-        if cloned.op == "task.reopen" {
-            cloned.fields.retain(|f| f.name == "id");
-        }
-        if matches!(cloned.op.as_str(), "person.add" | "person.edit") {
-            cloned.fields.retain(|f| {
-                !matches!(
-                    f.name.as_str(),
-                    "form" | "prefix" | "suffix" | "middle" | "list_id"
-                )
-            });
-        }
-        if cloned.op == "person.save_contact_point" {
-            cloned.fields.retain(|f| f.name != "point_id");
-        }
-        if cloned.op == "event.add_guest" {
-            cloned
-                .fields
-                .retain(|f| !matches!(f.name.as_str(), "role" | "status" | "organizer"));
-        }
-        if cloned.op == "person.add_note" {
-            cloned.fields.retain(|f| f.name != "note_id");
-            for f in &mut cloned.fields {
-                if f.name == "title" {
-                    f.required = true;
-                }
-            }
-        }
-        if matches!(cloned.op.as_str(), "measurement.log" | "measurement.clear") {
-            cloned
-                .fields
-                .retain(|f| !matches!(f.name.as_str(), "id" | "person_id"));
-            if cloned.op == "measurement.clear" {
-                for f in &mut cloned.fields {
-                    if f.name == "metric" {
-                        f.required = true;
-                    }
-                }
-            }
-        }
-        if cloned.op == "rule.add" {
-            cloned.fields.retain(|f| {
-                !matches!(
-                    f.name.as_str(),
-                    "action_json" | "scope" | "enabled" | "min" | "max"
-                )
-            });
-            for f in &mut cloned.fields {
-                if f.name == "category_id" {
-                    f.required = true;
-                }
-            }
-        }
-        if cloned.op == "rule.edit" {
-            cloned
-                .fields
-                .retain(|f| !matches!(f.name.as_str(), "action_json" | "scope" | "min" | "max"));
-        }
-        if matches!(cloned.op.as_str(), "task.add" | "task.edit") {
-            cloned
-                .fields
-                .retain(|f| !matches!(f.name.as_str(), "done_at" | "scheduled_on"));
-        }
-        if cloned.op == "transaction.add" {
-            cloned
-                .fields
-                .retain(|f| !matches!(f.name.as_str(), "splits" | "status"));
-            for f in &mut cloned.fields {
-                if f.name == "title" {
-                    f.required = true;
-                } else if matches!(f.name.as_str(), "account_id" | "posted_on") {
-                    f.required = false;
-                }
-            }
-        }
-        if cloned.op == "transaction.edit" {
-            cloned
-                .fields
-                .retain(|f| !matches!(f.name.as_str(), "splits" | "status"));
-        }
-        if cloned.op == "transaction.split" {
-            for f in &mut cloned.fields {
-                if f.name == "parts" {
-                    f.field_type = FieldType::Text;
-                }
-            }
-        }
-        if cloned.op == "category.delete" && cloned.gloss.trim().is_empty() {
-            cloned.gloss = "delete category".to_owned();
-        }
-        if matches!(
-            cloned.op.as_str(),
-            "transaction.add" | "transaction.edit" | "budget.set"
-        ) {
-            for f in &mut cloned.fields {
-                if f.name == "amount_minor" {
-                    f.name = "amount".to_owned();
-                    f.field_type = FieldType::Money;
-                }
-            }
-        }
-        if cloned.op == "account.set_opening" {
-            for f in &mut cloned.fields {
-                if f.name == "opening_minor" {
-                    f.name = "amount".to_owned();
-                    f.field_type = FieldType::Money;
-                    f.required = true;
-                }
-            }
-        }
-        if cloned.op == "checkpoint.record" {
-            for f in &mut cloned.fields {
-                if f.name == "balance_minor" {
-                    f.name = "amount".to_owned();
-                    f.field_type = FieldType::Money;
-                    f.required = true;
-                } else if f.name == "day" {
-                    f.required = false;
-                }
-            }
-        }
-        if cloned.op == "account.add" {
-            for f in &mut cloned.fields {
-                if f.name == "opening_minor" {
-                    f.name = "opening".to_owned();
-                    f.field_type = FieldType::Money;
-                    f.required = false;
-                }
-            }
-        }
-        if matches!(cloned.op.as_str(), "task.edit" | "event.edit")
-            && !cloned.fields.iter().any(|f| f.name == "shift")
-        {
-            cloned.fields.push(FieldCard {
-                name: "shift".to_owned(),
-                field_type: FieldType::Text,
-                required: false,
-                cue: Some("interval".to_owned()),
-            });
-        }
-        canonicalize_action_fields(&mut cloned);
-        out.push(cloned);
     }
-
-    for mut custom in [
-        (
-            "note.append",
-            "add item or line to note or checklist",
-            vec![
-                FieldCard {
-                    name: "id".to_owned(),
-                    field_type: FieldType::EntityRef,
-                    required: true,
-                    cue: None,
-                },
-                FieldCard {
-                    name: "items".to_owned(),
-                    field_type: FieldType::Set,
-                    required: true,
-                    cue: Some("list".to_owned()),
-                },
-            ],
-        ),
-        (
-            "note.remove_item",
-            "remove item from note or checklist",
-            vec![
-                FieldCard {
-                    name: "id".to_owned(),
-                    field_type: FieldType::EntityRef,
-                    required: true,
-                    cue: None,
-                },
-                FieldCard {
-                    name: "items".to_owned(),
-                    field_type: FieldType::Set,
-                    required: true,
-                    cue: Some("list".to_owned()),
-                },
-            ],
-        ),
-        (
-            "note.toggle_item",
-            "check or uncheck item on checklist",
-            vec![
-                FieldCard {
-                    name: "id".to_owned(),
-                    field_type: FieldType::EntityRef,
-                    required: true,
-                    cue: None,
-                },
-                FieldCard {
-                    name: "items".to_owned(),
-                    field_type: FieldType::Set,
-                    required: true,
-                    cue: Some("list".to_owned()),
-                },
-            ],
-        ),
-    ] {
-        let mut card = ActionCard {
-            op: custom.0.to_owned(),
-            app: "notes".to_owned(),
-            command: "note.edit".to_owned(),
-            gloss: custom.1.to_owned(),
-            destructive: false,
-            fields: std::mem::take(&mut custom.2),
-        };
-        canonicalize_action_fields(&mut card);
-        out.push(card);
+    for (tags, names) in groups {
+        line.push(' ');
+        line.push_str(&tags);
+        line.push(':');
+        line.push_str(&names.join(","));
     }
+    if add
+        && let Some(action) = kind.add
+        && let ArgumentRule::Standalone(key) = argument_rule(&action.op)
+    {
+        line.push_str(&format!(" (add allows {key} alone)"));
+    }
+    line
+}
 
-    out
+fn render_field(name: &str, ty: &FieldType, required: bool) -> String {
+    let mut field = if required {
+        format!("*{name}")
+    } else {
+        name.to_owned()
+    };
+    let suffix = match ty {
+        FieldType::Text => "",
+        FieldType::Date => ":d",
+        FieldType::Money => ":m",
+        FieldType::Number => ":n",
+        FieldType::Bool => ":b",
+        FieldType::EntityRef if name == "id" || name.ends_with("_id") => "",
+        FieldType::EntityRef => ":r",
+        FieldType::Set if name == "items" => ":list",
+        FieldType::Set => ":set",
+        FieldType::Phone => ":phone",
+        FieldType::Email => ":email",
+        FieldType::ContactValue => ":contact",
+        FieldType::Enum(values) => return format!("{field}[{}]", values.join("|")),
+    };
+    field.push_str(suffix);
+    field
+}
+
+pub fn validate_arguments(card: &ActionCard, names: &BTreeSet<&str>) -> Result<(), String> {
+    let rule = argument_rule(&card.op);
+    if let ArgumentRule::Standalone(key) = rule
+        && names.len() == 1
+        && names.contains(key)
+    {
+        return Ok(());
+    }
+    for field in card.fields.iter().filter(|f| f.required) {
+        if !names.contains(field.name.as_str()) {
+            return Err(format!(
+                "missing required field `{}` on `{}`",
+                field.name, card.op
+            ));
+        }
+    }
+    if let ArgumentRule::AtLeastOne(keys) = rule
+        && !keys.iter().any(|key| names.contains(*key))
+    {
+        return Err(format!("missing {} on `{}`", keys.join(" or "), card.op));
+    }
+    Ok(())
 }
 
 pub fn canonicalize_action_fields(card: &mut ActionCard) {
@@ -640,158 +234,6 @@ pub fn canonicalize_action_fields(card: &mut ActionCard) {
             &b.name,
         ))
     });
-}
-
-fn field_priority_rank(name: &str) -> u8 {
-    match name {
-        "id" | "device_id" | "sub_id" | "vehicle_id" | "pet_id" | "plant_id" | "book_id"
-        | "category_id" | "date_id" | "point_id" | "from" | "people" => 0,
-        "into" | "person_id" | "account_id" | "other_id" | "photo_id" | "ids" => 1,
-        "title" | "kind" | "service" | "med" | "care" | "mode" | "cycle" | "metric" | "type"
-        | "name" | "label" | "match" | "scope" => 2,
-        "amount" | "amount_minor" | "opening" | "opening_minor" | "value" | "cost" | "pages"
-        | "distance_m" | "moving_s" | "mileage" | "fee" | "percent" | "energy_kcal" | "climb_m"
-        | "heart_bpm" => 3,
-        "starts" | "due" | "posted_on" | "day" | "month" | "on" | "given_on" | "date"
-        | "taken_at" | "expires_on" | "journal_on" | "opening_on" | "ends" => 4,
-        "body" | "body_text" | "items" | "text" | "shift" | "rule" | "priority" | "status"
-        | "duration_min" | "description" | "notes" | "memo" | "preferred" | "role" => 5,
-        _ => 6,
-    }
-}
-
-fn is_curated_chat_action(op: &str) -> bool {
-    matches!(
-        op,
-        "account.add"
-            | "account.edit"
-            | "account.set_opening"
-            | "budget.set"
-            | "budget.set_carry"
-            | "category.add"
-            | "category.delete"
-            | "checkpoint.record"
-            | "rule.add"
-            | "rule.edit"
-            | "rule.delete"
-            | "transaction.add"
-            | "transaction.edit"
-            | "transaction.categorize"
-            | "transaction.split"
-            | "transaction.link_transfer"
-            | "transaction.unlink_transfer"
-            | "container.create"
-            | "album.set_cover"
-            | "entity.trash"
-            | "entity.restore"
-            | "entity.move"
-            | "entity.purge"
-            | "entity.empty_trash"
-            | "flag.set/starred"
-            | "flag.set/archived"
-            | "flag.clear/starred"
-            | "flag.clear/archived"
-            | "tag.add"
-            | "tag.remove"
-            | "event.propose"
-            | "event.add_guest"
-            | "event.edit"
-            | "event.cancel"
-            | "event.respond"
-            | "task.add"
-            | "task.edit"
-            | "task.complete"
-            | "task.reopen"
-            | "task.cancel"
-            | "note.create"
-            | "note.edit"
-            | "document.create_text"
-            | "document.edit"
-            | "photo.edit"
-            | "photo.set_place"
-            | "place.add"
-            | "place.edit"
-            | "place.merge"
-            | "person.add"
-            | "person.edit"
-            | "person.add_date"
-            | "person.add_note"
-            | "person.add_relationship"
-            | "person.save_contact_point"
-            | "person.merge"
-            | "touch.log"
-            | "touch.edit"
-            | "workout.log"
-            | "workout.edit"
-            | "measurement.log"
-            | "measurement.clear"
-    )
-}
-
-pub(crate) fn render_create_view(t: &TableDef, shared: &BTreeMap<String, String>) -> String {
-    let cols: Vec<String> = t
-        .columns
-        .iter()
-        .filter(|c| c.name != "id")
-        .map(|c| match c.ty {
-            ColType::Enum(vals) => {
-                let spec = vals.join("|");
-                if let Some(tag) = shared.get(&spec) {
-                    format!("{}:{tag}", c.name)
-                } else {
-                    format!("{}[{spec}]", c.name)
-                }
-            }
-            ColType::Date => format!("{}:d", c.name),
-            ColType::Money => format!("{}:m", c.name),
-            ColType::Number => format!("{}:n", c.name),
-            ColType::Bool => format!("{}:b", c.name),
-            ColType::LinkRef(_) => format!("{}:ref", c.name),
-            ColType::Text | ColType::Id => c.name.clone(),
-        })
-        .collect();
-    format!("CREATE VIEW {} ({});", t.name, cols.join(", "))
-}
-
-pub(crate) fn render_action(a: &ActionCard, shared: &BTreeMap<String, String>) -> String {
-    let slots: Vec<String> = a
-        .fields
-        .iter()
-        .map(|f| {
-            let req = if f.required { "*" } else { "" };
-            if f.name == "shift" {
-                return "shift:interval".to_owned();
-            }
-            if f.name == "items" && matches!(f.field_type, FieldType::Set) {
-                return "*items:list".to_owned();
-            }
-            match &f.field_type {
-                FieldType::Enum(vals) => {
-                    let spec = vals.join("|");
-                    if let Some(tag) = shared.get(&spec) {
-                        format!("{req}{}:{tag}", f.name)
-                    } else {
-                        format!("{req}{}:[{spec}]", f.name)
-                    }
-                }
-                FieldType::Date => format!("{req}{}:at", f.name),
-                FieldType::Money => format!("{req}{}:m", f.name),
-                FieldType::Number => format!("{req}{}:n", f.name),
-                FieldType::Bool => format!("{req}{}:b", f.name),
-                FieldType::EntityRef => format!("{req}{}:ref", f.name),
-                FieldType::Set => format!("{req}{}:set", f.name),
-                FieldType::Phone => format!("{req}{}:p", f.name),
-                FieldType::Email => format!("{req}{}:e", f.name),
-                FieldType::ContactValue => format!("{req}{}:c", f.name),
-                FieldType::Text => format!("{req}{}", f.name),
-            }
-        })
-        .collect();
-    if a.gloss.is_empty() || is_tautological_action_gloss(&a.op, &a.gloss) {
-        format!("{}({})", a.op, slots.join(","))
-    } else {
-        format!("{}({}) // {}", a.op, slots.join(","), a.gloss)
-    }
 }
 
 #[must_use]
@@ -819,22 +261,35 @@ pub fn supports_bulk_subquery(op: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use centraid_domain::chat::KINDS;
 
     #[test]
     fn schema_covers_every_non_locker_kind_and_field() {
         let schema = AssistSchema::compiled();
         for kind in KINDS {
             if kind.id == "locker_item" {
+                assert!(schema.table("locker_item").is_none());
                 assert!(schema.table("locker_items").is_none());
                 continue;
             }
-            let expected_name = kind.plural.replace(' ', "_");
             let table = schema
-                .table(&expected_name)
-                .unwrap_or_else(|| panic!("missing table {expected_name}"));
+                .table(kind.id)
+                .unwrap_or_else(|| panic!("missing table {}", kind.id));
+            assert_eq!(table.name, kind.id);
+            assert!(schema.table(&kind.plural.replace(' ', "_")).is_none());
+            for field in kind.fields {
+                let col = table
+                    .columns
+                    .iter()
+                    .find(|col| col.name == field.name)
+                    .unwrap();
+                assert_eq!(col.unit, field.unit);
+                if let ColType::Enum(values) = col.ty {
+                    assert_eq!(values, field.values);
+                }
+            }
             if let Some((d, _)) = kind.date {
-                let expected_date = d.replace(' ', "_");
-                assert_eq!(table.primary_date.as_deref(), Some(expected_date.as_str()));
+                assert_eq!(table.primary_date.as_deref(), Some(d));
             }
         }
         assert!(schema.table("vault").is_some());
@@ -843,7 +298,7 @@ mod tests {
         assert!(schema.action("reading.add").is_none());
         let note_edit = schema.action("note.edit").unwrap();
         assert!(!note_edit.fields.iter().any(|f| f.name == "body"));
-        let df = schema.table("daily_figures").unwrap();
+        let df = schema.table("measurement").unwrap();
         assert!(!df.columns.iter().any(|c| c.name == "query"));
         let add_note = schema.action("person.add_note").unwrap();
         assert!(
@@ -858,7 +313,7 @@ mod tests {
                 .iter()
                 .any(|f| f.name == "text" || f.name == "note_id")
         );
-        let meas_log = schema.action("measurement.log").unwrap();
+        let meas_log = schema.action("measurement.add").unwrap();
         assert!(
             !meas_log
                 .fields
@@ -872,12 +327,12 @@ mod tests {
                 .iter()
                 .any(|f| f.name == "category_id" && f.required)
         );
-        for stripped in ["action_json", "scope", "enabled", "min", "max"] {
+        for stripped in ["action_json", "scope", "enabled", "min_minor", "max_minor"] {
             assert!(!rule_add.fields.iter().any(|f| f.name == stripped));
         }
         assert!(
             schema
-                .table("budgets")
+                .table("budget")
                 .unwrap()
                 .columns
                 .iter()
@@ -885,7 +340,7 @@ mod tests {
         );
         assert!(
             schema
-                .table("budgets")
+                .table("budget")
                 .unwrap()
                 .columns
                 .iter()
@@ -893,7 +348,7 @@ mod tests {
         );
         assert!(
             schema
-                .table("accounts")
+                .table("account")
                 .unwrap()
                 .columns
                 .iter()
@@ -901,7 +356,7 @@ mod tests {
         );
         assert!(
             schema
-                .table("people")
+                .table("person")
                 .unwrap()
                 .columns
                 .iter()
@@ -909,7 +364,7 @@ mod tests {
         );
         assert!(
             schema
-                .table("people")
+                .table("person")
                 .unwrap()
                 .columns
                 .iter()
@@ -917,7 +372,7 @@ mod tests {
         );
         assert!(
             schema
-                .table("notes")
+                .table("note")
                 .unwrap()
                 .columns
                 .iter()
@@ -925,7 +380,7 @@ mod tests {
         );
         assert!(
             schema
-                .table("documents")
+                .table("document")
                 .unwrap()
                 .columns
                 .iter()
@@ -933,7 +388,7 @@ mod tests {
         );
         assert!(
             schema
-                .table("events")
+                .table("event")
                 .unwrap()
                 .columns
                 .iter()
@@ -941,7 +396,7 @@ mod tests {
         );
         assert!(
             schema
-                .table("events")
+                .table("event")
                 .unwrap()
                 .columns
                 .iter()
@@ -949,7 +404,7 @@ mod tests {
         );
         assert!(
             schema
-                .table("tasks")
+                .table("task")
                 .unwrap()
                 .columns
                 .iter()
@@ -994,11 +449,12 @@ mod tests {
     #[test]
     fn curated_actions_match_phase_2a_contract() {
         let schema = AssistSchema::compiled();
-        assert_eq!(schema.actions.len(), 65);
+        assert_eq!(schema.actions.len(), 62);
         for op in [
-            "account.set_opening",
-            "budget.set_carry",
-            "checkpoint.record",
+            "account.edit",
+            "budget.set",
+            "photo.edit",
+            "checkpoint.add",
             "rule.add",
             "rule.edit",
             "rule.delete",
@@ -1012,6 +468,9 @@ mod tests {
             assert!(schema.action(op).is_some(), "missing {op}");
         }
         for op in [
+            "account.set_opening",
+            "budget.set_carry",
+            "photo.set_place",
             "entity.retitle",
             "container.move",
             "container.style",
@@ -1023,21 +482,31 @@ mod tests {
             assert!(schema.action(op).is_none(), "unexpected {op}");
         }
 
-        let set_opening = schema.action("account.set_opening").unwrap();
-        assert!(
-            set_opening
-                .fields
-                .iter()
-                .any(|f| f.name == "amount" && f.field_type == FieldType::Money && f.required)
-        );
-        assert!(!set_opening.fields.iter().any(|f| f.name == "opening_minor"));
+        for (op, name, ty) in [
+            ("account.edit", "opening", FieldType::Money),
+            ("account.edit", "opening_on", FieldType::Date),
+            ("account.edit", "opening_owed", FieldType::Bool),
+            ("budget.set", "amount", FieldType::Money),
+            ("budget.set", "carry", FieldType::Bool),
+            ("photo.edit", "place_id", FieldType::EntityRef),
+        ] {
+            let action = schema.action(op).unwrap();
+            assert!(
+                action
+                    .fields
+                    .iter()
+                    .any(|f| f.name == name && f.field_type == ty && !f.required),
+                "{op}.{name}"
+            );
+            assert!(!action.fields.iter().any(|f| f.name.ends_with("_minor")));
+        }
 
-        let checkpoint = schema.action("checkpoint.record").unwrap();
+        let checkpoint = schema.action("checkpoint.add").unwrap();
         assert!(
             checkpoint
                 .fields
                 .iter()
-                .any(|f| f.name == "amount" && f.field_type == FieldType::Money && f.required)
+                .any(|f| f.name == "balance" && f.field_type == FieldType::Money && f.required)
         );
         assert!(
             checkpoint
@@ -1064,7 +533,7 @@ mod tests {
                 .filter(|f| f.required)
                 .map(|f| f.name.as_str())
                 .collect::<BTreeSet<_>>(),
-            BTreeSet::from(["match", "text", "category_id"])
+            BTreeSet::from(["match_mode", "match_text", "category_id"])
         );
         assert_eq!(
             rule_add
@@ -1094,8 +563,8 @@ mod tests {
                 .map(|f| f.name.as_str())
                 .collect::<BTreeSet<_>>(),
             BTreeSet::from([
-                "match",
-                "text",
+                "match_mode",
+                "match_text",
                 "category_id",
                 "account_id",
                 "display_name",
@@ -1124,5 +593,107 @@ mod tests {
         );
 
         assert!(!supports_bulk_subquery("entity.purge"));
+    }
+
+    #[test]
+    fn model_writes_and_reads_share_the_domain_field_sets() {
+        let schema = AssistSchema::compiled();
+        let manifest = crate::manifest::compiled_manifest();
+        assert_eq!(schema.actions, manifest.actions);
+        assert_eq!(schema.actions.len(), centraid_domain::chat::writes().len());
+        for card in &schema.actions {
+            let fields = centraid_domain::chat::write_fields(&card.op);
+            assert_eq!(fields.len(), card.fields.len(), "{}", card.op);
+            for (field, slot) in fields.iter().zip(&card.fields) {
+                assert_eq!(field.name, slot.name);
+                assert_eq!(field.required, slot.required);
+                assert_eq!(FieldType::from(field.ty), slot.field_type);
+            }
+        }
+        for card in &manifest.reads {
+            let table = schema.table(&card.kind).unwrap();
+            assert_eq!(table.columns.len(), card.fields.len());
+            for (column, slot) in table.columns.iter().zip(&card.fields) {
+                assert_eq!(column.name, slot.name);
+                assert_eq!(FieldType::from(column.ty), slot.field_type);
+            }
+        }
+    }
+
+    #[test]
+    fn compact_prompt_declares_each_kind_once_and_keeps_explicit_operations() {
+        let schema = AssistSchema::compiled();
+        let prefix = schema.render_static_prefix();
+        assert!(prefix.contains("do(<kind>.add("));
+        assert!(prefix.contains("do(<kind>.edit(id="));
+        for kind in kinds() {
+            let signature = render_kind(kind, kind.add.is_some(), kind.edit.is_some());
+            assert_eq!(
+                prefix.lines().filter(|s| *s == signature).count(),
+                1,
+                "{}",
+                kind.id
+            );
+            for action in [kind.add, kind.edit].into_iter().flatten() {
+                assert!(!prefix.contains(&format!("{}(", action.op)));
+            }
+        }
+        for op in [
+            "document.create_text",
+            "workout.log",
+            "budget.set",
+            "entity.trash",
+            "event.cancel",
+            "note.append",
+            "person.merge",
+            "transaction.split",
+            "tag.add",
+        ] {
+            let matching: Vec<_> = prefix
+                .lines()
+                .filter_map(|line| line.split_once('('))
+                .filter(|(names, _)| names.split('|').any(|name| name == op))
+                .collect();
+            assert_eq!(matching.len(), 1, "{op}");
+            let action = schema.action(op).unwrap();
+            let expected: Vec<_> = action
+                .fields
+                .iter()
+                .map(|f| render_field(&f.name, &f.field_type, f.required))
+                .collect();
+            assert_eq!(
+                matching[0].1.split_once(')').unwrap().0,
+                expected.join(","),
+                "{op}"
+            );
+        }
+        assert!(prefix.contains("m=money in major units"));
+        assert!(prefix.contains("priority:n[0-9]"));
+        assert!(prefix.contains("flow[in|out]"));
+        assert!(!prefix.contains("_minor"));
+        assert!(prefix.contains("needs amount or carry"));
+        assert!(prefix.contains("add allows due alone"));
+        for guide in &schema.guides {
+            assert!(prefix.contains(&guide.id));
+        }
+        assert!(!prefix.contains("locker_item"));
+    }
+
+    #[test]
+    fn shape_rules_require_a_budget_value_but_allow_a_standalone_due_date() {
+        let schema = AssistSchema::compiled();
+        let set = schema.action("budget.set").unwrap();
+        for key in ["amount", "carry"] {
+            assert!(
+                validate_arguments(set, &BTreeSet::from(["category_id", "month", key])).is_ok()
+            );
+        }
+        assert!(
+            validate_arguments(set, &BTreeSet::from(["category_id", "month", "currency"])).is_err()
+        );
+        assert!(validate_arguments(set, &BTreeSet::from(["category_id", "amount"])).is_err());
+        let add = schema.action("task.add").unwrap();
+        assert!(validate_arguments(add, &BTreeSet::from(["due"])).is_ok());
+        assert!(validate_arguments(add, &BTreeSet::from(["due", "priority"])).is_err());
     }
 }

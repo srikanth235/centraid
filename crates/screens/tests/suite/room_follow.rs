@@ -465,7 +465,7 @@ fn a_refused_card_on_home_opens_its_app_and_only_its_own_key_opens_settings() {
     let handle = phone(dir.path());
     let mut shell = Shell::new(&handle);
     handle
-        .command("note.create", &json!({ "title": "Books" }), "begun")
+        .command("note.add", &json!({ "title": "Books" }), "begun")
         .expect("added");
     for (system, app) in [
         ("contacts", "people"),
@@ -2019,7 +2019,7 @@ fn settings_and_browse_manage_the_same_active_folder_and_keep_nested_documents()
     let id = origin.fills.expect("a connected folder");
     let nested = command(
         &handle,
-        "container.create",
+        "container.add",
         json!({"kind":"folder","title":"Older","parent":id}),
         "child",
     )["id"]
@@ -3297,7 +3297,7 @@ fn a_health_correction_stands_until_cleared_even_if_the_source_once_agreed() {
         if index == 0 {
             command(
                 &handle,
-                "measurement.log",
+                "measurement.add",
                 json!({"day":day,"metric":"steps","value":1200}),
                 "mine",
             );

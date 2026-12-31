@@ -36,7 +36,7 @@ fn unit(code: &str) -> wire::room_event::Kind {
 
 /// The event's editor, on its page.
 fn editor(handle: &Handle, event: serde_json::Value) -> (String, wire::RoomShown) {
-    let id = command(handle, "event.propose", event, "event")["id"]
+    let id = command(handle, "event.add", event, "event")["id"]
         .as_str()
         .expect("an event")
         .to_owned();

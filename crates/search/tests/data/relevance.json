@@ -321,7 +321,7 @@
   },
   {
     "n": 21,
-    "kind": "txn",
+    "kind": "transaction",
     "title": "SWIGGY BLR 8841",
     "body": "Lunch delivery",
     "facets": "HDFCBank food 486 486.00 March 2024",
@@ -337,7 +337,7 @@
   },
   {
     "n": 22,
-    "kind": "txn",
+    "kind": "transaction",
     "title": "Coffee at Café Central",
     "body": "Morning espresso",
     "facets": "Travel card dining 1212 1212.00 May 2025",
@@ -353,7 +353,7 @@
   },
   {
     "n": 23,
-    "kind": "txn",
+    "kind": "transaction",
     "title": "Electricity bill",
     "body": "Monthly power payment",
     "facets": "Household utilities 2580 June 2026",
@@ -369,7 +369,7 @@
   },
   {
     "n": 24,
-    "kind": "txn",
+    "kind": "transaction",
     "title": "Bookshop purchase",
     "body": "Japanese poetry anthology",
     "facets": "Leisure books 980 September 2025",

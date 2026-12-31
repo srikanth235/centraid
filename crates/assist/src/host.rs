@@ -233,7 +233,7 @@ impl ModelHost {
     }
 
     fn check_candidate(candidate: &EngineHandle, paths: &BundlePaths) -> Result<(), ModelError> {
-        let probe = centraid_domain::chat_dialect::select_cols("*", "tasks");
+        let probe = centraid_domain::chat_dialect::select_cols("*", "task");
         let mut req = GenerateRequest {
             static_prefix: String::new(),
             dynamic_prompt: format!(

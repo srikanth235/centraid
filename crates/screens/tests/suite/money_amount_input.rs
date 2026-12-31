@@ -120,7 +120,7 @@ fn clearing_a_saved_monthly_target_replaces_the_previous_amount_with_zero() {
         command(
             &handle,
             "budget.set",
-            json!({"month": month, "category_id": id, "amount_minor": 12345}),
+            json!({"month": month, "category_id": id, "amount": "123.45"}),
             month,
         );
         let target = open(&handle, &format!("money/budget/{id}/{month}/USD"), false);
@@ -269,8 +269,8 @@ fn one_category_follows_a_changed_amount_and_parts_that_do_not_add_up_keep_save_
         ("category", "7", None, Some(&music), (&music, -700)),
     ] {
         let txn = id_of(
-            "txn.add",
-            json!({"account_id": account, "posted_on": "2026-11-24", "amount_minor": -1000, "category_id": books}),
+            "transaction.add",
+            json!({"account_id": account, "posted_on": "2026-11-24", "amount": "10.00", "flow": "out", "category_id": books}),
             case,
         );
         let form = open(&handle, &format!("money/txn/{txn}/edit"), false).instance;
@@ -286,10 +286,10 @@ fn one_category_follows_a_changed_amount_and_parts_that_do_not_add_up_keep_save_
     }
 
     let txn = id_of(
-        "txn.add",
-        json!({"account_id": account, "posted_on": "2026-11-24", "amount_minor": -1000, "splits": [
-            {"category_id": books, "amount_minor": -600},
-            {"category_id": music, "amount_minor": -400},
+        "transaction.add",
+        json!({"account_id": account, "posted_on": "2026-11-24", "amount": "10.00", "flow": "out", "splits": [
+            {"category_id": books, "amount": "6.00", "flow": "out"},
+            {"category_id": music, "amount": "4.00", "flow": "out"},
         ]}),
         "two",
     );

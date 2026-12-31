@@ -22,7 +22,7 @@ const SHOWN: usize = 3;
 pub(super) const SHOW_ALL: &str = "around:all";
 const PREFIX: &str = "around/";
 const PHOTOS_PREFIX: &str = "linked-photos/";
-const NAMING_KINDS: [&str; 6] = ["note", "event", "task", "touch", "workout", "txn"];
+const NAMING_KINDS: [&str; 6] = ["note", "event", "task", "touch", "workout", "transaction"];
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Reason {
@@ -779,12 +779,12 @@ pub(super) mod tests {
         let made = |name: &str, input: serde_json::Value| made(&handle, name, input);
         let ana = made("person.add", json!({ "title": "Ana" }));
         let here = made(
-            "event.propose",
+            "event.add",
             json!({ "title": "Board review", "starts": "2026-11-26T10:00",
                     "ends": "2026-11-26T10:30", "timing": "floating", "guests": [{ "person_id": ana }] }),
         );
         let note = made(
-            "note.create",
+            "note.add",
             json!({ "title": "Plans", "body": "After Board review we eat." }),
         );
         let door = Reading {
@@ -804,11 +804,11 @@ pub(super) mod tests {
         for index in 0..150 {
             let at = format!("2026-11-26T{:02}:{:02}", index % 24, index % 60);
             made(
-                "touch.log",
+                "touch.add",
                 json!({ "people": [ana], "kind": "call", "starts": format!("{at}:00.000Z") }),
             );
             made(
-                "event.propose",
+                "event.add",
                 json!({ "title": format!("Event {index}"), "starts": at, "ends": "2026-11-27T01:00",
                         "timing": "floating", "guests": [{ "person_id": ana }] }),
             );

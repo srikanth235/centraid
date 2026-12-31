@@ -583,7 +583,7 @@ fn water_drinks_and_corrected_store_totals_never_merge() {
     world.ok("reading.log",json!({"id":world.vault.ids().next(),"size":"glass","at":"2026-06-15T12:00:00Z","offset_min":0}));
     assert_eq!(total().value, Some(1400.));
     world.ok(
-        "measurement.log",
+        "measurement.add",
         json!({"metric":metric,"day":day,"value":1500}),
     );
     phone(1500);

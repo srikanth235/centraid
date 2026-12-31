@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+mod compiled_inventory;
 mod injection;
 mod lazy_alternate;
 mod model_record;

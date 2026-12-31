@@ -102,7 +102,7 @@ fn a_photo_found_by_its_album_tag_or_note_is_a_tile_and_an_earlier_version_is_a_
 
     let album = made(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "album", "title": "Lisbon" }),
     );
     command(
@@ -119,7 +119,7 @@ fn a_photo_found_by_its_album_tag_or_note_is_a_tile_and_an_earlier_version_is_a_
     );
     let note = made(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Lisbon trip", "body": "We booked flights for Lisbon in May and the hotel by the river.", "format": "plain" }),
     );
     command(
@@ -226,7 +226,7 @@ fn tag_prefixes_find_manually_tagged_notes_even_when_ordinary_titles_fill_the_pa
     for title in ["Packing", "Tickets"] {
         ids.push(made(
             &handle,
-            "note.create",
+            "note.add",
             json!({"title":title,"body":"Weekend"}),
         ));
     }
@@ -245,7 +245,7 @@ fn tag_prefixes_find_manually_tagged_notes_even_when_ordinary_titles_fill_the_pa
     for i in 0..24 {
         command(
             &handle,
-            "note.create",
+            "note.add",
             json!({"title":format!("Train {i}"),"body":"Trail travel"}),
             &format!("other-{i}"),
         );
@@ -275,12 +275,12 @@ fn searching_a_hash_tag_finds_the_notes_with_that_tag_and_a_heading_is_not_one()
     let handle = phone(dir.path(), "note-tag-search");
     made(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Packing", "body": "Passports and chargers\n\n#lisbon", "format": "plain" }),
     );
     made(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Heading only", "body": "# Lisbon\nnothing else", "format": "plain" }),
     );
     let text = searched(&handle, "notes", "#lisbon");
@@ -303,7 +303,7 @@ fn select_all_in_search_only_selects_rows_with_a_selection_control() {
         (
             "notes",
             "notebook",
-            "note.create",
+            "note.add",
             json!({ "title": "Harbour walk", "body": "A quiet street" }),
         ),
         (
@@ -317,7 +317,7 @@ fn select_all_in_search_only_selects_rows_with_a_selection_control() {
         let handle = phone(dir.path(), "mixed-search-selection");
         let container = made(
             &handle,
-            "container.create",
+            "container.add",
             json!({ "kind": kind, "title": "Harbour group" }),
         );
         let item = made(&handle, create, input);
@@ -358,12 +358,12 @@ fn a_search_from_any_tab_of_an_app_finds_the_same_things_and_a_miss_says_so() {
     add_photo(&handle, "Harbour", 1);
     made(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Harbour walk", "body": "Low tide", "format": "plain" }),
     );
     command(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "calendar", "title": "Harbour club" }),
         "calendar",
     );
@@ -441,7 +441,7 @@ fn a_corrected_search_says_so_under_the_title_and_nowhere_else() {
     let handle = phone(dir.path(), "corrected-search");
     made(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Dentist on Tuesday", "body": "Ask about the crown", "format": "plain" }),
     );
     for key in ["notes", "home"] {
@@ -484,7 +484,7 @@ fn a_search_takes_the_filter_and_the_plus_away_in_every_app() {
     let handle = phone(dir.path(), "search-keys");
     made(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Alfama", "body": "" }),
     );
     for key in [
@@ -510,7 +510,7 @@ fn a_search_takes_the_filter_and_the_plus_away_in_every_app() {
 fn searching_an_app_sets_aside_list_filters_and_restores_them_on_close() {
     for (app, create) in [
         ("people", "person.add"),
-        ("notes", "note.create"),
+        ("notes", "note.add"),
         ("docs", "document.create_text"),
     ] {
         let dir = tempfile::tempdir().expect("tempdir");

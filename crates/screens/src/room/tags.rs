@@ -29,7 +29,7 @@ const APPS: [(&str, &str); 8] = [
     ("reminders", "task"),
     ("notes", "note"),
     ("people", "person"),
-    ("money", "txn"),
+    ("money", "transaction"),
     ("health", "workout"),
 ];
 
@@ -399,18 +399,18 @@ mod tests {
         );
         let wear = |round: usize| {
             let ids = [
-                ("note.create", json!({ "title": format!("Note {round}"), "body": "x" })),
+                ("note.add", json!({ "title": format!("Note {round}"), "body": "x" })),
                 ("task.add", json!({ "title": format!("Task {round}") })),
                 ("person.add", json!({ "title": format!("Person {round}") })),
                 (
-                    "event.propose",
+                    "event.add",
                     json!({ "title": format!("Event {round}"), "starts": "2026-11-26T10:00",
                             "ends": "2026-11-26T10:30", "timing": "floating" }),
                 ),
                 (
-                    "txn.add",
+                    "transaction.add",
                     json!({ "account_id": account, "posted_on": "2026-11-24",
-                            "amount_minor": -100 - i64::try_from(round).unwrap(), "title": format!("Shop {round}") }),
+                            "amount": centraid_vault::commands::money::magnitude(-100 - i64::try_from(round).unwrap(), "USD"), "flow": centraid_vault::commands::money::flow(-100 - i64::try_from(round).unwrap()), "title": format!("Shop {round}") }),
                 ),
                 (
                     "workout.log",

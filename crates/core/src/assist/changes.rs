@@ -52,7 +52,7 @@ pub(super) fn snapshot(conn: &Connection, id: &str) -> centraid_vault::Result<Va
     }
     if centraid_domain::chat::KINDS
         .iter()
-        .any(|k| k.entity == kind && k.app == "health")
+        .any(|k| k.id == kind && k.app == "health")
         && kind == "workout"
         && let Some(store) = centraid_vault::commands::workout::followed_by(conn, id)?
     {
@@ -211,14 +211,16 @@ impl Auxiliary {
             )?
             .map_or(
                 Value::Null,
-                |row| json!({ "amount_minor": row.amount_minor, "carry": row.carry }),
+                |row| json!({ "amount": centraid_vault::commands::money::decimal(row.amount_minor, currency), "carry": row.carry }),
             )),
             Self::Checkpoint { account, day } => Ok(one(
                 conn,
                 &money::CHECKPOINT_BALANCE,
                 &Args::new().text("account", account).day("day", day),
             )?
-            .map_or(Value::Null, |row| Value::from(row.balance_minor))),
+            .map_or(Value::Null, |row| Value::String(centraid_vault::commands::money::decimal(
+                row.balance_minor, &currency_of(conn, account).unwrap_or_default()
+            )))),
         }
     }
 }
@@ -256,7 +258,7 @@ pub(super) fn protect_measurement(
         Ok(())
     };
     if command.starts_with("measurement.") {
-        if !matches!(command, "measurement.log" | "measurement.clear") {
+        if !matches!(command, "measurement.add" | "measurement.clear") {
             return Err(reject(
                 "Only manually logged figures can be changed here.".into(),
             ));
@@ -340,8 +342,8 @@ pub(super) fn auxiliary_changes(
                     account: account.into(),
                     day: day.into(),
                 },
-                &v["restore_balance_minor"],
-                &v["expected_balance_minor"],
+                &v["restore_balance"],
+                &v["expected_balance"],
             );
         }
     }
@@ -368,10 +370,11 @@ impl Auxiliary {
             Self::Budget { currency, .. } => {
                 let amount = |state: &Value| {
                     state
-                        .get("amount_minor")
+                        .get("amount")
                         .unwrap_or(state)
-                        .as_i64()
-                        .map_or_else(|| "empty".to_owned(), |minor| money_text(minor, currency))
+                        .as_str()
+                        .and_then(|amount| decimal_text(amount, currency))
+                        .unwrap_or_else(|| "empty".to_owned())
                 };
                 let mut parts = Vec::new();
                 let from = amount(before);
@@ -397,16 +400,22 @@ impl Auxiliary {
             Self::Checkpoint { account, .. } => {
                 let currency = currency_of(conn, account);
                 let amount = |state: &Value| {
-                    state.as_i64().map_or_else(
-                        || "empty".to_owned(),
-                        |minor| money_text(minor, currency.as_deref().unwrap_or_default()),
-                    )
+                    state
+                        .as_str()
+                        .and_then(|amount| decimal_text(amount, currency.as_deref()?))
+                        .unwrap_or_else(|| "empty".to_owned())
                 };
                 ("Balance".to_owned(), amount(before), amount(after))
             }
         };
         (from != to).then(|| format!("{name}: {from} → {to}"))
     }
+}
+
+pub(super) fn decimal_text(amount: &str, code: &str) -> Option<String> {
+    let exponent = u32::from(centraid_domain::money::minor_units(code));
+    centraid_domain::money::parse_signed(amount, exponent, "en")
+        .map(|minor| money_text(minor, code))
 }
 
 pub(super) fn money_text(minor: i64, code: &str) -> String {

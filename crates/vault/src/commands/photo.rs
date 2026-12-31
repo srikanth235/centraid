@@ -13,7 +13,7 @@
 //! Its title is the member's caption and may be empty. Everything a member does to a photograph
 //! that is not about its capture is a shared verb: the caption (`entity.retitle`), a heart or the
 //! archive (`entity.star`, `entity.archive`), a label (`tag.add`), the trash and the purge
-//! (`entity.*`), an album (`container.create` of kind `album`; `edge.add`, `edge.move` and
+//! (`entity.*`), an album (`container.add` of kind `album`; `edge.add`, `edge.move` and
 //! `edge.remove` of `contains`, ordered: a photograph may be in several albums), a perceptual
 //! hash, a caption or a thumbnail (`derivative.write`).
 //!
@@ -22,7 +22,7 @@
 //! `lat`/`lon` are where the photograph was taken, read from its bytes or corrected by the member
 //! (`photo.edit`); the map reads them through the spatial index (`index::viewport`), which the
 //! commit maintains from these rows. **A photograph never creates a place** (H3, D5): `place_id`
-//! is a *named place the member has*, chosen by the member (`photo.set_place`, or `place_id` at
+//! is a *named place the member has*, chosen by the member (`photo.edit`, or `place_id` at
 //! add), never made from a coordinate or from the words a phone gave.
 //!
 //! ## A Live or Motion Photo
@@ -508,6 +508,9 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(sentence) = together_refusal(ctx) {
         return Ok(Some(sentence));
     }
+    if let Some(sentence) = place_refusal(ctx)? {
+        return Ok(Some(sentence));
+    }
     let Some(source) = ctx.optional_str("edited_from") else {
         return Ok(None);
     };
@@ -541,6 +544,8 @@ struct EditPhotoInput {
     #[serde(default, deserialize_with = "deserialize_patch")]
     lon: Option<Option<f64>>,
     #[serde(default, deserialize_with = "deserialize_patch")]
+    place_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_patch")]
     edited_from: Option<Option<String>>,
     #[serde(default, deserialize_with = "deserialize_patch")]
     edit_params: Option<Option<serde_json::Value>>,
@@ -550,74 +555,61 @@ struct EditPhotoInput {
 fn edit(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: EditPhotoInput = ctx.parse_input()?;
     let id_bytes = crate::id::parse_id_bytes(&input.id)?;
+    let mut changed = false;
     if let Some(taken_at) = input.taken_at {
         let taken_ms = taken_at.as_deref().map(instant_ms).transpose()?;
-        ctx.connection().execute(
+        changed |= ctx.connection().execute(
             "UPDATE photo
                 SET taken_at = ?2,
                     effective_at = COALESCE(?2, (SELECT created_at FROM entity WHERE id = ?1))
-              WHERE id = ?1",
+              WHERE id = ?1 AND taken_at IS NOT ?2",
             rusqlite::params![id_bytes, taken_ms],
-        )?;
+        )? > 0;
     }
     if let Some(offset_min) = input.offset_min {
-        ctx.connection().execute(
-            "UPDATE photo SET offset_min = ?2 WHERE id = ?1",
+        changed |= ctx.connection().execute(
+            "UPDATE photo SET offset_min = ?2 WHERE id = ?1 AND offset_min IS NOT ?2",
             rusqlite::params![id_bytes, offset_min],
-        )?;
+        )? > 0;
     }
     if let (Some(lat), Some(lon)) = (input.lat, input.lon) {
         // One statement: the table holds a latitude and a longitude together after it.
-        ctx.connection().execute(
-            "UPDATE photo SET lat = ?2, lon = ?3 WHERE id = ?1",
+        changed |= ctx.connection().execute(
+            "UPDATE photo SET lat = ?2, lon = ?3 WHERE id = ?1 AND (lat, lon) IS NOT (?2, ?3)",
             rusqlite::params![id_bytes, lat, lon],
-        )?;
+        )? > 0;
+    }
+    if let Some(place) = input.place_id {
+        let place_bytes = crate::id::parse_opt_id_bytes(place.as_deref())?;
+        changed |= ctx.connection().execute(
+            "UPDATE photo SET place_id = ?2 WHERE id = ?1 AND place_id IS NOT ?2",
+            rusqlite::params![id_bytes, place_bytes],
+        )? > 0;
     }
     if let Some(edited_from) = input.edited_from {
         let edited_from_bytes = crate::id::parse_opt_id_bytes(edited_from.as_deref())?;
-        ctx.connection().execute(
-            "UPDATE photo SET edited_from = ?2 WHERE id = ?1",
+        changed |= ctx.connection().execute(
+            "UPDATE photo SET edited_from = ?2 WHERE id = ?1 AND edited_from IS NOT ?2",
             rusqlite::params![id_bytes, edited_from_bytes],
-        )?;
+        )? > 0;
     }
     if let Some(edit_params) = input.edit_params {
         let raw = edit_params
             .filter(Json::is_object)
             .map(|value| value.to_string());
-        ctx.connection().execute(
-            "UPDATE photo SET edit_params = ?2 WHERE id = ?1",
+        changed |= ctx.connection().execute(
+            "UPDATE photo SET edit_params = ?2 WHERE id = ?1 AND edit_params IS NOT ?2",
             rusqlite::params![id_bytes, raw],
-        )?;
+        )? > 0;
     }
-    ctx.touch(&input.id)?;
-    with_rev(ctx, &input.id, serde_json::json!({ "id": input.id }))
-}
-
-fn pre_set_place(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
-    if let Err(sentence) = is_photo(ctx.connection(), ctx.required_str("id")?)? {
-        return Ok(Some(sentence));
+    if changed {
+        ctx.touch(&input.id)?;
     }
-    place_refusal(ctx)
-}
-
-#[derive(serde::Deserialize)]
-struct SetPlaceInput {
-    id: String,
-    place_id: Option<String>,
-}
-
-/// Point the photograph at a place the member has, or (no `place_id`) clear it back to none. Where
-/// it was taken (`lat`, `lon`) is not touched: a place is a name, a coordinate is a fact.
-fn set_place(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
-    let input: SetPlaceInput = ctx.parse_input()?;
-    let id_bytes = crate::id::parse_id_bytes(&input.id)?;
-    let place_id_bytes = crate::id::parse_opt_id_bytes(input.place_id.as_deref())?;
-    ctx.connection().execute(
-        "UPDATE photo SET place_id = ?2 WHERE id = ?1",
-        rusqlite::params![id_bytes, place_id_bytes],
-    )?;
-    ctx.touch(&input.id)?;
-    with_rev(ctx, &input.id, serde_json::json!({ "id": input.id }))
+    with_rev(
+        ctx,
+        &input.id,
+        serde_json::json!({ "id": input.id, "changed": changed }),
+    )
 }
 
 #[derive(serde::Deserialize)]
@@ -1134,14 +1126,6 @@ pub fn definitions() -> Vec<CommandDefinition> {
             check: pre_edit,
         },
     ];
-    const SET_PLACE: &[CommandCondition] = &[
-        STALE_GUARD[0],
-        STALE_GUARD[1],
-        CommandCondition {
-            predicate: "photograph_is_live_and_place_exists",
-            check: pre_set_place,
-        },
-    ];
     const COVER: &[CommandCondition] = &[CommandCondition {
         predicate: "album_is_live_and_cover_is_a_member",
         check: pre_cover,
@@ -1211,6 +1195,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "offset_min": { "type": ["integer", "null"], "minimum": -1080, "maximum": 1080 },
                 "lat": { "type": ["number", "null"], "minimum": -90, "maximum": 90 },
                 "lon": { "type": ["number", "null"], "minimum": -180, "maximum": 180 },
+                "place_id": { "type": ["string", "null"], "minLength": 1 },
                 "edited_from": { "type": ["string", "null"] },
                 "edit_params": { "type": ["object", "null"] }
               }
@@ -1218,23 +1203,6 @@ pub fn definitions() -> Vec<CommandDefinition> {
             Idempotency::Idempotent,
             EDIT,
             edit,
-        ),
-        CommandDefinition::plain(
-            "photo.set_place",
-            "photo",
-            r#"{
-              "type": "object",
-              "required": ["id"],
-              "additionalProperties": false,
-              "properties": {
-                "id": { "type": "string", "minLength": 1 },
-                "expected_rev": { "type": "integer", "minimum": 0 },
-                "place_id": { "type": ["string", "null"], "minLength": 1 }
-              }
-            }"#,
-            Idempotency::Idempotent,
-            SET_PLACE,
-            set_place,
         ),
         CommandDefinition::plain(
             "photo.mark_gone",

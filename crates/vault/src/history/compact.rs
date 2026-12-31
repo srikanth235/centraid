@@ -263,7 +263,7 @@ mod tests {
     #[test]
     fn repeated_compaction_keeps_the_same_old_checkpoints_and_the_newest_twenty() {
         let tv = TestVault::new("stable_keyframes");
-        let note = tv.ok("note.create", json!({"title":"Journal","body":"Body 0"}))["id"]
+        let note = tv.ok("note.add", json!({"title":"Journal","body":"Body 0"}))["id"]
             .as_str()
             .unwrap()
             .to_owned();
@@ -301,7 +301,7 @@ mod tests {
         // 1. A note with an elided-body title edit followed by body edits: ensure `fill_body`
         //    on the oldest keyframe still resolves the exact original body after compaction.
         let note_id = tv.ok(
-            "note.create",
+            "note.add",
             json!({ "title": "Title 0", "body": "Initial words" }),
         )["id"]
             .as_str()

@@ -61,10 +61,7 @@ impl World {
             .execute_keyed(
                 &self.registry,
                 &owner(),
-                &Command::new(
-                    "container.create",
-                    json!({"kind": "folder", "title": title}),
-                ),
+                &Command::new("container.add", json!({"kind": "folder", "title": title})),
                 Some(&mark),
             )
             .expect("runs");

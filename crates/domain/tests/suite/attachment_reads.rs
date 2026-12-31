@@ -21,11 +21,11 @@ fn attachment_reads_union_homed_captures_and_library_edges_once() {
         json!({ "title": "Checking", "type": "checking", "currency": "USD" }),
     );
     let txn = world.made(
-        "txn.add",
+        "transaction.add",
         json!({
             "account_id": account,
             "posted_on": "2026-11-28",
-            "amount_minor": -1200,
+            "amount": "12.00", "flow": "out",
             "title": "Lunch",
         }),
     );

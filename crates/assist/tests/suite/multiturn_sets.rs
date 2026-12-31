@@ -274,7 +274,7 @@ fn working_set_pagination_zero_ms_chip_and_more() {
     let engine = TurnEngine::compiled();
     let door = StubDoor::new();
     let model = ScriptedModel::new(vec![
-        select_where("*", "tasks", "status = 'open'"),
+        select_where("*", "task", "status = 'open'"),
         "MORE()".to_owned(),
     ]);
     let mut state = SessionState::default();
@@ -473,7 +473,7 @@ fn turn_100_checkpoint_bound_and_prior_money_lexing() {
     let replies: Vec<String> = (0..100)
         .map(|i| {
             if i % 3 == 0 {
-                select_cols("count(*)", "tasks")
+                select_cols("count(*)", "task")
             } else {
                 "CHAT()".to_owned()
             }
@@ -639,8 +639,8 @@ fn relative_shift_and_duplicate_note_and_remove_safety() {
         .insert("task:t-dentist".to_owned(), "2026-12-17T14:00".to_owned());
 
     let model = ScriptedModel::new(vec![
-        "do(task.edit(id=ref('Call the dentist'), shift=interval '2 hours'))".to_owned(),
-        "do(note.create(title='Lisbon trip', body='Tomas has the flat key'))".to_owned(),
+        "do(task.edit(id=ref('Call the dentist'), due=interval '2 hours'))".to_owned(),
+        "do(note.add(title='Lisbon trip', body='Tomas has the flat key'))".to_owned(),
         "do(note.append(id=ref('Groceries'), items=['milk']), note.remove_item(id=ref('Groceries'), items=['eggs']))".to_owned(),
         "do(task.complete(id=ref('Call the dentist')), task.complete(id=ref('Call the dentist')))".to_owned(),
     ]);
@@ -702,13 +702,15 @@ fn relative_shift_and_duplicate_note_and_remove_safety() {
         TurnOutcome::Answered {
             pending: Some(p), ..
         } => {
-            assert_eq!(p.calls[0].op, "note.edit");
+            assert_eq!(p.calls[0].op, "note.append");
             assert_eq!(
-                p.calls[0].slots.get("append"),
-                Some(&SlotValue::Text("Tomas has the flat key".to_owned()))
+                p.calls[0].slots.get("items"),
+                Some(&SlotValue::Json(serde_json::json!([
+                    "Tomas has the flat key"
+                ])))
             );
         }
-        other => panic!("expected note.edit preview, got {other:?}"),
+        other => panic!("expected note.append preview, got {other:?}"),
     }
 
     // 3. Add utterance with bogus note.remove_item blocked

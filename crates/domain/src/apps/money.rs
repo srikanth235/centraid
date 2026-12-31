@@ -801,7 +801,7 @@ impl Id {
 
 fn lines(row: &Row<'_>) -> rusqlite::Result<Held> {
     Ok(Held {
-        kind: "txn".to_owned(),
+        kind: "transaction".to_owned(),
         count: row.get("count")?,
     })
 }
@@ -902,7 +902,7 @@ pub const PAYEE_UNFILED: Read<PayeeLine> = read(
         sql: "SELECT e.id AS id, e.created_at AS at, e.edit_version \
               FROM entity e INDEXED BY entity_by_title_nocase \
               CROSS JOIN txn t ON t.id = e.id \
-              WHERE e.kind = 'txn' AND e.title = :payee COLLATE NOCASE AND e.deleted_at IS NULL \
+              WHERE e.kind = 'transaction' AND e.title = :payee COLLATE NOCASE AND e.deleted_at IS NULL \
                 AND NOT EXISTS (SELECT 1 FROM txn_split s WHERE s.txn_id = t.id) \
                 AND NOT EXISTS (SELECT 1 FROM transfer o WHERE o.outflow_id = t.id) \
                 AND NOT EXISTS (SELECT 1 FROM transfer i WHERE i.inflow_id = t.id) \
@@ -951,7 +951,7 @@ pub const PAYEE_CATEGORY: Read<Option<String>> = read(
               FROM entity e INDEXED BY entity_by_title_nocase \
               CROSS JOIN txn t ON t.id = e.id \
               CROSS JOIN txn_split s ON s.txn_id = t.id \
-              WHERE e.kind = 'txn' AND e.title = :payee COLLATE NOCASE AND e.deleted_at IS NULL",
+              WHERE e.kind = 'transaction' AND e.title = :payee COLLATE NOCASE AND e.deleted_at IS NULL",
         params: &[param("payee", ParamTy::Text)],
         reads: &["txn", "txn_split"],
         across: &["entity"],
@@ -2136,8 +2136,7 @@ macro_rules! protected_account {
 }
 pub(crate) use protected_account;
 
-pub const TRASH: Read<Trashed> =
-    trash!(@read "money.trash", "'account', 'txn', 'goal'", "t.title", protected_account!(), "txn");
+pub const TRASH: Read<Trashed> = trash!(@read "money.trash", "'account', 'transaction', 'goal'", "t.title", protected_account!(), "txn");
 
 pub const PROTECTED_ACCOUNTS: Read<Count> = read(
     ReadDecl {
@@ -2237,7 +2236,7 @@ pub const KINDS: &[KindDecl] = &[
     )
     .sits_in(&["account"])
     .not_top()
-    .exports(Export::Within("txn"))
+    .exports(Export::Within("transaction"))
     .shares(Share::Never("a savings goal stays on the phone")),
     KindDecl::new(
         "account",
@@ -2247,14 +2246,14 @@ pub const KINDS: &[KindDecl] = &[
         Trash::Listed("money.trash"),
     )
     .holds(
-        &["txn", "goal"],
+        &["transaction", "goal"],
         &["money.account_lines", "entity.held_counts"],
     )
     .footers(&[Footer::Linked, Footer::MentionedIn])
-    .exports(Export::Within("txn"))
+    .exports(Export::Within("transaction"))
     .shares(Share::Never("an account's balances stay on the phone")),
     KindDecl::new(
-        "txn",
+        "transaction",
         "money",
         "transaction",
         "transactions",

@@ -367,7 +367,7 @@ fn undo_waits_for_the_original_reminder_list_and_section_before_reverting_any_fi
         let list = |name| {
             command(
                 &h,
-                "container.create",
+                "container.add",
                 json!({"kind":"task_list","title":name}),
                 name,
             )["id"]

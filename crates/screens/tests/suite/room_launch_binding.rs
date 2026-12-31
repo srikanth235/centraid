@@ -141,7 +141,7 @@ fn a_view_chosen_on_this_phone_counts_in_a_room_opened_before_the_vault() {
     let event = json!({ "title": "Dentist", "starts": "2026-11-26T09:00", "ends": "2026-11-26T10:00",
         "timing": "floating" });
     vault
-        .command("event.propose", &event, "dentist")
+        .command("event.add", &event, "dentist")
         .expect("the event is kept");
     vault
         .device()

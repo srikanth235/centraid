@@ -1,10 +1,11 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::temporal::parse_month_name;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LexedTurn {
     pub numbers: Vec<String>,
+    unit_numbers: BTreeMap<&'static str, BTreeSet<String>>,
     pub money: Vec<String>,
     pub phones: Vec<String>,
     pub emails: Vec<String>,
@@ -20,6 +21,7 @@ impl LexedTurn {
     #[must_use]
     pub fn extract(user_text: &str, ocr_lines: &[String], prev_stmt: Option<&str>) -> Self {
         let mut nums = BTreeSet::new();
+        let mut unit_numbers = BTreeMap::new();
         let mut money = BTreeSet::new();
         let mut phones = BTreeSet::new();
         let mut emails = BTreeSet::new();
@@ -28,7 +30,14 @@ impl LexedTurn {
             .chain(ocr_lines.iter().map(String::as_str))
             .chain(prev_stmt.into_iter())
         {
-            extract_from_text(text, &mut nums, &mut money, &mut phones, &mut emails);
+            extract_from_text(
+                text,
+                &mut nums,
+                &mut money,
+                &mut phones,
+                &mut emails,
+                &mut unit_numbers,
+            );
         }
 
         let mut typed = BTreeSet::new();
@@ -38,6 +47,7 @@ impl LexedTurn {
             &mut BTreeSet::new(),
             &mut BTreeSet::new(),
             &mut BTreeSet::new(),
+            &mut BTreeMap::new(),
         );
         let month_days: BTreeSet<u8> = typed
             .iter()
@@ -49,6 +59,7 @@ impl LexedTurn {
 
         Self {
             numbers: nums.into_iter().collect(),
+            unit_numbers,
             money: money.into_iter().collect(),
             phones: phones.into_iter().collect(),
             emails: emails.into_iter().collect(),
@@ -68,6 +79,18 @@ impl LexedTurn {
                 .iter()
                 .any(|w| matches!(w.as_str(), "priority" | "important" | "urgent" | "critical")),
         }
+    }
+
+    pub(crate) fn converted_numbers(&self, field: &str) -> impl Iterator<Item = &str> {
+        self.unit_numbers
+            .get(field)
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+    }
+
+    pub(crate) fn allows_number(&self, field: &str, num: &str) -> bool {
+        self.contains_number(num) || self.converted_numbers(field).any(|n| n == num)
     }
 
     #[must_use]
@@ -288,12 +311,35 @@ fn find_phone_spans(text: &str) -> Vec<(usize, usize)> {
     spans
 }
 
+fn normalized_measure(number: &str, suffix: &str) -> Option<(&'static str, String)> {
+    let unit = suffix
+        .trim_start()
+        .split(|c: char| !c.is_alphanumeric())
+        .next()?;
+    let (field, multiplier) = match unit.to_ascii_lowercase().as_str() {
+        "km" | "kilometre" | "kilometres" | "kilometer" | "kilometers" => ("distance_m", 1000_u64),
+        "min" | "mins" | "minute" | "minutes" => ("moving_s", 60_u64),
+        _ => return None,
+    };
+    let digits = number.split_once('.').map_or(0, |(_, f)| f.len());
+    let divisor = 10_u64.checked_pow(u32::try_from(digits).ok()?)?;
+    let scaled = number
+        .replace('.', "")
+        .parse::<u64>()
+        .ok()?
+        .checked_mul(multiplier)?;
+    scaled
+        .is_multiple_of(divisor)
+        .then(|| (field, (scaled / divisor).to_string()))
+}
+
 fn extract_from_text(
     text: &str,
     nums: &mut BTreeSet<String>,
     money: &mut BTreeSet<String>,
     phones: &mut BTreeSet<String>,
     emails: &mut BTreeSet<String>,
+    unit_numbers: &mut BTreeMap<&'static str, BTreeSet<String>>,
 ) {
     let phone_spans = find_phone_spans(text);
     let in_phone_span = |pos: usize| phone_spans.iter().any(|&(s, e)| pos >= s && pos < e);
@@ -383,6 +429,12 @@ fn extract_from_text(
                 let raw = text[start..i].trim_end_matches(['.', ',']);
                 let clean = raw.replace(',', "");
                 if is_plain_number(&clean) {
+                    if raw.len() == i - start
+                        && (start == 0 || !bytes[start - 1].is_ascii_alphanumeric())
+                        && let Some((field, converted)) = normalized_measure(&clean, &text[i..])
+                    {
+                        unit_numbers.entry(field).or_default().insert(converted);
+                    }
                     nums.insert(clean);
                 }
             }
@@ -498,6 +550,26 @@ fn english_number_word(word: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_workout_units_stay_out_of_unrelated_numbers() {
+        let lexed = LexedTurn::extract("5 km, 25min, 1.75 km and 2.5 minutes", &[], None);
+        for (field, value) in [
+            ("distance_m", "5000"),
+            ("distance_m", "1750"),
+            ("moving_s", "1500"),
+            ("moving_s", "150"),
+        ] {
+            assert!(lexed.allows_number(field, value));
+            assert!(!lexed.allows_number("amount", value));
+            assert!(!lexed.contains_number(value));
+        }
+        assert!(!lexed.allows_number("distance_m", "1500"));
+        assert!(!lexed.allows_number("moving_s", "5000"));
+        let bare = LexedTurn::extract("5 on 25 December", &[], None);
+        assert!(!bare.allows_number("distance_m", "5000"));
+        assert!(!bare.allows_number("moving_s", "1500"));
+    }
 
     #[test]
     fn extracts_numbers_money_phones_and_emails_without_date_regexes() {

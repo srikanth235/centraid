@@ -339,25 +339,26 @@ impl TxnForm {
             "account_id": self.account_id,
             "to_account_id": held.to_account_id,
             "posted_on": self.fields.get_or("date", "").value().trim(),
-            "amount_minor": self.amount_minor,
+            "amount": money_input::decimal(self.amount_minor, &self.currency),
         });
         if held.to_currency != self.currency
             && let Some(arrives) = held.arrives.minor(&held.to_currency)
         {
-            input["to_amount_minor"] = json!(arrives);
+            input["to_amount"] = json!(money_input::decimal(arrives, &held.to_currency));
         }
         let memo = self.fields.get_or("memo", "").value().trim();
         if !memo.is_empty() {
             input["memo"] = json!(memo);
         }
         let to = held.to_account_id.clone();
-        let written = Act::new("txn.transfer", input);
+        let written = Act::new("transaction.transfer", input);
         if self.plan.is_some() {
             let mut payment = json!({
                 "title": words::direction_transfer(EN),
-                "amount_minor": -self.amount_minor,
+                "amount": written.input["amount"],
+                "flow": "out",
             });
-            for name in ["to_amount_minor", "memo"] {
+            for name in ["to_amount", "memo"] {
                 if let Some(value) = written.input.get(name) {
                     payment[name] = value.clone();
                 }

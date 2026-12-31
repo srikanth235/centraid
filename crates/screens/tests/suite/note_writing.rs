@@ -179,7 +179,7 @@ impl Page<'_> {
 fn note(handle: &Handle, body: &str) -> String {
     let made = command(
         handle,
-        "note.create",
+        "note.add",
         json!({ "title": "", "body": body }),
         body,
     );

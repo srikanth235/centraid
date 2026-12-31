@@ -116,9 +116,7 @@ pub(super) fn placed(facts: &str, starts: &str, ends: Option<&str>) -> String {
 }
 
 fn date_cmp(name: &str) -> Option<&'static str> {
-    let suffix = name
-        .strip_prefix("start")
-        .or_else(|| name.strip_prefix("date"))?;
+    let suffix = name.strip_prefix("starts")?;
     ["", "_before", "_through", "_after", "_from", "_not"]
         .into_iter()
         .find(|known| *known == suffix)

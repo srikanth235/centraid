@@ -45,13 +45,12 @@ use crate::turn_guards::{
     is_external_send_request, is_general_knowledge_question, is_information_seeking_question,
     is_live_internet_question, is_pure_additive_note_request,
     is_pure_lookup_or_add_without_destructive_cue, is_unambiguous_secret_pin_cvv_expiry,
-    month_name_for_num, names_a_secret, normalized_words, open_guide_is_grounded,
-    parse_human_amount_to_minor, said_phrase, strip_markdown_noise, strip_thinking,
-    touch_should_be_event, ungrounded_temporal, unused_month, user_asks_all_time,
-    user_asks_budget_remaining, user_asks_diary, user_asks_for_destructive,
+    month_name_for_num, names_a_secret, normalized_words, open_guide_is_grounded, said_phrase,
+    strip_markdown_noise, strip_thinking, touch_should_be_event, ungrounded_temporal, unused_month,
+    user_asks_all_time, user_asks_budget_remaining, user_asks_diary, user_asks_for_destructive,
     user_asks_free_text_detail, user_asks_month_before, user_asks_monthly_cost,
     user_asks_to_remove, user_asks_urgent, user_mentions_cash, user_mentions_explicit_date,
-    user_mentions_income, write_is_grounded,
+    write_is_grounded,
 };
 use crate::turn_input::{Ordinal, ordinal_reference, pointed_ordinal, time_in_digits};
 use crate::turn_plan::ReadSniffer;
@@ -903,9 +902,15 @@ impl TurnEngine {
         state.last_was_compose = false;
         let outcome = match stmt {
             Statement::Open(id) => {
-                if vision.is_none()
-                    && ocr_lines.is_empty()
-                    && !open_guide_is_grounded(&id, user_text)
+                let restore_item = id == "vault.restore"
+                    && ground_matches.iter().any(|m| {
+                        m.detail == "in Trash"
+                            && !m.title.is_empty()
+                            && said_phrase(user_text, &m.title)
+                    });
+                if restore_item
+                    || ((id == "vault.restore" || (vision.is_none() && ocr_lines.is_empty()))
+                        && !open_guide_is_grounded(&id, user_text))
                 {
                     guard_status = Some("open_ungrounded".to_owned());
                     self.run_chat(
@@ -1075,7 +1080,7 @@ impl TurnEngine {
                 &mut executed_query,
             ),
             Statement::Select(SelectStmt::Table(table_sel)) => {
-                if matches!(table_sel.table.as_str(), "accounts" | "tasks")
+                if matches!(table_sel.table.as_str(), "account" | "task")
                     && names_a_secret(user_text)
                     && is_unambiguous_secret_pin_cvv_expiry(user_text)
                 {
@@ -1393,7 +1398,7 @@ impl TurnEngine {
             if let TurnOutcome::Answered { cards, pending, .. } = &outcome {
                 let mut next_results: Vec<EntityHandle> = cards
                     .iter()
-                    .filter(|c| !c.entity.starts_with("locker") && c.entity != "daily_figure")
+                    .filter(|c| !c.entity.starts_with("locker") && c.entity != "measurement")
                     .take(5)
                     .enumerate()
                     .map(|(i, c)| EntityHandle {
@@ -1438,7 +1443,7 @@ impl TurnEngine {
                                     });
                                 if let Some((kind, title)) = found
                                     && !kind.starts_with("locker")
-                                    && kind != "daily_figure"
+                                    && kind != "measurement"
                                 {
                                     next_results.push(EntityHandle {
                                         handle: format!("@r{}", next_results.len() + 1),
@@ -1510,29 +1515,23 @@ impl TurnEngine {
             && q1 != q2
             && let (Ok(p1), Ok(p2)) = (serde_json::to_string(&q1), serde_json::to_string(&q2))
         {
-            let (mut l1, mut l2) = if t1.kind_id == t2.kind_id {
+            let (mut l1, mut l2) = if t1.name == t2.name {
                 (
-                    alt_read_chip_label(kind_label(&t1.kind_id, 2), &q2, &q1, &h2, &h1),
-                    alt_read_chip_label(kind_label(&t1.kind_id, 2), &q1, &q2, &h1, &h2),
+                    alt_read_chip_label(kind_label(&t1.name, 2), &q2, &q1, &h2, &h1),
+                    alt_read_chip_label(kind_label(&t1.name, 2), &q1, &q2, &h1, &h2),
                 )
             } else {
                 (
-                    Some(format_cross_table_chip(&t1.kind_id, &h1)),
-                    Some(format_cross_table_chip(&t2.kind_id, &h2)),
+                    Some(format_cross_table_chip(&t1.name, &h1)),
+                    Some(format_cross_table_chip(&t2.name, &h2)),
                 )
             };
             if l1.is_none() || l2.is_none() || l1 == l2 {
                 let d1 = plan_qualifier(&q1);
                 let d2 = plan_qualifier(&q2);
                 if d1 != d2 {
-                    l1 = Some(format!(
-                        "{} ({d1})",
-                        format_cross_table_chip(&t1.kind_id, &h1)
-                    ));
-                    l2 = Some(format!(
-                        "{} ({d2})",
-                        format_cross_table_chip(&t2.kind_id, &h2)
-                    ));
+                    l1 = Some(format!("{} ({d1})", format_cross_table_chip(&t1.name, &h1)));
+                    l2 = Some(format!("{} ({d2})", format_cross_table_chip(&t2.name, &h2)));
                 }
             }
             if let (Some(l1), Some(l2)) = (l1, l2)
@@ -1570,7 +1569,7 @@ impl TurnEngine {
             if let Ok(p1) = serde_json::to_string(&q1) {
                 chips.push(Chip {
                     id: "low_margin_primary".to_owned(),
-                    label: format!("Check {}", format_cross_table_chip(&t1.kind_id, &h1)),
+                    label: format!("Check {}", format_cross_table_chip(&t1.name, &h1)),
                     kind: ChipKind::ResolveSlot,
                     payload: format!("run_query={p1}"),
                 });
@@ -1971,7 +1970,7 @@ impl TurnEngine {
         {
             let results: Vec<EntityHandle> = committed_entities
                 .iter()
-                .filter(|e| !e.deleted && !e.kind.starts_with("locker") && e.kind != "daily_figure")
+                .filter(|e| !e.deleted && !e.kind.starts_with("locker") && e.kind != "measurement")
                 .take(5)
                 .enumerate()
                 .map(|(i, e)| {
@@ -2076,7 +2075,7 @@ impl TurnEngine {
                     EvaluatedTemporal::Date(d) | EvaluatedTemporal::BeforeDate(d) => d.clone(),
                 };
                 let mut filters = BTreeMap::new();
-                filters.insert("start".to_owned(), SlotValue::Text(filter_val.clone()));
+                filters.insert("starts".to_owned(), SlotValue::Text(filter_val.clone()));
                 let query = ReadPlan {
                     kind: "event".to_owned(),
                     within: None,
@@ -2175,7 +2174,7 @@ impl TurnEngine {
                     EvaluatedTemporal::Date(d) | EvaluatedTemporal::BeforeDate(d) => d.clone(),
                 };
                 let mut filters = BTreeMap::new();
-                filters.insert("start".to_owned(), SlotValue::Text(filter_val.clone()));
+                filters.insert("starts".to_owned(), SlotValue::Text(filter_val.clone()));
                 let query = ReadPlan {
                     kind: "event".to_owned(),
                     within: None,
@@ -2571,16 +2570,8 @@ impl TurnEngine {
                     ground_matches,
                     now,
                 );
-                *executed_query = Some(if query.kind != table.kind_id {
-                    let tbl = match query.kind.as_str() {
-                        "note" => "notes",
-                        "document" => "documents",
-                        "budget" => "budgets",
-                        "person" => "people",
-                        "workout" => "workouts",
-                        other => other,
-                    };
-                    centraid_domain::chat_dialect::select_cols("*", tbl)
+                *executed_query = Some(if query.kind != table.name {
+                    centraid_domain::chat_dialect::select_cols("*", &query.kind)
                 } else {
                     sel.to_string()
                 });
@@ -2623,11 +2614,7 @@ impl TurnEngine {
                         }
                         *executed_query = Some(centraid_domain::chat_dialect::select_cols(
                             "*",
-                            if doc_match.kind == "document" {
-                                "documents"
-                            } else {
-                                "notes"
-                            },
+                            &doc_match.kind,
                         ));
                         return Ok(TurnOutcome::Answered {
                             text: doc_text,
@@ -2639,7 +2626,7 @@ impl TurnEngine {
                         });
                     }
                 }
-                if sel.table == "events"
+                if sel.table == "event"
                     && query.kind == "event"
                     && query.aggregate.is_none()
                     && matches!(&outcome, TurnOutcome::Answered { cards, .. } if cards.is_empty())
@@ -3079,7 +3066,7 @@ impl TurnEngine {
 
         let events_plan = ReadPlan {
             kind: "event".to_owned(),
-            filters: BTreeMap::from([("start".to_owned(), SlotValue::Text(range.clone()))]),
+            filters: BTreeMap::from([("starts".to_owned(), SlotValue::Text(range.clone()))]),
             sort: Some("oldest".to_owned()),
             page: Some(3),
             ..Default::default()
@@ -3127,8 +3114,8 @@ impl TurnEngine {
         let spend_plan = ReadPlan {
             kind: "transaction".to_owned(),
             filters: BTreeMap::from([
-                ("flow".to_owned(), SlotValue::Enum("outflow".to_owned())),
-                ("posted".to_owned(), SlotValue::Text(range.clone())),
+                ("flow".to_owned(), SlotValue::Enum("out".to_owned())),
+                ("posted_on".to_owned(), SlotValue::Text(range.clone())),
             ]),
             aggregate: Some("sum".to_owned()),
             agg_field: Some("amount".to_owned()),
@@ -3142,7 +3129,7 @@ impl TurnEngine {
         }
 
         let steps_plan = ReadPlan {
-            kind: "daily_figure".to_owned(),
+            kind: "measurement".to_owned(),
             filters: BTreeMap::from([
                 ("metric".to_owned(), SlotValue::Text("steps".to_owned())),
                 ("day".to_owned(), SlotValue::Text(range)),
@@ -3187,7 +3174,7 @@ impl TurnEngine {
             return None;
         }
         let table = self.schema.table(table)?;
-        (table.app != "locker").then(|| self.read_app(&table.kind_id))
+        (table.app != "locker").then(|| self.read_app(&table.name))
     }
 
     pub(crate) fn run_query(
@@ -3256,7 +3243,7 @@ impl TurnEngine {
                     state.focus_entity = if total == 1 && result.cards.len() == 1 {
                         visible
                             .first()
-                            .filter(|e| e.kind != "daily_figure" && !e.title.trim().is_empty())
+                            .filter(|e| e.kind != "measurement" && !e.title.trim().is_empty())
                             .cloned()
                     } else {
                         None
@@ -3331,14 +3318,14 @@ impl TurnEngine {
                         && query.aggregate.is_none()
                         && query.limit.is_none()
                         && total > 1
-                        && query.filters.get("flow") == Some(&SlotValue::Enum("outflow".to_owned()))
+                        && query.filters.get("flow") == Some(&SlotValue::Enum("out".to_owned()))
                     {
                         let mut sum_plan = query.clone();
                         sum_plan.aggregate = Some("sum".to_owned());
                         sum_plan.agg_field = Some("amount".to_owned());
                         sum_plan
                             .filters
-                            .entry("posted".to_owned())
+                            .entry("posted_on".to_owned())
                             .or_insert_with(all_time_window);
                         if let Ok(sum_res) = door.execute_scoped_query(&sum_plan, state, tz)
                             && let Some(total_str) = sum_res
@@ -3469,16 +3456,45 @@ impl TurnEngine {
             .iter()
             .filter(|s| is_destructive_op(&s.op))
             .all(|s| HIGH_CONF_EXEMPT_OPS.contains(&s.op.as_str()));
-        let destructive_blocked = steps.iter().any(|s| is_destructive_op(&s.op))
-            && if high_conf && only_exempt_destructive {
-                is_information_seeking_question(user_text)
-                    || is_pure_lookup_or_add_without_destructive_cue(user_text)
-            } else {
-                !user_asks_for_destructive(user_text)
-            };
+        let target_is_named = |step: &DoStep| {
+            step.args.iter().any(|(_, value)| match value {
+                DoValue::Ref(RefTarget::Name(name)) => {
+                    !name.is_empty() && said_phrase(user_text, name)
+                }
+                DoValue::Ref(RefTarget::Match(n)) => usize::from(*n)
+                    .checked_sub(1)
+                    .and_then(|idx| ground_matches.get(idx))
+                    .is_some_and(|item| {
+                        !item.overlap_words.is_empty() || said_phrase(user_text, &item.title)
+                    }),
+                DoValue::Ref(RefTarget::It) => state.focus_entity.is_some(),
+                DoValue::Ref(RefTarget::Result(n)) => usize::from(*n)
+                    .checked_sub(1)
+                    .is_some_and(|idx| idx < state.last_results.len()),
+                _ => false,
+            })
+        };
+        let denied = steps
+            .iter()
+            .any(|s| is_destructive_op(&s.op) || s.op == "note.remove_item")
+            && crate::turn_guards::denies_destructive_change(user_text);
+        let destructive_blocked = denied
+            || (steps.iter().any(|s| is_destructive_op(&s.op))
+                && if high_conf
+                    && only_exempt_destructive
+                    && steps
+                        .iter()
+                        .filter(|s| is_destructive_op(&s.op))
+                        .all(target_is_named)
+                {
+                    is_information_seeking_question(user_text)
+                        || is_pure_lookup_or_add_without_destructive_cue(user_text)
+                } else {
+                    !user_asks_for_destructive(user_text)
+                });
         if destructive_blocked {
             *guard_status = Some("unexpected_destructive".to_owned());
-            let chips = if write_is_grounded(&steps, user_text) {
+            let chips = if !denied && write_is_grounded(&steps, user_text) {
                 self.try_soft_write_preview_chip(
                     &steps,
                     user_text,
@@ -3541,7 +3557,12 @@ impl TurnEngine {
             });
         }
         let remove_blocked = steps.iter().any(|s| s.op == "note.remove_item")
-            && if high_conf {
+            && if high_conf
+                && steps
+                    .iter()
+                    .filter(|s| s.op == "note.remove_item")
+                    .all(target_is_named)
+            {
                 is_information_seeking_question(user_text)
                     || is_pure_additive_note_request(user_text)
             } else {
@@ -3603,10 +3624,16 @@ impl TurnEngine {
             });
         }
 
-        let steps: Vec<DoStep> = steps
+        let Some(steps) = steps
             .into_iter()
             .map(|step| rewrite_future_touch_to_event(step, user_text, ground_matches, now))
-            .collect();
+            .collect::<Option<Vec<_>>>()
+        else {
+            *guard_status = Some("do_lowering_error".to_owned());
+            return Ok(plain_answer(
+                "Should I log a past catch-up in People or schedule a new event in Calendar?",
+            ));
+        };
 
         if let Some(patched) = state
             .pending_proposal
@@ -3840,7 +3867,7 @@ impl TurnEngine {
                                 id: "low_margin_alt_read".to_owned(),
                                 label: format!(
                                     "Look up {}",
-                                    format_cross_table_chip(&t2.kind_id, &h2)
+                                    format_cross_table_chip(&t2.name, &h2)
                                 ),
                                 kind: ChipKind::ResolveSlot,
                                 payload: format!("run_query={read_json}"),
@@ -3873,7 +3900,7 @@ impl TurnEngine {
             pending: Some(ref proposal),
             ..
         } = outcome
-            && matches!(proposal.op.as_str(), "task.add" | "event.propose")
+            && matches!(proposal.op.as_str(), "task.add" | "event.add")
             && has_recurrence_cue(
                 user_text,
                 proposal
@@ -3908,11 +3935,14 @@ impl TurnEngine {
         if !prob.is_some_and(|p| p >= min_chip_prob) {
             return Vec::new();
         }
-        let rewritten: Vec<DoStep> = steps
+        let Some(rewritten) = steps
             .iter()
             .cloned()
             .map(|step| rewrite_future_touch_to_event(step, user_text, ground_matches, now))
-            .collect();
+            .collect::<Option<Vec<_>>>()
+        else {
+            return Vec::new();
+        };
         let mut calls = Vec::new();
         let mut amb = Vec::new();
         let mut missing = Vec::new();
@@ -4330,14 +4360,14 @@ fn compile_table_select(
 
     if let Some(order) = &sel.order_by {
         let sort_val = match (&order.column[..], order.dir) {
-            ("amount" | "amount_minor", SortDir::Desc) => "amount_desc",
-            ("amount" | "amount_minor", SortDir::Asc) => "amount_asc",
+            ("amount", SortDir::Desc) => "amount_desc",
+            ("amount", SortDir::Asc) => "amount_asc",
             ("value", SortDir::Desc) => "value_desc",
             ("value", SortDir::Asc) => "value_asc",
-            ("moving", SortDir::Desc) => "moving_desc",
-            ("moving", SortDir::Asc) => "moving_asc",
-            ("distance", SortDir::Desc) => "distance_desc",
-            ("distance", SortDir::Asc) => "distance_asc",
+            ("moving_s", SortDir::Desc) => "moving_s_desc",
+            ("moving_s", SortDir::Asc) => "moving_s_asc",
+            ("distance_m", SortDir::Desc) => "distance_m_desc",
+            ("distance_m", SortDir::Asc) => "distance_m_asc",
             ("due", SortDir::Asc) => "due_asc",
             ("priority", _) => "priority",
             ("due", SortDir::Desc) => "due_desc",
@@ -4366,7 +4396,7 @@ fn compile_table_select(
     let plan = |filters: BTreeMap<String, SlotValue>,
                 exclude_queries: Vec<String>,
                 exclude_ids: Vec<String>| ReadPlan {
-        kind: table.kind_id.clone(),
+        kind: table.name.clone(),
         within: None,
         exclude: Vec::new(),
         exclude_queries,
@@ -4388,7 +4418,7 @@ fn compile_table_select(
         state,
         matches,
     };
-    let all_time = table.kind_id == "transaction" && agg.is_some() && user_asks_all_time(user_text);
+    let all_time = table.name == "transaction" && agg.is_some() && user_asks_all_time(user_text);
 
     let mut conjuncts = Vec::new();
     if let Some(filter) = &sel.filter {
@@ -4471,15 +4501,15 @@ fn compile_table_select(
                             let expr = if idx == *at { disjunct } else { expr };
                             ctx.apply(expr, &mut f, &mut b_eq, &mut b_ei, &mut Vec::new())?;
                         }
-                        if all_time && !f.contains_key("posted") {
-                            f.insert("posted".to_owned(), all_time_window());
+                        if all_time && !f.contains_key("posted_on") {
+                            f.insert("posted_on".to_owned(), all_time_window());
                         }
                         branches.push((ctx.branch_label(disjunct)?, plan(f, b_eq, b_ei)));
                     }
                     let undated = all_time
                         && branches
                             .iter()
-                            .all(|(_, q)| q.filters.get("posted") == Some(&all_time_window()));
+                            .all(|(_, q)| q.filters.get("posted_on") == Some(&all_time_window()));
                     for (idx, expr) in conjuncts.iter().enumerate() {
                         if idx != *at {
                             ctx.apply(
@@ -4499,11 +4529,11 @@ fn compile_table_select(
             }
             _ => return Err(TOO_MANY_ALTERNATIVES.to_owned()),
         }
-        if all_time && !filters.contains_key("posted") {
-            filters.insert("posted".to_owned(), all_time_window());
+        if all_time && !filters.contains_key("posted_on") {
+            filters.insert("posted_on".to_owned(), all_time_window());
             header_parts.push("All time".to_owned());
         }
-        if table.kind_id == "budget"
+        if table.name == "budget"
             && !filters.contains_key("month")
             && !user_asks_all_time(user_text)
         {
@@ -4560,7 +4590,7 @@ fn summary_of_last_read(
     let set = state.working_sets.last()?;
     let subject = normalize_spaced_words(topic(select.filter.as_ref()?)?);
     if set.total_count == 0
-        || set.kind != schema.table(&select.table)?.kind_id
+        || set.kind != schema.table(&select.table)?.name
         || explicit_kind_in_text(user_text).is_some_and(|kind| kind != set.kind)
         || select.group_by.is_some()
         || extract_aggregate(&select.columns).0.is_none()
@@ -4611,25 +4641,25 @@ struct FilterContext<'a> {
 impl FilterContext<'_> {
     fn normalize_temporal(&self, raw: &str) -> String {
         let (table, now) = (self.table, self.now);
-        if table.kind_id == "daily_figure" && raw.trim().eq_ignore_ascii_case("last night") && {
+        if table.name == "measurement" && raw.trim().eq_ignore_ascii_case("last night") && {
             let w = crate::turn_guards::normalize_spaced_words(self.user_text);
             w.contains(" sleep ") || w.contains(" slept ")
         } {
             return "today".to_owned();
         }
         if let Ok(TemporalSpec::MonthOnly { month, year: None }) = TemporalSpec::parse(raw) {
-            if matches!(table.kind_id.as_str(), "event" | "task") && month < now.date().month() {
+            if matches!(table.name.as_str(), "event" | "task") && month < now.date().month() {
                 return format!("{} {}", month_name_for_num(month), now.date().year() + 1);
             }
             if matches!(
-                table.kind_id.as_str(),
-                "photo" | "transaction" | "daily_figure" | "workout" | "note" | "document"
+                table.name.as_str(),
+                "photo" | "transaction" | "measurement" | "workout" | "note" | "document"
             ) && month > now.date().month()
             {
                 return format!("{} {}", month_name_for_num(month), now.date().year() - 1);
             }
         }
-        if matches!(table.kind_id.as_str(), "event" | "task")
+        if matches!(table.name.as_str(), "event" | "task")
             && !has_past_tense_event_cue(self.user_text)
             && matches!(
                 TemporalSpec::parse(raw),
@@ -4644,15 +4674,15 @@ impl FilterContext<'_> {
         {
             return with_inserted_year(raw, now.date().year() + 1);
         }
-        if table.kind_id == "event" {
+        if table.name == "event" {
             let past_wd = normalize_past_weekday(raw, self.user_text);
             if past_wd != raw {
                 return past_wd;
             }
         }
         if matches!(
-            table.kind_id.as_str(),
-            "photo" | "transaction" | "daily_figure" | "workout" | "note" | "document"
+            table.name.as_str(),
+            "photo" | "transaction" | "measurement" | "workout" | "note" | "document"
         ) && matches!(
             TemporalSpec::parse(raw),
             Ok(TemporalSpec::Holiday { year: None, .. }
@@ -4666,8 +4696,8 @@ impl FilterContext<'_> {
             return with_inserted_year(raw, now.date().year() - 1);
         }
         if matches!(
-            table.kind_id.as_str(),
-            "photo" | "transaction" | "daily_figure" | "workout" | "note" | "document"
+            table.name.as_str(),
+            "photo" | "transaction" | "measurement" | "workout" | "note" | "document"
         ) && let Ok(TemporalSpec::DayOfMonth { day, suffix }) = TemporalSpec::parse(raw)
             && let Some(date) = latest_day_of_month(now.date(), day)
         {
@@ -4681,8 +4711,8 @@ impl FilterContext<'_> {
             };
         }
         if matches!(
-            table.kind_id.as_str(),
-            "photo" | "transaction" | "daily_figure" | "workout" | "note" | "document"
+            table.name.as_str(),
+            "photo" | "transaction" | "measurement" | "workout" | "note" | "document"
         ) && matches!(
             TemporalSpec::parse(raw),
             Ok(TemporalSpec::Weekday { shift: None, .. })
@@ -4720,7 +4750,7 @@ impl FilterContext<'_> {
             return Ok(());
         }
         if key == "query"
-            && !matches!(self.table.kind_id.as_str(), "photo" | "daily_figure")
+            && !matches!(self.table.name.as_str(), "photo" | "measurement")
             && let (SlotValue::Text(first), SlotValue::Text(second)) = (held, &value)
         {
             let joined = format!("{first} {second}");
@@ -4733,7 +4763,7 @@ impl FilterContext<'_> {
     }
 
     fn combined_days(&self, disjuncts: &[&BoolExpr]) -> Option<(String, String)> {
-        if self.table.kind_id != "daily_figure" || disjuncts.len() > MAX_COMBINED_DAYS {
+        if self.table.name != "measurement" || disjuncts.len() > MAX_COMBINED_DAYS {
             return None;
         }
         let mut days = Vec::new();
@@ -4815,13 +4845,15 @@ impl FilterContext<'_> {
         filters: &mut BTreeMap<String, SlotValue>,
         header_parts: &mut Vec<String>,
     ) -> Result<(), String> {
-        let link_key = match (self.table.kind_id.as_str(), m.kind.as_str()) {
-            ("photo", "album") => Some("in_album"),
-            ("photo" | "event", "place") => Some("at_place"),
+        let link_key = match (self.table.name.as_str(), m.kind.as_str()) {
+            ("photo", "album") => Some("album_id"),
+            ("photo" | "event", "place") => Some("place_id"),
             ("photo" | "event", "person") => Some("with_person"),
-            ("note", "notebook") => Some("in_notebook"),
-            ("document", "folder") => Some("in_folder"),
-            ("task", "task_list" | "list") => Some("in_list"),
+            ("note", "notebook") => Some("notebook_id"),
+            ("document", "folder") => Some("folder_id"),
+            ("task", "task_list" | "task") => Some("parent_id"),
+            ("transaction", "account") => Some("account_id"),
+            ("transaction" | "budget" | "rule", "category") => Some("category_id"),
             ("task" | "note", "person") => Some("about_person"),
             _ => None,
         };
@@ -4832,7 +4864,7 @@ impl FilterContext<'_> {
             header_parts.push(capitalised(&word));
             return Ok(());
         }
-        if self.table.kind_id == "person"
+        if self.table.name == "person"
             && let Some((handles, word)) = self.homonym_persons(m, user_text)
         {
             self.insert(filters, "id", SlotValue::HandleList(handles))?;
@@ -4846,10 +4878,8 @@ impl FilterContext<'_> {
                 m.entity_id.clone()
             };
             self.insert(filters, key, SlotValue::Text(val))?;
-        } else if m.kind == self.table.kind_id && !m.entity_id.is_empty() {
+        } else if m.kind == self.table.name && !m.entity_id.is_empty() {
             self.insert(filters, "id", SlotValue::Text(m.entity_id.clone()))?;
-        } else if self.table.kind_id == "budget" && m.kind == "category" {
-            self.insert(filters, "category", SlotValue::Text(m.title.clone()))?;
         } else {
             self.insert(filters, "query", SlotValue::Text(m.title.clone()))?;
         }
@@ -4863,9 +4893,11 @@ impl FilterContext<'_> {
         target_kind: &str,
         (kind, entity_id, title): (&str, &str, &str),
     ) -> Result<(&'k str, String), String> {
-        let is_target =
-            |kind: &str| kind == target_kind || (target_kind == "task_list" && kind == "list");
-        if kind == target_kind && !entity_id.is_empty() {
+        let is_target = |kind: &str| {
+            kind == target_kind
+                || (column == "parent_id" && self.table.name == "task" && kind == "task_list")
+        };
+        if is_target(kind) && !entity_id.is_empty() {
             return Ok((column, entity_id.to_owned()));
         }
         if is_target(kind)
@@ -4951,20 +4983,20 @@ impl FilterContext<'_> {
             }
             BoolExpr::Or(_, _) => return Err(TOO_MANY_ALTERNATIVES.to_owned()),
             BoolExpr::During(t) => {
-                if t.eq_ignore_ascii_case("overdue") && table.kind_id == "task" {
+                if t.eq_ignore_ascii_case("overdue") && table.name == "task" {
                     let today = now.date().to_string();
                     self.insert(filters, "due_before", SlotValue::Text(today))?;
                     header_parts.push("Overdue".to_owned());
                     return Ok(());
                 }
-                if table.kind_id == "person" && asks_about_birthday(user_text) {
+                if table.name == "person" && asks_about_birthday(user_text) {
                     let (key, val, label) = compile_birthday_temporal(t, now)?;
                     self.insert(filters, key, SlotValue::Text(val))?;
                     header_parts.push(format!("Birthdays · {label}"));
                     return Ok(());
                 }
                 let normalized = self.normalize_temporal(t);
-                if table.kind_id == "person"
+                if table.name == "person"
                     && TemporalSpec::parse(&normalized).is_ok_and(|spec| spec.is_subday())
                 {
                     return Err(
@@ -4972,13 +5004,13 @@ impl FilterContext<'_> {
                             .to_owned(),
                     );
                 }
-                if table.kind_id == "task" && normalized.eq_ignore_ascii_case("now") {
+                if table.name == "task" && normalized.eq_ignore_ascii_case("now") {
                     return Ok(());
                 }
                 let (mut val, mut label) = eval_temporal_filter(&normalized, now)?;
                 if matches!(
-                    table.kind_id.as_str(),
-                    "transaction" | "workout" | "daily_figure" | "note" | "photo" | "document"
+                    table.name.as_str(),
+                    "transaction" | "workout" | "measurement" | "note" | "photo" | "document"
                 ) && !t.trim_start().to_ascii_lowercase().starts_with("since ")
                     && crate::turn_guards::normalize_spaced_words(user_text).contains(" since ")
                 {
@@ -4992,22 +5024,15 @@ impl FilterContext<'_> {
                         label = format!("Since {label}");
                     }
                 }
-                let date_key = match table.kind_id.as_str() {
-                    "event" => "start",
-                    "task" => "due",
-                    "transaction" => "posted",
-                    "daily_figure" => "day",
-                    "workout" => "start",
-                    _ => table.primary_date.as_deref().unwrap_or("date"),
-                };
+                let date_key = table.primary_date.as_deref().ok_or(FILTER_CONFLICT)?;
                 self.insert(filters, date_key, SlotValue::Text(val))?;
                 header_parts.push(label);
             }
             BoolExpr::About(term) => {
-                if table.kind_id == "budget"
+                if table.name == "budget"
                     && let Some(cat) = canonical_budget_category_title(term)
                 {
-                    self.insert(filters, "category", SlotValue::Text(cat.clone()))?;
+                    self.insert(filters, "category_id", SlotValue::Text(cat.clone()))?;
                     header_parts.push(cat);
                 } else {
                     self.insert(filters, "query", SlotValue::Text(term.clone()))?;
@@ -5023,12 +5048,7 @@ impl FilterContext<'_> {
                 self.apply_about_match(&m, user_text, filters, header_parts)?;
             }
             BoolExpr::IsNull { column, negated } => {
-                let base_key = match (table.kind_id.as_str(), column.as_str()) {
-                    ("transaction", "posted_on") => "posted",
-                    ("event", "starts") => "start",
-                    ("task", "due") => "due",
-                    (_, other) => other,
-                };
+                let base_key = column;
                 self.insert(
                     filters,
                     &format!("{base_key}_null"),
@@ -5037,12 +5057,12 @@ impl FilterContext<'_> {
                 let label = match (column.as_str(), *negated) {
                     ("due", false) => "No due date".to_owned(),
                     ("due", true) => "With due date".to_owned(),
-                    ("last_contacted", false) => "Never contacted".to_owned(),
-                    ("last_contacted", true) => "Contacted".to_owned(),
-                    ("in_album", false) => "Not in an album".to_owned(),
-                    ("in_album", true) => "In an album".to_owned(),
-                    ("category", false) => "No category".to_owned(),
-                    ("category", true) => "Categorized".to_owned(),
+                    ("last_touch_at", false) => "Never contacted".to_owned(),
+                    ("last_touch_at", true) => "Contacted".to_owned(),
+                    ("album_id", false) => "Not in an album".to_owned(),
+                    ("album_id", true) => "In an album".to_owned(),
+                    ("category_id", false) => "No category".to_owned(),
+                    ("category_id", true) => "Categorized".to_owned(),
                     (col, false) => format!("No {}", col.replace('_', " ")),
                     (col, true) => format!("With {}", col.replace('_', " ")),
                 };
@@ -5055,7 +5075,7 @@ impl FilterContext<'_> {
                 }
                 BoolExpr::AboutMatch(n) | BoolExpr::Ref(RefTarget::Match(n)) => {
                     let m = self.match_by_num(*n)?;
-                    if m.kind == table.kind_id && !m.entity_id.is_empty() {
+                    if m.kind == table.name && !m.entity_id.is_empty() {
                         exclude_ids.push(m.entity_id.clone());
                     } else {
                         exclude_queries.push(m.title.clone());
@@ -5064,7 +5084,7 @@ impl FilterContext<'_> {
                 }
                 BoolExpr::AboutResult(n) | BoolExpr::Ref(RefTarget::Result(n)) => {
                     let m = self.result_by_num(*n)?;
-                    if m.kind == table.kind_id && !m.entity_id.is_empty() {
+                    if m.kind == table.name && !m.entity_id.is_empty() {
                         exclude_ids.push(m.entity_id);
                     } else {
                         exclude_queries.push(m.title.clone());
@@ -5073,7 +5093,7 @@ impl FilterContext<'_> {
                 }
                 BoolExpr::Ref(RefTarget::It) => {
                     let focus = self.live_focus()?;
-                    if focus.kind == table.kind_id {
+                    if focus.kind == table.name {
                         exclude_ids.push(focus.entity_id);
                     } else {
                         exclude_queries.push(focus.title.clone());
@@ -5094,12 +5114,12 @@ impl FilterContext<'_> {
                 }
                 RefTarget::Match(n) => {
                     let m = self.match_by_num(*n)?;
-                    if table.kind_id == "person"
+                    if table.name == "person"
                         && let Some((homonyms, word)) = self.homonym_persons(m, user_text)
                     {
                         self.insert(filters, "id", SlotValue::HandleList(homonyms))?;
                         header_parts.push(capitalised(&word));
-                    } else if m.kind == table.kind_id && !m.entity_id.is_empty() {
+                    } else if m.kind == table.name && !m.entity_id.is_empty() {
                         self.insert(filters, "id", SlotValue::Text(m.entity_id.clone()))?;
                         header_parts.push(m.title.clone());
                     } else {
@@ -5109,7 +5129,7 @@ impl FilterContext<'_> {
                 }
                 RefTarget::Result(n) => {
                     let m = self.result_by_num(*n)?;
-                    if m.kind == table.kind_id && !m.entity_id.is_empty() {
+                    if m.kind == table.name && !m.entity_id.is_empty() {
                         self.insert(filters, "id", SlotValue::Text(m.entity_id))?;
                     } else {
                         self.insert(filters, "query", SlotValue::Text(m.title.clone()))?;
@@ -5120,18 +5140,18 @@ impl FilterContext<'_> {
                     let name_folded = fold_like_index(name);
                     if let Some(hit) = state.salience_ring.iter().find(|e| {
                         !e.deleted
-                            && e.kind == table.kind_id
+                            && e.kind == table.name
                             && fold_like_index(&e.title) == name_folded
                     }) {
                         self.insert(filters, "id", SlotValue::Text(hit.entity_id.clone()))?;
                         header_parts.push(hit.title.clone());
                     } else {
-                        let mut word_hits = named_hits(door, state, &table.kind_id, name);
+                        let mut word_hits = named_hits(door, state, &table.name, name);
                         if word_hits.is_empty()
-                            && table.kind_id == "person"
+                            && table.name == "person"
                             && let Some(singular) = without_plural_s(name)
                         {
-                            word_hits = named_hits(door, state, &table.kind_id, singular);
+                            word_hits = named_hits(door, state, &table.name, singular);
                         }
                         if word_hits.len() == 1 {
                             self.insert(
@@ -5156,18 +5176,12 @@ impl FilterContext<'_> {
                 RefTarget::Step(_) => return Err(WHICH_RECORD.to_owned()),
             },
             BoolExpr::Cmp { column, op, value } => {
-                let link_target_kind = match (table.kind_id.as_str(), column.as_str()) {
-                    ("photo", "in_album") => Some("album"),
-                    ("photo" | "event", "at_place") => Some("place"),
-                    ("photo" | "event", "with_person") => Some("person"),
-                    ("note", "in_notebook") => Some("notebook"),
-                    ("document", "in_folder") => Some("folder"),
-                    ("task", "in_list") => Some("task_list"),
-                    ("task", "parent_task") => Some("task"),
-                    ("task" | "note", "about_person") => Some("person"),
-                    _ => None,
-                };
-                if let Some(target_kind) = link_target_kind {
+                let column_type = table
+                    .columns
+                    .iter()
+                    .find(|c| c.name == *column)
+                    .map(|c| c.ty);
+                if let Some(crate::schema::ColType::LinkRef(target_kind)) = column_type {
                     if *op != CmpOp::Eq {
                         return Err(FILTER_CONFLICT.to_owned());
                     }
@@ -5205,13 +5219,24 @@ impl FilterContext<'_> {
                             )?;
                             (key, val, focus.title)
                         }
-                        PredValue::Ref(RefTarget::Name(n)) | PredValue::Str(n) => {
+                        PredValue::Ref(RefTarget::Name(n)) => {
                             let trimmed = n.trim();
                             if trimmed.is_empty() {
                                 return Ok(());
                             }
-                            let hits = named_hits(door, state, target_kind, trimmed);
-                            let (val, label) = if hits.len() == 1 {
+                            let mut hits = named_hits(door, state, target_kind, trimmed);
+                            if column == "parent_id"
+                                && table.name == "task"
+                                && target_kind == "task"
+                            {
+                                hits.extend(named_hits(door, state, "task_list", trimmed));
+                            }
+                            let (val, label) = if table.name == "budget"
+                                && target_kind == "category"
+                                && let Some(cat) = canonical_budget_category_title(trimmed)
+                            {
+                                (cat.clone(), cat)
+                            } else if hits.len() == 1 {
                                 (hits[0].entity_id.clone(), hits[0].title.clone())
                             } else {
                                 (trimmed.to_owned(), capitalised(trimmed))
@@ -5224,7 +5249,7 @@ impl FilterContext<'_> {
                     header_parts.push(label);
                     return Ok(());
                 }
-                if table.kind_id == "person" && column == "birthday" {
+                if table.name == "person" && column == "birthday" {
                     let raw = match value {
                         PredValue::At(t) | PredValue::Str(t) => t.as_str(),
                         _ => return Err(WHICH_RECORD.to_owned()),
@@ -5234,14 +5259,7 @@ impl FilterContext<'_> {
                     header_parts.push(format!("Birthdays · {label}"));
                     return Ok(());
                 }
-                let base_key = match (table.kind_id.as_str(), column.as_str()) {
-                    (_, "flow") => "flow",
-                    ("person", "reconnect") => "due_reconnect",
-                    ("transaction", "posted_on") => "posted",
-                    ("event", "starts") => "start",
-                    ("task", "due") => "due",
-                    (_, other) => other,
-                };
+                let base_key = column;
                 let filter_key = match op {
                     CmpOp::Eq => base_key.to_owned(),
                     CmpOp::Ne => format!("{base_key}_not"),
@@ -5250,37 +5268,15 @@ impl FilterContext<'_> {
                     CmpOp::Gt => format!("{base_key}_after"),
                     CmpOp::Ge => format!("{base_key}_from"),
                 };
-                let is_money_col = matches!(
-                    (table.kind_id.as_str(), column.as_str()),
-                    ("transaction", "amount")
-                        | ("budget", "amount" | "spent" | "remaining")
-                        | ("account", "opening" | "balance")
-                );
+                let is_money_col = column_type == Some(crate::schema::ColType::Money);
                 let slot_val = match value {
                     PredValue::Str(s) => {
-                        let mapped = if column == "flow" {
-                            match s.as_str() {
-                                "spending" => "outflow",
-                                "income" => "inflow",
-                                other => other,
-                            }
-                        } else {
-                            s.as_str()
-                        };
-                        if table.kind_id == "budget"
-                            && column == "category"
-                            && *op == CmpOp::Eq
-                            && let Some(cat) = canonical_budget_category_title(mapped)
-                        {
-                            SlotValue::Text(cat)
-                        } else if table.columns.iter().any(|c| {
-                            c.name == *column && matches!(c.ty, crate::schema::ColType::Enum(_))
-                        }) {
-                            SlotValue::Enum(mapped.to_owned())
+                        if matches!(column_type, Some(crate::schema::ColType::Enum(_))) {
+                            SlotValue::Enum(s.clone())
                         } else if is_money_col {
-                            SlotValue::Text(normalize_money_filter(mapped, user_text))
+                            SlotValue::Text(normalize_money_filter(s, user_text))
                         } else {
-                            SlotValue::Text(mapped.to_owned())
+                            SlotValue::Text(s.clone())
                         }
                     }
                     PredValue::Number(n) => {
@@ -5484,12 +5480,7 @@ fn extract_aggregate(cols: &[SelectItem]) -> (Option<String>, Option<String>) {
                     AggFunc::Min => "min",
                     AggFunc::Max => "max",
                 };
-                let mapped_col = match column.as_str() {
-                    "amount_minor" => "amount",
-                    "value" => "value",
-                    other => other,
-                };
-                return (Some(op.to_owned()), Some(mapped_col.to_owned()));
+                return (Some(op.to_owned()), Some(column.clone()));
             }
             _ => {}
         }
@@ -5589,7 +5580,7 @@ fn alt_read_chip_label(
     if removed_query {
         return Some(format!("Try all {all}"));
     }
-    let removed_date = ["posted", "due", "start", "day", "due_before"]
+    let removed_date = ["posted_on", "due", "starts", "day", "due_before"]
         .iter()
         .any(|k| query.filters.contains_key(*k) && !alt_query.filters.contains_key(*k));
     if removed_date {
@@ -5610,7 +5601,7 @@ fn relax_empty_query(
     state: &SessionState,
     tz: &str,
 ) -> Option<String> {
-    let time_keys = ["posted", "due", "start", "day", "due_before"];
+    let time_keys = ["posted_on", "due", "starts", "day", "due_before"];
     let had_time = time_keys.iter().any(|k| query.filters.contains_key(*k));
     if !had_time {
         return None;
@@ -5625,7 +5616,7 @@ fn relax_empty_query(
         && relaxed.exclude_queries.is_empty()
         && relaxed.exclude_ids.is_empty()
         && matches!(
-            query.filters.get("start"),
+            query.filters.get("starts"),
             Some(SlotValue::Text(s))
                 if s.len() >= 10
                     && s.split_once("..").is_none_or(|(a, b)| a.get(..10) == b.get(..10))
@@ -5689,7 +5680,6 @@ fn diff_do_choice_labels(
             "starts",
             "ends",
             "posted_on",
-            "shift",
             "amount",
             "rule",
             "status",
@@ -5763,7 +5753,7 @@ fn special_action_words(op: &str) -> Option<&'static str> {
         "entity.purge" => "Delete permanently",
         "entity.empty_trash" => "Empty Trash",
         "transaction.unlink_transfer" => "Unlink transfer",
-        "budget.set_carry" => "Set rollover",
+        "budget.set" => "Set budget",
         "album.set_cover" => "Set cover",
         "flag.set/starred" => "Star",
         "flag.clear/starred" => "Unstar",
@@ -5793,8 +5783,8 @@ fn choice_noun(op: &str) -> String {
     match op.split('.').next().unwrap_or_default() {
         "task" => "Reminder".to_owned(),
         "person" => "Contact".to_owned(),
-        "daily_figure" => "Health figure".to_owned(),
-        "txn" => "Transaction".to_owned(),
+        "measurement" => "Health figure".to_owned(),
+        "transaction" => "Transaction".to_owned(),
         "touch" => "Catch-up".to_owned(),
         other => KINDS
             .iter()
@@ -5804,7 +5794,15 @@ fn choice_noun(op: &str) -> String {
 }
 
 fn label_do_choice(steps: &[DoStep], calls: &[ActCall]) -> String {
-    let kind_label = choice_noun(calls.first().map_or("", |c| c.op.as_str()));
+    let kind_label = if calls.first().is_some_and(|call| {
+        call.op == "budget.set"
+            && call.slots.contains_key("carry")
+            && !call.slots.contains_key("amount")
+    }) {
+        "Set rollover".to_owned()
+    } else {
+        choice_noun(calls.first().map_or("", |c| c.op.as_str()))
+    };
     let target = steps.iter().find_map(|s| {
         s.args.iter().find_map(|(k, v)| match (k.as_str(), v) {
             ("id" | "title", DoValue::Ref(RefTarget::Name(n))) => Some(n.clone()),
@@ -5825,7 +5823,7 @@ fn maybe_duplicate_note_choice(
     door: &dyn VaultDoor,
     state: &SessionState,
 ) -> Option<(Proposal, Vec<Chip>, String)> {
-    if steps.len() != 1 || steps[0].op != "note.create" {
+    if steps.len() != 1 || steps[0].op != "note.add" {
         return None;
     }
     let title = steps[0]
@@ -5860,17 +5858,20 @@ fn maybe_duplicate_note_choice(
         .unwrap_or_default();
 
     let append_calls = vec![ActCall {
-        op: "note.edit".to_owned(),
+        op: "note.append".to_owned(),
         slots: BTreeMap::from([
             (
                 "id".to_owned(),
                 SlotValue::Handle(Handle::Entity(existing.0)),
             ),
-            ("append".to_owned(), SlotValue::Text(body.clone())),
+            (
+                "items".to_owned(),
+                SlotValue::Json(serde_json::json!([body])),
+            ),
         ]),
     }];
     let create_calls = vec![ActCall {
-        op: "note.create".to_owned(),
+        op: "note.add".to_owned(),
         slots: BTreeMap::from([
             ("title".to_owned(), SlotValue::Text(title.to_owned())),
             ("body".to_owned(), SlotValue::Text(body)),
@@ -5898,7 +5899,7 @@ fn maybe_duplicate_note_choice(
     );
     let proposal = Proposal {
         id: format!("dup-note-{}", state.turn_count + 1),
-        op: "note.create".to_owned(),
+        op: "note.add".to_owned(),
         ready: false,
         destructive: false,
         calls: create_calls,
@@ -5936,7 +5937,7 @@ fn lower_do_step(
                 ("id", DoValue::Ref(target)) => {
                     id_slot = Some(resolve_ref_slot(
                         step_idx,
-                        "note.edit",
+                        &step.op,
                         "id",
                         target,
                         user_text,
@@ -5949,8 +5950,7 @@ fn lower_do_step(
                     ));
                 }
                 ("items", DoValue::StrList(list)) => items = list.clone(),
-                ("items", DoValue::Str(s)) => items.push(s.clone()),
-                _ => {}
+                _ => return Err("Choose a note and the items to change.".to_owned()),
             }
         }
         if step.op == "note.append" && !items.is_empty() {
@@ -5964,12 +5964,7 @@ fn lower_do_step(
             }
             items.retain(|item| {
                 let words = normalized_words(item);
-                let long: Vec<&String> = words.iter().filter(|w| w.chars().count() >= 3).collect();
-                if long.is_empty() {
-                    words.iter().any(|w| source_words.contains(w))
-                } else {
-                    long.iter().any(|w| source_words.contains(*w))
-                }
+                !words.is_empty() && words.iter().all(|word| source_words.contains(word))
             });
             if items.is_empty() {
                 return Err(
@@ -5978,24 +5973,22 @@ fn lower_do_step(
                 );
             }
         }
-        let patch_key = match step.op.as_str() {
-            "note.append" => "append",
-            "note.remove_item" => "remove_item",
-            _ => "toggle_item",
+        let Some(id) = id_slot else {
+            return Err("Choose the note to change.".to_owned());
         };
-        let mut out = Vec::new();
-        for item in items {
-            let mut slots = BTreeMap::new();
-            if let Some(id_val) = &id_slot {
-                slots.insert("id".to_owned(), id_val.clone());
-            }
-            slots.insert(patch_key.to_owned(), SlotValue::Text(item));
-            out.push(ActCall {
-                op: "note.edit".to_owned(),
-                slots,
-            });
+        if items.is_empty() {
+            return Err("Choose the items to change.".to_owned());
         }
-        return Ok(out);
+        return Ok(vec![ActCall {
+            op: step.op.clone(),
+            slots: BTreeMap::from([
+                ("id".to_owned(), id),
+                (
+                    "items".to_owned(),
+                    SlotValue::Json(serde_json::json!(items)),
+                ),
+            ]),
+        }]);
     }
 
     let mut slots = BTreeMap::new();
@@ -6007,7 +6000,7 @@ fn lower_do_step(
         ("title", DoValue::Str(s)) => Some(s.as_str()),
         _ => None,
     });
-    if matches!(step.op.as_str(), "task.add" | "event.propose")
+    if matches!(step.op.as_str(), "task.add" | "event.add")
         && (step.args.iter().any(|(k, _)| k == "rule") || has_recurrence_cue(user_text, step_title))
         && has_recurrence_exclusion(user_text)
     {
@@ -6015,7 +6008,7 @@ fn lower_do_step(
     }
 
     for (k, v) in &step.args {
-        if k == "shift"
+        if matches!(k.as_str(), "due" | "starts")
             && let DoValue::Interval(raw) = v
         {
             pending_shift = Some(IntervalSpec::parse(raw).map_err(|e| e.to_string())?);
@@ -6070,7 +6063,7 @@ fn lower_do_step(
             }
             DoValue::At(t) => {
                 let spec = TemporalSpec::parse(t).map_err(|e| e.to_string())?;
-                let mut eval = if matches!(step.op.as_str(), "task.add" | "event.propose")
+                let mut eval = if matches!(step.op.as_str(), "task.add" | "event.add")
                     && matches!(k.as_str(), "due" | "starts")
                 {
                     eval_temporal_spec_zoned_future(&spec, now)?
@@ -6110,141 +6103,61 @@ fn lower_do_step(
             DoValue::Bool(b) => SlotValue::Bool(*b),
             DoValue::StrList(list) => SlotValue::Text(list.join("\n")),
         };
-        slots.insert(crate::manifest::input_name(&step.op, k).to_owned(), val);
+        slots.insert(k.clone(), val);
     }
 
-    let money_spec = match step.op.as_str() {
-        "transaction.add" | "transaction.edit" | "budget.set" => Some(("amount", "amount_minor")),
-        "account.set_opening" => Some(("amount", "opening_minor")),
-        "checkpoint.record" => Some(("amount", "balance_minor")),
-        "account.add" => Some(("opening", "opening_minor")),
-        _ => None,
-    };
-    if let Some((src_key, dst_key)) = money_spec
-        && let Some(SlotValue::Text(raw_amt)) = slots.remove(src_key)
+    if matches!(
+        step.op.as_str(),
+        "transaction.add" | "transaction.edit" | "budget.set"
+    ) && let Some(SlotValue::Text(raw_amt)) = slots.get("amount")
     {
-        if matches!(
-            step.op.as_str(),
-            "transaction.add" | "transaction.edit" | "budget.set"
-        ) {
-            let explicit_code =
-                detect_explicit_currency(&raw_amt).or_else(|| detect_explicit_currency(user_text));
-            let accts = door.account_currencies();
-            if step.op == "transaction.add" && user_mentions_cash(user_text) && !accts.is_empty() {
-                let has_valid_cash = matches!(
-                    slots.get("account_id"),
-                    Some(SlotValue::Handle(Handle::Entity(id)))
-                        if accts.iter().any(|(aid, _, is_cash)| *is_cash && aid == id)
+        let explicit_code =
+            detect_explicit_currency(raw_amt).or_else(|| detect_explicit_currency(user_text));
+        let accts = door.account_currencies();
+        if step.op == "transaction.add" && user_mentions_cash(user_text) && !accts.is_empty() {
+            let has_valid_cash = matches!(
+                slots.get("account_id"),
+                Some(SlotValue::Handle(Handle::Entity(id)))
+                    if accts.iter().any(|(aid, _, is_cash)| *is_cash && aid == id)
+            );
+            if !has_valid_cash
+                && let Some((acct_id, _, _)) = accts.iter().find(|(_, c, is_cash)| {
+                    *is_cash && explicit_code.is_none_or(|code| c.eq_ignore_ascii_case(code))
+                })
+            {
+                let prev = slots.insert(
+                    "account_id".to_owned(),
+                    SlotValue::Handle(Handle::Entity(acct_id.clone())),
                 );
-                if !has_valid_cash
-                    && let Some((acct_id, _, _)) = accts.iter().find(|(_, c, is_cash)| {
-                        *is_cash && explicit_code.is_none_or(|code| c.eq_ignore_ascii_case(code))
-                    })
-                {
-                    let prev = slots.insert(
+                if let Some(SlotValue::Handle(Handle::Ambiguous(amb_id))) = prev {
+                    ambiguous.retain(|g| g.handle != amb_id);
+                }
+                let miss_key = format!("{step_idx}:account_id");
+                missing.retain(|f| f != &miss_key && f != "account_id");
+            }
+        }
+        if let Some(code) = explicit_code
+            && !accts.is_empty()
+        {
+            if let Some((acct_id, _, _)) = accts
+                .iter()
+                .find(|(_, c, is_cash)| c.eq_ignore_ascii_case(code) && !is_cash)
+                .or_else(|| accts.iter().find(|(_, c, _)| c.eq_ignore_ascii_case(code)))
+            {
+                if step.op == "transaction.add" && !slots.contains_key("account_id") {
+                    slots.insert(
                         "account_id".to_owned(),
                         SlotValue::Handle(Handle::Entity(acct_id.clone())),
                     );
-                    if let Some(SlotValue::Handle(Handle::Ambiguous(amb_id))) = prev {
-                        ambiguous.retain(|g| g.handle != amb_id);
-                    }
-                    let miss_key = format!("{step_idx}:account_id");
-                    missing.retain(|f| f != &miss_key && f != "account_id");
                 }
-            }
-            if let Some(code) = explicit_code
-                && !accts.is_empty()
-            {
-                if let Some((acct_id, _, _)) = accts
-                    .iter()
-                    .find(|(_, c, is_cash)| c.eq_ignore_ascii_case(code) && !is_cash)
-                    .or_else(|| accts.iter().find(|(_, c, _)| c.eq_ignore_ascii_case(code)))
-                {
-                    if step.op == "transaction.add" && !slots.contains_key("account_id") {
-                        slots.insert(
-                            "account_id".to_owned(),
-                            SlotValue::Handle(Handle::Entity(acct_id.clone())),
-                        );
-                    }
-                } else {
-                    let mut existing: Vec<String> =
-                        accts.iter().map(|(_, c, _)| c.clone()).collect();
-                    existing.sort();
-                    existing.dedup();
-                    let have = existing.join("/");
-                    return Err(format!(
-                        "Your Money accounts use {have}, so I can't log an amount in {code}. Convert it to {have} or add a {code} account in Money first."
-                    ));
-                }
-            }
-        }
-        let Some(mut minor) = parse_human_amount_to_minor(&raw_amt) else {
-            return Err(format!("I couldn't parse the amount \"{raw_amt}\"."));
-        };
-        if step.op == "transaction.add"
-            && minor > 0
-            && !raw_amt.trim_start().starts_with('+')
-            && !user_mentions_income(user_text)
-        {
-            minor = -minor;
-        }
-        slots.insert(dst_key.to_owned(), SlotValue::Text(minor.to_string()));
-    }
-
-    if matches!(step.op.as_str(), "workout.log" | "workout.edit") {
-        if let Some(SlotValue::Text(raw_dist)) = slots.get_mut("distance_m")
-            && let Ok(val) = raw_dist.trim().parse::<f64>()
-            && val > 0.0
-            && val < 1000.0
-        {
-            let trimmed = raw_dist.trim().to_owned();
-            if number_has_adjacent_unit(
-                user_text,
-                &trimmed,
-                &[
-                    "km",
-                    "kms",
-                    "k",
-                    "kilometer",
-                    "kilometers",
-                    "kilometre",
-                    "kilometres",
-                ],
-            ) || (has_number_with_unit(
-                user_text,
-                &[
-                    "km",
-                    "kms",
-                    "k",
-                    "kilometer",
-                    "kilometers",
-                    "kilometre",
-                    "kilometres",
-                ],
-            ) && !number_has_adjacent_unit(
-                user_text,
-                &trimmed,
-                &["m", "meter", "meters", "metre", "metres"],
-            )) {
-                *raw_dist = format!("{}", (val * 1000.0).round() as i64);
-            } else if number_has_adjacent_unit(user_text, &trimmed, &["mi", "mile", "miles"]) {
-                *raw_dist = format!("{}", (val * 1609.34).round() as i64);
-            }
-        }
-        if let Some(SlotValue::Text(raw_dur)) = slots.get_mut("moving_s")
-            && let Ok(val) = raw_dur.trim().parse::<f64>()
-            && val > 0.0
-            && val <= 300.0
-        {
-            let trimmed = raw_dur.trim().to_owned();
-            if number_has_adjacent_unit(user_text, &trimmed, &["hr", "hrs", "hour", "hours", "h"]) {
-                *raw_dur = format!("{}", (val * 3600.0).round() as i64);
-            } else if number_has_adjacent_unit(
-                user_text,
-                &trimmed,
-                &["min", "mins", "minute", "minutes"],
-            ) {
-                *raw_dur = format!("{}", (val * 60.0).round() as i64);
+            } else {
+                let mut existing: Vec<String> = accts.iter().map(|(_, c, _)| c.clone()).collect();
+                existing.sort();
+                existing.dedup();
+                let have = existing.join("/");
+                return Err(format!(
+                    "Your Money accounts use {have}, so I can't log an amount in {code}. Convert it to {have} or add a {code} account in Money first."
+                ));
             }
         }
     }
@@ -6288,11 +6201,7 @@ fn lower_do_step(
     if let Some(card) = AssistSchema::compiled().action(&step.op) {
         for f in &card.fields {
             let slot_key = format!("{step_idx}:{}", f.name);
-            let satisfied = slots.contains_key(crate::manifest::input_name(&step.op, &f.name))
-                || (f.name == "amount"
-                    && (slots.contains_key("amount_minor")
-                        || slots.contains_key("opening_minor")
-                        || slots.contains_key("balance_minor")));
+            let satisfied = slots.contains_key(&f.name);
             if f.required && !satisfied && !missing.contains(&slot_key) {
                 missing.push(slot_key);
             }
@@ -6300,7 +6209,14 @@ fn lower_do_step(
     }
 
     let mut op = step.op.clone();
-    if op == "measurement.log" {
+    if matches!(op.as_str(), "measurement.add" | "measurement.clear")
+        && matches!(slots.get("metric"), Some(SlotValue::Text(metric)) if metric == "sleep_min")
+        && step.args.iter().any(|(name, val)| name == "day"
+            && matches!(val, DoValue::At(t) if matches!(TemporalSpec::parse(t), Ok(TemporalSpec::LastNight))))
+    {
+        slots.insert("day".to_owned(), SlotValue::Text(now.date().to_string()));
+    }
+    if op == "measurement.add" {
         let is_reading = matches!(
             slots.get("metric"),
             Some(SlotValue::Text(m)) if centraid_domain::chat_query::READING_METRICS.contains(&m.as_str())
@@ -6342,7 +6258,7 @@ fn lower_do_step(
         *raw_day = short.to_owned();
     }
 
-    if matches!(step.op.as_str(), "budget.set" | "budget.set_carry")
+    if step.op == "budget.set"
         && let Some(SlotValue::Text(month)) = slots.get_mut("month")
         && month.len() >= 7
         && month.as_bytes()[4] == b'-'
@@ -6353,9 +6269,8 @@ fn lower_do_step(
     if step.op == "touch.edit"
         && matches!(slots.get("notes"), Some(SlotValue::Text(s)) if !s.trim().is_empty())
         && user_asks_to_append_touch_notes(user_text)
-        && let Some(notes) = slots.remove("notes")
     {
-        slots.insert("append_notes".to_owned(), notes);
+        slots.insert("append".to_owned(), SlotValue::Bool(true));
     }
 
     if matches!(step.op.as_str(), "person.merge" | "place.merge")
@@ -6512,6 +6427,24 @@ fn resolve_ref_slot(
                 .checked_sub(1)
                 .and_then(|idx| ground_matches.get(idx))
             {
+                if op == "entity.restore" && reference_accepts(op, field, &m.kind) {
+                    let title = strip_disambig_suffix(&m.title);
+                    let candidates =
+                        write_candidates(title, &[m.kind.as_str()], op, field, door, state);
+                    if let [only] = candidates.as_slice()
+                        && (only.entity_id == m.entity_id || only.exact)
+                    {
+                        return SlotValue::Handle(Handle::Entity(only.entity_id.clone()));
+                    }
+                    let handle = format!("@a{}", ambiguous.len() + 1);
+                    ambiguous.push(AmbiguousGroup {
+                        handle: handle.clone(),
+                        surface: title.to_owned(),
+                        candidates,
+                    });
+                    missing.push(format!("{step_idx}:{field}"));
+                    return SlotValue::Handle(Handle::Ambiguous(handle));
+                }
                 if !m.entity_id.is_empty() && reference_accepts(op, field, &m.kind) {
                     let base_title = strip_disambig_suffix(&m.title);
                     let base_folded = fold_like_index(base_title);
@@ -6763,13 +6696,13 @@ fn write_candidates(
                 }
             }
         };
-    if op == "entity.purge" {
+    if matches!(op, "entity.purge" | "entity.restore") {
         push_hits(
             door.resolve_trashed_mention(surface, allowed_kinds),
             &mut cands,
             &mut seen_ids,
         );
-        if !cands.is_empty() {
+        if op == "entity.restore" || !cands.is_empty() {
             return cands;
         }
     }
@@ -6778,13 +6711,6 @@ fn write_candidates(
         &mut cands,
         &mut seen_ids,
     );
-    if op.ends_with(".restore") {
-        push_hits(
-            door.resolve_trashed_mention(surface, allowed_kinds),
-            &mut cands,
-            &mut seen_ids,
-        );
-    }
     for e in &state.salience_ring {
         if !e.deleted
             && fits(&e.kind)
@@ -7179,6 +7105,23 @@ fn parse_pending_amount_override(user_text: &str) -> Option<String> {
     (lexed.numbers.len() == 1).then(|| lexed.numbers[0].clone())
 }
 
+fn patch_pending_amount(call: &mut ActCall, user_text: &str) -> bool {
+    if !matches!(call.op.as_str(), "transaction.add" | "transaction.edit") {
+        return false;
+    }
+    let Some(raw) = parse_pending_amount_override(user_text) else {
+        return false;
+    };
+    let Some(SlotValue::Text(previous)) = call.slots.get_mut("amount") else {
+        return false;
+    };
+    if raw == *previous {
+        return false;
+    }
+    *previous = raw;
+    true
+}
+
 fn try_patch_pending_proposal(
     pending: &Proposal,
     steps: Option<&[DoStep]>,
@@ -7263,28 +7206,8 @@ fn try_patch_pending_proposal(
                     return Some(vec![call]);
                 }
             }
-            if matches!(
-                call.op.as_str(),
-                "txn.add" | "txn.edit" | "transaction.add" | "transaction.edit"
-            ) && let Some(raw_amt) = parse_pending_amount_override(user_text)
-                && let Some(mut minor) = parse_human_amount_to_minor(&raw_amt)
-            {
-                let old_minor = match call.slots.get("amount_minor") {
-                    Some(SlotValue::Text(s)) => s.trim().parse::<i64>().ok(),
-                    _ => None,
-                };
-                if let Some(prev) = old_minor {
-                    if prev < 0 && minor > 0 {
-                        minor = -minor;
-                    }
-                    if minor != prev {
-                        call.slots.insert(
-                            "amount_minor".to_owned(),
-                            SlotValue::Text(minor.to_string()),
-                        );
-                        return Some(vec![call]);
-                    }
-                }
+            if patch_pending_amount(&mut call, user_text) {
+                return Some(vec![call]);
             }
         }
         if step.op != format!("{kind}.edit") {
@@ -7301,7 +7224,11 @@ fn try_patch_pending_proposal(
         for (k, v) in &step.args {
             match (k.as_str(), v) {
                 ("id", _) => {}
-                ("shift", DoValue::Interval(raw)) => {
+                ("ends", DoValue::Interval(raw)) => {
+                    call.slots.insert(k.clone(), SlotValue::Text(raw.clone()));
+                    changed = true;
+                }
+                ("due" | "starts", DoValue::Interval(raw)) => {
                     let interval = IntervalSpec::parse(raw).ok()?;
                     changed |= shift_slot(&mut call, interval);
                 }
@@ -7324,17 +7251,13 @@ fn try_patch_pending_proposal(
                     changed = true;
                 }
                 ("amount", DoValue::Number(raw) | DoValue::Str(raw)) => {
-                    let mut minor = parse_human_amount_to_minor(raw)?;
-                    if let Some(SlotValue::Text(prev)) = call.slots.get("amount_minor")
-                        && prev.trim_start().starts_with('-')
-                        && minor > 0
-                    {
-                        minor = -minor;
-                    }
-                    call.slots.insert(
-                        "amount_minor".to_owned(),
-                        SlotValue::Text(minor.to_string()),
-                    );
+                    call.slots.insert(k.clone(), SlotValue::Text(raw.clone()));
+                    changed = true;
+                }
+                ("flow", DoValue::Ident(flow) | DoValue::Str(flow))
+                    if matches!(flow.as_str(), "in" | "out") =>
+                {
+                    call.slots.insert(k.clone(), SlotValue::Text(flow.clone()));
                     changed = true;
                 }
                 _ => return None,
@@ -7347,24 +7270,8 @@ fn try_patch_pending_proposal(
     {
         return Some(vec![call]);
     }
-    if matches!(
-        call.op.as_str(),
-        "txn.add" | "txn.edit" | "transaction.add" | "transaction.edit"
-    ) && let Some(raw_amt) = parse_pending_amount_override(user_text)
-        && let Some(mut minor) = parse_human_amount_to_minor(&raw_amt)
-        && let Some(SlotValue::Text(prev_s)) = call.slots.get("amount_minor")
-        && let Ok(prev) = prev_s.trim().parse::<i64>()
-    {
-        if prev < 0 && minor > 0 {
-            minor = -minor;
-        }
-        if minor != prev {
-            call.slots.insert(
-                "amount_minor".to_owned(),
-                SlotValue::Text(minor.to_string()),
-            );
-            return Some(vec![call]);
-        }
+    if patch_pending_amount(&mut call, user_text) {
+        return Some(vec![call]);
     }
     if let Some(interval) = parse_pending_shift(user_text)
         && shift_slot(&mut call, interval)
@@ -7386,9 +7293,9 @@ fn rewrite_future_touch_to_event(
     user_text: &str,
     ground_matches: &[crate::ground::VaultMatch],
     now: &Zoned,
-) -> DoStep {
-    if step.op != "touch.log" {
-        return step;
+) -> Option<DoStep> {
+    if step.op != "touch.add" {
+        return Some(step);
     }
     let starts_future = step.args.iter().any(|(k, v)| {
         if k != "starts" {
@@ -7410,23 +7317,42 @@ fn rewrite_future_touch_to_event(
         }
     });
     if !touch_should_be_event(user_text, starts_future) {
-        return step;
+        return Some(step);
     }
-    let person_name = step.args.iter().find_map(|(k, v)| {
-        if k != "people" {
-            return None;
+    let mut person = None;
+    let mut kind = None;
+    let mut args = Vec::new();
+    for (key, value) in step.args {
+        match key.as_str() {
+            "people" => {
+                let name = match value {
+                    DoValue::Ref(RefTarget::Match(n)) => ground_matches
+                        .get(usize::from(n).checked_sub(1)?)
+                        .filter(|m| m.kind == "person")?
+                        .title
+                        .clone(),
+                    DoValue::Ref(RefTarget::Name(name)) | DoValue::Str(name) => name,
+                    _ => return None,
+                };
+                if name.trim().is_empty() {
+                    return None;
+                }
+                person = Some(name);
+            }
+            "kind" => match value {
+                DoValue::Str(raw) | DoValue::Ident(raw) if !raw.trim().is_empty() => {
+                    kind = Some(raw)
+                }
+                _ => return None,
+            },
+            _ if centraid_domain::chat::write_field("event.add", &key).is_some() => {
+                args.push((key, value))
+            }
+            _ => return None,
         }
-        match v {
-            DoValue::Ref(RefTarget::Match(n)) => usize::from(*n)
-                .checked_sub(1)
-                .and_then(|i| ground_matches.get(i))
-                .map(|m| m.title.clone()),
-            DoValue::Ref(RefTarget::Name(s)) | DoValue::Str(s) => Some(s.clone()),
-            _ => None,
-        }
-    });
+    }
     let spaced = crate::turn_guards::normalize_spaced_words(user_text);
-    let noun = if spaced.contains(" call ") {
+    let noun = if spaced.contains(" call ") || kind.as_deref() == Some("call") {
         "Call"
     } else if spaced.contains(" coffee ") {
         "Coffee"
@@ -7441,22 +7367,19 @@ fn rewrite_future_touch_to_event(
     } else if spaced.contains(" catch up ") || spaced.contains(" catchup ") {
         "Catch-up"
     } else {
-        "Meeting"
+        kind.as_deref()
+            .filter(|k| !matches!(*k, "in_person" | "meeting"))
+            .unwrap_or("Meeting")
     };
-    let title = match person_name {
-        Some(name) if !name.trim().is_empty() => format!("{noun} with {}", name.trim()),
-        _ => noun.to_owned(),
+    let title = match person {
+        Some(name) => format!("{noun} with {}", name.trim()),
+        None => noun.to_owned(),
     };
-    let mut args = vec![("title".to_owned(), DoValue::Str(title))];
-    for (k, v) in step.args {
-        if matches!(k.as_str(), "starts" | "ends" | "notes") {
-            args.push((k, v));
-        }
-    }
-    DoStep {
-        op: "event.propose".to_owned(),
+    args.insert(0, ("title".to_owned(), DoValue::Str(title)));
+    Some(DoStep {
+        op: "event.add".to_owned(),
         args,
-    }
+    })
 }
 
 fn conserve_transaction_qualifier(
@@ -7470,9 +7393,16 @@ fn conserve_transaction_qualifier(
         || (query.limit.is_none() && query.aggregate.is_none())
         || !query.exclude_queries.is_empty()
         || !query.exclude_ids.is_empty()
-        || ["query", "category", "merchant", "id", "account", "tag"]
-            .iter()
-            .any(|k| query.filters.contains_key(*k))
+        || [
+            "query",
+            "category_id",
+            "merchant",
+            "id",
+            "account_id",
+            "tag",
+        ]
+        .iter()
+        .any(|k| query.filters.contains_key(*k))
     {
         return;
     }
@@ -7731,7 +7661,7 @@ fn canonical_plan(query: &ReadPlan) -> ReadPlan {
     for (k, v) in &mut out.filters {
         if matches!(
             k.as_str(),
-            "query" | "text" | "category" | "merchant" | "location" | "tag"
+            "query" | "text" | "category_id" | "merchant" | "location" | "tag"
         ) && let SlotValue::Text(s) = v
         {
             *s = s.trim().to_ascii_lowercase();
@@ -7755,7 +7685,7 @@ fn canonical_plan(query: &ReadPlan) -> ReadPlan {
             (out.kind.as_str(), out.sort.as_deref()),
             ("event", Some("oldest"))
                 | (
-                    "transaction" | "note" | "photo" | "document" | "workout" | "daily_figure",
+                    "transaction" | "note" | "photo" | "document" | "workout" | "measurement",
                     Some("newest"),
                 )
         );
@@ -7913,13 +7843,13 @@ fn is_temporal_filter_key(key: &str) -> bool {
         .unwrap_or(key);
     matches!(
         base,
-        "start"
+        "starts"
             | "date"
             | "due"
-            | "created"
-            | "updated"
-            | "posted"
-            | "taken"
+            | "created_at"
+            | "updated_at"
+            | "posted_on"
+            | "taken_at"
             | "day"
             | "month"
             | "upcoming"
@@ -8008,13 +7938,13 @@ fn plans_equivalent(
             if matches!(
                 k.as_str(),
                 "id" | "query"
-                    | "in_album"
-                    | "at_place"
+                    | "album_id"
+                    | "place_id"
                     | "with_person"
                     | "about_person"
-                    | "in_folder"
-                    | "in_notebook"
-                    | "in_list"
+                    | "folder_id"
+                    | "notebook_id"
+                    | "parent_id"
             ) && let SlotValue::Text(ref mut s) = new_val
             {
                 let matched_kind = ground_matches
@@ -8030,7 +7960,7 @@ fn plans_equivalent(
                     *s = s.trim().to_ascii_lowercase();
                 }
                 if out.kind == "photo"
-                    && matches!(k.as_str(), "in_album" | "at_place" | "query")
+                    && matches!(k.as_str(), "album_id" | "place_id" | "query")
                     && matches!(matched_kind, Some("place" | "album"))
                 {
                     new_key = "place_or_album".to_owned();
@@ -8041,22 +7971,22 @@ fn plans_equivalent(
                     new_key = "person_ref".to_owned();
                 } else if matches!(
                     (k.as_str(), matched_kind),
-                    ("in_folder", _) | ("query", Some("folder"))
+                    ("folder_id", _) | ("query", Some("folder"))
                 ) && out.kind == "document"
                 {
-                    new_key = "in_folder".to_owned();
+                    new_key = "folder_id".to_owned();
                 } else if matches!(
                     (k.as_str(), matched_kind),
-                    ("in_notebook", _) | ("query", Some("notebook"))
+                    ("notebook_id", _) | ("query", Some("notebook"))
                 ) && out.kind == "note"
                 {
-                    new_key = "in_notebook".to_owned();
+                    new_key = "notebook_id".to_owned();
                 } else if matches!(
                     (k.as_str(), matched_kind),
-                    ("in_list", _) | ("query", Some("list" | "task_list"))
+                    ("parent_id", _) | ("query", Some("task_list"))
                 ) && out.kind == "task"
                 {
-                    new_key = "in_list".to_owned();
+                    new_key = "parent_id".to_owned();
                 }
             }
             canonical_filters.insert(new_key, new_val);
@@ -8102,7 +8032,7 @@ fn plans_equivalent(
         && c2.group_by.is_none()
         && c1.limit.is_none()
         && c2.limit.is_none()
-        && c1.filters.get("flow") == Some(&SlotValue::Enum("outflow".to_owned()))
+        && c1.filters.get("flow") == Some(&SlotValue::Enum("out".to_owned()))
         && matches!(
             (c1.aggregate.as_deref(), c2.aggregate.as_deref()),
             (None, Some("sum")) | (Some("sum"), None)
@@ -8229,14 +8159,14 @@ fn apply_structural_read_upgrades(
         let month = match query
             .filters
             .remove("month")
-            .or_else(|| query.filters.remove("posted"))
+            .or_else(|| query.filters.remove("posted_on"))
         {
             Some(SlotValue::Text(p)) if p.len() >= 7 => p[..7].to_owned(),
             _ => now.date().strftime("%Y-%m").to_string(),
         };
         let cat_term = query
             .filters
-            .remove("category")
+            .remove("category_id")
             .or_else(|| query.filters.remove("query"))
             .and_then(|v| match v {
                 SlotValue::Text(s) => Some(s),
@@ -8294,7 +8224,7 @@ fn apply_structural_read_upgrades(
             *header = format!("{cat} budget");
             query
                 .filters
-                .insert("category".to_owned(), SlotValue::Text(cat));
+                .insert("category_id".to_owned(), SlotValue::Text(cat));
         } else {
             *header = "Budgets".to_owned();
         }
@@ -8302,8 +8232,8 @@ fn apply_structural_read_upgrades(
     }
     if query.kind == "event" && user_asks_diary(user_text) {
         query.kind = "note".to_owned();
-        if let Some(start) = query.filters.remove("start") {
-            query.filters.insert("date".to_owned(), start);
+        if let Some(start) = query.filters.remove("starts") {
+            query.filters.insert("created_at".to_owned(), start);
         }
         if let Some(SlotValue::Text(q)) = query.filters.get("query") {
             let low = q.trim().to_ascii_lowercase();
@@ -8324,7 +8254,7 @@ fn apply_structural_read_upgrades(
             .entry("status".to_owned())
             .or_insert_with(|| SlotValue::Enum("open".to_owned()));
     }
-    if query.kind == "daily_figure" {
+    if query.kind == "measurement" {
         let is_sleep = matches!(
             query.filters.get("metric"),
             Some(SlotValue::Text(m) | SlotValue::Enum(m)) if m == "sleep_min"
@@ -8361,7 +8291,7 @@ fn apply_structural_read_upgrades(
             || spaced.contains(" still left today ");
         let today_s = now.date().to_string();
         if asks_rest_of_today
-            && matches!(query.filters.get("start"), Some(SlotValue::Text(d)) if d == &today_s)
+            && matches!(query.filters.get("starts"), Some(SlotValue::Text(d)) if d == &today_s)
         {
             let now_str = format!(
                 "{:04}-{:02}-{:02}T{:02}:{:02}",
@@ -9215,7 +9145,7 @@ fn append_recent_entities(
             !e.deleted
                 && !e.entity_id.is_empty()
                 && !e.title.trim().is_empty()
-                && !matches!(e.kind.as_str(), "locker" | "locker_item" | "daily_figure")
+                && !matches!(e.kind.as_str(), "locker" | "locker_item" | "measurement")
         })
     {
         if added >= 2 || ground_matches.len() >= 8 {
@@ -9342,7 +9272,7 @@ fn plan_qualifier(plan: &ReadPlan) -> String {
     for (k, v) in &plan.filters {
         if matches!(
             k.as_str(),
-            "posted" | "due" | "start" | "day" | "due_before"
+            "posted_on" | "due" | "starts" | "day" | "due_before"
         ) && let SlotValue::Text(s) = v
         {
             parts.push(s.clone());
@@ -9398,50 +9328,6 @@ fn single_do_chip_label(steps: &[DoStep], calls: &[ActCall]) -> String {
     } else {
         format!("Preview: {} · {base}", capitalised(&action_words(op)))
     }
-}
-
-fn number_has_adjacent_unit(user_text: &str, raw_num: &str, units: &[&str]) -> bool {
-    let target = raw_num.trim();
-    if target.is_empty() {
-        return false;
-    }
-    let lower = user_text.to_ascii_lowercase();
-    let tokens: Vec<&str> = lower
-        .split(|c: char| !c.is_ascii_alphanumeric() && c != '.')
-        .map(|t| t.trim_matches('.'))
-        .filter(|t| !t.is_empty())
-        .collect();
-    let target_val = target.parse::<f64>().ok();
-    let matches_num = |s: &str| {
-        s == target
-            || target_val
-                .zip(s.parse::<f64>().ok())
-                .is_some_and(|(a, b)| (a - b).abs() < 1e-6)
-    };
-    for (i, tok) in tokens.iter().enumerate() {
-        if let Some(num_end) = tok.find(|c: char| c.is_ascii_alphabetic())
-            && num_end > 0
-        {
-            let (num_part, unit_part) = tok.split_at(num_end);
-            if num_part.bytes().any(|b| b.is_ascii_digit())
-                && num_part.bytes().all(|b| b.is_ascii_digit() || b == b'.')
-                && matches_num(num_part)
-                && units.contains(&unit_part)
-            {
-                return true;
-            }
-        } else if units.contains(tok)
-            && i > 0
-            && tokens[i - 1].bytes().any(|b| b.is_ascii_digit())
-            && tokens[i - 1]
-                .bytes()
-                .all(|b| b.is_ascii_digit() || b == b'.')
-            && matches_num(tokens[i - 1])
-        {
-            return true;
-        }
-    }
-    false
 }
 
 fn extract_document_quotes(
@@ -10050,6 +9936,57 @@ mod tests {
     use super::trim_incomplete_sentence;
 
     #[test]
+    fn future_touches_require_compatible_fields_and_a_resolved_person() {
+        use super::*;
+
+        let now: Zoned = "2026-12-17T09:00:00+05:30[Asia/Kolkata]".parse().unwrap();
+        let touch = DoStep {
+            op: "touch.add".into(),
+            args: vec![
+                (
+                    "people".into(),
+                    DoValue::Ref(RefTarget::Name("Rohan".into())),
+                ),
+                ("kind".into(), DoValue::Ident("in_person".into())),
+                ("starts".into(), DoValue::At("tomorrow 11:00".into())),
+                (
+                    "place_id".into(),
+                    DoValue::Ref(RefTarget::Name("Office".into())),
+                ),
+            ],
+        };
+        let rewrite =
+            |step| rewrite_future_touch_to_event(step, "schedule a meeting with Rohan", &[], &now);
+        let event = rewrite(touch.clone()).unwrap();
+        assert_eq!(event.op, "event.add");
+        assert_eq!(
+            event.args[0],
+            ("title".into(), DoValue::Str("Meeting with Rohan".into()))
+        );
+        assert_eq!(event.args[1..], touch.args[2..]);
+
+        let mut unresolved = touch.clone();
+        unresolved.args[0].1 = DoValue::Ref(RefTarget::Match(1));
+        assert!(rewrite(unresolved).is_none());
+
+        let mut with_notes = touch;
+        with_notes
+            .args
+            .push(("notes".into(), DoValue::Str("Planning".into())));
+        assert!(rewrite(with_notes.clone()).is_none());
+        with_notes.args[2].1 = DoValue::At("yesterday".into());
+        assert_eq!(
+            rewrite_future_touch_to_event(
+                with_notes.clone(),
+                "log a catch-up yesterday",
+                &[],
+                &now
+            ),
+            Some(with_notes)
+        );
+    }
+
+    #[test]
     fn a_dot_that_abbreviates_does_not_end_the_sentence() {
         let whole = "The plan for the offsite is to meet in the lobby first.";
         for cut in [" Then ask Mr.", " Then ask Dr. Rao about", " Then see J."] {
@@ -10343,7 +10280,7 @@ mod tests {
                 _on_tok: &mut dyn FnMut(&str),
             ) -> Result<GenerateOutput, ModelError> {
                 Ok(GenerateOutput {
-                    text: "SELECT * FROM notes WHERE about('plant')".to_owned(),
+                    text: "SELECT * FROM note WHERE about('plant')".to_owned(),
                     decision_prob: Some(self.prob),
                     tokens_generated: 4,
                 })
@@ -10365,7 +10302,7 @@ mod tests {
 
         let engine = TurnEngine::compiled();
         let door = MarginDoor;
-        let alt_stmt = "SELECT * FROM notes WHERE about('snake')";
+        let alt_stmt = "SELECT * FROM note WHERE about('snake')";
 
         for (prob, alt, expected) in [
             (0.45, Some((alt_stmt, 0.40)), "margin_result_agreed"),
@@ -10569,7 +10506,7 @@ mod tests {
         let q_grp_1 = ReadPlan {
             kind: "transaction".to_owned(),
             aggregate: Some("sum".to_owned()),
-            group_by: Some("category".to_owned()),
+            group_by: Some("category_id".to_owned()),
             ..Default::default()
         };
         let r_grp_a = mk_res(
@@ -10685,7 +10622,7 @@ mod tests {
             &r_one_more
         ));
         let q_max_grp = ReadPlan {
-            group_by: Some("category".to_owned()),
+            group_by: Some("category_id".to_owned()),
             ..q_max
         };
         assert!(!query_results_equivalent(
@@ -10788,13 +10725,15 @@ mod tests {
         ));
 
         let mut q1_dec = q1.clone();
-        q1_dec
-            .filters
-            .insert("posted".to_owned(), SlotValue::Text("2026-12".to_owned()));
+        q1_dec.filters.insert(
+            "posted_on".to_owned(),
+            SlotValue::Text("2026-12".to_owned()),
+        );
         let mut q2_nov = q2_same.clone();
-        q2_nov
-            .filters
-            .insert("posted".to_owned(), SlotValue::Text("2026-11".to_owned()));
+        q2_nov.filters.insert(
+            "posted_on".to_owned(),
+            SlotValue::Text("2026-11".to_owned()),
+        );
         assert!(!is_margin_dominant(
             &q1_dec,
             &hit,
@@ -10825,9 +10764,10 @@ mod tests {
         let mut q2_excl = q1.clone();
         q2_excl.exclude_queries.push("tea".to_owned());
         let mut q1_extra = q1.clone();
-        q1_extra
-            .filters
-            .insert("category".to_owned(), SlotValue::Text("Dining".to_owned()));
+        q1_extra.filters.insert(
+            "category_id".to_owned(),
+            SlotValue::Text("Dining".to_owned()),
+        );
         assert!(!is_margin_dominant(
             &q1_extra,
             &hit,
@@ -11110,43 +11050,52 @@ mod tests {
 
         let (calls, _, missing) = lower(
             &DoStep {
-                op: "account.set_opening".to_owned(),
+                op: "account.edit".to_owned(),
                 args: vec![
                     (
                         "id".to_owned(),
                         DoValue::Ref(RefTarget::Name("Checking".to_owned())),
                     ),
-                    ("amount".to_owned(), DoValue::Number("1500".to_owned())),
+                    ("opening".to_owned(), DoValue::Number("1500".to_owned())),
                 ],
             },
             "set opening balance of checking to 1500",
         );
         assert!(missing.is_empty(), "{missing:?}");
         assert_eq!(
-            calls[0].slots.get("opening_minor"),
-            Some(&SlotValue::Text("150000".to_owned()))
+            calls[0].slots.get("opening"),
+            Some(&SlotValue::Text("1500".to_owned()))
         );
         assert!(!calls[0].slots.contains_key("amount"));
+        assert!(!calls[0].slots.contains_key("opening_minor"));
 
         let (calls, _, missing) = lower(
             &DoStep {
-                op: "checkpoint.record".to_owned(),
+                op: "checkpoint.add".to_owned(),
                 args: vec![
                     (
                         "account_id".to_owned(),
                         DoValue::Ref(RefTarget::Name("Checking".to_owned())),
                     ),
-                    ("amount".to_owned(), DoValue::Number("250.50".to_owned())),
+                    ("balance".to_owned(), DoValue::Number("250.50".to_owned())),
                 ],
             },
             "record checking balance 250.50",
         );
         assert!(missing.is_empty(), "{missing:?}");
         assert_eq!(
-            calls[0].slots.get("balance_minor"),
-            Some(&SlotValue::Text("25050".to_owned()))
+            calls[0].slots.get("balance"),
+            Some(&SlotValue::Text("250.50".to_owned()))
         );
         assert!(!calls[0].slots.contains_key("amount"));
+        let fields =
+            build_proposal_fields(&calls, &[], &state, crate::manifest::compiled_manifest());
+        assert!(
+            fields
+                .iter()
+                .any(|field| field.name == "balance" && !field.missing)
+        );
+        assert!(!fields.iter().any(|field| field.name == "balance_minor"));
 
         let (calls, _, missing) = lower(
             &DoStep {
@@ -11161,14 +11110,14 @@ mod tests {
         );
         assert!(missing.is_empty(), "{missing:?}");
         assert_eq!(
-            calls[0].slots.get("opening_minor"),
-            Some(&SlotValue::Text("100000".to_owned()))
+            calls[0].slots.get("opening"),
+            Some(&SlotValue::Text("1000".to_owned()))
         );
-        assert!(!calls[0].slots.contains_key("opening"));
+        assert!(!calls[0].slots.contains_key("opening_minor"));
 
         let (calls, _, _) = lower(
             &DoStep {
-                op: "budget.set_carry".to_owned(),
+                op: "budget.set".to_owned(),
                 args: vec![
                     ("month".to_owned(), DoValue::Str("2026-12-15".to_owned())),
                     ("carry".to_owned(), DoValue::Bool(true)),
@@ -11181,6 +11130,54 @@ mod tests {
             Some(&SlotValue::Text("2026-12".to_owned()))
         );
 
+        for (op, metric, when, expected) in [
+            ("measurement.add", "sleep_min", "last night", "2026-12-17"),
+            ("measurement.clear", "sleep_min", "last night", "2026-12-17"),
+            ("measurement.clear", "sleep_min", "yesterday", "2026-12-16"),
+            ("measurement.clear", "steps", "last night", "2026-12-16"),
+        ] {
+            let mut args = vec![
+                ("metric".to_owned(), DoValue::Str(metric.to_owned())),
+                ("day".to_owned(), DoValue::At(when.to_owned())),
+            ];
+            if op == "measurement.add" {
+                args.push(("value".to_owned(), DoValue::Number("440".to_owned())));
+            }
+            let (calls, _, missing) = lower(
+                &DoStep {
+                    op: op.to_owned(),
+                    args,
+                },
+                &format!("{op} {metric} {when}"),
+            );
+            assert!(missing.is_empty(), "{missing:?}");
+            assert_eq!(
+                calls[0].slots.get("day"),
+                Some(&SlotValue::Text(expected.to_owned()))
+            );
+        }
+        let mut transaction = DoStep {
+            op: "transaction.add".to_owned(),
+            args: vec![
+                ("title".to_owned(), DoValue::Str("Lunch".to_owned())),
+                ("amount".to_owned(), DoValue::Number("4.125".to_owned())),
+            ],
+        };
+        let (calls, _, missing) = lower(&transaction, "Lunch 4.125");
+        assert!(missing.iter().any(|field| field == "0:flow"));
+        assert!(!calls[0].slots.contains_key("flow"));
+        transaction
+            .args
+            .push(("flow".to_owned(), DoValue::Ident("out".to_owned())));
+        let (calls, _, _) = lower(&transaction, "Paid 4.125 for lunch");
+        assert_eq!(
+            calls[0].slots.get("amount"),
+            Some(&SlotValue::Text("4.125".to_owned()))
+        );
+        assert_eq!(
+            calls[0].slots.get("flow"),
+            Some(&SlotValue::Text("out".to_owned()))
+        );
         let reading_metric = centraid_domain::chat_query::READING_METRICS[0];
         let (calls, _, missing) = lower(
             &DoStep {
@@ -11244,7 +11241,59 @@ mod tests {
             SlotValue::Handle(Handle::Entity("n-trashed".to_owned()))
         );
 
+        let restored = resolve_ref_slot(
+            0,
+            "entity.restore",
+            "id",
+            &RefTarget::Name("Old Tax".to_owned()),
+            "restore Old Tax",
+            &[],
+            now.date(),
+            &door,
+            &state,
+            &mut amb,
+            &mut missing,
+        );
+        assert!(missing.is_empty(), "{missing:?}");
+        assert_eq!(
+            restored,
+            SlotValue::Handle(Handle::Entity("n-trashed".to_owned()))
+        );
+
+        let selected = crate::ground::VaultMatch {
+            handle: "@m1".to_owned(),
+            kind: "note".to_owned(),
+            entity_id: "n-trashed".to_owned(),
+            title: "Old Tax".to_owned(),
+            detail: "in Trash".to_owned(),
+            overlap_words: vec!["old".to_owned(), "tax".to_owned()],
+        };
+        let via_match = resolve_ref_slot(
+            0,
+            "entity.restore",
+            "id",
+            &RefTarget::Match(1),
+            "restore Old Tax",
+            &[selected],
+            now.date(),
+            &door,
+            &state,
+            &mut amb,
+            &mut missing,
+        );
+        assert_eq!(via_match, restored);
         let live_only_door = Phase2aDoor { has_trashed: false };
+        assert!(
+            write_candidates(
+                "Old Tax",
+                &["note"],
+                "entity.restore",
+                "id",
+                &live_only_door,
+                &state
+            )
+            .is_empty()
+        );
         let mut amb = Vec::new();
         let mut missing = Vec::new();
         let resolved_live = resolve_ref_slot(
@@ -11275,10 +11324,10 @@ mod tests {
         assert!(exempt_from_send_boundary(&[step(
             "person.save_contact_point"
         )]));
-        assert!(!exempt_from_send_boundary(&[step("note.create")]));
+        assert!(!exempt_from_send_boundary(&[step("note.add")]));
         assert!(!exempt_from_send_boundary(&[
             step("event.respond"),
-            step("note.create")
+            step("note.add")
         ]));
         assert!(!exempt_from_send_boundary(&[]));
 
@@ -11291,8 +11340,14 @@ mod tests {
             Some("Unlink transfer")
         );
         assert_eq!(
-            special_action_words("budget.set_carry"),
-            Some("Set rollover")
+            label_do_choice(
+                &[],
+                &[ActCall {
+                    op: "budget.set".to_owned(),
+                    slots: BTreeMap::from([("carry".to_owned(), SlotValue::Bool(true))])
+                }]
+            ),
+            "Set rollover"
         );
         assert_eq!(special_action_words("album.set_cover"), Some("Set cover"));
     }

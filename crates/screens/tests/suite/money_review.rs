@@ -16,8 +16,8 @@ fn seeded(handle: &centraid_core::Handle) -> String {
         .to_owned();
     command(
         handle,
-        "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-11-14", "amount_minor": -1840, "title": "Corner shop" }),
+        "transaction.add",
+        json!({ "account_id": account, "posted_on": "2026-11-14", "amount": "18.40", "flow": "out", "title": "Corner shop" }),
         "add-hand",
     );
     command(
@@ -26,7 +26,7 @@ fn seeded(handle: &centraid_core::Handle) -> String {
         json!({
             "origin": { "ref": "match-ref", "label": "Checking", "fills": account },
             "records": [{ "external_id": "csv:market", "fields": {
-                "title": "Market Stall", "posted_on": "2026-11-14", "amount_minor": -1840 } }],
+                "title": "Market Stall", "posted_on": "2026-11-14", "amount": "18.40", "flow": "out"} }],
         }),
         "statement",
     );
@@ -143,8 +143,8 @@ fn a_question_takes_the_page_without_the_message_of_the_answer_before_it() {
     let account = seeded(&handle);
     command(
         &handle,
-        "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-11-12", "amount_minor": -905, "title": "Bakery" }),
+        "transaction.add",
+        json!({ "account_id": account, "posted_on": "2026-11-12", "amount": "9.05", "flow": "out", "title": "Bakery" }),
         "add-second",
     );
     command(
@@ -153,7 +153,7 @@ fn a_question_takes_the_page_without_the_message_of_the_answer_before_it() {
         json!({
             "origin": { "ref": "match-ref", "label": "Checking", "fills": account },
             "records": [{ "external_id": "csv:bakery", "fields": {
-                "title": "Old Mill", "posted_on": "2026-11-12", "amount_minor": -905 } }],
+                "title": "Old Mill", "posted_on": "2026-11-12", "amount": "9.05", "flow": "out"} }],
         }),
         "second-statement",
     );
@@ -191,8 +191,8 @@ fn a_new_transaction_takes_the_payees_category_and_keeps_a_chosen_one() {
     let category = category["id"].as_str().expect("category id").to_owned();
     command(
         &handle,
-        "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-11-10", "amount_minor": -600, "title": "Third Wave", "category_id": category }),
+        "transaction.add",
+        json!({ "account_id": account, "posted_on": "2026-11-10", "amount": "6.00", "flow": "out", "title": "Third Wave", "category_id": category }),
         "add-coffee",
     );
 

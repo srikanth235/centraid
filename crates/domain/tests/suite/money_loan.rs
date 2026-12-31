@@ -21,7 +21,7 @@ fn setup(world: &World, id: &str, rev: i64) {
     world.ok(
         "account.set_loan",
         json!({"id":id,"expected_rev":rev,"terms":{
-            "first_minor":120_000_000,"annual_rate_bps":850,"payment_minor":1_720_000,
+            "first": "1200000.00","annual_rate_bps":850,"payment": "17200.00",
             "payment_day":5,"paying_account_id":bank
         }}),
     );
@@ -52,7 +52,7 @@ fn one_indexed_read_supports_the_loan_and_extra_payment_preview_at_year_three() 
     let id = world.made(
         "account.add",
         json!({"title":"Car loan","type":"loan","currency":"INR",
-              "opening_owed":true,"opening_minor":84_000_000,"opening_on":"2025-12-24"}),
+              "opening_owed":true,"opening": "840000.00","opening_on":"2025-12-24"}),
     );
     let reader = world.reader();
     let inspection = reader.inspect(&LOAN.decl).expect("loan read plan");
@@ -91,9 +91,9 @@ fn one_indexed_read_supports_the_loan_and_extra_payment_preview_at_year_three() 
     assert_eq!(reader.answered() - before, 1);
 
     world.ok(
-        "txn.pay_loan",
+        "transaction.pay_loan",
         json!({"id":id,"expected_rev":loan.revision,"posted_on":scheduled.next_on,
-               "expected_owed_minor":preview.still_to_pay_minor}),
+               "expected_owed": centraid_vault::commands::money::decimal(preview.still_to_pay_minor, &loan.currency)}),
     );
     for as_of in ["2026-11-24", "2026-12-04"] {
         let earlier = loan_on(&reader, &id, as_of).unwrap();
@@ -136,15 +136,15 @@ fn the_loan_balance_distinguishes_unavailable_zero_and_live_posted_lines() {
     assert_eq!(unknown.still_to_pay_minor(), None);
     assert!(unknown.project(0).unwrap().is_none());
     let missing = world.run(
-        "txn.pay_loan",
+        "transaction.pay_loan",
         json!({"id":id,"expected_rev":unknown.revision,
-        "expected_owed_minor":120_000_000,"posted_on":"2026-01-06"}),
+        "expected_owed": "1200000.00","posted_on":"2026-01-06"}),
     );
     assert_eq!(missing.status, CommandStatus::Failed);
     world.ok(
-        "account.set_opening",
+        "account.edit",
         json!({"id":id,"expected_rev":unknown.revision,
-        "opening_minor":0,"opening_on":"2025-12-24"}),
+        "opening": "0.00","opening_on":"2025-12-24"}),
     );
     let paid = today().project(0).unwrap().unwrap();
     assert_eq!(paid.still_to_pay_minor, 0);
@@ -156,13 +156,13 @@ fn the_loan_balance_distinguishes_unavailable_zero_and_live_posted_lines() {
         ("2026-01-07", "posted"),
     ] {
         world.ok(
-            "txn.add",
-            json!({"account_id":id,"amount_minor":-100,"status":status,"posted_on":day}),
+            "transaction.add",
+            json!({"account_id":id,"amount": "1.00", "flow": "out","status":status,"posted_on":day}),
         );
     }
     let actual = world.made(
-        "txn.add",
-        json!({"account_id":id,"amount_minor":-40_000,"posted_on":"2026-01-06"}),
+        "transaction.add",
+        json!({"account_id":id,"amount": "400.00", "flow": "out","posted_on":"2026-01-06"}),
     );
     for day in ["2025-12-23", "2025-12-24", "2026-01-06", "2026-01-07"] {
         let held = world

@@ -75,14 +75,14 @@ fn new_id(w: &World) -> String {
 #[test]
 fn my_day_changes_with_the_day_and_never_shows_a_figure_that_is_off() {
     let w = World::new("my-day");
-    w.ok("event.propose", json!({"title":"Lunch with Ana","timing":"floating","starts":"2026-06-15T11:15","ends":"2026-06-15T12:30","location":"Café Mondegar","travel_min":20}));
-    w.ok("event.propose", json!({"title":"Standup","timing":"floating","starts":"2026-06-16T09:30","ends":"2026-06-16T10:00"}));
+    w.ok("event.add", json!({"title":"Lunch with Ana","timing":"floating","starts":"2026-06-15T11:15","ends":"2026-06-15T12:30","location":"Café Mondegar","travel_min":20}));
+    w.ok("event.add", json!({"title":"Standup","timing":"floating","starts":"2026-06-16T09:30","ends":"2026-06-16T10:00"}));
     w.ok("medicine.add", json!({"id":new_id(&w),"title":"Vitamin D","plan":{"starts_on":"2026-01-01","dose":"one","times":["08:00","21:00"],"rule":"FREQ=DAILY"}}));
     let account = w.made(
         "account.add",
         json!({"title":"Savings","type":"checking","currency":"USD"}),
     );
-    w.ok("txn.add_repeat", json!({"id":new_id(&w),"account_id":account,"term":{"mode":"ask","starts_on":"2026-06-15","rrule":"FREQ=MONTHLY","payment":{"title":"Rent","amount_minor":-314_159}}}));
+    w.ok("transaction.add_repeat", json!({"id":new_id(&w),"account_id":account,"term":{"mode":"ask","starts_on":"2026-06-15","rrule":"FREQ=MONTHLY","payment":{"title":"Rent","amount": "3141.59", "flow": "out"}}}));
     let bill = w.made(
         "task.add",
         json!({"title":"Pay the electricity bill","due":"2026-06-15"}),
@@ -144,15 +144,15 @@ fn my_day_changes_with_the_day_and_never_shows_a_figure_that_is_off() {
 fn one_read_draws_many_widgets_and_the_near_facts_need_one_more() {
     let w = World::new("widget-batch");
     let list = w.made(
-        "container.create",
+        "container.add",
         json!({"kind":"task_list","title":"Errands","color":"raspberry"}),
     );
     w.ok("task.add", json!({"title":"Bananas","parent_id":list}));
     let other = w.made(
-        "container.create",
+        "container.add",
         json!({"kind":"task_list","title":"Garden"}),
     );
-    let note = w.made("note.create", json!({"title":"","body":"Taxi at 05:30"}));
+    let note = w.made("note.add", json!({"title":"","body":"Taxi at 05:30"}));
     let reader = w.reader();
     let clock = utc("10:00");
     let mut all = vec![
@@ -173,7 +173,7 @@ fn one_read_draws_many_widgets_and_the_near_facts_need_one_more() {
     all.push(one(Source::List, Some(&other)));
     all.push(one(Source::Events, None));
     w.ok(
-        "event.propose",
+        "event.add",
         json!({"title":"Dentist","timing":"floating","starts":"2026-06-15T15:00"}),
     );
     let before = reader.answered();
@@ -189,7 +189,7 @@ fn list_and_filter_keep_their_order_and_do_not_leak_deleted_items() {
     let w = World::new("widget-list");
     let clock = utc("10:00");
     let list = w.made(
-        "container.create",
+        "container.add",
         json!({"kind":"task_list","title":"Errands"}),
     );
     for title in ["Tiger", "Sparrow", "Parrot", "Bear"] {
@@ -200,7 +200,7 @@ fn list_and_filter_keep_their_order_and_do_not_leak_deleted_items() {
     }
     w.ok("task.add", json!({"title":"Another list"}));
     let filter = w.made(
-        "task_filter.create",
+        "task_filter.add",
         json!({"title":"Due","lists":[list],"due":"today","sort":"name"}),
     );
     let mut draft = sized(Source::List, Some(&list), Size::Medium);
@@ -239,10 +239,7 @@ fn list_and_filter_keep_their_order_and_do_not_leak_deleted_items() {
 #[test]
 fn list_counts_and_all_orders_match_the_top_level_reminders_on_the_page() {
     let w = World::new("widget-list-children");
-    let list = w.made(
-        "container.create",
-        json!({"kind":"task_list","title":"Move"}),
-    );
+    let list = w.made("container.add", json!({"kind":"task_list","title":"Move"}));
     let parent = w.made("task.add", json!({"parent_id":list,"title":"Pack"}));
     w.ok("task.add", json!({"parent_id":parent,"title":"Books"}));
     let mut card = one(Source::List, Some(&list));
@@ -268,7 +265,7 @@ fn a_goal_shows_its_share_and_money_only_when_amounts_are_on() {
         "account.add",
         json!({"title":"Savings","type":"checking","currency":"USD"}),
     );
-    let goal = w.made("goal.add", json!({"id":new_id(&w),"account_id":account,"title":"Trip 2027","target_minor":8_000_000,"currency":"USD","starting_minor":4_200_000,"by_day":"2026-07-03"}));
+    let goal = w.made("goal.add", json!({"id":new_id(&w),"account_id":account,"title":"Trip 2027","target": "80000.00","currency":"USD","starting": "42000.00","by_day":"2026-07-03"}));
     let mut saved = one(Source::Goal, Some(&goal));
     let a = drawn(&w, &utc("10:00"), &saved);
     assert_eq!(a.drawing, Drawing::Ring);
@@ -290,11 +287,11 @@ fn a_goal_shows_its_share_and_money_only_when_amounts_are_on() {
 fn a_countdown_runs_to_an_event_and_ticks_the_list_the_member_picked() {
     let w = World::new("widget-countdown");
     let event = w.made(
-        "event.propose",
+        "event.add",
         json!({"title":"Goa","timing":"all-day","starts":"2026-07-03","ends":"2026-07-06"}),
     );
     let list = w.made(
-        "container.create",
+        "container.add",
         json!({"kind":"task_list","title":"Packing"}),
     );
     for title in ["Taxi", "Sun cream", "Passports", "Charger"] {
@@ -336,7 +333,7 @@ fn a_countdown_runs_to_an_event_and_ticks_the_list_the_member_picked() {
 fn a_repeating_event_counts_to_its_next_date_and_follows_a_moved_one() {
     let w = World::new("widget-repeat");
     let event = w.made(
-        "event.propose",
+        "event.add",
         json!({"title":"Rent day","timing":"all-day","starts":"2025-07-01","rule":"FREQ=MONTHLY"}),
     );
     let saved = one(Source::Event, Some(&event));
@@ -355,7 +352,7 @@ fn next_up_names_only_what_the_event_is_linked_to() {
         "person.add_date",
         json!({"id":ana,"kind":"birthday","date":"1992-06-15"}),
     );
-    let event = w.made("event.propose", json!({"title":"Lunch with Ana","timing":"floating","starts":"2026-06-15T11:15","ends":"2026-06-15T12:30","location":"Café Mondegar"}));
+    let event = w.made("event.add", json!({"title":"Lunch with Ana","timing":"floating","starts":"2026-06-15T11:15","ends":"2026-06-15T12:30","location":"Café Mondegar"}));
     w.ok("event.add_guest", json!({"id":event,"person_id":ana}));
     let task = w.made("task.add", json!({"title":"Print the lease"}));
     w.ok("edge.add", json!({"from":task,"rel":"about","to":event}));
@@ -491,7 +488,7 @@ fn birthdays_photos_and_documents_draw_from_live_items_only() {
         "364 days"
     );
 
-    let album = w.made("container.create", json!({"kind":"album","title":"Goa"}));
+    let album = w.made("container.add", json!({"kind":"album","title":"Goa"}));
     let photo = w.made("photo.add", json!({"title":"Shore","blob":"a".repeat(64),"size":5,"media_type":"image/jpeg","form":"photo","taken_at":"2023-06-15T18:00:00.000Z"}));
     w.ok(
         "edge.add",
@@ -533,7 +530,7 @@ fn a_long_name_is_cut_and_never_the_words_after_it() {
     assert_eq!((&*view.label, &*view.label_tail), (long, " turns 41"));
     assert_eq!(view.spoken, format!("{long} turns 41 tomorrow"));
     let words = "A long note with plain words. ".repeat(40);
-    let note = w.made("note.create", json!({"title":"Plan","body":words}));
+    let note = w.made("note.add", json!({"title":"Plan","body":words}));
     let view = drawn(&w, &utc("10:00"), &one(Source::Note, Some(&note)));
     assert_eq!(view.answer.chars().count(), 400);
     assert!(!view.answer.contains('…'));
@@ -553,8 +550,8 @@ fn spending_says_no_figure_until_amounts_are_on() {
     let mut saved = one(Source::Spending, None);
     assert_eq!(drawn(&w, &utc("10:00"), &saved).answer, "Nothing spent yet");
     w.ok(
-        "txn.add",
-        json!({"account_id":account,"posted_on":"2026-06-15","amount_minor":-20_000,"title":"Shop"}),
+        "transaction.add",
+        json!({"account_id":account,"posted_on":"2026-06-15","amount": "200.00", "flow": "out","title":"Shop"}),
     );
     let first = drawn(&w, &utc("10:00"), &saved);
     assert_eq!(first.note, "More than the week before");
@@ -569,8 +566,8 @@ fn spending_says_no_figure_until_amounts_are_on() {
         ("2026-06-11", 990_000),
     ] {
         w.ok(
-            "txn.add",
-            json!({"account_id":account,"posted_on":day,"amount_minor":minor,"title":"Shop"}),
+            "transaction.add",
+            json!({"account_id":account,"posted_on":day,"amount": centraid_vault::commands::money::magnitude(minor, "USD"), "flow": centraid_vault::commands::money::flow(minor),"title":"Shop"}),
         );
     }
     let view = drawn(&w, &utc("10:00"), &saved);
@@ -603,7 +600,7 @@ fn stay_in_touch_names_the_person_furthest_past_their_gap() {
         );
         w.ok("person.edit", json!({"id":id,"cadence_days":cadence}));
         w.ok(
-            "touch.log",
+            "touch.add",
             json!({"people":[id],"starts":spoken,"kind":"Call"}),
         );
         id
@@ -627,7 +624,7 @@ fn a_mix_puts_every_part_on_one_row_and_keeps_one_button() {
         "person.add_date",
         json!({"id":person,"kind":"birthday","date":"--06-23"}),
     );
-    let note = w.made("note.create", json!({"title":"Packing","body":"Tickets"}));
+    let note = w.made("note.add", json!({"title":"Packing","body":"Tickets"}));
     let recipe = Recipe {
         layout: Layout::Mix,
         size: Size::Large,
@@ -687,10 +684,7 @@ fn a_birthday_shows_once_when_two_widgets_ask_for_it() {
 fn week_hides_unselected_calendars_and_skips_past_events() {
     let w = World::new("widget-week");
     let zone = FireZone::named("America/New_York").unwrap();
-    let hidden = w.made(
-        "container.create",
-        json!({"kind":"calendar","title":"Work"}),
-    );
+    let hidden = w.made("container.add", json!({"kind":"calendar","title":"Work"}));
     let calendars = [hidden.clone()];
     let clock = Clock {
         hidden: &calendars,
@@ -702,11 +696,11 @@ fn week_hides_unselected_calendars_and_skips_past_events() {
         ("Next month", "2026-07-15"),
     ] {
         w.ok(
-            "event.propose",
+            "event.add",
             json!({"title":title,"timing":"all-day","starts":day}),
         );
     }
-    w.ok("event.propose", json!({"title":"Hidden","timing":"floating","starts":"2026-06-15T13:30","calendar_id":hidden}));
+    w.ok("event.add", json!({"title":"Hidden","timing":"floating","starts":"2026-06-15T13:30","calendar_id":hidden}));
     let result = drawn(
         &w,
         &clock,
@@ -720,7 +714,7 @@ fn week_hides_unselected_calendars_and_skips_past_events() {
 #[test]
 fn renamed_moved_and_skipped_occurrences_use_the_same_calendar_day() {
     let w = World::new("widget-occurrences");
-    let series = w.made("event.propose", json!({"title":"Daily","timing":"floating","starts":"2026-06-12T11:00","ends":"2026-06-12T12:00","rule":"FREQ=DAILY;COUNT=5"}));
+    let series = w.made("event.add", json!({"title":"Daily","timing":"floating","starts":"2026-06-12T11:00","ends":"2026-06-12T12:00","rule":"FREQ=DAILY;COUNT=5"}));
     let saved = one(Source::Events, None);
     let display = || drawn(&w, &utc("10:00"), &saved);
     w.ok("event.edit_occurrence", json!({"id":series,"action":"override","original_start":"2026-06-15T11:00","title":"Coffee"}));
@@ -738,7 +732,7 @@ fn renamed_moved_and_skipped_occurrences_use_the_same_calendar_day() {
 #[test]
 fn cards_made_ahead_cover_today_and_tomorrow_without_repeating_one() {
     let w = World::new("widget-ahead");
-    w.ok("event.propose", json!({"title":"Dentist","timing":"floating","starts":"2026-06-15T15:00","ends":"2026-06-15T15:30"}));
+    w.ok("event.add", json!({"title":"Dentist","timing":"floating","starts":"2026-06-15T15:00","ends":"2026-06-15T15:30"}));
     let id = w.made(
         "vault.add_item",
         json!({"title":"Next","recipe":one(Source::Events, None).recipe}),
@@ -792,10 +786,10 @@ fn ready_widgets_come_from_the_vault_in_a_fixed_number_of_reads() {
             .collect::<Vec<_>>()
     };
     assert!(sources(&widgets::ready(&reader, &clock).unwrap()).is_empty());
-    let note = w.made("note.create", json!({"title":"","body":"Passports"}));
+    let note = w.made("note.add", json!({"title":"","body":"Passports"}));
     for n in 0..40 {
         w.ok(
-            "event.propose",
+            "event.add",
             json!({"title":format!("Trip {n}"),"timing":"all-day","starts":"2026-08-01"}),
         );
     }
@@ -846,7 +840,7 @@ fn health_shows_a_medicine_due_now_then_water_then_sleep() {
     w.ok("medicine.add", json!({"id":id,"title":"Vitamin D","plan":{"starts_on":"2026-01-01","dose":"one","times":["08:00","21:00"],"rule":"FREQ=DAILY"}}));
     assert_eq!(health("07:00").0, "Next at 08:00");
     w.ok(
-        "measurement.log",
+        "measurement.add",
         json!({"day":"2026-06-15","metric":"sleep_min","value":430}),
     );
     assert_eq!(health("07:00").0, "Slept");
@@ -893,7 +887,7 @@ fn whats_next_is_todays_event_then_the_reminders_then_tomorrow() {
     let w = World::new("widget-next");
     let said = |time: &str| drawn(&w, &utc(time), &shipped("next")).spoken;
     assert_eq!(said("10:00"), "Next up. Nothing else today");
-    w.ok("event.propose", json!({"title":"Standup","timing":"floating","starts":"2026-06-16T09:30","ends":"2026-06-16T10:00"}));
+    w.ok("event.add", json!({"title":"Standup","timing":"floating","starts":"2026-06-16T09:30","ends":"2026-06-16T10:00"}));
     assert_eq!(said("10:00"), "Standup, tomorrow at 09:30");
     w.ok(
         "task.add",
@@ -903,7 +897,7 @@ fn whats_next_is_todays_event_then_the_reminders_then_tomorrow() {
         said("10:00"),
         drawn(&w, &utc("10:00"), &shipped("reminders/small")).spoken
     );
-    w.ok("event.propose", json!({"title":"Dentist","timing":"floating","starts":"2026-06-15T15:00","ends":"2026-06-15T15:30"}));
+    w.ok("event.add", json!({"title":"Dentist","timing":"floating","starts":"2026-06-15T15:00","ends":"2026-06-15T15:30"}));
     assert_eq!(said("10:00"), "Dentist at 15:00");
     assert_ne!(said("16:00"), "Dentist at 15:00");
 }
@@ -930,7 +924,7 @@ fn ready_widgets_need_no_choice_and_one_read_however_much_there_is() {
             "task.add",
             json!({"title":format!("Task {n}"),"due":"2026-06-15"}),
         );
-        w.ok("event.propose", json!({"title":format!("Event {n}"),"timing":"floating","starts":"2026-06-15T15:00","ends":"2026-06-15T15:30"}));
+        w.ok("event.add", json!({"title":format!("Event {n}"),"timing":"floating","starts":"2026-06-15T15:00","ends":"2026-06-15T15:30"}));
     }
     let (full, more) = reads(&all);
     assert_eq!(more, 2, "one more for what is near the next event");
@@ -955,7 +949,7 @@ fn ready_widgets_never_show_the_cycle_the_locker_or_a_figure() {
         "account.add",
         json!({"title":"Savings","type":"checking","currency":"USD"}),
     );
-    w.ok("txn.add_repeat", json!({"id":new_id(&w),"account_id":account,"term":{"mode":"ask","starts_on":"2026-06-15","rrule":"FREQ=MONTHLY","payment":{"title":"Rent","amount_minor":-314_159}}}));
+    w.ok("transaction.add_repeat", json!({"id":new_id(&w),"account_id":account,"term":{"mode":"ask","starts_on":"2026-06-15","rrule":"FREQ=MONTHLY","payment":{"title":"Rent","amount": "3141.59", "flow": "out"}}}));
     let after = draw();
     assert!(words(&after[2]).contains("Rent"), "{:?}", after[2]);
     for view in &after {
@@ -982,12 +976,12 @@ fn an_all_day_event_stays_through_its_last_day() {
         if let Some(rule) = rule {
             input["rule"] = json!(rule);
         }
-        let id = w.made("event.propose", input);
+        let id = w.made("event.add", input);
         assert_eq!(next().note, "Leave", "{starts} to {ends}");
         w.ok("entity.trash", json!({"ids":[id]}));
     }
     w.ok(
-        "event.propose",
+        "event.add",
         json!({"title":"Leave","timing":"all-day","starts":"2026-06-12","ends":"2026-06-14"}),
     );
     assert!(next().empty);
@@ -1031,7 +1025,7 @@ fn my_day_keeps_what_is_still_running_at_midnight_and_drops_what_ended() {
         if starts.ends_with('Z') {
             input["zone"] = json!("Asia/Kolkata");
         }
-        let id = w.made("event.propose", input);
+        let id = w.made("event.add", input);
         let view = drawn(&w, &clock, &shipped("today/small"));
         assert_eq!(view.note == title, shown, "{title}: {view:?}");
         w.ok("entity.trash", json!({"ids":[id]}));

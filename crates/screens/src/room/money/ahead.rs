@@ -51,7 +51,7 @@ fn repeat_menu(b: &mut Build<'_>, at: &str, id: &str, revision: i64, day: &str) 
         &format!("{at}/skip"),
         &words::repeat_skip(EN),
         Handler::Act(Act::new(
-            "txn.respond_repeat",
+            "transaction.respond_repeat",
             json!({"id": id, "expected_rev": revision, "day": day, "decision": "skip"}),
         )),
     );
@@ -66,7 +66,7 @@ fn repeat_menu(b: &mut Build<'_>, at: &str, id: &str, revision: i64, day: &str) 
         &format!("{at}/stop"),
         &words::repeat_stop(EN),
         Handler::Act(Act::new(
-            "txn.stop_repeat",
+            "transaction.stop_repeat",
             json!({"id": id, "expected_rev": revision}),
         )),
     );

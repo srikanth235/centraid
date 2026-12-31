@@ -275,7 +275,7 @@ fn library_drags_only_change_shown_tiles_and_keep_live_picks_across_windows() {
 fn photo_grids(handle: &Handle, ids: &[String]) -> [String; 4] {
     let album = made(
         handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "album", "title": "Holidays" }),
         "album",
     );
@@ -514,7 +514,7 @@ fn a_swipe_stays_in_the_list_a_photo_was_opened_from_and_runs_the_way_the_grid_d
     let ids = four(&handle);
     let album = made(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "album", "title": "Coast" }),
         "album",
     );
@@ -528,7 +528,7 @@ fn a_swipe_stays_in_the_list_a_photo_was_opened_from_and_runs_the_way_the_grid_d
         );
         command(
             &handle,
-            "photo.set_place",
+            "photo.edit",
             json!({ "id": id, "place_id": place }),
             &format!("at-{id}"),
         );
@@ -597,7 +597,7 @@ fn a_search_is_one_grid_that_keeps_the_filter_and_a_swipe_goes_through_what_was_
     photo(&handle, "Office", "2026-06-01T10:00:00.000Z", json!({}));
     made(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "album", "title": "Beach days" }),
         "album",
     );
@@ -786,7 +786,7 @@ fn a_place_a_day_and_a_tag_give_the_count_under_the_title_and_nowhere_else() {
     let place = made(&handle, "place.add", json!({ "title": "Goa" }), "place");
     command(
         &handle,
-        "photo.set_place",
+        "photo.edit",
         json!({ "id": ids[0], "place_id": place }),
         "at",
     );
@@ -972,7 +972,7 @@ fn utilities_open_from_the_library_and_collection_actions_do_not_duplicate() {
     assert_eq!(key_of(&form), "photos/albums/new");
     made(
         &handle,
-        "container.create",
+        "container.add",
         json!({"kind": "album", "title": "July"}),
         "july",
     );
@@ -1019,7 +1019,7 @@ fn an_album_is_renamed_from_its_menu() {
     for title in ["Coast", "Hills"] {
         made(
             &handle,
-            "container.create",
+            "container.add",
             json!({ "kind": "album", "title": title }),
             title,
         );
@@ -1119,7 +1119,7 @@ fn photos_put_in_an_album_together_come_out_with_one_undo() {
     let ids = four(&handle);
     let album = made(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "album", "title": "Coast" }),
         "album",
     );
@@ -1186,7 +1186,7 @@ fn the_place_sheet_marks_where_a_photo_is_and_offers_none_and_a_new_one() {
     let goa = made(&handle, "place.add", json!({ "title": "Goa" }), "goa");
     command(
         &handle,
-        "photo.set_place",
+        "photo.edit",
         json!({ "id": ids[0], "place_id": goa }),
         "at",
     );
@@ -1359,7 +1359,7 @@ fn a_photo_pushed_past_the_loaded_edge_stays_selected_only_while_in_the_list() {
     let h = phone(dir.path(), "pushed-photo");
     let album = made(
         &h,
-        "container.create",
+        "container.add",
         json!({"title":"Walk","kind":"album"}),
         "album",
     );
@@ -1427,7 +1427,7 @@ fn select_all_in_an_album_uses_loaded_tiles_and_retains_picks_when_paging() {
     let handle = phone(dir.path(), "album-select-all");
     let album = made(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "album", "title": "Walking" }),
         "album",
     );
@@ -1778,7 +1778,7 @@ fn archive_and_unarchive_work_from_a_mixed_album_and_the_archived_shelf() {
     let ids = four(&h);
     let album = made(
         &h,
-        "container.create",
+        "container.add",
         json!({"kind":"album","title":"Trip"}),
         "album",
     );

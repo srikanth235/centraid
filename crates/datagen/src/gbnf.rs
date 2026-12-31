@@ -254,7 +254,7 @@ mod tests {
     use centraid_assist::gbnf::compile_gbnf;
     use centraid_assist::lex::LexedTurn;
     use centraid_assist::schema::AssistSchema;
-    use centraid_domain::chat_dialect::{eval_expr, select_where};
+    use centraid_domain::chat_dialect::{eval_expr, select_cols, select_where};
 
     use super::gbnf_accepts;
 
@@ -269,9 +269,39 @@ mod tests {
     }
 
     #[test]
+    fn reads_use_the_same_names_as_the_vault() {
+        let g = grammar("run photos and tasks");
+        for (canonical, stale) in [
+            (
+                select_cols("title", "person"),
+                select_cols("title", "people"),
+            ),
+            (
+                select_cols("taken_at", "photo"),
+                select_cols("taken", "photo"),
+            ),
+            (
+                select_cols("sum(distance_m)", "workout"),
+                select_cols("sum(distance)", "workout"),
+            ),
+            (
+                select_where("*", "transaction", "flow = 'out'"),
+                select_where("*", "transaction", "flow = 'spending'"),
+            ),
+            (
+                select_where("*", "task", "status = 'done'"),
+                select_where("*", "task", "status = 'completed'"),
+            ),
+        ] {
+            assert!(gbnf_accepts(&g, &canonical), "{canonical}");
+            assert!(!gbnf_accepts(&g, &stale), "{stale}");
+        }
+    }
+
+    #[test]
     fn a_typed_month_rejects_every_other_month() {
         let locked = grammar("rent paid in august 2025");
-        let during = |lit: &str| select_where("*", "transactions", &format!("during('{lit}')"));
+        let during = |lit: &str| select_where("*", "transaction", &format!("during('{lit}')"));
         for lit in ["august", "august 2025"] {
             assert!(gbnf_accepts(&locked, &during(lit)), "{lit}");
         }
@@ -342,35 +372,35 @@ mod tests {
         );
         assert!(gbnf_accepts(
             &g,
-            &select_where("*", "transactions", "about(@m1)")
+            &select_where("*", "transaction", "about(@m1)")
         ));
         assert!(gbnf_accepts(
             &g,
-            &select_where("*", "transactions", "NOT about(@m1)")
+            &select_where("*", "transaction", "NOT about(@m1)")
         ));
         assert!(gbnf_accepts(
             &g,
-            &select_where("*", "photos", "in_album = ref(@m3)")
+            &select_where("*", "photo", "album_id = ref(@m3)")
         ));
         assert!(!gbnf_accepts(
             &g,
-            &select_where("*", "photos", "in_album = ref(@m2)")
+            &select_where("*", "photo", "album_id = ref(@m2)")
         ));
         assert!(gbnf_accepts(
             &g,
-            &select_where("*", "photos", "at_place = ref(@m2)")
+            &select_where("*", "photo", "place_id = ref(@m2)")
         ));
         assert!(!gbnf_accepts(
             &g,
-            &select_where("*", "transactions", "about(@m4)")
+            &select_where("*", "transaction", "about(@m4)")
         ));
         assert!(gbnf_accepts(
             &g,
-            "do(event.propose(title='Brunch', starts=at('new year')))"
+            "do(event.add(title='Brunch', starts=at('new year')))"
         ));
         assert!(!gbnf_accepts(
             &g,
-            "do(event.propose(title='Brunch', starts=at('1970-01-01')))"
+            "do(event.add(title='Brunch', starts=at('1970-01-01')))"
         ));
         let g_float = compile_gbnf(
             AssistSchema::compiled(),
@@ -379,7 +409,7 @@ mod tests {
             None,
             &[],
         );
-        let notes_q = centraid_domain::chat_dialect::select_cols("*", "notes");
+        let notes_q = select_cols("*", "note");
         assert!(!gbnf_accepts(&g_float, &format!("{notes_q} LIMIT 2.5")));
         assert!(gbnf_accepts(&g_float, &format!("{notes_q} LIMIT 3")));
     }

@@ -156,7 +156,7 @@ const LINE: Child = Child {
 pub const STATEMENT: SystemMap = SystemMap {
     system: "statement",
     command: "follow.statement",
-    kind: Kind::Txn,
+    kind: Kind::Transaction,
     claims: None,
     fields: &[
         "posted_on",

@@ -860,7 +860,7 @@ mod tests {
             if self.has_adapter && self.fail_with_adapter {
                 return Err(ModelError::Engine("bad adapter weights".to_owned()));
             }
-            let probe = centraid_domain::chat_dialect::select_cols("*", "tasks");
+            let probe = centraid_domain::chat_dialect::select_cols("*", "task");
             Ok(GenerateOutput {
                 text: match &request.vision {
                     None => {

@@ -28,7 +28,7 @@ fn seed_of(words: &[String]) -> String {
 
 fn note(core: &Handle, title: &str) {
     core.command(
-        "note.create",
+        "note.add",
         &serde_json::json!({ "title": title, "body": "a note" }),
         title,
     )

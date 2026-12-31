@@ -2199,7 +2199,7 @@ mod tests {
         let door = handle.assist_door();
 
         let ev = vec![ActCall {
-            op: "event.propose".to_owned(),
+            op: "event.add".to_owned(),
             slots: BTreeMap::from([
                 (
                     "title".to_owned(),
@@ -2219,7 +2219,7 @@ mod tests {
         door.commit_pending(&pe.proposal, "UTC").unwrap();
 
         let note = vec![ActCall {
-            op: "note.create".to_owned(),
+            op: "note.add".to_owned(),
             slots: BTreeMap::from([
                 (
                     "title".to_owned(),
@@ -2288,7 +2288,7 @@ mod tests {
                 &OneTurnModel {
                     ir: centraid_domain::chat_dialect::select_where(
                         "*",
-                        "notes",
+                        "note",
                         "about('Packing list')",
                     ),
                 },
@@ -2349,7 +2349,7 @@ mod tests {
             ("Event C", "2024-05-11T09:00", "2024-05-11T10:00"),
         ] {
             let calls = vec![ActCall {
-                op: "event.propose".to_owned(),
+                op: "event.add".to_owned(),
                 slots: BTreeMap::from([
                     ("title".to_owned(), SlotValue::Text(title.to_owned())),
                     ("starts".to_owned(), SlotValue::Text(starts.to_owned())),
@@ -2372,10 +2372,10 @@ mod tests {
             .to_owned();
         handle
             .command(
-                "txn.add",
+                "transaction.add",
                 &serde_json::json!({
                     "account_id": hdfc,
-                    "amount_minor": -50000,
+                    "amount": "500.00", "flow": "out",
                     "posted_on": "2026-12-18",
                     "title": "Coffee House"
                 }),
@@ -2389,7 +2389,7 @@ mod tests {
             .run_turn(
                 &ScriptedIr(format!(
                     "{} GROUP BY day",
-                    centraid_domain::chat_dialect::select_cols("day, count(*)", "events")
+                    centraid_domain::chat_dialect::select_cols("day, count(*)", "event")
                 )),
                 &door,
                 &mut SessionState::default(),
@@ -2421,7 +2421,7 @@ mod tests {
             .run_turn(
                 &ScriptedIr(centraid_domain::chat_dialect::select_where(
                     "*",
-                    "transactions",
+                    "transaction",
                     "amount > 200",
                 )),
                 &door,
@@ -2446,7 +2446,7 @@ mod tests {
             .run_turn(
                 &ScriptedIr(centraid_domain::chat_dialect::select_where(
                     "*",
-                    "transactions",
+                    "transaction",
                     "amount > '200 USD'",
                 )),
                 &door,
@@ -2473,7 +2473,7 @@ mod tests {
         let usd_write_out = engine
             .run_turn(
                 &ScriptedIr(
-                    "do(transaction.add(title='Lunch', amount=18, posted_on=at('today')))"
+                    "do(transaction.add(title='Lunch', amount=18, flow='out', posted_on=at('today')))"
                         .to_owned(),
                 ),
                 &door,

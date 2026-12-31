@@ -21,7 +21,7 @@ const DAY_MS: i64 = 86_400_000;
 fn note(handle: &Handle, title: &str) {
     command(
         handle,
-        "note.create",
+        "note.add",
         &json!({ "title": title, "body": "a note", "format": "plain" }),
         &format!("note:{title}"),
     );

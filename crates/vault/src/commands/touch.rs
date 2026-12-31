@@ -241,6 +241,19 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if ctx.input.get("people").is_some() && people_of(ctx).is_empty() {
         return Ok(Some("Choose who it was with.".to_owned()));
     }
+    if ctx.input.get("append").and_then(Json::as_bool) == Some(true) {
+        if ctx
+            .optional_str("notes")
+            .is_none_or(|text| text.trim().is_empty())
+        {
+            return Ok(Some("Enter the words to add.".to_owned()));
+        }
+        if ctx.input.get("expected_rev").is_none() {
+            return Ok(Some(
+                "Open the latest version before adding to this catch-up.".to_owned(),
+            ));
+        }
+    }
     let found_bytes = crate::id::parse_id_bytes(&found.id)?;
     // The end is judged against the start it will have.
     let held_start: String = ctx.connection().query_row(
@@ -285,6 +298,8 @@ struct EditInput {
     place_id: Option<Option<String>>,
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
     notes: Option<Option<String>>,
+    #[serde(default)]
+    append: bool,
     people: Option<Vec<String>>,
 }
 
@@ -345,15 +360,29 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         )?;
     }
     if let Some(notes) = input.notes {
+        let notes = notes.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let merged;
+        let updated = if input.append
+            && let Some(item) = notes
+        {
+            let current: Option<String> = connection.query_row(
+                "SELECT notes FROM activity WHERE id = ?1",
+                [id_bytes],
+                |row| row.get(0),
+            )?;
+            let existing = current.as_deref().unwrap_or_default().trim_end();
+            merged = if existing.is_empty() {
+                item.to_owned()
+            } else {
+                format!("{existing}\n{item}")
+            };
+            Some(merged.as_str())
+        } else {
+            notes
+        };
         connection.execute(
             "UPDATE activity SET notes = ?2 WHERE id = ?1",
-            rusqlite::params![
-                id_bytes,
-                notes
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|notes| !notes.is_empty())
-            ],
+            rusqlite::params![id_bytes, updated],
         )?;
     }
     let mut refresh_people: BTreeSet<String> = BTreeSet::new();
@@ -552,7 +581,7 @@ pub fn kinds(connection: &Connection) -> Result<Vec<(String, String)>> {
 pub fn definitions() -> Vec<CommandDefinition> {
     vec![
         CommandDefinition::plain(
-            "touch.log",
+            "touch.add",
             "touch",
             concat!(
                 r#"{
@@ -597,6 +626,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "ends": { "type": ["string", "null"] },
                 "offset_min": { "type": ["integer", "null"], "minimum": -1080, "maximum": 1080 },
                 "place_id": { "type": ["string", "null"] },
+                "append": { "type": "boolean" },
                 "notes": { "type": ["string", "null"] },
                 "#,
                 crate::commands::mention::pins_property!(),

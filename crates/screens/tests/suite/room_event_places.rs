@@ -84,7 +84,7 @@ fn an_event_keeps_its_coordinates_through_both_editors() {
     let handle = phone(dir.path(), "places");
     let id = command(
         &handle,
-        "event.propose",
+        "event.add",
         json!({
             "title": "Walk",
             "starts": "2026-11-26T10:00",

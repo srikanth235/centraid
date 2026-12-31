@@ -37,10 +37,7 @@ fn event_id(world: &World, title: &str) -> String {
 #[test]
 fn import_is_atomic_has_no_source_and_uid_retries_do_not_update_arrivals() {
     let w = World::new("ics-batch");
-    let selected = w.ok(
-        "container.create",
-        json!({"kind":"calendar","title":"Work"}),
-    )["id"]
+    let selected = w.ok("container.add", json!({"kind":"calendar","title":"Work"}))["id"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -144,15 +141,12 @@ fn import_is_atomic_has_no_source_and_uid_retries_do_not_update_arrivals() {
 #[test]
 fn uid_retry_does_not_overwrite_member_edits_or_move_the_event_home() {
     let w = World::new("ics-member-edit");
-    let selected = w.ok(
-        "container.create",
-        json!({"kind":"calendar","title":"Work"}),
-    )["id"]
+    let selected = w.ok("container.add", json!({"kind":"calendar","title":"Work"}))["id"]
         .as_str()
         .unwrap()
         .to_owned();
     let moved_home = w.ok(
-        "container.create",
+        "container.add",
         json!({"kind":"calendar","title":"Personal"}),
     )["id"]
         .as_str()

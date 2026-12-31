@@ -13,7 +13,7 @@
 //! `flag.*`, `edge.*`, `container.*`, `blob.*`, `derivative.*`, `person.merge`,
 //! `follow.<system>` — each serving every kind that allows it and refusing the
 //! rest with a sentence; and the **per-kind verbs** each app registers for its
-//! own kinds (`note.create`, `task.complete`, …). A per-kind verb that
+//! own kinds (`note.add`, `task.complete`, …). A per-kind verb that
 //! duplicates a shared verb is not written.
 //!
 //! ## The gate order, and each gate's reason
@@ -703,29 +703,29 @@ pub struct Command {
 const CALLER_MINTED_ID_COMMANDS: &[&str] = &[
     "account.add",
     "category.add",
-    "container.create",
+    "container.add",
     "cycle_day.add",
     "document.add",
     "document.create_text",
     "document.create_pdf",
-    "event.propose",
+    "event.add",
     "goal.add",
     "vault.add_item",
     "food_entry.add",
     "workout.add",
     "medicine.add",
     "locker.add_item",
-    "note.create",
+    "note.add",
     "person.add",
     "photo.add",
     "place.add",
     "reading.add",
     "rule.add",
     "task.add",
-    "touch.log",
-    "txn.add",
-    "txn.add_repeat",
-    "txn.transfer",
+    "touch.add",
+    "transaction.add",
+    "transaction.add_repeat",
+    "transaction.transfer",
     "reading.log",
     "workout.log",
 ];
@@ -758,7 +758,7 @@ impl Command {
     #[must_use]
     pub fn teaching_starter_note(input: serde_json::Value) -> Self {
         Self {
-            name: "note.create".to_owned(),
+            name: "note.add".to_owned(),
             input,
             quiet: false,
             actor: crate::history::Actor::Member,

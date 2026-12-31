@@ -59,10 +59,7 @@ impl World {
 
     fn note(&self, id: &str, title: &str, body: &str) {
         let id = common::reg_uuid("note", id);
-        self.run(
-            "note.create",
-            json!({"id": id, "title": title, "body": body}),
-        );
+        self.run("note.add", json!({"id": id, "title": title, "body": body}));
     }
 
     fn edit(&self, id: &str, body: &str) {

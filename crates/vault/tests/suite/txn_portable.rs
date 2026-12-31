@@ -1,10 +1,10 @@
-//! Money as a spreadsheet file (#1185): `txn.export_csv` writes RFC 4180 text a spreadsheet reads
+//! Money as a spreadsheet file (#1185): `transaction.export_csv` writes RFC 4180 text a spreadsheet reads
 //! back (quoted fields, doubled quotes, CRLF), amounts as plain decimals with the currency in its
 //! own column, names the file for what it holds, leaves the trash out and writes nothing.
 
 use crate::common;
 
-use centraid_vault::commands::Registry;
+use centraid_vault::commands::{Registry, money};
 use centraid_vault::{Command, CommandStatus, Principal};
 use serde_json::{Value, json};
 
@@ -75,13 +75,25 @@ impl World {
         words: &str,
         line: Value,
     ) -> String {
+        let currency = self
+            .scratch
+            .vault
+            .read(|connection| {
+                Ok(connection.query_row(
+                    "SELECT currency FROM account WHERE id = ?1",
+                    [centraid_vault::id::parse_id_bytes(account)?],
+                    common::first_column::<String>,
+                )?)
+            })
+            .expect("the statement account's currency");
         self.ok(
             "follow.statement",
             json!({
                 "origin": { "ref": account, "label": "Bank", "fills": account },
                 "records": [{
                     "external_id": external,
-                    "fields": { "title": words, "posted_on": day, "amount_minor": amount,
+                    "fields": { "title": words, "posted_on": day,
+                                "amount": money::magnitude(amount, &currency), "flow": money::flow(amount),
                                 "line": line }
                 }],
             }),
@@ -99,7 +111,7 @@ impl World {
     }
 
     fn file(&self, input: Value) -> (Value, String) {
-        let out = self.ok("txn.export_csv", input);
+        let out = self.ok("transaction.export_csv", input);
         let text = String::from_utf8(
             base64::Engine::decode(
                 &base64::engine::general_purpose::STANDARD,
@@ -112,7 +124,7 @@ impl World {
     }
 
     fn ledger_json(&self, input: Value) -> (Value, Value) {
-        let out = self.ok("txn.export_json", input);
+        let out = self.ok("transaction.export_json", input);
         let bytes = if let Some(path) = out["path"].as_str() {
             assert!(
                 out.get("content").is_none(),
@@ -214,6 +226,15 @@ fn a_header_then_one_row_per_transaction_with_plain_decimal_amounts() {
     assert_eq!(by_payee("FEE")[6], "-0.05");
     assert_eq!(by_payee("RAMEN")[6], "-1200");
     assert_eq!(by_payee("RAMEN")[7], "JPY");
+    let (_, data) = w.ledger_json(json!({}));
+    let line = data["transactions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["account_id"] == yen)
+        .expect("yen line");
+    assert_eq!(line["amount"], "1200");
+    assert_eq!(line["flow"], "out");
     // Oldest first, as a statement reads.
     assert_eq!(rows[1][3], "PAYROLL");
 }
@@ -253,7 +274,7 @@ fn the_members_name_is_the_payee_and_the_banks_words_stay_and_a_category_is_name
     );
     let category = w.id("category.add", json!({ "title": "Coffee" }));
     w.ok(
-        "txn.categorize",
+        "transaction.categorize",
         json!({ "ids": [line], "category_id": category }),
     );
     let (_, text) = w.file(json!({}));
@@ -283,13 +304,13 @@ fn a_hand_line_a_split_and_a_foreign_purchase_are_written_with_where_they_came_f
     let account = w.account("Everyday", "USD");
     w.line(&account, "k", "2026-06-01", -100, "BANK LINE");
     let split = w.id(
-        "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-06-02", "amount_minor": -1_000,
+        "transaction.add",
+        json!({ "account_id": account, "posted_on": "2026-06-02", "amount": "10.00", "flow": "out",
                 "title": "Costco", "memo": "big shop, \"bulk\"",
                 "splits": [
-                    { "category_id": "category:food.groceries", "amount_minor": -700 },
-                    { "category_id": "category:shopping.general", "amount_minor": -300 } ],
-                "original_amount_minor": -900, "original_currency": "EUR" }),
+                    { "category_id": "category:food.groceries", "amount": "7.00", "flow": "out"},
+                    { "category_id": "category:shopping.general", "amount": "3.00", "flow": "out"} ],
+                "original_amount": "9.00", "original_currency": "EUR" }),
     );
     let (_, text) = w.file(json!({}));
     let rows = records(&text);
@@ -350,17 +371,17 @@ fn value_date_check_number_and_category_hierarchy_export_cleanly() {
         json!({ "title": "Specialty", "parent_id": top }),
     );
     w.id(
-        "txn.add",
+        "transaction.add",
         json!({
             "account_id": account,
             "posted_on": "2026-09-02",
             "value_date": "2026-09-01",
-            "amount_minor": -4500,
+            "amount": "45.00", "flow": "out",
             "title": "Landlord",
             "check_number": "1088",
             "splits": [
-                { "category_id": nested, "amount_minor": -3000 },
-                { "category_id": top, "amount_minor": -1500 }
+                { "category_id": nested, "amount": "30.00", "flow": "out"},
+                { "category_id": top, "amount": "15.00", "flow": "out"}
             ]
         }),
     );
@@ -383,7 +404,7 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
             "title": "Everyday Checking",
             "type": "checking",
             "currency": "USD",
-            "opening_minor": 50_000,
+            "opening": "500.00",
             "opening_on": "2026-01-01",
             "on_budget": true,
             "external_ref": "ACCT-001"
@@ -410,7 +431,7 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
             "title": "Euro Savings",
             "type": "savings",
             "currency": "EUR",
-            "opening_minor": 0,
+            "opening": "0.00",
             "on_budget": false
         }),
     );
@@ -435,7 +456,7 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
             "month": "2026-03",
             "category_id": travel_group,
             "currency": "USD",
-            "amount_minor": 100_000,
+            "amount": "1000.00",
             "carry": true
         }),
     );
@@ -445,25 +466,25 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
             "month": "2026-03",
             "category_id": travel_group,
             "currency": "EUR",
-            "amount_minor": 50_000,
+            "amount": "500.00",
             "carry": false
         }),
     );
 
     w.ok(
-        "checkpoint.record",
-        json!({ "account_id": checking, "day": "2026-03-31", "balance_minor": 42_500 }),
+        "checkpoint.add",
+        json!({ "account_id": checking, "day": "2026-03-31", "balance": "425.00"}),
     );
 
     let txn_rule = w.id(
         "rule.add",
         json!({
-            "scope": "txn",
+            "scope": "transaction",
             "enabled": true,
             "match_mode": "contains",
             "match_text": "COFFEE",
-            "min_minor": 100,
-            "max_minor": 5_000,
+            "min": "1.00",
+            "max": "50.00",
             "account_id": checking,
             "category_id": "category:food.dining",
             "display_name": "Coffee Shop",
@@ -495,22 +516,22 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
     );
 
     let split_txn = w.id(
-        "txn.add",
+        "transaction.add",
         json!({
             "account_id": checking,
             "posted_on": "2026-03-15",
             "value_date": "2026-03-14",
-            "amount_minor": -12_000,
+            "amount": "120.00", "flow": "out",
             "title": "Airline & Hotel",
             "memo": "conference trip",
             "check_number": "1088",
-            "original_amount_minor": -11_000,
+            "original_amount": "110.00",
             "original_currency": "EUR",
             "arrived_via": "csv",
             "arrived_label": "bank.csv",
             "splits": [
-                { "category_id": flights_cat, "amount_minor": -8_000, "memo": "ticket" },
-                { "category_id": travel_group, "amount_minor": -4_000 }
+                { "category_id": flights_cat, "amount": "80.00", "flow": "out", "memo": "ticket" },
+                { "category_id": travel_group, "amount": "40.00", "flow": "out"}
             ]
         }),
     );
@@ -518,25 +539,25 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
     w.ok("tag.add", json!({ "id": split_txn, "label": "tax" }));
 
     let out_leg = w.id(
-        "txn.add",
+        "transaction.add",
         json!({
             "account_id": checking,
             "posted_on": "2026-03-20",
-            "amount_minor": -10_000,
+            "amount": "100.00", "flow": "out",
             "title": "Transfer out"
         }),
     );
     let in_leg = w.id(
-        "txn.add",
+        "transaction.add",
         json!({
             "account_id": savings,
             "posted_on": "2026-03-20",
-            "amount_minor": 9_200,
+            "amount": "92.00", "flow": "in",
             "title": "Transfer in"
         }),
     );
     w.ok(
-        "txn.link_transfer",
+        "transaction.link_transfer",
         json!({ "id": out_leg, "other_id": in_leg }),
     );
 
@@ -566,7 +587,7 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
     assert_eq!(chk["title"], "Everyday Checking");
     assert_eq!(chk["type"], "checking");
     assert_eq!(chk["currency"], "USD");
-    assert_eq!(chk["opening_minor"], 50_000);
+    assert_eq!(chk["opening"], "500.00");
     assert_eq!(chk["opening_on"], "2026-01-01");
     assert_eq!(chk["on_budget"], true);
     assert_eq!(chk["archived_at"], Value::Null);
@@ -613,14 +634,14 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
         b["category_id"] == travel_group
             && b["month"] == "2026-03"
             && b["currency"] == "USD"
-            && b["amount_minor"] == 100_000
+            && b["amount"] == "1000.00"
             && b["carry"] == true
     }));
     assert!(budgets.iter().any(|b| {
         b["category_id"] == travel_group
             && b["month"] == "2026-03"
             && b["currency"] == "EUR"
-            && b["amount_minor"] == 50_000
+            && b["amount"] == "500.00"
             && b["carry"] == false
     }));
 
@@ -628,17 +649,18 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
     assert_eq!(checkpoints.len(), 1);
     assert_eq!(checkpoints[0]["account_id"], checking);
     assert_eq!(checkpoints[0]["day"], "2026-03-31");
-    assert_eq!(checkpoints[0]["balance_minor"], 42_500);
+    assert_eq!(checkpoints[0]["balance"], "425.00");
 
     let rules = doc["rules"].as_array().expect("rules");
     assert_eq!(rules.len(), 1);
     assert_eq!(rules[0]["id"], txn_rule);
-    assert_eq!(rules[0]["scope"], "txn");
+    assert_eq!(rules[0]["scope"], "transaction");
     assert_eq!(rules[0]["enabled"], true);
     assert_eq!(rules[0]["match_mode"], "contains");
     assert_eq!(rules[0]["match_text"], "COFFEE");
-    assert_eq!(rules[0]["min_minor"], 100);
-    assert_eq!(rules[0]["max_minor"], 5_000);
+    assert_eq!(rules[0]["min"], "1.00");
+    assert_eq!(rules[0]["max"], "50.00");
+    assert_eq!(rules[0]["amount_currency"], "USD");
     assert_eq!(rules[0]["account_id"], checking);
     assert_eq!(rules[0]["category_id"], "category:food.dining");
     assert_eq!(rules[0]["display_name"], "Coffee Shop");
@@ -666,13 +688,14 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
     assert_eq!(split["value_date"], "2026-03-14");
     assert_eq!(split["payee"], "Airline & Hotel");
     assert_eq!(split["stated_description"], Value::Null);
-    assert_eq!(split["amount_minor"], -12_000);
+    assert_eq!(split["amount"], "120.00");
+    assert_eq!(split["flow"], "out");
     assert_eq!(split["currency"], "USD");
     assert_eq!(split["status"], "posted");
     assert_eq!(split["entered"], "hand");
     assert_eq!(split["memo"], "conference trip");
     assert_eq!(split["check_number"], "1088");
-    assert_eq!(split["original_amount_minor"], -11_000);
+    assert_eq!(split["original_amount"], "110.00");
     assert_eq!(split["original_currency"], "EUR");
     assert_eq!(split["arrived_via"], "csv");
     assert_eq!(split["arrived_label"], "bank.csv");
@@ -681,8 +704,8 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
     assert_eq!(
         split["splits"],
         json!([
-            { "position": 1.0, "category_id": flights_cat, "amount_minor": -8_000, "memo": "ticket" },
-            { "position": 2.0, "category_id": travel_group, "amount_minor": -4_000, "memo": null }
+            { "position": 1.0, "category_id": flights_cat, "amount": "80.00", "flow": "out", "memo": "ticket" },
+            { "position": 2.0, "category_id": travel_group, "amount": "40.00", "flow": "out", "memo": null }
         ])
     );
 
@@ -701,16 +724,16 @@ fn export_json_filters_by_account_includes_trashed_and_falls_back_to_base64() {
     let trashed_acct = w.account("Closed", "USD");
 
     w.ok(
-        "checkpoint.record",
-        json!({ "account_id": one, "day": "2026-04-01", "balance_minor": 1_000 }),
+        "checkpoint.add",
+        json!({ "account_id": one, "day": "2026-04-01", "balance": "10.00"}),
     );
     w.ok(
-        "checkpoint.record",
-        json!({ "account_id": two, "day": "2026-04-01", "balance_minor": 2_000 }),
+        "checkpoint.add",
+        json!({ "account_id": two, "day": "2026-04-01", "balance": "20.00"}),
     );
     w.ok(
-        "checkpoint.record",
-        json!({ "account_id": trashed_acct, "day": "2026-04-01", "balance_minor": 3_000 }),
+        "checkpoint.add",
+        json!({ "account_id": trashed_acct, "day": "2026-04-01", "balance": "30.00"}),
     );
 
     let global_rule = w.id(
@@ -732,7 +755,7 @@ fn export_json_filters_by_account_includes_trashed_and_falls_back_to_base64() {
     let in_trashed_acct = w.line(&trashed_acct, "ta", "2026-04-05", -700, "IN TRASHED ACCT");
 
     w.ok(
-        "txn.link_transfer",
+        "transaction.link_transfer",
         json!({ "id": keep_one, "other_id": keep_two }),
     );
     w.ok("entity.trash", json!({ "id": trash_one }));
@@ -805,13 +828,14 @@ fn goal_data_round_trips_through_actions_and_account_filters_without_duplicate_p
     let w = World::new();
     let account = w.account("Everyday", "USD");
     let other = w.account("Savings", "USD");
-    let goal=w.id("goal.add",json!({"id":w.scratch.vault.ids().next(),"account_id":account,"currency":"USD","title":"Bike","target_minor":6000,"starting_minor":1000,"monthly_minor":200,"by_day":"2027-03-31"}));
+    let goal=w.id("goal.add",json!({"id":w.scratch.vault.ids().next(),"account_id":account,"currency":"USD","title":"Bike","target": "60.00","starting": "10.00","monthly": "2.00","by_day":"2027-03-31"}));
     for (day, amount) in [("2026-12-01", 100), ("2026-12-14", -75)] {
-        w.ok("goal.record",json!({"id":goal,"entry_id":w.scratch.vault.ids().next(),"day":day,"amount_minor":amount}));
+        w.ok("goal.record",json!({"id":goal,"entry_id":w.scratch.vault.ids().next(),"day":day,"amount": centraid_vault::commands::money::magnitude(amount, "USD"), "flow": centraid_vault::commands::money::flow(amount)}));
     }
     let (_, data) = w.ledger_json(json!({"account_id":account}));
-    assert_eq!(data["goals"][0]["target_minor"], 6000);
-    assert_eq!(data["goal_entries"][1]["amount_minor"], -75);
+    assert_eq!(data["goals"][0]["target"], "60.00");
+    assert_eq!(data["goal_entries"][1]["amount"], "0.75");
+    assert_eq!(data["goal_entries"][1]["flow"], "out");
     assert_eq!(data["goal_entries"].as_array().unwrap().len(), 2);
     let (_, empty) = w.ledger_json(json!({"account_id":other}));
     assert_eq!(empty["goals"], json!([]));

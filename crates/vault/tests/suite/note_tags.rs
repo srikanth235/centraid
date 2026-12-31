@@ -18,7 +18,7 @@ fn body_of(w: &World, note: &str) -> String {
 }
 
 fn note(w: &World, body: &str) -> String {
-    w.ok("note.create", json!({ "title": "N", "body": body }))["id"]
+    w.ok("note.add", json!({ "title": "N", "body": body }))["id"]
         .as_str()
         .expect("a note")
         .to_owned()

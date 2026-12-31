@@ -266,7 +266,7 @@ fn hidden_calendars_do_not_surface_in_chat_starters() {
     let (_dir, handle, day) = clocked_phone();
     common::command(
         &handle,
-        "event.propose",
+        "event.add",
         &serde_json::json!({"title":"Lunch with Ana","starts":format!("{day}T15:30:00.000Z"),"timing":"zoned","zone":"UTC"}),
         "lunch",
     );
@@ -305,15 +305,15 @@ fn starters_are_what_the_vault_holds_today_then_the_general_questions() {
         serde_json::json!({"title":"Call plumber","due":"2026-01-02"}),
     );
     run(
-        "event.propose",
+        "event.add",
         serde_json::json!({"title":"Lunch with Ana","starts":format!("{day}T15:30:00.000Z"),"timing":"zoned","zone":"UTC"}),
     );
     run(
-        "measurement.log",
+        "measurement.add",
         serde_json::json!({"day":day,"metric":"sleep_min","value":430}),
     );
     run(
-        "measurement.log",
+        "measurement.add",
         serde_json::json!({"day":centraid_domain::civil::shift_day(&day, -6).unwrap(),"metric":"sleep_min","value":470}),
     );
     let account = run(
@@ -326,13 +326,13 @@ fn starters_are_what_the_vault_holds_today_then_the_general_questions() {
         serde_json::json!({"title":"Eating out extras"}),
     );
     run(
-        "txn.add",
-        serde_json::json!({"account_id":account["id"],"category_id":category["id"],"posted_on":day,"amount_minor":-1200,"title":"Lunch"}),
+        "transaction.add",
+        serde_json::json!({"account_id":account["id"],"category_id":category["id"],"posted_on":day,"amount": "12.00", "flow": "out","title":"Lunch"}),
     );
     run(
-        "txn.add",
-        serde_json::json!({"account_id":account["id"],"posted_on":day,"amount_minor":-1100,"title":"Lunch with extras",
-            "splits":[{"category_id":category["id"], "amount_minor":-800},{"category_id":other["id"], "amount_minor":-300}]}),
+        "transaction.add",
+        serde_json::json!({"account_id":account["id"],"posted_on":day,"amount": "11.00", "flow": "out","title":"Lunch with extras",
+            "splits":[{"category_id":category["id"], "amount": "8.00", "flow": "out"},{"category_id":other["id"], "amount": "3.00", "flow": "out"}]}),
     );
     run(
         "locker.add_item",

@@ -2943,7 +2943,7 @@ impl RoomScreen for NewCalendarForm {
                 map.insert("title".to_owned(), json!(title));
                 map.insert("color".to_owned(), json!(self.color));
                 map.insert("icon".to_owned(), json!(icon));
-                let act = Act::new("container.create", Value::Object(map));
+                let act = Act::new("container.add", Value::Object(map));
                 match e.door.act(&act) {
                     Ok(done) => {
                         self.clear_draft(e.door);
@@ -6738,7 +6738,7 @@ impl RoomScreen for EventForm {
                     } else if !guest.is_empty() {
                         payload.insert("guests".to_owned(), json!([{ "address": guest }]));
                     }
-                    "event.propose"
+                    "event.add"
                 };
 
                 if !self.alerts.is_empty() {

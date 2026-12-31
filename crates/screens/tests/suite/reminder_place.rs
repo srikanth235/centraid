@@ -107,7 +107,7 @@ fn a_known_place_is_chosen_and_the_phone_is_asked_only_then() {
     at_market(&handle, "Eggs", None);
     let _: Value = command(
         &handle,
-        "event.propose",
+        "event.add",
         json!({ "title": "Check-up", "starts": "2026-12-02T09:00", "timing": "floating",
                 "location": "Dr Shah, 4th Cross", "lat": 12.98, "lon": 77.6 }),
         "event",

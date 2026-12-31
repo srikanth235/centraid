@@ -71,7 +71,7 @@ fn place_albums_and_tags_are_one_card_with_the_place_links_inside() {
     let photo = photo_with(&handle, Some(&place));
     let album = command(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "album", "title": "Walks" }),
         "album",
     )["id"]

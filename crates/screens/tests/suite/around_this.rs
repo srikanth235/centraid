@@ -23,7 +23,7 @@ fn person(handle: &Handle, name: &str) -> String {
 fn event(handle: &Handle, title: &str, starts: &str, ends: &str) -> String {
     made(
         handle,
-        "event.propose",
+        "event.add",
         json!({ "title": title, "starts": format!("{DAY}T{starts}"),
                 "ends": format!("{DAY}T{ends}"), "timing": "floating" }),
     )
@@ -32,7 +32,7 @@ fn event(handle: &Handle, title: &str, starts: &str, ends: &str) -> String {
 fn event_with(handle: &Handle, title: &str, starts: &str, guest: &str) -> String {
     made(
         handle,
-        "event.propose",
+        "event.add",
         json!({ "title": title, "starts": format!("{DAY}T{starts}"),
                 "ends": format!("{DAY}T23:30"), "timing": "floating", "guests": [{ "person_id": guest }] }),
     )
@@ -49,8 +49,8 @@ fn account(handle: &Handle) -> String {
 fn payment(handle: &Handle, account: &str, title: &str) -> String {
     made(
         handle,
-        "txn.add",
-        json!({ "account_id": account, "posted_on": DAY, "amount_minor": -500, "title": title }),
+        "transaction.add",
+        json!({ "account_id": account, "posted_on": DAY, "amount": "5.00", "flow": "out", "title": title }),
     )
 }
 
@@ -65,7 +65,7 @@ fn workout(handle: &Handle, title: &str, at: &str) -> String {
 fn call(handle: &Handle, person: &str, at: &str) -> String {
     made(
         handle,
-        "touch.log",
+        "touch.add",
         json!({ "people": [person], "kind": "call", "starts": format!("{DAY}T{at}:00.000Z") }),
     )
 }
@@ -124,7 +124,7 @@ fn a_shared_person_leads_then_a_name_then_the_closest_in_time_and_each_app_has_o
     payment(&handle, &money, "Coffee");
     made(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Plans", "body": "After Board review we eat." }),
     );
     call(&handle, &ana, "20:00");
@@ -213,7 +213,7 @@ fn a_thing_without_a_moment_of_its_own_never_counts_by_the_day_it_was_made() {
     let handle = phone(dir.path(), "around-timeless");
     made(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Groceries", "body": "milk" }),
     );
     made(&handle, "document.create_text", json!({ "title": "Lease" }));
@@ -224,7 +224,7 @@ fn a_thing_without_a_moment_of_its_own_never_counts_by_the_day_it_was_made() {
 
     let note = made(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Packing", "body": "boots" }),
     );
     let shown = open(&handle, &format!("notes/note/{note}/linked"));
@@ -243,7 +243,7 @@ fn an_undated_note_shows_what_shares_its_person() {
     let dinner = event_with(&handle, "Dinner", "19:00", &ana);
     let note = made(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Gift ideas", "body": "For [[Ana Lima]]: a lamp" }),
     );
     let shown = open(&handle, &format!("notes/note/{note}/linked"));
@@ -317,7 +317,7 @@ fn an_event_across_midnight_is_as_close_as_the_hours_it_spans() {
     workout(&handle, "Run", "09:50");
     made(
         &handle,
-        "event.propose",
+        "event.add",
         json!({ "title": "Overnight", "starts": "2026-11-25T22:00", "ends": "2026-11-26T11:00",
                 "timing": "floating" }),
     );
@@ -366,7 +366,7 @@ fn same_named_targets_keep_separate_links_across_restarts_trash_and_tag_removal(
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "link-tag-cycle");
     let hub = event(&handle, "Team review", "10:30", "11:00");
-    let note = |body: &str| made(&handle, "note.create", json!({"title":"Plans","body":body}));
+    let note = |body: &str| made(&handle, "note.add", json!({"title":"Plans","body":body}));
     let first = note("Draft one");
     let second = note("Draft two");
     command(
@@ -484,7 +484,7 @@ fn multiple_pages_of_manual_links_have_no_duplicate_rows_or_stale_more_button() 
         .map(|i| {
             made(
                 &handle,
-                "note.create",
+                "note.add",
                 json!({"title":format!("Record {i}"),"body":"Shared"}),
             )
         })

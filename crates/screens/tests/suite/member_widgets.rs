@@ -109,7 +109,7 @@ fn tick_replaces_the_row_and_quick_add_opens_the_right_list() {
     let h = phone(dir.path(), "widget-row");
     let list = command(
         &h,
-        "container.create",
+        "container.add",
         json!({"kind":"task_list","title":"Errands"}),
         "list",
     )["id"]
@@ -135,7 +135,7 @@ fn tick_replaces_the_row_and_quick_add_opens_the_right_list() {
     assert_eq!(cards[0].ground, "blue");
     command(
         &h,
-        "note.create",
+        "note.add",
         json!({"title":"Unrelated","body":"Away"}),
         "note",
     );
@@ -283,7 +283,7 @@ fn trash_refreshes_the_device_copy_and_wrong_vault_cannot_request_it() {
     let h = phone(dir.path(), "widget-trash");
     let note = command(
         &h,
-        "note.create",
+        "note.add",
         json!({"title":"Sensitive","body":"Offline payload"}),
         "note",
     );
@@ -468,7 +468,7 @@ fn custom_starts_empty_picks_a_list_and_saves_a_live_recipe() {
     let h = phone(dir.path(), "widget-pick");
     let list = command(
         &h,
-        "container.create",
+        "container.add",
         json!({"kind":"task_list","title":"Errands"}),
         "list",
     );
@@ -503,7 +503,7 @@ fn a_countdown_offers_only_its_own_choices_and_ticks_the_list_that_is_picked() {
     let h = phone(dir.path(), "widget-countdown");
     let event = command(
         &h,
-        "event.propose",
+        "event.add",
         json!({"title":"Goa","timing":"all-day","starts":"2099-07-03"}),
         "event",
     )["id"]
@@ -512,7 +512,7 @@ fn a_countdown_offers_only_its_own_choices_and_ticks_the_list_that_is_picked() {
         .to_owned();
     let list = command(
         &h,
-        "container.create",
+        "container.add",
         json!({"kind":"task_list","title":"Packing"}),
         "list",
     )["id"]
@@ -564,7 +564,7 @@ fn the_page_shows_what_the_vault_can_fill_and_leaves_out_the_rest() {
     let h = phone(dir.path(), "widget-ready");
     command(
         &h,
-        "note.create",
+        "note.add",
         json!({"title":"","body":"Taxi at 05:30"}),
         "note",
     );
@@ -654,17 +654,17 @@ fn every_item_menu_opens_an_inert_preview_and_save_the_right_source() {
             .to_string()
     };
     let list = make(
-        "container.create",
+        "container.add",
         json!({"kind":"task_list","title":"Errands"}),
         "list",
     );
     let filter = make(
-        "task_filter.create",
+        "task_filter.add",
         json!({"title":"Important","lists":[list],"due":"today","sort":"priority"}),
         "filter",
     );
     let note = make(
-        "note.create",
+        "note.add",
         json!({"title":"Packing","body":"Boots"}),
         "note",
     );
@@ -676,16 +676,16 @@ fn every_item_menu_opens_an_inert_preview_and_save_the_right_source() {
     );
     let goal = make(
         "goal.add",
-        json!({"id":h.with_vault(|v|Ok(v.ids().next())).unwrap(),"account_id":account,"title":"Travel","target_minor":10000,"currency":"USD","starting_minor":3500}),
+        json!({"id":h.with_vault(|v|Ok(v.ids().next())).unwrap(),"account_id":account,"title":"Travel","target": "100.00","currency":"USD","starting": "35.00"}),
         "goal",
     );
     let album = make(
-        "container.create",
+        "container.add",
         json!({"kind":"album","title":"Trip"}),
         "album",
     );
     let event = make(
-        "event.propose",
+        "event.add",
         json!({"title":"Goa","timing":"all-day","starts":"2099-07-03"}),
         "event",
     );

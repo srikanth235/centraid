@@ -92,7 +92,7 @@ fn a_gateway_whose_head_went_backwards_reads_as_rolled_back_until_a_new_head_is_
     // Today the phone publishes a newer checkpoint.
     command(
         &phone,
-        "note.create",
+        "note.add",
         &json!({ "title": "Tides", "body": "high at six", "format": "plain" }),
         "note:tides",
     );
@@ -256,7 +256,7 @@ fn a_collection_notes_the_deletes_the_gateway_is_holding_and_undo_clears_them() 
     let write = |title: &str| {
         command(
             &phone,
-            "note.create",
+            "note.add",
             &json!({ "title": title, "body": "a note", "format": "plain" }),
             &format!("note:{title}"),
         );

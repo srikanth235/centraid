@@ -22,7 +22,7 @@ fn made(handle: &Handle, name: &str, input: Value) -> String {
 fn list(handle: &Handle, title: &str) -> String {
     made(
         handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "task_list", "title": title }),
     )
 }
@@ -186,12 +186,12 @@ fn filters_stand_between_the_tiles_and_the_lists_once_there_is_one() {
 
     let week = made(
         &handle,
-        "task_filter.create",
+        "task_filter.add",
         json!({ "title": "This week at home", "lists": [home], "due": "week" }),
     );
     made(
         &handle,
-        "task_filter.create",
+        "task_filter.add",
         json!({ "title": "Starred and late", "starred": true, "due": "overdue" }),
     );
     let drawn = text(&open(&handle, "reminders", true));
@@ -263,7 +263,7 @@ fn a_filters_page_lists_what_matches_and_a_reminder_added_there_fits_it() {
     let quiet = tagged(&handle, &any, "chores");
     let filter = made(
         &handle,
-        "task_filter.create",
+        "task_filter.add",
         json!({
             "title": "Today’s chores", "lists": [home], "due": "today",
             "starred": true, "tags": [quiet],
@@ -299,7 +299,7 @@ fn a_list_that_goes_drops_its_condition_until_it_is_back_and_an_edit_keeps_it_wa
     let (home, ..) = stocked(&handle);
     let filter = made(
         &handle,
-        "task_filter.create",
+        "task_filter.add",
         json!({ "title": "Ours", "lists": [home], "due": "month" }),
     );
     let route = format!("reminders/filter/{filter}");
@@ -345,7 +345,7 @@ fn a_list_that_goes_drops_its_condition_until_it_is_back_and_an_edit_keeps_it_wa
 fn a_filter_goes_to_reminders_trash_and_comes_back_and_its_name_is_its_own() {
     let dir = tempfile::tempdir().expect("dir");
     let handle = phone(dir.path(), "filter-trash");
-    let filter = made(&handle, "task_filter.create", json!({ "title": "Late" }));
+    let filter = made(&handle, "task_filter.add", json!({ "title": "Late" }));
     let form = open(&handle, "reminders/filters/new", false);
     let taken = page(&change_text(&handle, form.instance, "field/title", "late"));
     assert!(taken.contains("“Late” already exists."), "{taken}");

@@ -29,12 +29,12 @@ fn every_caller_minted_create_id_refuses_as_a_sentence() {
     let cases = [
         ("account.add", "id", json!({"id": "x"})),
         ("category.add", "id", json!({"id": "x"})),
-        ("container.create", "id", json!({"id": "x"})),
+        ("container.add", "id", json!({"id": "x"})),
         ("document.add", "id", json!({"id": "x"})),
         ("document.create_pdf", "id", json!({"id": "x"})),
         ("document.create_text", "id", json!({"id": "x"})),
-        ("event.propose", "id", json!({"id": "x"})),
-        ("note.create", "id", json!({"id": "x"})),
+        ("event.add", "id", json!({"id": "x"})),
+        ("note.add", "id", json!({"id": "x"})),
         ("person.add", "id", json!({"id": "x"})),
         ("person.save", "id", json!({"create": true, "id": "x"})),
         ("photo.add", "id", json!({"id": "x"})),
@@ -45,11 +45,11 @@ fn every_caller_minted_create_id_refuses_as_a_sentence() {
         ("food_entry.add", "id", json!({"id": "x"})),
         ("reading.log", "id", json!({"id": "x"})),
         ("reading.add", "id", json!({"id": "x"})),
-        ("txn.add_repeat", "id", json!({"id": "x"})),
+        ("transaction.add_repeat", "id", json!({"id": "x"})),
         ("rule.add", "id", json!({"id": "x"})),
         ("task.add", "id", json!({"id": "x"})),
-        ("touch.log", "id", json!({"id": "x"})),
-        ("txn.add", "id", json!({"id": "x"})),
+        ("touch.add", "id", json!({"id": "x"})),
+        ("transaction.add", "id", json!({"id": "x"})),
         ("workout.log", "id", json!({"id": "x"})),
         ("locker.add_item", "id", json!({"id": "x"})),
     ];
@@ -76,7 +76,7 @@ fn every_caller_minted_create_id_refuses_as_a_sentence() {
     let schema_refusal = run(
         &scratch.vault,
         &registry,
-        "note.create",
+        "note.add",
         json!({"id": valid_id}),
     );
     assert_eq!(schema_refusal.status, CommandStatus::Failed);
@@ -90,7 +90,7 @@ fn measurement_log_keeps_its_composite_day_metric_id() {
     let outcome = run(
         &scratch.vault,
         &registry,
-        "measurement.log",
+        "measurement.add",
         json!({"id": "2026-03-04:steps", "value": 70.0}),
     );
 

@@ -376,7 +376,7 @@ fn a_chat_is_no_link_end_no_title_target_and_takes_no_tag() {
         0
     );
     let note = w.ok(
-        "note.create",
+        "note.add",
         json!({ "title": "N", "body": "see [[Weekend plans]]" }),
     )["id"]
         .as_str()
@@ -1317,7 +1317,7 @@ fn a_revised_turn_keeps_the_thumbnail_of_the_version_it_came_after() {
 #[test]
 fn a_change_the_assistant_makes_is_the_assistants_in_history() {
     let w = world("chat_actor");
-    let note = w.ok("note.create", json!({ "title": "One", "body": "b" }))["id"]
+    let note = w.ok("note.add", json!({ "title": "One", "body": "b" }))["id"]
         .as_str()
         .unwrap()
         .to_owned();

@@ -660,7 +660,13 @@ pub const KINDS: &[KindDecl] = &[
         Trash::Listed("docs.trash"),
     )
     .sits_in(&[
-        "folder", "txn", "event", "workout", "note", "task", "person",
+        "folder",
+        "transaction",
+        "event",
+        "workout",
+        "note",
+        "task",
+        "person",
     ])
     .footers(&[
         Footer::Linked,

@@ -30,16 +30,16 @@ fn container_target<'a>(
 ) -> Option<ContainerTarget<'a>> {
     if !matches!(
         sel.table.as_str(),
-        "lists" | "albums" | "folders" | "notebooks"
+        "task_list" | "album" | "folder" | "notebook"
     ) || sel.group_by.is_some()
     {
         return None;
     }
     let suffix = match sel.table.as_str() {
-        "lists" => " list",
-        "albums" => " album",
-        "folders" => " folder",
-        "notebooks" => " notebook",
+        "task_list" => " list",
+        "album" => " album",
+        "folder" => " folder",
+        "notebook" => " notebook",
         _ => "",
     };
     match sel.filter.as_ref()? {
@@ -59,7 +59,7 @@ fn container_target<'a>(
 
 fn listed(name: &str, door: &dyn VaultDoor, state: &SessionState, tz: &str) -> Option<CeixHit> {
     let plan = ReadPlan {
-        kind: "list".to_owned(),
+        kind: "task_list".to_owned(),
         filters: BTreeMap::from([("query".to_owned(), SlotValue::Text(name.to_owned()))]),
         page: Some(CARD_CAP as u32),
         ..Default::default()
@@ -70,7 +70,7 @@ fn listed(name: &str, door: &dyn VaultDoor, state: &SessionState, tz: &str) -> O
         .into_iter()
         .find(|c| titled(&c.title, name))
         .map(|c| CeixHit {
-            kind: "list".to_owned(),
+            kind: "task_list".to_owned(),
             entity_id: c.id,
             title: c.title,
             exact: false,
@@ -83,7 +83,7 @@ fn open_under(id: &str) -> ReadPlan {
         kind: "task".to_owned(),
         filters: BTreeMap::from([
             ("status".to_owned(), SlotValue::Enum("open".to_owned())),
-            ("parent".to_owned(), SlotValue::Text(id.to_owned())),
+            ("parent_id".to_owned(), SlotValue::Text(id.to_owned())),
         ]),
         page: Some(CARD_CAP as u32),
         ..Default::default()
@@ -104,11 +104,11 @@ impl TurnEngine {
     ) -> Option<TurnOutcome> {
         let target = container_target(sel, ground_matches)?;
         let counting = sel.columns.contains(&SelectItem::CountStar);
-        if sel.table != "lists" {
+        if sel.table != "task_list" {
             let (child_kind, container_kind, filter_key) = match sel.table.as_str() {
-                "albums" => ("photo", "album", "in_album"),
-                "folders" => ("document", "folder", "in_folder"),
-                "notebooks" => ("note", "notebook", "in_notebook"),
+                "album" => ("photo", "album", "album_id"),
+                "folder" => ("document", "folder", "folder_id"),
+                "notebook" => ("note", "notebook", "notebook_id"),
                 _ => return None,
             };
             let (key, val, header) = match target {
@@ -118,9 +118,9 @@ impl TurnEngine {
                     (filter_key, m.entity_id.clone(), m.title.clone())
                 }
                 ContainerTarget::Match(m)
-                    if sel.table == "albums" && m.kind == "place" && !m.entity_id.is_empty() =>
+                    if sel.table == "album" && m.kind == "place" && !m.entity_id.is_empty() =>
                 {
-                    ("at_place", m.entity_id.clone(), m.title.clone())
+                    ("place_id", m.entity_id.clone(), m.title.clone())
                 }
                 ContainerTarget::Match(m) => {
                     let hit = door
@@ -169,9 +169,7 @@ impl TurnEngine {
                 })
         };
         let container = match target {
-            ContainerTarget::Match(m)
-                if matches!(m.kind.as_str(), "list" | "task_list") && !m.entity_id.is_empty() =>
-            {
+            ContainerTarget::Match(m) if m.kind == "task_list" && !m.entity_id.is_empty() => {
                 Some((
                     CeixHit {
                         kind: m.kind.clone(),
@@ -204,7 +202,7 @@ impl TurnEngine {
                 *executed_query = Some(sel.to_string());
                 return Some(self.run_note_list(&note, counting, door, state, tz, on_event));
             }
-            _ => find("list")
+            _ => find("task_list")
                 .or_else(|| listed(name, door, state, tz))
                 .map(|hit| (hit, false))
                 .or_else(|| find("task").map(|hit| (hit, true))),

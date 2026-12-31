@@ -1,206 +1,105 @@
-//! `cargo xtask assist-drift`: compare the live assistant runtime hashes
-//! (`centraid_assist::manifest::{PROTOCOL_HASH, CATALOG_HASH}`) against the committed
-//! unified bundle manifest (`crates/assist/model.json`).
-//!
-//! - Protocol mismatch is a hard error: the adapter/bundle cannot run against a changed
-//!   meta-protocol (`PROTOCOL_HASH`).
-//! - Catalog drift with a pinned adapter is informational by default (the v0 meta-LoRA is
-//!   cadence-agnostic and handles schema mutations zero-retrain) and fails only under `--strict`.
-//! - When no adapter is pinned (`current.adapter == null`), reports zero-shot status cleanly.
-
 use std::path::Path;
 
-use anyhow::{Context, Result, bail};
-use centraid_assist::bundle::ModelManifest;
-use centraid_assist::manifest::{CATALOG_HASH, PROTOCOL_HASH};
+use anyhow::{Context, Result, ensure};
+use centraid_assist::bundle::{self, ModelManifest};
+use centraid_assist::manifest::compiled_manifest;
 
-const RECORD: &str = "crates/assist/model.json";
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DriftStatus {
-    ZeroShot,
-    TrainedMatch {
-        dataset_tag: String,
-    },
-    TrainedDrifted {
-        dataset_tag: String,
-        trained_catalog_hash: String,
-    },
-}
-
-pub fn evaluate(
-    manifest: &ModelManifest,
-    live_protocol: &str,
-    live_catalog: &str,
-) -> Result<DriftStatus> {
-    if manifest.current.protocol_hash != live_protocol {
-        bail!(
-            "protocol_hash mismatch: model.json has {}, runtime has {live_protocol}",
-            manifest.current.protocol_hash
-        );
-    }
+fn report(manifest: &ModelManifest, catalog: &str, strict: bool) -> Result<String> {
+    let problems = bundle::problems(&manifest.current);
+    ensure!(problems.is_empty(), "{}", problems.join("\n"));
     let Some(adapter) = &manifest.current.adapter else {
-        return Ok(DriftStatus::ZeroShot);
+        return Ok("No adapter pinned".into());
     };
-    if adapter.protocol_hash != live_protocol {
-        bail!(
-            "adapter protocol_hash mismatch: adapter has {}, runtime has {live_protocol}",
-            adapter.protocol_hash
-        );
+    let dataset = &adapter.dataset_tag;
+    let trained = &adapter.trained_catalog_hash;
+    if trained == catalog {
+        return Ok(format!("{dataset} matches the active catalogue"));
     }
-    if adapter.base_sha256 != manifest.current.base.sha256 {
-        bail!(
-            "adapter base_sha256 mismatch: adapter trained on {}, current base is {}",
-            adapter.base_sha256,
-            manifest.current.base.sha256
-        );
-    }
-    if adapter.trained_catalog_hash == live_catalog {
-        Ok(DriftStatus::TrainedMatch {
-            dataset_tag: adapter.dataset_tag.clone(),
-        })
-    } else {
-        Ok(DriftStatus::TrainedDrifted {
-            dataset_tag: adapter.dataset_tag.clone(),
-            trained_catalog_hash: adapter.trained_catalog_hash.clone(),
-        })
-    }
+    let difference = format!("{dataset} trained on {trained}, active catalogue is {catalog}");
+    ensure!(!strict, "{difference}");
+    Ok(difference)
 }
 
 pub fn run(root: &Path, strict: bool) -> Result<()> {
-    let path = root.join(RECORD);
-    let raw = std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
-    let manifest: ModelManifest =
-        serde_json::from_str(&raw).with_context(|| format!("parse {}", path.display()))?;
-
-    println!("assist-drift: live protocol_hash = {PROTOCOL_HASH}");
-    println!("assist-drift: live catalog_hash  = {CATALOG_HASH}");
+    let path = root.join("crates/assist/model.json");
+    let manifest = serde_json::from_slice(
+        &std::fs::read(&path).with_context(|| format!("read {}", path.display()))?,
+    )
+    .with_context(|| format!("parse {}", path.display()))?;
+    let catalog = compiled_manifest();
     println!(
-        "assist-drift: base = {} ({} bytes)",
-        manifest.current.base.file_name, manifest.current.base.bytes
+        "{} reads, {} writes, {} guides",
+        catalog.reads.len(),
+        catalog.actions.len(),
+        catalog.guides.len()
     );
-    println!(
-        "assist-drift: mmproj = {} ({} bytes)",
-        manifest.current.mmproj.file_name, manifest.current.mmproj.bytes
-    );
-
-    match evaluate(&manifest, PROTOCOL_HASH, CATALOG_HASH)? {
-        DriftStatus::ZeroShot => {
-            println!("assist-drift: status = zero-shot (no adapter pinned; base + mmproj active)");
-            Ok(())
-        }
-        DriftStatus::TrainedMatch { dataset_tag } => {
-            println!(
-                "assist-drift: status = trained (catalog_hash matches, dataset={dataset_tag})"
-            );
-            Ok(())
-        }
-        DriftStatus::TrainedDrifted {
-            dataset_tag,
-            trained_catalog_hash,
-        } => {
-            println!(
-                "assist-drift: status = drifted (adapter trained on {trained_catalog_hash}, dataset={dataset_tag}; zero-retrain meta-LoRA active)"
-            );
-            if strict {
-                bail!("catalog_hash drifted from adapter lineage (--strict)");
-            }
-            Ok(())
-        }
-    }
+    println!("{}", report(&manifest, &catalog.catalog_hash, strict)?);
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use centraid_assist::bundle::{AdapterLineage, AssetPin, BundleSpec};
-
     use super::*;
+    use centraid_assist::bundle::{AdapterEval, AdapterLineage};
 
-    fn sample_manifest(adapter: Option<AdapterLineage>) -> ModelManifest {
-        ModelManifest {
-            current: BundleSpec {
-                protocol_hash: "p".repeat(64),
-                base: AssetPin {
-                    url: format!(
-                        "https://huggingface.co/a/b/resolve/{}/b.gguf",
-                        "1".repeat(40)
-                    ),
-                    file_name: "b.gguf".to_owned(),
-                    sha256: "b".repeat(64),
-                    bytes: 100,
-                    special_tokens: vec!["<|im_start|>".to_owned()],
-                    special_tokens_source: Some("file".to_owned()),
-                },
-                mmproj: AssetPin {
-                    url: format!(
-                        "https://huggingface.co/a/b/resolve/{}/m.gguf",
-                        "1".repeat(40)
-                    ),
-                    file_name: "m.gguf".to_owned(),
-                    sha256: "m".repeat(64),
-                    bytes: 50,
-                    special_tokens: Vec::new(),
-                    special_tokens_source: None,
-                },
-                adapter,
-            },
-            compatible: Vec::new(),
-        }
-    }
-
-    fn sample_adapter(catalog_hash: &str) -> AdapterLineage {
-        AdapterLineage {
-            asset: AssetPin {
-                url: format!(
-                    "https://huggingface.co/a/b/resolve/{}/a.gguf",
-                    "2".repeat(40)
-                ),
-                file_name: "a.gguf".to_owned(),
-                sha256: "a".repeat(64),
-                bytes: 20,
-                special_tokens: Vec::new(),
-                special_tokens_source: None,
-            },
+    fn sample_manifest(hash: Option<&str>) -> ModelManifest {
+        let mut manifest = bundle::manifest().clone();
+        let current = &mut manifest.current;
+        current.adapter = hash.map(|hash| AdapterLineage {
+            asset: current.base.clone(),
             dataset_tag: "assist-data@v0".to_owned(),
             dataset_sha256: "d".repeat(64),
             heldout_tag: "assist-heldout@v0".to_owned(),
-            trained_catalog_hash: catalog_hash.to_owned(),
-            protocol_hash: "p".repeat(64),
-            base_sha256: "b".repeat(64),
+            trained_catalog_hash: hash.to_owned(),
+            protocol_hash: current.protocol_hash.clone(),
+            base_sha256: current.base.sha256.clone(),
             git_commit: "c".repeat(40),
             seed: 42,
-            eval: None,
-        }
+            eval: Some(AdapterEval {
+                id_em: 0.9,
+                unseen_em: 0.8,
+                schema_mutation_em: 0.7,
+            }),
+        });
+        manifest
     }
 
     #[test]
     fn reports_zero_shot_trained_and_drifted_cleanly() {
-        let p = "p".repeat(64);
-        let c = "c".repeat(64);
+        let current = "c".repeat(64);
         let old = "0".repeat(64);
-
         assert_eq!(
-            evaluate(&sample_manifest(None), &p, &c).unwrap(),
-            DriftStatus::ZeroShot
+            report(&sample_manifest(None), &current, false).unwrap(),
+            "No adapter pinned"
         );
         assert_eq!(
-            evaluate(&sample_manifest(Some(sample_adapter(&c))), &p, &c).unwrap(),
-            DriftStatus::TrainedMatch {
-                dataset_tag: "assist-data@v0".to_owned()
-            }
+            report(&sample_manifest(Some(&current)), &current, true).unwrap(),
+            "assist-data@v0 matches the active catalogue"
         );
+        let drifted = sample_manifest(Some(&old));
         assert_eq!(
-            evaluate(&sample_manifest(Some(sample_adapter(&old))), &p, &c).unwrap(),
-            DriftStatus::TrainedDrifted {
-                dataset_tag: "assist-data@v0".to_owned(),
-                trained_catalog_hash: old,
-            }
+            report(&drifted, &current, false).unwrap(),
+            format!("assist-data@v0 trained on {old}, active catalogue is {current}")
         );
+        assert!(report(&drifted, &current, true).is_err());
     }
 
     #[test]
     fn refuses_protocol_mismatch() {
-        let m = sample_manifest(None);
-        assert!(evaluate(&m, &"9".repeat(64), &"c".repeat(64)).is_err());
+        let current = "c".repeat(64);
+        let mut manifest = sample_manifest(None);
+        manifest.current.protocol_hash = "9".repeat(64);
+        assert!(report(&manifest, &current, false).is_err());
+        let mut manifest = sample_manifest(Some(&current));
+        manifest.current.adapter.as_mut().unwrap().protocol_hash = "9".repeat(64);
+        assert!(report(&manifest, &current, false).is_err());
+    }
+
+    #[test]
+    fn a_matching_catalogue_cannot_hide_an_incompatible_base() {
+        let current = "c".repeat(64);
+        let mut manifest = sample_manifest(Some(&current));
+        manifest.current.adapter.as_mut().unwrap().base_sha256 = "0".repeat(64);
+        assert!(report(&manifest, &current, false).is_err());
     }
 }

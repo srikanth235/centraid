@@ -295,6 +295,8 @@ catalog! {
     plain reply_photo_many = ("photos", "photos");
     plain reply_person_one = ("person", "person");
     plain reply_person_many = ("people", "people");
+    plain reply_category_one = ("category", "category");
+    plain reply_category_many = ("categories", "categories");
     plain reply_payment_one = ("payment", "payment");
     plain reply_payment_many = ("payments", "payments");
     plain reply_workout_one = ("workout", "workout");

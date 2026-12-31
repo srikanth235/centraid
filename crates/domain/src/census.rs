@@ -6,7 +6,8 @@
 use crate::action::{ActionDecl, Chat, Confirm, Handoff, Inverse, Scope, Target};
 
 /// The columns, in order.
-pub const HEADER: &str = "action,kind,verb,qualifier,command,target,here,inverse,confirm,chat";
+pub const HEADER: &str =
+    "action,kind,verb,qualifier,command,target,here,inverse,confirm,planner,chat";
 
 fn confirm(class: Confirm) -> &'static str {
     match class {
@@ -67,6 +68,11 @@ pub fn row(action: &ActionDecl) -> String {
         here.join(" "),
         inverse,
         confirm(action.confirm).to_owned(),
+        match action.planner {
+            crate::action::Planner::Write => "write",
+            crate::action::Planner::InApp => "in_app",
+        }
+        .to_owned(),
         chat,
     ]
     .join(",")

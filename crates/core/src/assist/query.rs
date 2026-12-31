@@ -18,14 +18,16 @@ use super::listing::{self, Listing, ROW_CAP};
 
 use centraid_vault::rusqlite::{Connection, OptionalExtension, params_from_iter, types::Value};
 
-pub(super) fn minor_value(number: &str, exponent: u8) -> Result<i64, String> {
-    compile::minor_value(number, exponent).map_err(|e| e.0)
-}
-
 fn one<R: 'static>(conn: &Connection, read: &Read<R>, args: &Args) -> Result<Option<R>, String> {
     run_on(conn, read, args)
         .map(|answer| answer.rows.into_iter().next())
         .map_err(|e| e.to_string())
+}
+
+fn stored_kind(kind: &str) -> Option<&'static ChatKind> {
+    centraid_domain::chat::KINDS
+        .iter()
+        .find(|k| k.id == kind && k.id != "locker_item")
 }
 
 fn catalog(kind: &str) -> Result<&'static ChatKind, String> {
@@ -300,7 +302,7 @@ fn is_outflow_pred(kind: &ChatKind, pred: &Predicate) -> bool {
         && pred
             .fields
             .iter()
-            .any(|f| f.name == "flow" && f.value == "outflow")
+            .any(|f| f.name == "flow" && f.value == "out")
 }
 
 fn apply_reconnect_filter(
@@ -314,10 +316,10 @@ fn apply_reconnect_filter(
         && pred
             .fields
             .iter()
-            .any(|f| f.name == "due_reconnect" && f.value == "true")
+            .any(|f| f.name == "reconnect" && f.value == "true")
     {
         let ids = overdue_reconnect_ids(conn, tz, now_ms)?;
-        pred.fields.retain(|f| f.name != "due_reconnect");
+        pred.fields.retain(|f| f.name != "reconnect");
         pred.only = Some(ids);
     }
     Ok(())
@@ -390,10 +392,10 @@ fn parse_sort(q: &ReadPlan) -> Option<compile::Sort> {
         "amount_asc" => Some(compile::Sort::AmountAsc),
         "value_desc" => Some(compile::Sort::ValueDesc),
         "value_asc" => Some(compile::Sort::ValueAsc),
-        "moving_desc" => Some(compile::Sort::MovingDesc),
-        "moving_asc" => Some(compile::Sort::MovingAsc),
-        "distance_desc" => Some(compile::Sort::DistanceDesc),
-        "distance_asc" => Some(compile::Sort::DistanceAsc),
+        "moving_s_desc" => Some(compile::Sort::MovingDesc),
+        "moving_s_asc" => Some(compile::Sort::MovingAsc),
+        "distance_m_desc" => Some(compile::Sort::DistanceDesc),
+        "distance_m_asc" => Some(compile::Sort::DistanceAsc),
         "due_asc" => Some(compile::Sort::DueAsc),
         "due_desc" => Some(compile::Sort::DueDesc),
         "priority" => Some(compile::Sort::PriorityFirst),
@@ -559,7 +561,7 @@ fn widen_empty_money_search(
         }))
     };
     let named = |name: &str| pred.fields.iter().position(|f| f.name == name);
-    if let (Some(at), None) = (named("category"), named("query"))
+    if let (Some(at), None) = (named("category_id"), named("query"))
         && unknown_taxonomy_summary(conn, "transaction", pred).is_some()
     {
         let mut titled = pred.clone();
@@ -568,7 +570,7 @@ fn widen_empty_money_search(
             return Ok(Some(found));
         }
     }
-    let Some(at) = named("query").or_else(|| named("category")) else {
+    let Some(at) = named("query").or_else(|| named("category_id")) else {
         return Ok(None);
     };
     let term = pred.fields[at].value.trim().to_owned();
@@ -607,7 +609,7 @@ struct Found {
 fn resolve_category_filters(conn: &Connection, pred: &mut Predicate) {
     if pred.kind == "transaction" {
         for filter in &mut pred.fields {
-            if filter.name != "category" {
+            if filter.name != "category_id" {
                 continue;
             }
             let trimmed = filter.value.trim();
@@ -647,7 +649,7 @@ fn find(conn: &Connection, mut pred: Predicate, tz: &str) -> Result<Found, Strin
     let matched = compile::matched(&compiled).map_err(|e| e.0)?;
     let listing = match matched.kind().id {
         "event" => listing::events(conn, &compiled, tz)?,
-        "task" if pred.fields.iter().any(|f| f.name == "parent") => {
+        "task" if pred.fields.iter().any(|f| f.name == "parent_id") => {
             Some(listing::children(conn, &compiled)?)
         }
         _ => None,
@@ -679,14 +681,22 @@ fn is_date_filter(name: &str) -> bool {
         .unwrap_or(name);
     matches!(
         base,
-        "start" | "date" | "due" | "created" | "updated" | "posted" | "taken" | "day" | "upcoming"
+        "starts"
+            | "date"
+            | "due"
+            | "created_at"
+            | "updated_at"
+            | "posted_on"
+            | "taken_at"
+            | "day"
+            | "upcoming"
     )
 }
 
 /// A words search that found nothing is tried again on the words that do match something. Dates
 /// stay as asked, and a search emptied by its dates is not widened.
 fn widen_words(conn: &Connection, pred: &Predicate, tz: &str) -> Result<Option<Found>, String> {
-    if matches!(pred.kind.as_str(), "transaction" | "daily_figure") {
+    if matches!(pred.kind.as_str(), "transaction" | "measurement") {
         return Ok(None);
     }
     let Some(at) = pred
@@ -841,7 +851,7 @@ fn event_aggregate(
             None,
         )));
     }
-    if q.agg_field.as_deref() != Some("duration") {
+    if q.agg_field.as_deref() != Some("duration_min") {
         return Ok(None);
     }
     let timed: Vec<(&listing::Row, i64)> = listing
@@ -1151,17 +1161,17 @@ fn bound_value(
             .and_then(Quantity::date_from_prefix)
     };
     let qty = match (kind.id, col) {
-        ("document", "expires") => one(conn, &docs::BY_ID, &Args::new().text("id", &id_str))?
+        ("document", "expires_on") => one(conn, &docs::BY_ID, &Args::new().text("id", &id_str))?
             .and_then(|d| d.expires_on)
             .and_then(|raw| local_date(&raw)),
-        ("document", "created") => one(conn, &docs::BY_ID, &Args::new().text("id", &id_str))?
+        ("document", "created_at") => one(conn, &docs::BY_ID, &Args::new().text("id", &id_str))?
             .and_then(|d| local_date(&d.created_at)),
-        ("note", "created") => one(
+        ("note", "created_at") => one(
             conn,
             &centraid_domain::apps::notes::BY_ID,
             &Args::new().text("id", &id_str),
         )?
-        .and_then(|n| local_date(&n.updated_at).or_else(|| local_date(&n.created_at))),
+        .and_then(|n| local_date(&n.created_at)),
         ("task", "due") => one(conn, &reminders::BY_ID, &Args::new().text("id", &id_str))?
             .and_then(|t| t.due)
             .and_then(|raw| local_date(&raw)),
@@ -1175,13 +1185,13 @@ fn bound_value(
                 event => event.and_then(|e| local_date(&e.starts)),
             }
         }
-        ("workout", "start") => one(
+        ("workout", "starts") => one(
             conn,
             &health::WORKOUT_BY_ID,
             &Args::new().text("id", &id_str),
         )?
         .and_then(|w| Quantity::date_from_prefix(&w.starts)),
-        ("workout", "distance") => one(
+        ("workout", "distance_m") => one(
             conn,
             &health::WORKOUT_BY_ID,
             &Args::new().text("id", &id_str),
@@ -1192,7 +1202,7 @@ fn bound_value(
             value,
             unit: DimUnit::M,
         }),
-        ("workout", "moving") => one(
+        ("workout", "moving_s") => one(
             conn,
             &health::WORKOUT_BY_ID,
             &Args::new().text("id", &id_str),
@@ -1217,7 +1227,7 @@ fn bound_value(
                 currency: txn.currency,
             })
         }
-        ("daily_figure", "value") => {
+        ("measurement", "value") => {
             if let Some(reading) = one(
                 conn,
                 &health::READING_BY_ID,
@@ -1468,7 +1478,7 @@ fn read_totals(
             } else {
                 None
             };
-            let display_title = if kind.id == "daily_figure" {
+            let display_title = if kind.id == "measurement" {
                 said.and_then(|s| s.day_label(s.local_iso(&title)?.get(..10)?))
                     .unwrap_or(title)
             } else {
@@ -1737,7 +1747,7 @@ fn query_rows(
             });
         }
         if let Some(group_col) = q.group_by.as_deref()
-            && matches!(group_col, "category" | "account" | "title" | "month")
+            && matches!(group_col, "category_id" | "account_id" | "title" | "month")
             && kind.id == "transaction"
             && op == "sum"
         {
@@ -1785,7 +1795,7 @@ fn query_rows(
             });
         }
         if let Some(group_col) = q.group_by.as_deref()
-            && matches!(group_col, "category" | "account" | "title" | "month")
+            && matches!(group_col, "category_id" | "account_id" | "title" | "month")
             && kind.id == "transaction"
             && op == "count"
         {
@@ -2022,7 +2032,7 @@ fn hit(
     fact: String,
     said: Option<&super::said::Said>,
 ) -> Hit {
-    let (title, words) = if kind.id == "daily_figure" {
+    let (title, words) = if kind.id == "measurement" {
         (
             super::said::Said::human_metric_title(raw_title),
             said.map(|s| s.daily_figure(raw_title, &fact))
@@ -2039,11 +2049,7 @@ fn hit(
     } else {
         compact_meta(&words)
     };
-    let subtitle = if kind.id == "note" {
-        strip_wiki_links(&fact)
-    } else {
-        fact
-    };
+    let subtitle = card_subtitle(kind, fact);
     let id_str = if compile::key_is_id(kind) {
         centraid_vault::id::format_id_bytes(id).unwrap_or_default()
     } else {
@@ -2239,6 +2245,14 @@ fn fetch_page_cards(
     let has_more = if back { !hits.is_empty() } else { extra };
     let cards = hits.into_iter().map(|h| h.card).collect();
     Ok((cards, has_more, next_page_count))
+}
+
+fn card_subtitle(kind: &ChatKind, fact: String) -> String {
+    match kind.id {
+        "transaction" | "budget" => super::said::money_subtitle(&fact),
+        "note" => strip_wiki_links(&fact),
+        _ => fact,
+    }
 }
 
 fn facts_of(kind: &ChatKind, stored: Option<String>) -> String {
@@ -2665,7 +2679,7 @@ fn unknown_taxonomy_summary(conn: &Connection, kind_id: &str, pred: &Predicate) 
         }
     };
     if kind_id == "transaction"
-        && let Some(cat) = pred.fields.iter().find(|f| f.name == "category")
+        && let Some(cat) = pred.fields.iter().find(|f| f.name == "category_id")
         && centraid_vault::id::parse_uuid_bytes(cat.value.trim()).is_none()
         && !cat.value.trim().starts_with("category:")
         && let Some(msg) = check_missing("category", &cat.value, "category")
@@ -3486,21 +3500,21 @@ pub(super) fn trashed_match(
         return Ok(None);
     };
     let trash_read = match k.id {
-        "task" | "list" => &centraid_domain::apps::reminders::TRASH,
+        "task" | "task_list" => &centraid_domain::apps::reminders::TRASH,
         "note" | "notebook" => &centraid_domain::apps::notes::TRASH,
         "document" | "folder" => &centraid_domain::apps::docs::TRASH,
         "event" | "calendar" => &centraid_domain::apps::calendar::TRASH,
         "person" => &centraid_domain::apps::people::TRASH,
         "photo" | "album" | "place" => &centraid_domain::apps::photos::TRASH,
         "account" | "transaction" => &centraid_domain::apps::money::TRASH,
-        "workout" | "daily_figure" => &centraid_domain::apps::health::TRASH,
+        "workout" | "measurement" => &centraid_domain::apps::health::TRASH,
         _ => return Ok(None),
     };
     let ans = run_on(conn, trash_read, &Args::new()).map_err(|e| e.to_string())?;
     for row in ans.rows {
         let title_low = row.title.trim().to_ascii_lowercase();
         if !title_low.is_empty()
-            && (row.kind == k.entity || row.kind == k.id)
+            && row.kind == k.id
             && (title_low.contains(&needle)
                 || (title_low.chars().count() >= 3 && contains_whole_phrase(&needle, &title_low)))
         {
@@ -3521,7 +3535,7 @@ pub(super) fn trusted_card(
         .map_err(|e| e.to_string())?
         .query_row(params_from_iter(values(&card.binds)), |r| {
             Ok(Card::new(kind.app, kind.id, id, r.get::<_, String>(0)?)
-                .subtitle(facts_of(kind, r.get(1)?)))
+                .subtitle(card_subtitle(kind, facts_of(kind, r.get(1)?))))
         })
         .optional()
         .map_err(|e| e.to_string())
@@ -3534,7 +3548,7 @@ pub(super) fn normalize_entity_kind(kind: &str) -> Option<String> {
     if matches!(kind, "place" | "touch" | "calendar") {
         return Some(kind.to_owned());
     }
-    catalog(kind).ok().map(|cat| cat.id.to_owned())
+    stored_kind(kind).map(|cat| cat.id.to_owned())
 }
 
 pub(super) fn trusted_entity(conn: &Connection, id: &str) -> Result<Option<EntityHandle>, String> {
@@ -3604,20 +3618,12 @@ pub(super) fn resolve_mentions(
         .iter()
         .map(|k| k.as_str())
         .filter(|s| {
-            catalog(s).is_ok_and(|k| {
-                allowed_kinds.is_empty()
-                    || allowed_kinds.contains(s)
-                    || allowed_kinds.contains(&k.id)
-            })
+            stored_kind(s)
+                .is_some_and(|k| allowed_kinds.is_empty() || allowed_kinds.contains(&k.id))
         })
         .map(str::to_owned)
         .collect();
-    let wants_kind = |k: &str| {
-        allowed_kinds.is_empty()
-            || allowed_kinds.contains(&k)
-            || (k == "task_list" && allowed_kinds.contains(&"list"))
-            || (k == "transaction" && allowed_kinds.contains(&"txn"))
-    };
+    let wants_kind = |k: &str| allowed_kinds.is_empty() || allowed_kinds.contains(&k);
     let wants_category = wants_kind("category");
     let wants_grouping_fallback =
         wants_kind("album") || wants_kind("notebook") || wants_kind("task_list");
@@ -3693,7 +3699,7 @@ pub(super) fn resolve_mentions(
             .filter(|t| !t.in_earlier_version)
             .enumerate()
         {
-            let Ok(cat_kind) = catalog(&t.entity) else {
+            let Some(cat_kind) = stored_kind(&t.entity) else {
                 continue;
             };
             let title_folded = centraid_ontology::text::fold_like_index(&t.title);
@@ -3873,6 +3879,16 @@ pub(super) fn resolve_mentions(
             });
         }
         hits.extend(text_hits(conn, candidates, &words, &seen)?);
+    }
+
+    if (wants_kind("note") || wants_kind("document")) && !surface_folded.is_empty() {
+        let title = surface.trim().to_owned();
+        let mut exact = named_chat_items(conn, &[title], false)?;
+        exact.retain(|h| wants_kind(&h.kind) && seen.insert(h.entity_id.clone()));
+        if !exact.is_empty() {
+            hits.splice(..0, exact);
+            hits.truncate(8);
+        }
     }
 
     let token_overlap_match = |title: &str| -> (bool, bool) {
@@ -4231,7 +4247,42 @@ fn is_generic_touch_title(title: &str) -> bool {
 const GENERIC_TOUCH_WORDS: &[&str] = &[
     "call", "called", "chat", "coffee", "meet", "lunch", "dinner",
 ];
-const PHRASE_ELIGIBLE_WORDS: &[&str] = &["list", "note", "file"];
+
+fn named_chat_items(
+    conn: &Connection,
+    titles: &[String],
+    trashed: bool,
+) -> Result<Vec<CeixHit>, String> {
+    if titles.is_empty() {
+        return Ok(Vec::new());
+    }
+    let q = compile::named_chat_items(titles, trashed);
+    let mut stmt = conn.prepare_cached(&q.sql).map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params_from_iter(values(&q.binds)), |r| {
+            Ok((
+                r.get::<_, Vec<u8>>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut hits = Vec::new();
+    for row in rows {
+        let (raw_id, ekind, title) = row.map_err(|e| e.to_string())?;
+        if let Some(kind) = normalize_entity_kind(&ekind) {
+            hits.push(CeixHit {
+                kind,
+                entity_id: centraid_vault::id::format_id_bytes(&raw_id)
+                    .map_err(|e| e.to_string())?,
+                title,
+                exact: true,
+                line: None,
+            });
+        }
+    }
+    Ok(hits)
+}
 
 pub(super) fn resolve_trashed_mentions(
     conn: &Connection,
@@ -4243,6 +4294,11 @@ pub(super) fn resolve_trashed_mentions(
     let surface_words = centraid_ontology::text::search_words(&cleaned);
     if surface_folded.is_empty() || surface_words.is_empty() {
         return Ok(Vec::new());
+    }
+    let mut named = named_chat_items(conn, std::slice::from_ref(&cleaned), true)?;
+    named.retain(|h| allowed_kinds.is_empty() || allowed_kinds.contains(&h.kind.as_str()));
+    if !named.is_empty() {
+        return Ok(named);
     }
     let trashed_q = compile::recent_trashed(200);
     let mut stmt = conn
@@ -4863,7 +4919,7 @@ pub(super) fn ground_matches(
         .filter(|k| {
             !matches!(k, centraid_vault::model::Kind::LockerItem)
                 && !k.as_str().starts_with("locker")
-                && catalog(k.as_str()).is_ok()
+                && stored_kind(k.as_str()).is_some()
         })
         .collect();
     if non_locker_kinds.is_empty() {
@@ -4895,11 +4951,12 @@ pub(super) fn ground_matches(
     if raw_tokens.is_empty() {
         return Ok(Vec::new());
     }
-    let extra_phrase_words: Vec<String> = all_cleaned_words
-        .iter()
-        .filter(|w| PHRASE_ELIGIBLE_WORDS.contains(&w.as_str()))
-        .cloned()
-        .collect();
+    let titles = (2..=4)
+        .flat_map(|len| all_cleaned_words.windows(len))
+        .filter(|window| window.iter().any(|word| raw_tokens.contains(word)))
+        .take(32)
+        .map(|window| window.join(" "))
+        .collect::<Vec<_>>();
 
     let words_idx = vault.words();
     let mut effective_tokens: Vec<(String, String)> =
@@ -5060,12 +5117,8 @@ pub(super) fn ground_matches(
                 || contains_whole_phrase(&cleaned_folded, &title_folded));
         let multi_exact_phrase = exact_phrase && title_words.len() >= 2;
         if multi_exact_phrase {
-            for tw in &title_words {
-                if PHRASE_ELIGIBLE_WORDS.contains(&tw.as_str()) {
-                    title_hit_origs.insert(tw.clone());
-                    overlap.insert(tw.clone());
-                }
-            }
+            title_hit_origs.extend(title_words.iter().cloned());
+            overlap.extend(title_words.iter().cloned());
         }
         let title_hits = title_hit_origs.len();
         if overlap.is_empty() {
@@ -5110,7 +5163,7 @@ pub(super) fn ground_matches(
             if t.in_earlier_version || t.entity.starts_with("locker") {
                 continue;
             }
-            let Ok(cat) = catalog(&t.entity) else {
+            let Some(cat) = stored_kind(&t.entity) else {
                 continue;
             };
             let title_words = centraid_ontology::text::search_index_words(&fold_quotes(&t.title));
@@ -5172,8 +5225,7 @@ pub(super) fn ground_matches(
         }
         Ok(())
     };
-    let request =
-        SearchRequest::across(search_kinds.clone(), query_words.join(" "), 32).any_words();
+    let request = SearchRequest::across(search_kinds, query_words.join(" "), 32).any_words();
     let answer = match search.query(&Principal::Owner, &request) {
         Ok(a) => Some(a),
         Err(centraid_search::SearchError::NoSearchableWords { .. }) => None,
@@ -5182,17 +5234,17 @@ pub(super) fn ground_matches(
     if let Some(targets) = answer.as_ref().and_then(|a| a.targets()) {
         collect_targets(targets)?;
     }
-    if !extra_phrase_words.is_empty() {
-        for tok in &raw_tokens {
-            for pw in &extra_phrase_words {
-                let phrase_req =
-                    SearchRequest::across(search_kinds.clone(), format!("{tok} {pw}"), 16);
-                if let Ok(a) = search.query(&Principal::Owner, &phrase_req)
-                    && let Some(targets) = a.targets()
-                {
-                    collect_targets(targets)?;
-                }
-            }
+    for hit in named_chat_items(conn, &titles, false)? {
+        if !raw_hits.iter().any(|h| h.entity_id == hit.entity_id) {
+            push_hit(
+                &mut raw_hits,
+                hit.kind,
+                hit.entity_id,
+                hit.title,
+                String::new(),
+                "",
+                false,
+            );
         }
     }
 
@@ -5519,6 +5571,18 @@ pub(super) fn ground_matches(
     }
 
     if has_trash_cue(user_text) {
+        let trash_titles: Vec<_> = raw_tokens.iter().chain(&titles).cloned().collect();
+        for hit in named_chat_items(conn, &trash_titles, true)? {
+            push_hit(
+                &mut raw_hits,
+                hit.kind,
+                hit.entity_id,
+                hit.title,
+                "in Trash".to_owned(),
+                "",
+                false,
+            );
+        }
         let trashed_q = compile::recent_trashed(200);
         let mut stmt = conn
             .prepare_cached(&trashed_q.sql)
@@ -5551,24 +5615,6 @@ pub(super) fn ground_matches(
                 false,
             );
         }
-        let query_surface = raw_tokens.join(" ");
-        for hit in resolve_trashed_mentions(conn, &query_surface, &[])? {
-            if !raw_hits.iter().any(|r| r.entity_id == hit.entity_id) {
-                raw_hits.push(RawHit {
-                    kind: hit.kind,
-                    entity_id: hit.entity_id,
-                    title: hit.title,
-                    detail: "in Trash".to_owned(),
-                    overlap: raw_tokens.iter().cloned().collect(),
-                    multi_exact_phrase: false,
-                    exact_phrase: hit.exact,
-                    title_hits: raw_tokens.len(),
-                    is_boosted_kind: false,
-                    scope_match: false,
-                    snippet_only: false,
-                });
-            }
-        }
     }
 
     raw_hits.sort_by(|a, b| {
@@ -5577,6 +5623,7 @@ pub(super) fn ground_matches(
             .then_with(|| b.overlap.len().cmp(&a.overlap.len()))
             .then_with(|| b.exact_phrase.cmp(&a.exact_phrase))
             .then_with(|| b.title_hits.cmp(&a.title_hits))
+            .then_with(|| (b.detail == "in Trash").cmp(&(a.detail == "in Trash")))
             .then_with(|| a.snippet_only.cmp(&b.snippet_only))
             .then_with(|| b.is_boosted_kind.cmp(&a.is_boosted_kind))
             .then_with(|| b.scope_match.cmp(&a.scope_match))
@@ -5588,13 +5635,11 @@ pub(super) fn ground_matches(
     let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
     let mut deduped = Vec::new();
     for h in raw_hits {
-        let key = if h.kind == "transaction" {
+        let key = if h.kind == "transaction" && h.detail != "in Trash" {
             (
                 h.kind.clone(),
                 centraid_ontology::text::fold_like_index(&fold_quotes(&h.title)),
             )
-        } else if h.kind == "list" {
-            ("task_list".to_owned(), h.entity_id.clone())
         } else {
             (h.kind.clone(), h.entity_id.clone())
         };
@@ -5729,7 +5774,7 @@ fn text_hits(
         .filter(|t| !t.in_earlier_version && !titled.contains(&t.id))
         .take(TEXT_CANDIDATES)
     {
-        let Ok(kind) = catalog(&target.entity) else {
+        let Some(kind) = stored_kind(&target.entity) else {
             continue;
         };
         let text = item_text(conn, kind.id, &target.id)?;
@@ -5887,7 +5932,7 @@ mod tests {
         let door = handle.assist_door();
 
         let add_note = vec![ActCall {
-            op: "note.create".to_owned(),
+            op: "note.add".to_owned(),
             slots: BTreeMap::from([
                 (
                     "title".to_owned(),
@@ -5933,13 +5978,11 @@ mod tests {
         };
 
         let add_txn = vec![ActCall {
-            op: "txn.add".to_owned(),
+            op: "transaction.add".to_owned(),
             slots: BTreeMap::from([
                 ("title".to_owned(), SlotValue::Text("Bistro".to_owned())),
-                (
-                    "amount_minor".to_owned(),
-                    SlotValue::Text("24.00 USD".to_owned()),
-                ),
+                ("amount".to_owned(), SlotValue::Text("24.00".to_owned())),
+                ("flow".to_owned(), SlotValue::Text("in".to_owned())),
                 (
                     "posted_on".to_owned(),
                     SlotValue::Text("2026-12-08".to_owned()),
@@ -5961,7 +6004,7 @@ mod tests {
                     within: None,
                     exclude: Vec::new(),
                     filters: BTreeMap::from([(
-                        "category".to_owned(),
+                        "category_id".to_owned(),
                         SlotValue::Text("restaurant".to_owned()),
                     )]),
                     aggregate: None,
@@ -5978,7 +6021,7 @@ mod tests {
                     within: None,
                     exclude: Vec::new(),
                     filters: BTreeMap::from([(
-                        "category".to_owned(),
+                        "category_id".to_owned(),
                         SlotValue::Text("restaurants".to_owned()),
                     )]),
                     aggregate: None,
@@ -6199,14 +6242,14 @@ mod tests {
         }
         handle
             .command(
-                "note.create",
+                "note.add",
                 &serde_json::json!({ "title": "Weekend ideas", "body": "Hike or museum" }),
                 "seed-note-weekend",
             )
             .expect("note weekend");
         handle
             .command(
-                "note.create",
+                "note.add",
                 &serde_json::json!({ "title": "Garden ideas", "body": "Plant tomatoes" }),
                 "seed-note-garden",
             )
@@ -6278,7 +6321,7 @@ mod tests {
 
         handle
             .command(
-                "event.propose",
+                "event.add",
                 &serde_json::json!({
                     "title": "Pickup",
                     "starts": "2026-12-15T15:30",
@@ -6290,7 +6333,7 @@ mod tests {
             .unwrap();
         handle
             .command(
-                "event.propose",
+                "event.add",
                 &serde_json::json!({
                     "title": "Lunch with Ana",
                     "starts": "2026-12-15T11:15",
@@ -6313,14 +6356,14 @@ mod tests {
             .unwrap();
         handle
             .command(
-                "measurement.log",
+                "measurement.add",
                 &serde_json::json!({"day": "2026-12-15", "metric": "sleep_min", "value": 435.0}),
                 "m-sleep",
             )
             .unwrap();
         handle
             .command(
-                "measurement.log",
+                "measurement.add",
                 &serde_json::json!({"day": "2026-12-15", "metric": "steps", "value": 4300.0}),
                 "m-steps",
             )
@@ -6391,7 +6434,7 @@ mod tests {
                     within: None,
                     exclude: Vec::new(),
                     filters: BTreeMap::from([(
-                        "start".to_owned(),
+                        "starts".to_owned(),
                         SlotValue::Text("2026-12-15".to_owned()),
                     )]),
                     aggregate: None,
@@ -6441,7 +6484,7 @@ mod tests {
         let df_res = door
             .execute_query(
                 &ReadPlan {
-                    kind: "daily_figure".to_owned(),
+                    kind: "measurement".to_owned(),
                     within: None,
                     exclude: Vec::new(),
                     filters: BTreeMap::new(),
@@ -6496,7 +6539,7 @@ mod tests {
             .unwrap();
         handle
             .command(
-                "event.propose",
+                "event.add",
                 &serde_json::json!({
                     "title": "Dentist",
                     "starts": "2026-12-16T17:30",
@@ -6553,10 +6596,10 @@ mod tests {
 
         handle
             .command(
-                "txn.add",
+                "transaction.add",
                 &serde_json::json!({
                     "account_id": hdfc,
-                    "amount_minor": -245000,
+                    "amount": "2450.00", "flow": "out",
                     "posted_on": "2026-12-10",
                     "title": "Nature's Basket"
                 }),
@@ -6565,10 +6608,10 @@ mod tests {
             .unwrap();
         handle
             .command(
-                "txn.add",
+                "transaction.add",
                 &serde_json::json!({
                     "account_id": amex,
-                    "amount_minor": -184000,
+                    "amount": "1840.00", "flow": "out",
                     "posted_on": "2026-12-12",
                     "title": "Third Wave Coffee"
                 }),
@@ -6577,10 +6620,10 @@ mod tests {
             .unwrap();
         handle
             .command(
-                "txn.add",
+                "transaction.add",
                 &serde_json::json!({
                     "account_id": amex,
-                    "amount_minor": -99900,
+                    "amount": "999.00", "flow": "out",
                     "posted_on": "2026-12-14",
                     "title": "Pending hotel hold",
                     "status": "pending"
@@ -6590,10 +6633,10 @@ mod tests {
             .unwrap();
         let tr_out = handle
             .command(
-                "txn.add",
+                "transaction.add",
                 &serde_json::json!({
                     "account_id": hdfc,
-                    "amount_minor": -2500000,
+                    "amount": "25000.00", "flow": "out",
                     "posted_on": "2026-12-15",
                     "title": "Amex payment"
                 }),
@@ -6606,10 +6649,10 @@ mod tests {
             .to_owned();
         let tr_in = handle
             .command(
-                "txn.add",
+                "transaction.add",
                 &serde_json::json!({
                     "account_id": amex,
-                    "amount_minor": 2500000,
+                    "amount": "25000.00", "flow": "in",
                     "posted_on": "2026-12-15",
                     "title": "Payment received"
                 }),
@@ -6622,7 +6665,7 @@ mod tests {
             .to_owned();
         handle
             .command(
-                "txn.link_transfer",
+                "transaction.link_transfer",
                 &serde_json::json!({ "id": tr_out, "other_id": tr_in }),
                 "txn-tr-link",
             )
@@ -6655,8 +6698,11 @@ mod tests {
             within: None,
             exclude: Vec::new(),
             filters: BTreeMap::from([
-                ("flow".to_owned(), SlotValue::Enum("outflow".to_owned())),
-                ("posted".to_owned(), SlotValue::Text("2026-12".to_owned())),
+                ("flow".to_owned(), SlotValue::Enum("out".to_owned())),
+                (
+                    "posted_on".to_owned(),
+                    SlotValue::Text("2026-12".to_owned()),
+                ),
             ]),
             aggregate: Some("sum".to_owned()),
             agg_field: Some("amount".to_owned()),
@@ -6693,7 +6739,7 @@ mod tests {
 
         handle
             .command(
-                "event.propose",
+                "event.add",
                 &serde_json::json!({
                     "title": "Yoga with Hana",
                     "starts": "2026-12-19T07:00",
@@ -6705,7 +6751,7 @@ mod tests {
             .unwrap();
         handle
             .command(
-                "event.propose",
+                "event.add",
                 &serde_json::json!({
                     "title": "Coffee with Leo",
                     "starts": "2026-12-19T16:30",
@@ -6717,7 +6763,7 @@ mod tests {
             .unwrap();
         handle
             .command(
-                "note.create",
+                "note.add",
                 &serde_json::json!({
                     "title": "Packing list",
                     "body": "- [ ] Rain jacket\n- [ ] Sunglasses"
@@ -6727,7 +6773,7 @@ mod tests {
             .unwrap();
         handle
             .command(
-                "note.create",
+                "note.add",
                 &serde_json::json!({
                     "title": "Trip plan",
                     "body": "Go to Lisbon on Saturday"
@@ -6762,7 +6808,7 @@ mod tests {
                     within: None,
                     exclude: Vec::new(),
                     filters: BTreeMap::from([(
-                        "start".to_owned(),
+                        "starts".to_owned(),
                         SlotValue::Text("2026-12-19T06:00..2026-12-19T12:00".to_owned()),
                     )]),
                     aggregate: None,
@@ -6799,7 +6845,7 @@ mod tests {
                     "title": "HDFC Savings",
                     "type": "savings",
                     "currency": "INR",
-                    "opening_minor": 10000000,
+                    "opening": "100000.00",
                     "opening_on": "2026-12-01"
                 }),
                 "acc-savings",
@@ -6808,10 +6854,10 @@ mod tests {
         let acc_id = acc_out.output["id"].as_str().unwrap().to_owned();
         handle
             .command(
-                "txn.add",
+                "transaction.add",
                 &serde_json::json!({
                     "title": "Swiggy",
-                    "amount_minor": -50000,
+                    "amount": "500.00", "flow": "out",
                     "posted_on": "2026-12-10",
                     "account_id": acc_id
                 }),
@@ -6830,7 +6876,7 @@ mod tests {
             .unwrap();
         let person_id = person_out.output["id"].as_str().unwrap().to_owned();
         let _ = handle.command(
-            "touch.log",
+            "touch.add",
             &serde_json::json!({
                 "person_id": person_id,
                 "kind": "call",
@@ -6841,7 +6887,7 @@ mod tests {
 
         handle
             .command(
-                "note.create",
+                "note.add",
                 &serde_json::json!({
                     "title": "Flights",
                     "body": "Booked via [[Lisbon trip|Lisbon itinerary]] and [[Passport]]."
@@ -6861,7 +6907,7 @@ mod tests {
                     within: None,
                     exclude: Vec::new(),
                     filters: BTreeMap::from([(
-                        "category".to_owned(),
+                        "category_id".to_owned(),
                         SlotValue::Text("Swiggy".to_owned()),
                     )]),
                     aggregate: None,
@@ -6886,7 +6932,7 @@ mod tests {
                     within: None,
                     exclude: Vec::new(),
                     filters: BTreeMap::from([(
-                        "category".to_owned(),
+                        "category_id".to_owned(),
                         SlotValue::Text("NoSuchPlace".to_owned()),
                     )]),
                     aggregate: None,
@@ -7003,14 +7049,14 @@ mod tests {
             .unwrap();
         handle
             .command(
-                "measurement.log",
+                "measurement.add",
                 &serde_json::json!({ "day": "2026-12-16", "metric": "steps", "value": 4300.0 }),
                 "m-steps-16",
             )
             .unwrap();
         handle
             .command(
-                "measurement.log",
+                "measurement.add",
                 &serde_json::json!({ "day": "2026-12-17", "metric": "steps", "value": 9100.0 }),
                 "m-steps-17",
             )
@@ -7055,7 +7101,7 @@ mod tests {
             .execute_scoped_query(
                 &ReadPlan {
                     kind: "workout".to_owned(),
-                    sort: Some("moving_desc".to_owned()),
+                    sort: Some("moving_s_desc".to_owned()),
                     limit: Some(1),
                     ..Default::default()
                 },
@@ -7069,7 +7115,7 @@ mod tests {
         let df_res = door
             .execute_scoped_query(
                 &ReadPlan {
-                    kind: "daily_figure".to_owned(),
+                    kind: "measurement".to_owned(),
                     filters: BTreeMap::from([(
                         "metric".to_owned(),
                         SlotValue::Enum("steps".to_owned()),
@@ -7090,11 +7136,11 @@ mod tests {
             .eval_binding(
                 &ReadPlan {
                     kind: "workout".to_owned(),
-                    sort: Some("moving_desc".to_owned()),
+                    sort: Some("moving_s_desc".to_owned()),
                     limit: Some(1),
                     ..Default::default()
                 },
-                Some("distance"),
+                Some("distance_m"),
                 &state,
                 "Asia/Kolkata",
             )
@@ -7107,7 +7153,7 @@ mod tests {
         let (steps_qty, _) = door
             .eval_binding(
                 &ReadPlan {
-                    kind: "daily_figure".to_owned(),
+                    kind: "measurement".to_owned(),
                     within: None,
                     exclude: Vec::new(),
                     filters: BTreeMap::from([(
@@ -7154,9 +7200,9 @@ mod tests {
             ("Gym", -199_900, "category:health.care"),
         ] {
             run(
-                "txn.add",
+                "transaction.add",
                 serde_json::json!({
-                    "title": title, "amount_minor": minor, "posted_on": "2026-11-12",
+                    "title": title, "amount": centraid_vault::commands::money::magnitude(minor, "USD"), "flow": centraid_vault::commands::money::flow(minor), "posted_on": "2026-11-12",
                     "account_id": account, "category_id": category
                 }),
                 title,
@@ -7202,8 +7248,8 @@ mod tests {
                 "transaction",
                 &[
                     ("query", term),
-                    ("flow", "outflow"),
-                    ("posted", "2026-11-01..2026-11-30"),
+                    ("flow", "out"),
+                    ("posted_on", "2026-11-01..2026-11-30"),
                 ],
                 Some(("sum", "amount")),
             )
@@ -7235,10 +7281,10 @@ mod tests {
                     filters: BTreeMap::from([
                         ("query".to_owned(), SlotValue::Text("petrol".to_owned())),
                         (
-                            "posted".to_owned(),
+                            "posted_on".to_owned(),
                             SlotValue::Text("2026-11-01..2026-11-30".to_owned()),
                         ),
-                        ("flow".to_owned(), SlotValue::Enum("outflow".to_owned())),
+                        ("flow".to_owned(), SlotValue::Enum("out".to_owned())),
                     ]),
                     aggregate: Some("sum".to_owned()),
                     agg_field: Some("amount".to_owned()),
@@ -7259,7 +7305,7 @@ mod tests {
 
         for op in ["sum", "min"] {
             let weight = ask(
-                "daily_figure",
+                "measurement",
                 &[("metric", "weight_kg")],
                 Some((op, "value")),
             );
@@ -7268,7 +7314,7 @@ mod tests {
             assert!(said.contains("21 Mar"), "{op}: {said}");
         }
         let early = ask(
-            "daily_figure",
+            "measurement",
             &[("metric", "weight_kg"), ("day", "2026-03-01..2026-03-07")],
             Some(("sum", "value")),
         );
@@ -7295,7 +7341,7 @@ mod tests {
         let titles: Vec<_> = ranked.cards.iter().map(|c| c.title.as_str()).collect();
         assert_eq!(titles, ["Renew visa", "File taxes", "Water plants"]);
 
-        let shown = ask("daily_figure", &[("metric", "weight_kg")], None);
+        let shown = ask("measurement", &[("metric", "weight_kg")], None);
         assert_eq!(shown.cards.len(), 2);
         assert!(shown.cards[0].meta.contains("72.4 kg"), "{:?}", shown.cards);
     }
@@ -7388,7 +7434,7 @@ mod tests {
         let steps_preview = door
             .dry_run_savepoint(
                 &[ActCall {
-                    op: "measurement.log".to_owned(),
+                    op: "measurement.add".to_owned(),
                     slots: BTreeMap::from([
                         ("metric".to_owned(), SlotValue::Text("steps".to_owned())),
                         ("value".to_owned(), SlotValue::Text("8100".to_owned())),
@@ -7427,10 +7473,10 @@ mod tests {
             "acc-p",
         );
         run(
-            "txn.add",
+            "transaction.add",
             serde_json::json!({
                 "title": "Nature's Basket",
-                "amount_minor": -240_000,
+                "amount": "2400.00", "flow": "out",
                 "posted_on": "2026-11-10",
                 "account_id": account,
                 "category_id": "category:food.groceries"
@@ -7438,10 +7484,10 @@ mod tests {
             "nb-1",
         );
         run(
-            "txn.add",
+            "transaction.add",
             serde_json::json!({
                 "title": "Nature's Basket",
-                "amount_minor": -300_000,
+                "amount": "3000.00", "flow": "out",
                 "posted_on": "2026-11-15",
                 "account_id": account,
                 "category_id": "category:food.groceries"
@@ -7449,10 +7495,10 @@ mod tests {
             "nb-2",
         );
         run(
-            "txn.add",
+            "transaction.add",
             serde_json::json!({
                 "title": "Rent",
-                "amount_minor": -3_200_000,
+                "amount": "32000.00", "flow": "out",
                 "posted_on": "2026-11-01",
                 "account_id": account,
                 "category_id": "category:housing.rent"
@@ -7460,10 +7506,10 @@ mod tests {
             "rent-1",
         );
         run(
-            "txn.add",
+            "transaction.add",
             serde_json::json!({
                 "title": "Uber",
-                "amount_minor": -61_000,
+                "amount": "610.00", "flow": "out",
                 "posted_on": "2026-11-18",
                 "account_id": account,
                 "category_id": "category:transport.transit"
@@ -7471,10 +7517,10 @@ mod tests {
             "uber-1",
         );
         run(
-            "txn.add",
+            "transaction.add",
             serde_json::json!({
                 "title": "Indian Oil",
-                "amount_minor": -340_000,
+                "amount": "3400.00", "flow": "out",
                 "posted_on": "2026-11-14",
                 "account_id": account,
                 "category_id": "category:transport.fuel"
@@ -7482,7 +7528,7 @@ mod tests {
             "fuel-1",
         );
         run(
-            "note.create",
+            "note.add",
             serde_json::json!({
                 "title": "Plant care",
                 "body": "Water the snake plant only when soil is dry. Average sleep note."
@@ -7582,9 +7628,9 @@ mod tests {
                             "query".to_owned(),
                             SlotValue::Text("Nature\u{2019}s Basket".to_owned()),
                         ),
-                        ("flow".to_owned(), SlotValue::Enum("outflow".to_owned())),
+                        ("flow".to_owned(), SlotValue::Enum("out".to_owned())),
                         (
-                            "posted".to_owned(),
+                            "posted_on".to_owned(),
                             SlotValue::Text("2026-11-01..2026-11-30".to_owned()),
                         ),
                     ]),
@@ -7610,9 +7656,9 @@ mod tests {
                 &ReadPlan {
                     kind: "transaction".to_owned(),
                     filters: BTreeMap::from([
-                        ("flow".to_owned(), SlotValue::Enum("outflow".to_owned())),
+                        ("flow".to_owned(), SlotValue::Enum("out".to_owned())),
                         (
-                            "posted".to_owned(),
+                            "posted_on".to_owned(),
                             SlotValue::Text("2026-11-01..2026-11-30".to_owned()),
                         ),
                     ]),
@@ -7632,9 +7678,9 @@ mod tests {
                     kind: "transaction".to_owned(),
                     exclude_queries: vec!["Rent".to_owned()],
                     filters: BTreeMap::from([
-                        ("flow".to_owned(), SlotValue::Enum("outflow".to_owned())),
+                        ("flow".to_owned(), SlotValue::Enum("out".to_owned())),
                         (
-                            "posted".to_owned(),
+                            "posted_on".to_owned(),
                             SlotValue::Text("2026-11-01..2026-11-30".to_owned()),
                         ),
                     ]),
@@ -7655,7 +7701,7 @@ mod tests {
                     filters: BTreeMap::from([
                         ("query".to_owned(), SlotValue::Text("Rent".to_owned())),
                         (
-                            "posted".to_owned(),
+                            "posted_on".to_owned(),
                             SlotValue::Text("2026-11-01..2026-11-30".to_owned()),
                         ),
                     ]),
@@ -7673,9 +7719,9 @@ mod tests {
                     kind: "transaction".to_owned(),
                     exclude_ids: vec![rent_id],
                     filters: BTreeMap::from([
-                        ("flow".to_owned(), SlotValue::Enum("outflow".to_owned())),
+                        ("flow".to_owned(), SlotValue::Enum("out".to_owned())),
                         (
-                            "posted".to_owned(),
+                            "posted_on".to_owned(),
                             SlotValue::Text("2026-11-01..2026-11-30".to_owned()),
                         ),
                     ]),
@@ -7745,14 +7791,14 @@ mod tests {
 
         handle
             .command(
-                "note.create",
+                "note.add",
                 &serde_json::json!({"title": "A quiet start", "body": "Morning routine notes"}),
                 "n-start",
             )
             .unwrap();
         handle
             .command(
-                "note.create",
+                "note.add",
                 &serde_json::json!({"title": "Cupboard list", "body": "Spare mugs"}),
                 "n-cup",
             )
@@ -7777,10 +7823,10 @@ mod tests {
             .to_owned();
         handle
             .command(
-                "txn.add",
+                "transaction.add",
                 &serde_json::json!({
                     "title": "Uber",
-                    "amount_minor": -50_000,
+                    "amount": "500.00", "flow": "out",
                     "posted_on": "2026-11-18",
                     "account_id": acc_id,
                     "category_id": "category:transport.transit"
@@ -7877,10 +7923,10 @@ mod tests {
             .to_owned();
         let older_id = handle
             .command(
-                "txn.add",
+                "transaction.add",
                 &serde_json::json!({
                     "title": "Truffles",
-                    "amount_minor": -100_000,
+                    "amount": "1000.00", "flow": "out",
                     "posted_on": "2026-10-06",
                     "account_id": acc_id,
                     "category_id": "category:food.groceries"
@@ -7894,10 +7940,10 @@ mod tests {
             .to_owned();
         handle
             .command(
-                "txn.add",
+                "transaction.add",
                 &serde_json::json!({
                     "title": "Truffles",
-                    "amount_minor": -120_000,
+                    "amount": "1200.00", "flow": "out",
                     "posted_on": "2026-11-24",
                     "account_id": acc_id,
                     "category_id": "category:food.groceries"
@@ -7934,6 +7980,8 @@ mod tests {
             )
             .unwrap();
         assert_eq!(res.cards.len(), 2, "{:?}", res.cards);
+        assert_eq!(res.cards[0].subtitle, "-₹1,200.00 · 2026-11-24");
+        assert_eq!(res.cards[1].subtitle, "-₹1,000.00 · 2026-10-06");
         assert!(
             res.cards[0].meta.contains("24 Nov") || res.cards[0].subtitle.contains("24 Nov"),
             "{:?}",
@@ -8025,7 +8073,7 @@ mod tests {
             .unwrap();
         handle
             .command(
-                "event.propose",
+                "event.add",
                 &serde_json::json!({
                     "title": "Morning walk",
                     "starts": "2026-12-12T07:00",
@@ -8119,7 +8167,7 @@ mod tests {
                 &ReadPlan {
                     kind: "photo".to_owned(),
                     filters: BTreeMap::from([(
-                        "at_place".to_owned(),
+                        "place_id".to_owned(),
                         SlotValue::Text("Cubbon Park".to_owned()),
                     )]),
                     ..Default::default()
@@ -8152,7 +8200,7 @@ mod tests {
                 &ReadPlan {
                     kind: "photo".to_owned(),
                     filters: BTreeMap::from([(
-                        "in_album_null".to_owned(),
+                        "album_id_null".to_owned(),
                         SlotValue::Text("true".to_owned()),
                     )]),
                     ..Default::default()
@@ -8168,7 +8216,7 @@ mod tests {
                 &ReadPlan {
                     kind: "event".to_owned(),
                     filters: BTreeMap::from([(
-                        "at_place".to_owned(),
+                        "place_id".to_owned(),
                         SlotValue::Text("Cubbon Park".to_owned()),
                     )]),
                     ..Default::default()
@@ -8326,7 +8374,7 @@ mod tests {
 
         let ev_id = handle
             .command(
-                "event.propose",
+                "event.add",
                 &serde_json::json!({
                     "title": "Trip planning",
                     "starts": "2026-12-30T18:00",
@@ -8371,7 +8419,7 @@ mod tests {
 
         let folder_id = handle
             .command(
-                "container.create",
+                "container.add",
                 &serde_json::json!({"kind": "folder", "title": "Insurance"}),
                 "f-ins",
             )
@@ -8456,7 +8504,7 @@ mod tests {
                     "category_id": cat_id,
                     "month": "2026-12",
                     "currency": "INR",
-                    "amount_minor": 1400000
+                    "amount": "14000.00"
                 }),
                 "b-eat",
             )
@@ -8464,13 +8512,13 @@ mod tests {
         for (idx, merchant) in ["Cafe One", "Cafe One", "Cafe Two"].into_iter().enumerate() {
             handle
                 .command(
-                    "txn.add",
+                    "transaction.add",
                     &serde_json::json!({
                         "account_id": acct_id,
                         "title": merchant,
-                        "amount_minor": -100000,
+                        "amount": "1000.00", "flow": "out",
                         "posted_on": "2026-12-10",
-                        "splits": [{"category_id": cat_id, "amount_minor": -100000}]
+                        "splits": [{"category_id": cat_id, "amount": "1000.00", "flow": "out"}]
                     }),
                     &format!("tx-{idx}"),
                 )
@@ -8482,7 +8530,7 @@ mod tests {
                     kind: "budget".to_owned(),
                     filters: BTreeMap::from([
                         (
-                            "category".to_owned(),
+                            "category_id".to_owned(),
                             SlotValue::Text("Eating out".to_owned()),
                         ),
                         ("month".to_owned(), SlotValue::Text("2026-12".to_owned())),
@@ -8506,7 +8554,7 @@ mod tests {
                     kind: "transaction".to_owned(),
                     filters: BTreeMap::from([(
                         "flow".to_owned(),
-                        SlotValue::Enum("outflow".to_owned()),
+                        SlotValue::Enum("out".to_owned()),
                     )]),
                     aggregate: Some("count".to_owned()),
                     group_by: Some("title".to_owned()),
@@ -8555,7 +8603,7 @@ mod tests {
 
         handle
             .command(
-                "container.create",
+                "container.add",
                 &serde_json::json!({ "kind": "album", "title": "Walks" }),
                 "gm-album",
             )
@@ -8573,11 +8621,11 @@ mod tests {
             .to_owned();
         handle
             .command(
-                "txn.add",
+                "transaction.add",
                 &serde_json::json!({
                     "account_id": acc_id,
                     "title": "Cash withdrawal ATM",
-                    "amount_minor": -200_000,
+                    "amount": "2000.00", "flow": "out",
                     "posted_on": "2026-11-10"
                 }),
                 "gm-atm",
@@ -8585,21 +8633,33 @@ mod tests {
             .unwrap();
         handle
             .command(
-                "note.create",
+                "note.add",
                 &serde_json::json!({ "title": "Packing list", "body": "Passport and charger" }),
                 "gm-pack",
             )
             .unwrap();
         handle
             .command(
-                "note.create",
+                "note.add",
                 &serde_json::json!({ "title": "Old budget 2026", "body": "Draft numbers" }),
                 "gm-budget",
             )
             .unwrap();
+        for (title, key) in [
+            ("Budget 2026", "gm-new-budget"),
+            ("Old receipt", "gm-live-note"),
+        ] {
+            handle
+                .command(
+                    "note.add",
+                    &serde_json::json!({ "title": title, "body": "Draft" }),
+                    key,
+                )
+                .unwrap();
+        }
         let trashed_id = handle
             .command(
-                "note.create",
+                "note.add",
                 &serde_json::json!({ "title": "Old receipt", "body": "Deleted earlier" }),
                 "gm-trash-note",
             )
@@ -8628,7 +8688,7 @@ mod tests {
             .to_owned();
         handle
             .command(
-                "touch.log",
+                "touch.add",
                 &serde_json::json!({ "people": [hana_id], "kind": "call", "notes": "Packing tips" }),
                 "gm-touch",
             )
@@ -8742,6 +8802,13 @@ mod tests {
             "{budget:?}"
         );
 
+        let budget = door.ground_matches("open Budget 2026", &state, "UTC");
+        assert_eq!(budget[0].title, "Budget 2026", "{budget:?}");
+        let restore = door.ground_matches("restore Old receipt", &state, "UTC");
+        assert_eq!(restore[0].entity_id, trashed_id, "{restore:?}");
+        let open = door.ground_matches("open Old receipt", &state, "UTC");
+        assert!(!open.iter().any(|m| m.entity_id == trashed_id), "{open:?}");
+
         let rubbish = door.ground_matches("check rubbish for old receipt", &state, "UTC");
         assert!(
             rubbish
@@ -8820,11 +8887,11 @@ mod tests {
         let today = jiff::Zoned::now().date().to_string();
         let txn_id = handle
             .command(
-                "txn.add",
+                "transaction.add",
                 &serde_json::json!({
                     "account_id": acc_id,
                     "title": "Pharmacy & Mall",
-                    "amount_minor": -289_900,
+                    "amount": "2899.00", "flow": "out",
                     "posted_on": today
                 }),
                 "sc-txn",
@@ -8836,12 +8903,12 @@ mod tests {
             .to_owned();
         handle
             .command(
-                "txn.split",
+                "transaction.split",
                 &serde_json::json!({
                     "id": txn_id,
                     "splits": [
-                        { "category_id": shop_id, "amount_minor": -200_000 },
-                        { "category_id": health_id, "amount_minor": -89_900 }
+                        { "category_id": shop_id, "amount": "2000.00", "flow": "out"},
+                        { "category_id": health_id, "amount": "899.00", "flow": "out"}
                     ]
                 }),
                 "sc-split",
@@ -8854,7 +8921,7 @@ mod tests {
                 &ReadPlan {
                     kind: "transaction".to_owned(),
                     filters: BTreeMap::from([(
-                        "category".to_owned(),
+                        "category_id".to_owned(),
                         SlotValue::Text("clinic".to_owned()),
                     )]),
                     aggregate: Some("sum".to_owned()),

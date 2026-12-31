@@ -1,4 +1,4 @@
-//! `task_filter.create` and `task_filter.edit`: a saved filter over the open reminders.
+//! `task_filter.add` and `task_filter.edit`: a saved filter over the open reminders.
 //!
 //! It names what it looks for and holds no reminder. `lists` and `tags` keep how many the member
 //! chose, so a page can say that one is gone: the pick of a list in the trash waits for it, and
@@ -238,7 +238,7 @@ macro_rules! schema {
 pub fn definitions() -> Vec<CommandDefinition> {
     vec![
         CommandDefinition::plain(
-            "task_filter.create",
+            "task_filter.add",
             "task_filter",
             schema!(r#""title""#),
             Idempotency::Once,

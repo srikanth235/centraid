@@ -39,17 +39,17 @@ fn an_action_from_a_list_names_the_thing_it_was_done_to() {
     let handle = phone(dir.path(), "said-one");
     let note = made(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Rent", "body": "", "format": "plain" }),
     );
     let bare = made(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "", "body": "", "format": "plain" }),
     );
     let long = made(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": LONG, "body": "", "format": "plain" }),
     );
     let mut list = open(&handle, "notes", true);
@@ -92,7 +92,7 @@ fn what_comes_back_from_the_trash_is_named() {
     let handle = phone(dir.path(), "said-restored");
     let list = made(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "task_list", "title": "Errands" }),
     );
     command(
@@ -114,7 +114,7 @@ fn an_apps_first_page_has_the_apps_name_and_every_other_page_its_own() {
     made(&handle, "person.add", json!({ "title": "Ana" }));
     let list = made(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "task_list", "title": "Errands" }),
     );
     made(

@@ -297,7 +297,7 @@ pub fn display_slot_value(val: &SlotValue, state: &SessionState) -> String {
 fn human_kind_label(kind: &str) -> &'static str {
     match kind {
         "task" => "Reminder",
-        "list" | "task_list" => "List",
+        "task_list" => "List",
         "note" => "Note",
         "event" => "Event",
         "document" => "Document",
@@ -305,7 +305,7 @@ fn human_kind_label(kind: &str) -> &'static str {
         "place" => "Place",
         "photo" => "Photo",
         "account" => "Account",
-        "transaction" | "txn" => "Transaction",
+        "transaction" => "Transaction",
         "category" => "Category",
         _ => "Item",
     }
@@ -380,10 +380,10 @@ pub fn reference_accepts(kind: &str, field: &str, candidate: &str) -> bool {
     }
     let op_kind = kind.split('.').next().unwrap_or(kind);
     let expected = match (op_kind, field) {
-        ("task", "parent_id") => return matches!(candidate, "task" | "list" | "task_list"),
+        ("task", "parent_id") => return matches!(candidate, "task" | "task_list"),
         ("task", "next_id") => "task",
         ("category", "parent_id") => "category",
-        ("transaction" | "txn", "other_id") => return matches!(candidate, "transaction" | "txn"),
+        ("transaction", "other_id") => "transaction",
         ("person", "from" | "into") => "person",
         ("place", "from" | "into") => "place",
         ("workout", "with") => "person",
@@ -395,7 +395,7 @@ pub fn reference_accepts(kind: &str, field: &str, candidate: &str) -> bool {
             "note_id" => "note",
             "photo_id" => "photo",
             "calendar_id" => "calendar",
-            "list_id" => "list",
+            "list_id" => "task_list",
             "notebook_id" => "notebook",
             "folder_id" => "folder",
             "album_id" => "album",
@@ -407,18 +407,11 @@ pub fn reference_accepts(kind: &str, field: &str, candidate: &str) -> bool {
             },
             "id" | "ids" if !matches!(op_kind, "entity" | "tag" | "flag") => match op_kind {
                 k @ ("task" | "event" | "note" | "document" | "person" | "place" | "photo"
-                | "album" | "account" | "transaction" | "txn" | "rule" | "workout") => k,
+                | "album" | "account" | "transaction" | "rule" | "workout") => k,
                 _ => return true,
             },
             _ => return true,
         },
     };
     candidate == expected
-        || matches!(
-            (expected, candidate),
-            ("transaction", "txn")
-                | ("txn", "transaction")
-                | ("list", "task_list")
-                | ("task_list", "list")
-        )
 }

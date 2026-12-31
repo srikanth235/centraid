@@ -11,7 +11,7 @@ use super::promise_support::{
 use super::room_support::key_of;
 
 fn made(handle: &Handle, input: Value, key: &str) -> String {
-    command(handle, "event.propose", input, key)["id"]
+    command(handle, "event.add", input, key)["id"]
         .as_str()
         .expect("an event")
         .to_owned()
@@ -39,7 +39,7 @@ fn a_duplicate_is_a_week_later_with_its_details_and_without_its_guests_links_or_
     let handle = phone(dir.path(), "duplicate");
     let work = command(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "calendar", "title": "Work", "color": "indigo" }),
         "work",
     )["id"]
@@ -175,7 +175,7 @@ fn a_followed_event_is_copied_into_the_members_own_calendar() {
     let handle = phone(dir.path(), "duplicate-followed");
     let home = command(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "calendar", "title": "Zebra", "color": "indigo" }),
         "home",
     )["id"]

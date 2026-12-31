@@ -137,12 +137,12 @@ fn notes_docs_and_photos_draw_every_variant() {
     );
     cmd(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "id": id(1010), "kind": "notebook", "title": "Field Notes" }),
     );
     cmd(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "id": id(1020), "title": "Trip Plan", "body": "Pack boots, map, and call [[Priya Nair]].", "notebook_id": id(1010) }),
     );
     cmd(
@@ -152,17 +152,17 @@ fn notes_docs_and_photos_draw_every_variant() {
     );
     cmd(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "id": id(1030), "title": "Reading List", "body": "See [[Trip Plan]] for travel books.", "notebook_id": id(1010) }),
     );
     cmd(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "id": id(1031), "title": "Packing", "body": "- [x] Boots\n- [ ] Map\n- [ ] Torch" }),
     );
     cmd(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "id": id(1032), "title": "Call about the lease", "body": "Ask about the renewal." }),
     );
     cmd(
@@ -191,7 +191,7 @@ fn notes_docs_and_photos_draw_every_variant() {
     let song = stage(&handle, "audio/mpeg", &[0x41; 4_096]);
     cmd(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "id": id(2010), "kind": "folder", "title": "Tax 2026" }),
     );
     for (n, title, blob, media_type, folder) in [
@@ -277,7 +277,7 @@ fn reminders_today_draws_every_variant() {
     );
     cmd(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "id": id(201), "kind": "task_list", "title": "Work" }),
     );
     cmd(
@@ -378,7 +378,7 @@ fn people_draws_every_variant() {
     clock.set_ms(NOVEMBER);
     cmd(
         &handle,
-        "touch.log",
+        "touch.add",
         json!({ "id": id(80), "kind": "Call", "people": [id(20)], "notes": "Caught up" }),
     );
     drawn(
@@ -395,12 +395,12 @@ fn money_activity_draws_every_variant() {
     cmd(
         &handle,
         "account.add",
-        json!({ "id": id(101), "title": "Checking", "type": "checking", "currency": "USD", "opening_minor": 250_000, "opening_on": "2026-01-01" }),
+        json!({ "id": id(101), "title": "Checking", "type": "checking", "currency": "USD", "opening": "2500.00", "opening_on": "2026-01-01" }),
     );
     cmd(
         &handle,
         "account.add",
-        json!({ "id": id(102), "title": "Savings", "type": "savings", "currency": "USD", "opening_minor": 500_000, "opening_on": "2026-01-01" }),
+        json!({ "id": id(102), "title": "Savings", "type": "savings", "currency": "USD", "opening": "5000.00", "opening_on": "2026-01-01" }),
     );
     cmd(
         &handle,
@@ -409,32 +409,32 @@ fn money_activity_draws_every_variant() {
     );
     cmd(
         &handle,
-        "txn.add",
-        json!({ "id": id(301), "account_id": id(101), "posted_on": "2026-11-24", "amount_minor": -8450, "title": "Market Fresh", "category_id": id(201) }),
+        "transaction.add",
+        json!({ "id": id(301), "account_id": id(101), "posted_on": "2026-11-24", "amount": "84.50", "flow": "out", "title": "Market Fresh", "category_id": id(201) }),
     );
     cmd(
         &handle,
-        "txn.add",
-        json!({ "id": id(302), "account_id": id(101), "posted_on": "2026-11-15", "amount_minor": 420_000, "title": "Payroll" }),
+        "transaction.add",
+        json!({ "id": id(302), "account_id": id(101), "posted_on": "2026-11-15", "amount": "4200.00", "flow": "in", "title": "Payroll" }),
     );
     cmd(
         &handle,
-        "txn.add",
-        json!({ "id": id(303), "account_id": id(101), "posted_on": "2026-11-20", "amount_minor": -2400, "title": "Corner Cafe", "status": "pending" }),
+        "transaction.add",
+        json!({ "id": id(303), "account_id": id(101), "posted_on": "2026-11-20", "amount": "24.00", "flow": "out", "title": "Corner Cafe", "status": "pending" }),
     );
     cmd(
         &handle,
-        "txn.add",
-        json!({ "id": id(304), "account_id": id(101), "posted_on": "2026-11-10", "amount_minor": -50_000, "title": "Transfer to Savings" }),
+        "transaction.add",
+        json!({ "id": id(304), "account_id": id(101), "posted_on": "2026-11-10", "amount": "500.00", "flow": "out", "title": "Transfer to Savings" }),
     );
     cmd(
         &handle,
-        "txn.add",
-        json!({ "id": id(305), "account_id": id(102), "posted_on": "2026-11-10", "amount_minor": 50_000, "title": "Transfer from Checking" }),
+        "transaction.add",
+        json!({ "id": id(305), "account_id": id(102), "posted_on": "2026-11-10", "amount": "500.00", "flow": "in", "title": "Transfer from Checking" }),
     );
     cmd(
         &handle,
-        "txn.link_transfer",
+        "transaction.link_transfer",
         json!({ "id": id(304), "other_id": id(305) }),
     );
     drawn(
@@ -480,12 +480,12 @@ fn a_list_of_the_members_items_has_square_marks_no_chevron_and_ink_day_headings(
     cmd(
         &handle,
         "account.add",
-        json!({ "id": id(101), "title": "Checking", "type": "checking", "currency": "USD", "opening_minor": 250_000, "opening_on": "2026-01-01" }),
+        json!({ "id": id(101), "title": "Checking", "type": "checking", "currency": "USD", "opening": "2500.00", "opening_on": "2026-01-01" }),
     );
     cmd(
         &handle,
-        "txn.add",
-        json!({ "id": id(301), "account_id": id(101), "posted_on": "2026-11-24", "amount_minor": -8450, "title": "Market Fresh" }),
+        "transaction.add",
+        json!({ "id": id(301), "account_id": id(101), "posted_on": "2026-11-24", "amount": "84.50", "flow": "out", "title": "Market Fresh" }),
     );
     for (n, kind) in ["Running", "Lap swim", "Rowing"].into_iter().enumerate() {
         cmd(
@@ -496,7 +496,7 @@ fn a_list_of_the_members_items_has_square_marks_no_chevron_and_ink_day_headings(
     }
     cmd(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "id": id(201), "kind": "task_list", "title": "Work" }),
     );
 

@@ -197,7 +197,7 @@ fn list_priority_and_back_finish_the_current_text_before_leaving() {
         let p = Page::new();
         let work = command(
             &p.h,
-            "container.create",
+            "container.add",
             json!({"kind":"task_list","title":"Work"}),
             "work",
         )["id"]
@@ -300,7 +300,7 @@ fn picking_a_mention_in_saved_reminder_notes_keeps_the_actual_note_link() {
     let p = Page::new();
     let id = command(
         &p.h,
-        "note.create",
+        "note.add",
         json!({"title":"Brushes","body":"Supplies"}),
         "note",
     )["id"]
@@ -309,7 +309,7 @@ fn picking_a_mention_in_saved_reminder_notes_keeps_the_actual_note_link() {
         .to_owned();
     command(
         &p.h,
-        "note.create",
+        "note.add",
         json!({"title":"Brushes","body":"Other supplies"}),
         "other-note",
     );

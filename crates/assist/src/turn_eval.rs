@@ -67,9 +67,9 @@ pub(crate) fn check_number_provenance(stmt: &Statement, lexed: &LexedTurn) -> Op
         }
         Statement::Do(steps) => {
             for s in steps {
-                for (_, val) in &s.args {
+                for (field, val) in &s.args {
                     if let DoValue::Number(n) = val
-                        && !lexed.contains_number(n)
+                        && !lexed.allows_number(field, n)
                     {
                         bad.push(n.clone());
                     }
@@ -121,7 +121,7 @@ pub(crate) fn collect_unproven_filter_numbers(
             let sign_boundary = matches!(column.as_str(), "remaining" | "balance")
                 && n == "0"
                 && matches!(op, CmpOp::Lt | CmpOp::Le | CmpOp::Gt | CmpOp::Ge);
-            if !named_level && !sign_boundary && !lexed.contains_number(n) {
+            if !named_level && !sign_boundary && !lexed.allows_number(column, n) {
                 bad.push(n.clone());
             }
         }

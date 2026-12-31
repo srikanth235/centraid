@@ -1776,7 +1776,7 @@ impl RoomScreen for NewFolderForm {
             if let Some(parent) = &self.parent_id {
                 input["parent"] = json!(parent);
             }
-            match e.door.act(&Act::new("container.create", input)) {
+            match e.door.act(&Act::new("container.add", input)) {
                 Ok(done) => {
                     if let Some(key) = draft_key(e.door, "folder") {
                         let _ = e.door.device_delete(&key);

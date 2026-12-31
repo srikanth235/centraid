@@ -22,7 +22,7 @@ fn owner() -> Principal {
 
 fn create(title: &str) -> Command {
     Command::new(
-        "container.create",
+        "container.add",
         serde_json::json!({"kind": "folder", "title": title}),
     )
 }

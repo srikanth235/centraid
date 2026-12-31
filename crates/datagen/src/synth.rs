@@ -201,8 +201,7 @@ pub fn eval_prep(input_path: &Path, output_path: &Path) -> Result<usize, String>
             .map_err(|e| format!("parse line {}: {e}", line_no + 1))?;
         let parsed = parse_statement(&case.gold_stmt)
             .map_err(|e| format!("parse gold on {} ({}): {e}", case.id, case.gold_stmt))?;
-        let mut temp_schema = schema.clone();
-        temp_schema.actions.extend(case.extra_actions.clone());
+        let temp_schema = schema.with_extra_actions(&case.extra_actions);
         validate_statement(&parsed, &temp_schema).map_err(|e| {
             format!(
                 "schema validate gold on {} ({}): {e}",

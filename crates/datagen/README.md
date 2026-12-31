@@ -2,6 +2,10 @@
 
 This offline deterministic dataset compiler pairs human-authored English prompt families ([`corpus/`](corpus/) loaded via [`src/corpus.rs`](src/corpus.rs)) with disjoint procedural live SQLite worlds ([`src/worlds.rs`](src/worlds.rs)), grounded through real `TurnEngine` and FTS5 search ([`src/planner.rs`](src/planner.rs)) and orchestrated by [`src/synth.rs`](src/synth.rs). It validates every row against the runtime schema and GBNF grammar for SQL `SELECT` reads, `EVAL` calculations and typed `do(...)` actions. Reproduce a build with the same source revision, seed and excluded prompts.
 
+The [write emitter](src/planner/writes.rs) takes field order and required arguments from the same action cards as the prompt and grammar. It checks each candidate before sampling, including previous turns and every step of a chain. An unknown action or a missing, duplicated or unwritable field stops generation. Only reference values depend on the matches available at runtime.
+
+Read targets use the vault’s item and field names, including references and computed columns. A transaction target keeps the decimal digits the member entered and states whether money came in or went out. The vault converts amounts using the account currency.
+
 ## Build and verify locally
 
 Run from the repository root. Choose a new output directory for each build. These commands generate local files and do not publish a dataset.

@@ -64,7 +64,7 @@ fn calendar(name: &str, dir: &std::path::Path) -> (centraid_core::Handle, wire::
     let handle = phone(dir, name);
     command(
         &handle,
-        "event.propose",
+        "event.add",
         serde_json::json!({
             "title": "Dentist",
             "starts": "2026-11-27T09:00",
@@ -176,7 +176,7 @@ fn an_empty_calendar_opens_on_the_offer_to_connect_whatever_view_was_chosen() {
 
     command(
         &handle,
-        "event.propose",
+        "event.add",
         serde_json::json!({
             "title": "Dentist",
             "starts": "2026-11-27T09:00",
@@ -205,7 +205,7 @@ fn three_days_start_on_the_chosen_day_and_name_time_and_place() {
     ] {
         command(
             &handle,
-            "event.propose",
+            "event.add",
             serde_json::json!({
                 "title": title,
                 "starts": starts,

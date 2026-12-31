@@ -227,7 +227,7 @@ impl TxnForm {
         if !ahead {
             repeat["source_id"] = written.input["id"].clone();
         }
-        let repeat = Act::new("txn.add_repeat", repeat);
+        let repeat = Act::new("transaction.add_repeat", repeat);
         let acts = if ahead {
             vec![repeat]
         } else {
@@ -319,7 +319,11 @@ impl RepeatFrom {
         self.held = Some(Kept {
             account_id: terms.paying_account_id.clone().unwrap_or_default(),
             to_account_id: Some(self.id.clone()),
-            payment: json!({"title": loan.title, "amount_minor": -terms.payment_minor}),
+            payment: json!({
+                "title": loan.title,
+                "amount": money_input::decimal(terms.payment_minor, &loan.currency),
+                "flow": "out",
+            }),
             day,
         });
         Ok(())
@@ -368,13 +372,17 @@ impl RepeatFrom {
             (Some(_), "") => words::direction_transfer(EN),
             _ => payee(&txn.title),
         };
-        let mut payment = json!({"title": name, "amount_minor": txn.amount_minor});
+        let mut payment = json!({
+            "title": name,
+            "amount": money_input::magnitude(txn.amount_minor, &txn.currency),
+            "flow": money_input::flow(txn.amount_minor),
+        });
         if let Some(memo) = txn.memo.as_deref().filter(|memo| !memo.is_empty()) {
             payment["memo"] = json!(memo);
         }
         if let Some((_, minor, currency)) = &pair {
             if *currency != txn.currency {
-                payment["to_amount_minor"] = json!(minor);
+                payment["to_amount"] = json!(money_input::decimal(*minor, currency));
             }
         } else if let Some(split) = splits.first() {
             payment["category_id"] = json!(split.category_id);
@@ -413,7 +421,7 @@ impl RepeatFrom {
         if !self.loan {
             input["source_id"] = json!(self.id);
         }
-        match e.door.act(&Act::new("txn.add_repeat", input)) {
+        match e.door.act(&Act::new("transaction.add_repeat", input)) {
             Ok(done) => {
                 if plan.mode == Mode::Ask {
                     e.door.want_alerts();
@@ -561,15 +569,15 @@ impl PaymentForm {
         if title.is_empty() {
             return None;
         }
-        let income = held.term.payment.amount_minor > 0;
         let mut payment = json!({
             "title": title,
-            "amount_minor": if income { minor } else { -minor },
+            "amount": money_input::decimal(minor, &held.currency),
+            "flow": money_input::flow(held.term.payment.amount_minor),
         });
         if held.term.payment.to_amount_minor.is_some() {
             let currency = held.to_currency.as_deref()?;
-            payment["to_amount_minor"] =
-                json!(self.arrives.minor(currency).filter(|minor| *minor > 0)?);
+            let arrives = self.arrives.minor(currency).filter(|minor| *minor > 0)?;
+            payment["to_amount"] = json!(money_input::decimal(arrives, currency));
         }
         if !self.category_id.is_empty() {
             payment["category_id"] = json!(self.category_id);
@@ -590,7 +598,7 @@ impl PaymentForm {
         let (act, sentence) = match &self.day {
             Some(day) => (
                 Act::new(
-                    "txn.respond_repeat",
+                    "transaction.respond_repeat",
                     json!({
                         "id": held.id,
                         "expected_rev": held.revision,
@@ -603,7 +611,7 @@ impl PaymentForm {
             ),
             None => (
                 Act::new(
-                    "txn.edit_repeat",
+                    "transaction.edit_repeat",
                     json!({
                         "id": held.id,
                         "expected_rev": held.revision,
@@ -840,7 +848,7 @@ impl RoomScreen for PaymentForm {
             "save" => return self.save(e),
             "stop" => {
                 let input = json!({"id": held.id, "expected_rev": held.revision});
-                return match e.door.act(&Act::new("txn.stop_repeat", input)) {
+                return match e.door.act(&Act::new("transaction.stop_repeat", input)) {
                     Ok(done) => Outcome {
                         nav: Nav::Pop,
                         ..Outcome::done(&words::repeat_stopped(EN), done.undo)
@@ -925,7 +933,7 @@ impl DueRoom {
         let payment = &repeat.term.payment;
         let answer = |decision: &str| {
             Handler::Act(Act::new(
-                "txn.respond_repeat",
+                "transaction.respond_repeat",
                 json!({
                     "id": repeat.id,
                     "expected_rev": repeat.revision,

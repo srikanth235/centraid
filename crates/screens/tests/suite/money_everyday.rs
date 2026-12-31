@@ -32,8 +32,8 @@ fn cash(handle: &Handle) -> String {
 fn paid(handle: &Handle, account: &str, title: &str, day: &str, minor: i64) -> String {
     id(
         handle,
-        "txn.add",
-        json!({ "account_id": account, "posted_on": day, "amount_minor": minor, "title": title }),
+        "transaction.add",
+        json!({ "account_id": account, "posted_on": day, "amount": centraid_vault::commands::money::magnitude(minor, "USD"), "flow": centraid_vault::commands::money::flow(minor), "title": title }),
         &format!("{title}-{day}-{minor}"),
     )
 }
@@ -121,8 +121,8 @@ fn a_month_is_compared_only_with_the_budgets_it_has() {
     for (title, minor, category) in [("Market", -1_000, &groceries), ("Flat", -90_000, &rent)] {
         command(
             &handle,
-            "txn.add",
-            json!({ "account_id": account, "posted_on": "2026-11-20", "amount_minor": minor, "title": title, "category_id": category }),
+            "transaction.add",
+            json!({ "account_id": account, "posted_on": "2026-11-20", "amount": centraid_vault::commands::money::magnitude(minor, "USD"), "flow": centraid_vault::commands::money::flow(minor), "title": title, "category_id": category }),
             title,
         );
     }
@@ -131,7 +131,7 @@ fn a_month_is_compared_only_with_the_budgets_it_has() {
     command(
         &handle,
         "budget.set",
-        json!({ "category_id": groceries, "month": "2026-11", "currency": "USD", "amount_minor": 5_000 }),
+        json!({ "category_id": groceries, "month": "2026-11", "currency": "USD", "amount": "50.00"}),
         "budget",
     );
     let page = text(&open(&handle, "money", true));
@@ -149,14 +149,14 @@ fn activity_spending_and_plans_include_every_budget_across_pages() {
         command(
             &handle,
             "budget.set",
-            json!({"category_id":id,"month":"2026-11","currency":"USD","amount_minor":100}),
+            json!({"category_id":id,"month":"2026-11","currency":"USD","amount": "1.00"}),
             &format!("budget-{index}"),
         );
         if index == 200 {
             command(
                 &handle,
-                "txn.add",
-                json!({"title":"Book","account_id":account,"category_id":id,"posted_on":"2026-11-20","amount_minor":-70}),
+                "transaction.add",
+                json!({"title":"Book","account_id":account,"category_id":id,"posted_on":"2026-11-20","amount": "0.70", "flow": "out"}),
                 "book",
             );
         }
@@ -417,7 +417,7 @@ fn a_statement_that_does_not_agree_says_which_way_and_leads_to_its_days() {
     let account = id(
         &handle,
         "account.add",
-        json!({ "title": "Everyday", "type": "checking", "currency": "USD", "opening_minor": 10_000, "opening_on": "2026-10-01" }),
+        json!({ "title": "Everyday", "type": "checking", "currency": "USD", "opening": "100.00", "opening_on": "2026-10-01" }),
         "everyday",
     );
     paid(&handle, &account, "Bread", "2026-10-10", -1_000);
@@ -426,8 +426,8 @@ fn a_statement_that_does_not_agree_says_which_way_and_leads_to_its_days() {
     for (day, balance) in [("2026-10-31", 9_000), ("2026-11-20", 11_825)] {
         command(
             &handle,
-            "checkpoint.record",
-            json!({ "account_id": account, "day": day, "balance_minor": balance }),
+            "checkpoint.add",
+            json!({ "account_id": account, "day": day, "balance": centraid_vault::commands::money::decimal(balance, "USD")}),
             day,
         );
     }
@@ -459,8 +459,8 @@ fn a_deleted_category_counts_what_it_leaves_and_its_group_can_be_renamed() {
     let groceries = category(&handle, "Greengrocer", Some(&food));
     let txn = id(
         &handle,
-        "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-11-20", "amount_minor": -500, "title": "Market", "category_id": groceries }),
+        "transaction.add",
+        json!({ "account_id": account, "posted_on": "2026-11-20", "amount": "5.00", "flow": "out", "title": "Market", "category_id": groceries }),
         "market",
     );
     let list = open(&handle, "money/categories", false);
@@ -594,8 +594,8 @@ fn a_search_says_that_it_leaves_the_filter_out_and_finds_what_the_filter_hides()
     let groceries = category(&handle, "Market food", None);
     command(
         &handle,
-        "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-11-20", "amount_minor": -500, "title": "Market", "category_id": groceries }),
+        "transaction.add",
+        json!({ "account_id": account, "posted_on": "2026-11-20", "amount": "5.00", "flow": "out", "title": "Market", "category_id": groceries }),
         "market",
     );
     paid(&handle, &account, "Kiosk", "2026-11-21", -300);
@@ -706,7 +706,7 @@ fn bill_reminder_uses_an_imported_charge_without_posting_or_duplicating_it() {
         json!({
             "origin":{"ref":"bill-ref","label":"Checking","fills":account},
             "records":(["2026-08-28","2026-09-28","2026-10-28"].map(|day|json!({
-                 "external_id":format!("csv:{day}"),"fields":{"title":"Cloud storage","posted_on":day,"amount_minor":-1250}
+                 "external_id":format!("csv:{day}"),"fields":{"title":"Cloud storage","posted_on":day,"amount": "12.50", "flow": "out"}
             })))
         }),
         "statement",

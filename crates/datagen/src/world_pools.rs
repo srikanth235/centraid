@@ -1831,14 +1831,14 @@ const TEST_ALBUMS: &[&str] = &[
     "Tanunda",
 ];
 
-const BUDGET_CATS: &[(&str, bool, i64, i64)] = &[
-    ("category:food.groceries", true, 2100000, 62000),
-    ("category:food.dining", false, 1300000, 36000),
-    ("category:transport", false, 700000, 22000),
-    ("category:utilities", false, 800000, 27000),
-    ("category:fun", true, 480000, 17000),
-    ("category:health", false, 580000, 19000),
-    ("category:shopping", true, 1450000, 44000),
+const BUDGET_CATS: &[(&str, bool, &str, &str)] = &[
+    ("category:food.groceries", true, "21000", "620"),
+    ("category:food.dining", false, "13000", "360"),
+    ("category:transport", false, "7000", "220"),
+    ("category:utilities", false, "8000", "270"),
+    ("category:fun", true, "4800", "170"),
+    ("category:health", false, "5800", "190"),
+    ("category:shopping", true, "14500", "440"),
 ];
 
 const DOC_CLAUSES: &[&str] = &["deposit", "notice period", "pets", "rent escalation"];
@@ -2671,31 +2671,31 @@ pub fn procedural_world_config(world_idx: usize) -> WorldConfig {
                 }
             ),
             kind: "cash".to_owned(),
-            opening_minor: 320000,
+            opening: "3200",
         },
         AccountConfig {
             title: format!("{adj_acct} Bank"),
             kind: "checking".to_owned(),
-            opening_minor: 41000000,
+            opening: "410000",
         },
         AccountConfig {
             title: format!("{adj_acct} Card"),
             kind: "credit_card".to_owned(),
-            opening_minor: 0,
+            opening: "0",
         },
         AccountConfig {
             title: format!("{adj_acct} Reserve"),
             kind: "savings".to_owned(),
-            opening_minor: 79000000,
+            opening: "790000",
         },
     ];
 
     let is_inr = city_seed.currency == "INR";
     let budgets = BUDGET_CATS
         .iter()
-        .map(|(cat, carry, inr_m, west_m)| BudgetConfig {
+        .map(|(cat, carry, inr, west)| BudgetConfig {
             category: (*cat).to_owned(),
-            amount_minor: if is_inr { *inr_m } else { *west_m },
+            amount: if is_inr { inr } else { west },
             carry: *carry,
         })
         .collect();

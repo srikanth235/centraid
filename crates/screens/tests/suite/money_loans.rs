@@ -16,7 +16,7 @@ fn savings(handle: &Handle) -> String {
         handle,
         "account.add",
         json!({"title": "HDFC Savings", "type": "savings", "currency": "INR",
-               "opening_minor": 31_248_000, "opening_on": "2026-11-01"}),
+               "opening": "312480.00", "opening_on": "2026-11-01"}),
         "savings",
     )["id"]
         .as_str()
@@ -29,7 +29,7 @@ fn car(handle: &Handle, payer: Option<&str>) -> String {
         handle,
         "account.add",
         json!({"title": "Car loan", "type": "loan", "currency": "INR", "opening_owed": true,
-               "opening_minor": 84_000_000, "opening_on": "2026-11-20"}),
+               "opening": "840000.00", "opening_on": "2026-11-20"}),
         "car",
     )["id"]
         .as_str()
@@ -40,7 +40,7 @@ fn car(handle: &Handle, payer: Option<&str>) -> String {
             handle,
             "account.set_loan",
             json!({"id": id, "expected_rev": loans(handle)[0].revision, "terms": {
-                "first_minor": 120_000_000, "annual_rate_bps": 850, "payment_minor": 1_720_000,
+                "first": "1200000.00", "annual_rate_bps": 850, "payment": "17200.00",
                 "payment_day": 5, "paying_account_id": payer}}),
             "terms",
         );

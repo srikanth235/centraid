@@ -51,7 +51,7 @@ fn two_vaults_restore_in_reverse_order_and_revoking_one_leaves_the_other_writabl
         pair(&h, &gateway);
         let make = |name, input| command(&h, name, &input, name)["id"].clone();
         let note = make(
-            "note.create",
+            "note.add",
             json!({"title":"Weekend","body":format!("List {n}")}),
         );
         let contact = make("person.add", json!({"title":"Neighbour"}));
@@ -70,18 +70,18 @@ fn two_vaults_restore_in_reverse_order_and_revoking_one_leaves_the_other_writabl
         make(
             "goal.add",
             json!({"id":mint(),"account_id":account,"title":"Trip",
-                "target_minor":10000,"currency":"USD","starting_minor":3500}),
+                "target": "100.00","currency":"USD","starting": "35.00"}),
         );
         let repeat = mint();
         make(
-            "txn.add_repeat",
+            "transaction.add_repeat",
             json!({"id":repeat,"account_id":account,"term":{
                 "starts_on":"2026-12-01","rrule":"FREQ=MONTHLY","mode":"ask",
-                "payment":{"title":"Rent","amount_minor":-1200}
+                "payment":{"title":"Rent","amount": "12.00", "flow": "out"}
             }}),
         );
         make(
-            "txn.respond_repeat",
+            "transaction.respond_repeat",
             json!({"id":repeat,"expected_rev":1,"day":"2026-12-01","decision":"skip"}),
         );
         make(
@@ -455,7 +455,7 @@ fn the_members_rule_decides_each_class_and_video_originals_never_cross_a_metered
 
     phone
         .command(
-            "note.create",
+            "note.add",
             &serde_json::json!({"title": "Manual records"}),
             "manual-records",
         )
@@ -468,7 +468,7 @@ fn the_members_rule_decides_each_class_and_video_originals_never_cross_a_metered
 
     phone
         .command(
-            "note.create",
+            "note.add",
             &serde_json::json!({"title": "Tapped records"}),
             "tapped-records",
         )
@@ -1624,7 +1624,7 @@ fn gateway_notes_persist_across_core_reopen() {
 fn note(handle: &centraid_core::Handle, title: &str, body: &str) {
     command(
         handle,
-        "note.create",
+        "note.add",
         &serde_json::json!({ "title": title, "body": body, "format": "plain" }),
         &format!("note:{title}"),
     );

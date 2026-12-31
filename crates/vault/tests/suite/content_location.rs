@@ -14,7 +14,7 @@ fn a_note_attachment_id_resolves_its_bytes_and_media_type() {
         registry: centraid_vault::commands::Registry::with_system_commands().expect("a registry"),
     };
     let note_id = world.ok(
-        "note.create",
+        "note.add",
         json!({ "title": "Invoice", "body": "Attached invoice" }),
     )["id"]
         .as_str()

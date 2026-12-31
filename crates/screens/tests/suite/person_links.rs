@@ -134,7 +134,7 @@ fn a_locker_item_is_linked_by_hand_to_an_account_a_place_or_a_person() {
     handle.locker_lock().expect("lock");
     command(
         &handle,
-        "note.create",
+        "note.add",
         json!({"title":"Priya journal", "body":"Hidden detail"}),
         "unrelated-note",
     );
@@ -218,8 +218,8 @@ fn not_them_lasts_only_until_the_transaction_page_is_opened_again() {
         .to_owned();
     let txn = command(
         &handle,
-        "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-11-04", "amount_minor": -120_000, "title": "UPI PRIYA R 4412" }),
+        "transaction.add",
+        json!({ "account_id": account, "posted_on": "2026-11-04", "amount": "1200.00", "flow": "out", "title": "UPI PRIYA R 4412" }),
         "add-txn",
     )["id"]
         .as_str()
@@ -274,7 +274,7 @@ fn what_is_about_a_person_is_listed_from_a_folder_too_and_opens() {
     );
     let folder = command(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "folder", "title": "Home papers" }),
         "create-folder",
     )["id"]
@@ -333,14 +333,14 @@ fn any_item_links_to_any_other_from_its_page_or_menu_and_locker_is_not_offered()
     let id = |made: serde_json::Value| made["id"].as_str().expect("id").to_owned();
     let dinner = id(command(
         &handle,
-        "event.propose",
+        "event.add",
         json!({ "title": "Dinner", "starts": "2026-11-26T19:00", "ends": "2026-11-26T20:00",
                 "timing": "floating" }),
         "dinner",
     ));
     let note = id(command(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Menu ideas", "body": "Soup" }),
         "note",
     ));
@@ -427,7 +427,7 @@ fn a_document_can_pick_one_of_two_notes_with_the_same_name_by_its_words() {
     let make = |key: &str, body: &str| {
         command(
             &handle,
-            "note.create",
+            "note.add",
             json!({"title":"Ruby Journal", "body":body}),
             key,
         )["id"]

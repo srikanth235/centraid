@@ -574,7 +574,8 @@ impl RoomScreen for EntrySheet {
                         "entry_id": mint_uuid_v7(e.door.now_ms()),
                         "expected_rev": goal.rev,
                         "day": self.day,
-                        "amount_minor": minor,
+                        "amount": money_input::magnitude(minor, &goal.currency),
+                        "flow": money_input::flow(minor),
                     }),
                 );
                 match e.door.act(&act) {
@@ -978,12 +979,12 @@ impl GoalForm {
             "title": goal.title,
             "account_id": goal.account_id,
             "currency": goal.currency,
-            "target_minor": goal.target_minor,
+            "target": money_input::decimal(goal.target_minor, &goal.currency),
             "by_day": goal.by_day,
-            "starting_minor": goal.starting_minor,
+            "starting": money_input::decimal(goal.starting_minor, &goal.currency),
         });
         if let Some(monthly) = goal.monthly_minor {
-            input["monthly_minor"] = json!(monthly);
+            input["monthly"] = json!(money_input::decimal(monthly, &goal.currency));
         }
         let act = if self.editing.is_some() {
             input["expected_rev"] = json!(goal.rev);

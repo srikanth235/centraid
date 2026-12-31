@@ -100,7 +100,7 @@ fn every_table_and_column_a_chat_kind_names_is_in_the_founded_vault() {
             let vault: BTreeSet<String> = field
                 .values
                 .iter()
-                .map(|(_, vault)| (*vault).to_owned())
+                .map(|value| (*value).to_owned())
                 .collect();
             match allowed(&connection, table, column) {
                 Some(list)
@@ -126,7 +126,7 @@ fn every_table_and_column_a_chat_kind_names_is_in_the_founded_vault() {
                     kind.id, field.name
                 )),
             }
-            let models: BTreeSet<&str> = field.values.iter().map(|(model, _)| *model).collect();
+            let models: BTreeSet<&str> = field.values.iter().copied().collect();
             if models.len() != field.values.len() {
                 problems.push(format!("{}.{}: a word is said twice", kind.id, field.name));
             }
@@ -143,12 +143,12 @@ fn every_chat_kind_is_an_entity_kind_or_a_table_with_no_kind_of_its_own() {
     let apps: BTreeSet<&str> = CHAT_KINDS.iter().map(|kind| kind.app).collect();
     assert_eq!(apps.len(), 9, "the nine apps own chat kinds: {apps:?}");
     for kind in CHAT_KINDS {
-        let own = |kind: &ChatKind| matches!(kind.entity, "measurement" | "budget" | "rule");
+        let own = |kind: &ChatKind| matches!(kind.id, "measurement" | "budget" | "rule");
         assert!(
-            entity.contains(kind.entity) || own(kind),
+            entity.contains(kind.id) || own(kind),
             "{}: `{}` is neither an entity kind nor a table of its own",
             kind.id,
-            kind.entity
+            kind.id
         );
         for link in kind.links {
             assert!(
@@ -165,8 +165,7 @@ fn every_chat_kind_is_an_entity_kind_or_a_table_with_no_kind_of_its_own() {
 fn record_writes_use_the_catalogued_name_and_primary_key() {
     for kind in CHAT_KINDS {
         for action in ACTIONS.iter().filter(|action| {
-            (action.kind == kind.id || action.kind == kind.entity)
-                && matches!(action.verb, "add" | "create" | "propose" | "log" | "edit")
+            action.kind == kind.id && matches!(action.verb, "add" | "log" | "edit")
         }) {
             let has = |field: &str| action.input.iter().any(|f| f.name == field);
             if kind.pk == "id" {
@@ -198,21 +197,14 @@ fn every_name_the_model_says_belongs_to_a_field_of_the_input() {
             continue;
         };
         let fields: BTreeSet<&str> = action.input.iter().map(|field| field.name).collect();
-        let mut spoken = BTreeSet::new();
-        for (field, names) in say.names {
+        for field in centraid_domain::chat::write_fields(&action.name()) {
+            assert!(!field.name.ends_with("_minor"));
             assert!(
-                fields.contains(field),
-                "{}: `{field}` is not an input field",
-                action.name()
+                fields.contains(field.name),
+                "{}.{} must use its command's field name",
+                action.name(),
+                field.name
             );
-            assert!(!names.is_empty());
-            for name in *names {
-                assert!(
-                    spoken.insert(*name) || *name == *field,
-                    "{}: `{name}` names two fields",
-                    action.name()
-                );
-            }
         }
         for (field, json) in say.fixed.iter().chain(say.filled) {
             assert!(
@@ -223,5 +215,107 @@ fn every_name_the_model_says_belongs_to_a_field_of_the_input() {
             serde_json::from_str::<serde_json::Value>(json)
                 .unwrap_or_else(|error| panic!("{}.{field}: {error}", action.name()));
         }
+    }
+}
+
+#[test]
+fn chat_capabilities_are_unique_and_only_bind_public_inputs() {
+    use centraid_domain::{action::SemanticType, chat};
+    let mut operations = BTreeSet::new();
+    for action in chat::writes() {
+        assert!(operations.insert(&action.op), "duplicate {}", action.op);
+        let mut public = BTreeSet::new();
+        for field in &action.fields {
+            assert!(
+                public.insert(field.name),
+                "{} repeats {}",
+                action.op,
+                field.name
+            );
+            assert!(
+                action
+                    .decl
+                    .input
+                    .iter()
+                    .any(|f| f.name == field.name && !f.screen && !f.minted),
+                "{}.{} has no public input",
+                action.op,
+                field.name
+            );
+            if field.ty == SemanticType::Money {
+                assert_eq!(field.unit, Some("major"), "{}.{}", action.op, field.name);
+            }
+            if let SemanticType::Enum(options) = field.ty {
+                assert!(
+                    !options.is_empty(),
+                    "{}.{} has no choices",
+                    action.op,
+                    field.name
+                );
+            }
+        }
+    }
+    for kind in chat::kinds() {
+        let fields = kind.fields();
+        let mut names = BTreeSet::new();
+        for field in &fields {
+            assert!(
+                names.insert(field.name),
+                "{} repeats {}",
+                kind.id,
+                field.name
+            );
+            assert!(field.read.is_some() || field.add.is_some() || field.edit.is_some());
+            if (kind.id == "account" && field.name == "balance")
+                || matches!(
+                    field.name,
+                    "spent" | "remaining" | "repeating" | "last_touch_at"
+                )
+            {
+                assert!(
+                    field.read.is_some() && field.add.is_none() && field.edit.is_none(),
+                    "{}.{} is calculated",
+                    kind.id,
+                    field.name
+                );
+            }
+        }
+        for (verb, action) in [("add", kind.add), ("edit", kind.edit)] {
+            if let Some(action) = action {
+                assert_eq!(action.op, format!("{}.{verb}", kind.id));
+                for input in &action.fields {
+                    let field = fields
+                        .iter()
+                        .find(|f| f.name == input.name)
+                        .expect("exposed field");
+                    let bound = if verb == "add" {
+                        assert_eq!(field.required_on_add(), input.required);
+                        field.add
+                    } else {
+                        field.edit
+                    };
+                    assert!(bound.is_some_and(|other| std::ptr::eq(other, input)));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn every_declared_chat_write_and_only_those_writes_reach_the_planner() {
+    use centraid_domain::{action::Planner, chat};
+    let expected = ACTIONS
+        .iter()
+        .filter(|a| a.planner == Planner::Write)
+        .map(centraid_domain::action::ActionDecl::name)
+        .collect::<BTreeSet<_>>();
+    let actual = chat::writes()
+        .iter()
+        .map(|a| a.op.clone())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(actual, expected);
+    for action in chat::writes() {
+        assert_eq!(action.op, action.decl.name());
+        assert_eq!(action.op.split('/').next(), Some(action.decl.command));
     }
 }

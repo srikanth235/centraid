@@ -422,7 +422,7 @@ fn the_action_verbs_and_the_system_verbs_are_the_vaults_verbs() {
     let vault: BTreeSet<&str> = world.registry.names().into_iter().map(verb_of).collect();
     let actions: BTreeSet<&str> = ACTION_VERBS.into_iter().collect();
     let system: BTreeSet<&str> = SYSTEM_VERBS.into_iter().collect();
-    assert_eq!(actions.len(), 108);
+    assert_eq!(actions.len(), 106);
     assert_eq!(system.len(), 24);
     assert!(
         actions.is_disjoint(&system),
@@ -543,10 +543,7 @@ fn pdf_actions_require_docs_and_never_offer_chat_the_document_payload() {
 fn commands_keep_identity_and_content_fields_distinct() {
     for action in ACTIONS {
         let has = |name: &str| action.input.iter().any(|f| f.name == name);
-        let standard = matches!(
-            action.verb,
-            "add" | "create" | "edit" | "log" | "save" | "propose"
-        );
+        let standard = matches!(action.verb, "add" | "edit" | "log" | "save");
         assert!(
             !(standard && has("name")),
             "{}: record names use title",
@@ -762,7 +759,6 @@ fn an_action_with_no_inverse_and_no_class_or_that_is_screen_only_fails() {
             verb: "delete",
             kinds: &[],
             qualifier: None,
-            names: &[],
             fixed: &[],
             filled: &[],
         }),
@@ -778,7 +774,6 @@ fn an_action_with_no_inverse_and_no_class_or_that_is_screen_only_fails() {
             verb: "",
             kinds: &["note"],
             qualifier: None,
-            names: &[],
             fixed: &[],
             filled: &[],
         }),
@@ -793,23 +788,31 @@ fn an_action_with_no_inverse_and_no_class_or_that_is_screen_only_fails() {
 
 #[test]
 fn chat_input_metadata_is_preserved_when_builder_methods_precede_say() {
-    const NAMES: &[(&str, &[&str])] = &[("title", &["name"])];
     const FIXED: &[(&str, &str)] = &[("rel", "\"contains\"")];
     const FILLED: &[(&str, &str)] = &[("parent", "current folder")];
-    let before_say = act("note", "create", "note.create", &[])
-        .names(NAMES)
-        .fixed(FIXED)
-        .filled(FILLED)
-        .say("create", &["note"]);
-    let after_say = act("note", "create", "note.create", &[])
-        .say("create", &["note"])
-        .names(NAMES)
-        .fixed(FIXED)
-        .filled(FILLED);
+    let before_say = act(
+        centraid_domain::action::Planner::Write,
+        "note",
+        "add",
+        "note.add",
+        &[],
+    )
+    .fixed(FIXED)
+    .filled(FILLED)
+    .say("create", &["note"]);
+    let after_say = act(
+        centraid_domain::action::Planner::Write,
+        "note",
+        "add",
+        "note.add",
+        &[],
+    )
+    .say("create", &["note"])
+    .fixed(FIXED)
+    .filled(FILLED);
 
     for action in [&before_say, &after_say] {
         let say = action.says().expect("direct chat action");
-        assert_eq!(say.names, NAMES);
         assert_eq!(say.fixed, FIXED);
         assert_eq!(say.filled, FILLED);
     }
@@ -837,21 +840,35 @@ fn what_chat_says_names_one_action_and_each_action_one_verb() {
 fn transaction_edit_exposes_only_its_editable_fields_to_chat() {
     let action = ACTIONS
         .iter()
-        .find(|action| action.name() == "txn.edit")
+        .find(|action| action.name() == "transaction.edit")
         .expect("transaction edit is registered");
-    let names: BTreeMap<&str, &[&str]> = action
-        .chat_names
-        .iter()
-        .map(|(field, names)| (*field, *names))
-        .collect();
-    assert_eq!(names.get("amount_minor").copied(), Some(&["amount"][..]));
-    assert_eq!(names.get("account_id").copied(), Some(&["account"][..]));
-    assert_eq!(names.get("posted_on").copied(), Some(&["date"][..]));
-    assert_eq!(names.get("title").copied(), Some(&["name"][..]));
-    assert_eq!(names.get("status").copied(), Some(&["status"][..]));
-    assert!(!names.contains_key("original_amount_minor"));
-    assert!(!names.contains_key("original_currency"));
-    assert!(!names.contains_key("splits"));
+    let fields = chat::write_fields(action.command);
+    let names: BTreeSet<_> = fields.iter().map(|f| f.name).collect();
+    for field in [
+        "amount",
+        "flow",
+        "account_id",
+        "posted_on",
+        "title",
+        "status",
+    ] {
+        assert!(action.input.iter().any(|f| f.name == field));
+    }
+    for field in ["id", "amount", "flow", "account_id", "posted_on", "title"] {
+        assert!(names.contains(field), "missing {field}");
+    }
+    for field in [
+        "amount_minor",
+        "account",
+        "date",
+        "name",
+        "original_amount",
+        "original_amount_minor",
+        "original_currency",
+        "splits",
+    ] {
+        assert!(!names.contains(field), "unexpected {field}");
+    }
 }
 
 #[test]
@@ -877,8 +894,8 @@ fn the_confirm_classes_and_the_chat_surfaces_are_the_catalogues_rules() {
             "note.import",
             "person.import_vcf",
             "person.import_csv",
-            "txn.import",
-            "event.propose/ics",
+            "transaction.import",
+            "event.add/ics",
             "event.import_ics",
             "health.import",
             "health.import_apple_xml",
@@ -888,8 +905,8 @@ fn the_confirm_classes_and_the_chat_surfaces_are_the_catalogues_rules() {
     assert_eq!(
         handoff(Handoff::OwnerCheck),
         named(&[
-            "txn.export_csv",
-            "txn.export_json",
+            "transaction.export_csv",
+            "transaction.export_json",
             "vault.export_all",
             "event.export_ics",
             "task.export_ics",
@@ -945,7 +962,7 @@ fn the_confirm_classes_and_the_chat_surfaces_are_the_catalogues_rules() {
             "flag.clear/archived",
             "tag.add",
             "tag.remove",
-            "txn.categorize",
+            "transaction.categorize",
         ])
     );
 }
@@ -989,7 +1006,7 @@ fn pairs_take_each_other_back() {
 fn tag_catalogue_matches_the_kinds_allowed_by_the_tagged_wildcard() {
     let mut expected: Vec<&str> = centraid_domain::chat::KINDS
         .iter()
-        .filter(|kind| kind.writable && Kind::parse(kind.entity).is_some_and(Kind::is_link_end))
+        .filter(|kind| kind.writable && Kind::parse(kind.id).is_some_and(Kind::is_link_end))
         .map(|kind| kind.id)
         .collect();
     expected.sort_unstable();
@@ -1179,11 +1196,11 @@ fn a_currency_change_is_its_own_inverse_and_an_earlier_version_rescales_too() {
     let world = World::new("registry-currency");
     let account = world.made(
         "account.add",
-        json!({ "title": "Everyday", "type": "checking", "currency": "USD", "opening_minor": 12_300, "opening_on": "2026-01-01" }),
+        json!({ "title": "Everyday", "type": "checking", "currency": "USD", "opening": "123.00", "opening_on": "2026-01-01" }),
     );
     world.made(
-        "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-01-02", "amount_minor": -1_200, "title": "Tea" }),
+        "transaction.add",
+        json!({ "account_id": account, "posted_on": "2026-01-02", "amount": "12.00", "flow": "out", "title": "Tea" }),
     );
     let figure = || -> (String, i64, i64) {
         let connection =
@@ -1248,8 +1265,8 @@ fn a_currency_change_is_its_own_inverse_and_an_earlier_version_rescales_too() {
     );
     // A relabel that would lose a fraction is refused, and writes nothing.
     world.ok(
-        "account.set_opening",
-        json!({ "id": account, "opening_minor": 12_345, "opening_on": "2026-01-01" }),
+        "account.edit",
+        json!({ "id": account, "opening": "123.45", "opening_on": "2026-01-01" }),
     );
     let refused = world.run(change.command, json!({ "id": account, "currency": "JPY" }));
     assert_ne!(refused.status, centraid_vault::CommandStatus::Executed);

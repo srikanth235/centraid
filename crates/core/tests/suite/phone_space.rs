@@ -164,7 +164,7 @@ fn check_shared_still(references: [&str; 2], check_page: bool) {
     for n in 0..67 {
         command(
             &phone,
-            "note.create",
+            "note.add",
             &serde_json::json!({"title":format!("Unrelated note {n}"),"body":"unrelated","format":"plain"}),
             &format!("unrelated-note-{n}"),
         );

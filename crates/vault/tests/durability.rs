@@ -136,7 +136,7 @@ fn encrypted_vault_hides_plaintext_on_disk_and_supports_edits_fts5_and_pagesourc
             &vault,
             &registry,
             &clock,
-            "note.create",
+            "note.add",
             json!({ "title": "Encrypted Secret", "body": SQLCIPHER_CANARY }),
         );
         let note_id = note["id"].as_str().expect("note id").to_owned();
@@ -273,7 +273,7 @@ fn a_note_save_preserves_disk_full_when_sqlite_already_rolled_back() {
     let owner = Principal::owner("phone");
     let title = "Trip planning";
     let save = VaultCommand::new(
-        "note.create",
+        "note.add",
         json!({ "title": title, "body": "Travel plans. ".repeat(4096) }),
     );
     let copies = || {

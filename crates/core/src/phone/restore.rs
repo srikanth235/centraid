@@ -2099,7 +2099,7 @@ mod held_tests {
                     &registry,
                     &Principal::owner("phone"),
                     &Command::new(
-                        "note.create",
+                        "note.add",
                         serde_json::json!({ "title": format!("note {index}"), "body": "words" }),
                     ),
                 )

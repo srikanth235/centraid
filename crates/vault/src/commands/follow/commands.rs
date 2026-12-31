@@ -7,7 +7,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value as Json;
 
 use crate::commands::{
-    CommandCondition, CommandCtx, CommandDefinition, Idempotency, origin_cursor,
+    CommandCondition, CommandCtx, CommandDefinition, Idempotency, money, origin_cursor,
 };
 use crate::error::{Result, VaultError};
 
@@ -86,8 +86,7 @@ pub(crate) fn live_links<'m>(
             ))
         })?
         .collect::<rusqlite::Result<_>>()?;
-    Ok(rows
-        .into_iter()
+    rows.into_iter()
         .filter_map(|(origin, system, kind, stated)| {
             let map = maps
                 .iter()
@@ -98,8 +97,47 @@ pub(crate) fn live_links<'m>(
                 stated: serde_json::from_str(&stated).ok()?,
             })
         })
-        .collect())
+        .map(|mut link| {
+            if link.map.system == "statement"
+                && let Some(stated) = link.stated.as_object_mut()
+            {
+                statement_figures(connection, id, link.map, stated)?;
+            }
+            Ok(link)
+        })
+        .collect()
 }
+
+fn statement_figures(
+    connection: &Connection,
+    id: &str,
+    map: &SystemMap,
+    fields: &mut serde_json::Map<String, Json>,
+) -> Result<()> {
+    if let Some(amount) = fields.remove("amount_minor").and_then(|v| v.as_i64())
+        && !map.fixed.contains(&"amount_minor")
+    {
+        let currency: String = connection.query_row(
+            "SELECT a.currency FROM txn t JOIN account a ON a.id=t.account_id WHERE t.id=?1",
+            [crate::id::parse_id_bytes(id)?],
+            |row| row.get(0),
+        )?;
+        fields.insert("amount".into(), money::magnitude(amount, &currency).into());
+        fields.insert("flow".into(), money::flow(amount).into());
+    }
+    if let Some(amount) = fields.remove("original_amount_minor")
+        && !map.fixed.contains(&"original_amount_minor")
+    {
+        let raw = amount
+            .as_i64()
+            .zip(fields.get("original_currency").and_then(Json::as_str))
+            .map(|(n, code)| money::magnitude(n, code));
+        fields.insert("original_amount".into(), serde_json::json!(raw));
+    }
+    Ok(())
+}
+
+const FIGURES: [&str; 3] = ["amount", "flow", "original_amount"];
 
 /// The fields a followed entity holds differently from what each of its sources last stated,
 /// derived on each call from `source.stated` and the held rows (nothing is stored): the field is
@@ -142,8 +180,13 @@ fn differences_of(
     out: &mut Vec<Difference>,
 ) -> Result<()> {
     let (map, stated) = (link.map, &link.stated);
-    let now = current(connection, map, id)?;
+    let mut now = current(connection, map, id)?;
+    let statement = map.system == "statement";
+    if statement {
+        statement_figures(connection, id, map, &mut now)?;
+    }
     let names = std::iter::once("title")
+        .chain(statement.then_some(FIGURES).into_iter().flatten())
         .chain(map.fields.iter().copied())
         .chain(map.children.iter().map(|child| child.name))
         .filter(|name| !map.fixed.contains(name));
@@ -408,14 +451,64 @@ fn pre_pass<M: Maps>(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             "a cursor is a phone store's, with the install that read it".to_owned(),
         ));
     }
+    if map.system == "statement" {
+        return money::checked(statement_input(ctx).map(|_| None));
+    }
     Ok(None)
 }
 
-fn follow<M: Maps>(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
-    apply(ctx, map_of::<M>(ctx)?)
+fn statement_input(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
+    let missing = || VaultError::Refused {
+        sentence: "A statement needs an account.".to_owned(),
+    };
+    let origin = &ctx.input["origin"];
+    let id = match origin["fills"].as_str() {
+        Some(id) => id.to_owned(),
+        None => known_origin(
+            ctx.connection(),
+            "statement",
+            origin["ref"].as_str().ok_or_else(missing)?,
+            None,
+        )?
+        .and_then(|known| known.fills)
+        .ok_or_else(missing)?,
+    };
+    let currency = money::account_currency(ctx.connection(), &id)?;
+    let mut input = ctx.input.clone();
+    for record in input["records"].as_array_mut().into_iter().flatten() {
+        let invalid = || VaultError::Refused {
+            sentence: "Enter the amount, currency and direction of the statement line.".to_owned(),
+        };
+        let fields = record["fields"].as_object_mut().ok_or_else(invalid)?;
+        let flow: money::Flow = serde_json::from_value(fields.remove("flow").ok_or_else(invalid)?)
+            .map_err(|_| invalid())?;
+        let amount = fields.remove("amount").ok_or_else(invalid)?;
+        let signed = flow.amount(amount.as_str().ok_or_else(invalid)?, &currency)?;
+        fields.insert("amount_minor".into(), signed.into());
+        let original = fields.remove("original_amount");
+        let original_code = fields.get("original_currency").and_then(Json::as_str);
+        let signed = match (original.as_ref().and_then(Json::as_str), original_code) {
+            (Some(raw), Some(code)) => flow.amount(raw, code)?.into(),
+            (None, None) => Json::Null,
+            _ => return Err(invalid()),
+        };
+        if original.is_some() {
+            fields.insert("original_amount_minor".into(), signed);
+        }
+    }
+    Ok(input)
 }
 
-const SCHEMA: &str = r#"{
+fn follow<M: Maps>(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
+    let map = map_of::<M>(ctx)?;
+    if map.system == "statement" {
+        return super::merge::apply_input(ctx, map, &statement_input(ctx)?);
+    }
+    apply(ctx, map)
+}
+
+macro_rules! pass_schema {
+    ($fields:literal) => { concat!(r#"{
   "type": "object",
   "required": ["origin", "records"],
   "additionalProperties": false,
@@ -449,7 +542,7 @@ const SCHEMA: &str = r#"{
           "device_id": { "type": ["string", "null"] },
           "size": { "type": ["integer", "null"], "minimum": 0,
             "description": "How large the bytes a record names are, counted by the phone; the command claims them." },
-          "fields": { "type": "object" }
+          "fields": "#, $fields, r#"
         }
       }
     },
@@ -459,7 +552,29 @@ const SCHEMA: &str = r#"{
       "items": { "type": "string", "minLength": 1 },
       "description": "Stable source IDs explicitly confirmed absent: by a completed metadata walk, or for calendars by asking the store for each id. With Gone::Trash these exact IDs are settled as absent while omitted content-page rows remain unchanged; only Core may send them for files, after walk_complete. For maps whose policy is Forget, only these source links are forgotten." }
   }
-}"#;
+}"#) };
+}
+
+const SCHEMA: &str = pass_schema!(r#"{ "type": "object" }"#);
+const STATEMENT_SCHEMA: &str = pass_schema!(
+    r#"{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["amount", "flow"],
+  "properties": {
+    "title": { "type": "string" },
+    "posted_on": { "type": "string" },
+    "amount": { "type": "string", "minLength": 1 },
+    "flow": { "type": "string", "enum": ["in", "out"] },
+    "original_amount": { "type": ["string", "null"], "minLength": 1 },
+    "original_currency": { "type": ["string", "null"] },
+    "status": { "type": "string" },
+    "value_date": { "type": ["string", "null"] },
+    "check_number": { "type": ["string", "null"] },
+    "line": { "type": ["object", "null"] }
+  }
+}"#
+);
 
 /// The input schema every pass command takes, for a lane that builds its own definition.
 #[must_use]
@@ -541,12 +656,27 @@ fn takeable<'m>(
     Ok(live_links(connection, maps, id)?
         .into_iter()
         .filter(|link| {
-            link.map.states(field)
+            (link.map.states(field) || (link.map.system == "statement" && FIGURES.contains(&field)))
                 && !link.map.fixed.contains(&field)
                 && link.stated.get(field).is_some()
                 && origin.is_none_or(|origin| link.origin == origin)
         })
         .collect())
+}
+
+fn statement_edit(link: &Link<'_>, id: &str, field: &str) -> Option<Json> {
+    if link.map.system != "statement" {
+        return None;
+    }
+    let stated = &link.stated;
+    match field {
+        "amount" | "flow" => Some(serde_json::json!({"id": id, (field): stated[field]})),
+        "original_amount" | "original_currency" => Some(serde_json::json!({
+            "id": id, "original_amount": stated["original_amount"],
+            "original_currency": stated["original_currency"]
+        })),
+        _ => None,
+    }
 }
 
 fn pre_take<M: Maps>(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -584,6 +714,12 @@ fn pre_take<M: Maps>(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         if !known(&held) && !known(&stated[field]) {
             return Ok(Some(format!("there is no `{item}` in the {field}")));
         }
+    }
+    if let Some(input) = statement_edit(link, id, field) {
+        let mut edit = ctx.for_target(id);
+        edit.command = "transaction.edit";
+        edit.input = input;
+        return money::checked(crate::commands::txn::pre_edit(&edit));
     }
     if map.claims == Some(field) {
         let held: i64 = match stated[field].as_str().and_then(crate::blob::decode_hash) {
@@ -631,7 +767,9 @@ fn take_stated<M: Maps>(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         link.map,
         link.stated.get(field).cloned().unwrap_or(Json::Null),
     );
-    let changed = if let Some(child) = map.child(field) {
+    let changed = if let Some(input) = statement_edit(link, id, field) {
+        (ctx.apply)("transaction.edit", input)?["changed"] == true
+    } else if let Some(child) = map.child(field) {
         let changed = (child.take)(ctx, id, input.item_key.as_deref(), &said)?;
         if changed {
             ctx.touch(id)?;
@@ -741,7 +879,11 @@ pub fn definitions_for<M: Maps>() -> Vec<CommandDefinition> {
             CommandDefinition::plain(
                 map.command,
                 "follow",
-                SCHEMA,
+                if map.system == "statement" {
+                    STATEMENT_SCHEMA
+                } else {
+                    SCHEMA
+                },
                 Idempotency::Idempotent,
                 Conditions::<M>::PASS,
                 follow::<M>,

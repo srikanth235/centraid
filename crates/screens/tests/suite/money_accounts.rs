@@ -31,8 +31,8 @@ fn account(handle: &centraid_core::Handle, title: &str) -> String {
 fn payment(handle: &centraid_core::Handle, account: &str, title: &str) -> String {
     added(
         handle,
-        "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-11-24", "amount_minor": -8450, "title": title }),
+        "transaction.add",
+        json!({ "account_id": account, "posted_on": "2026-11-24", "amount": "84.50", "flow": "out", "title": title }),
         title,
     )
 }
@@ -107,13 +107,13 @@ fn a_currency_is_chosen_from_a_list_and_a_change_can_be_undone() {
     let wallet = added(
         &handle,
         "account.add",
-        json!({ "title": "Wallet", "type": "cash", "currency": "USD", "opening_minor": 500, "opening_on": "2026-11-01" }),
+        json!({ "title": "Wallet", "type": "cash", "currency": "USD", "opening": "5.00", "opening_on": "2026-11-01" }),
         "wallet",
     );
     added(
         &handle,
-        "txn.add",
-        json!({ "account_id": wallet, "posted_on": "2026-11-24", "amount_minor": -1200, "title": "Tea" }),
+        "transaction.add",
+        json!({ "account_id": wallet, "posted_on": "2026-11-24", "amount": "12.00", "flow": "out", "title": "Tea" }),
         "tea",
     );
     let page = format!("money/account/{wallet}");
@@ -282,10 +282,10 @@ fn moving_a_transaction_between_currencies_keeps_the_entered_amount_and_its_part
     let tea = added(&handle, "category.add", json!({ "title": "Tea" }), "tea");
     let txn = added(
         &handle,
-        "txn.add",
-        json!({"account_id": cash, "posted_on": "2026-11-24", "amount_minor": -1100, "splits": [
-            {"category_id": bus, "amount_minor": -600},
-            {"category_id": tea, "amount_minor": -500},
+        "transaction.add",
+        json!({"account_id": cash, "posted_on": "2026-11-24", "amount": "11.00", "flow": "out", "splits": [
+            {"category_id": bus, "amount": "6.00", "flow": "out"},
+            {"category_id": tea, "amount": "5.00", "flow": "out"},
         ]}),
         "trip",
     );
@@ -376,9 +376,9 @@ fn every_currency_has_its_own_line_and_the_one_used_most_is_first() {
         for day in 0..days {
             added(
                 &handle,
-                "txn.add",
+                "transaction.add",
                 json!({
-                    "account_id": id, "posted_on": format!("2026-11-2{day}"), "amount_minor": -18_800,
+                    "account_id": id, "posted_on": format!("2026-11-2{day}"), "amount": "188.00", "flow": "out",
                     "title": "Food", "category_id": groceries,
                 }),
                 &format!("{title}-{day}"),
@@ -389,7 +389,7 @@ fn every_currency_has_its_own_line_and_the_one_used_most_is_first() {
         command(
             &handle,
             "budget.set",
-            json!({ "category_id": groceries, "month": "2026-11", "currency": currency, "amount_minor": amount }),
+            json!({ "category_id": groceries, "month": "2026-11", "currency": currency, "amount": centraid_vault::commands::money::decimal(amount, currency)}),
             &format!("budget-{currency}"),
         );
     }
@@ -442,8 +442,8 @@ fn two_sides_of_a_transfer_are_linked_by_hand_and_leave_spending() {
     let line = |account: &str, day: &str, amount: i64, title: &str| {
         added(
             &handle,
-            "txn.add",
-            json!({ "account_id": account, "posted_on": day, "amount_minor": amount, "title": title }),
+            "transaction.add",
+            json!({ "account_id": account, "posted_on": day, "amount": centraid_vault::commands::money::magnitude(amount, "USD"), "flow": centraid_vault::commands::money::flow(amount), "title": title }),
             title,
         )
     };
@@ -494,7 +494,7 @@ fn two_sides_of_a_transfer_are_linked_by_hand_and_leave_spending() {
 
     command(
         &handle,
-        "txn.link_transfer",
+        "transaction.link_transfer",
         json!({ "id": out, "other_id": near }),
         "again",
     );

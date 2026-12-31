@@ -276,7 +276,7 @@ impl RoomScreen for MoveTo {
                 };
                 let id = super::mint_uuid_v7(e.door.now_ms());
                 let made = Act::new(
-                    "container.create",
+                    "container.add",
                     json!({ "id": id, "kind": home.kind, "title": name }),
                 );
                 return self.go(e, vec![made], &id, &self.said(&name));

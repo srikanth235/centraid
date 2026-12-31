@@ -29,7 +29,7 @@ pub const WORN: Read<Worn> = read(
                      count(*) FILTER (WHERE e.kind = 'task') AS reminders, \
                      count(*) FILTER (WHERE e.kind = 'note') AS notes, \
                      count(*) FILTER (WHERE e.kind = 'person') AS people, \
-                     count(*) FILTER (WHERE e.kind = 'txn') AS money, \
+                     count(*) FILTER (WHERE e.kind = 'transaction') AS money, \
                      count(*) FILTER (WHERE e.kind = 'workout') AS health \
                 FROM edge x CROSS JOIN entity e ON e.id = x.from_id \
                WHERE x.to_id = :tag AND x.rel = 'tagged' AND e.deleted_at IS NULL",

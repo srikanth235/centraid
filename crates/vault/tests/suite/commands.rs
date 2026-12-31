@@ -51,7 +51,7 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
         "link.remove",
         "link.add_mention",
         "link.remove_mention",
-        "container.create",
+        "container.add",
         "container.style",
         "container.move",
         "blob.stage",
@@ -61,7 +61,7 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
         "follow.stop",
         "follow.take_stated",
         "history.undo",
-        "note.create",
+        "note.add",
         "note.edit",
         "vault.rename",
         "reminder.add",
@@ -76,7 +76,7 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
         "follow.statement",
         "locker.mark_used",
         "note.restore_version",
-        "event.propose",
+        "event.add",
         "event.edit",
         "event.cancel",
         "event.respond",
@@ -97,28 +97,25 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
         "document.restore_version",
         "photo.add",
         "photo.edit",
-        "photo.set_place",
         "album.set_cover",
         "place.add",
         "place.locate",
         "account.add",
         "account.edit",
-        "account.set_opening",
         "account.remember_layout",
-        "txn.categorize",
-        "txn.link_transfer",
-        "txn.unlink_transfer",
+        "transaction.categorize",
+        "transaction.link_transfer",
+        "transaction.unlink_transfer",
         "event.set_new_alerts",
         "budget.set",
-        "budget.set_carry",
-        "checkpoint.record",
+        "checkpoint.add",
         "category.add",
         "rule.add",
         "rule.edit",
         "rule.delete",
         "rule.apply",
         "measurement.record",
-        "measurement.log",
+        "measurement.add",
         "measurement.clear",
         "workout.add",
         "workout.save",
@@ -143,6 +140,9 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
         "task_list.section_remove",
     ] {
         assert!(names.contains(&expected), "`{expected}` is not registered");
+    }
+    for retired in ["account.set_opening", "photo.set_place", "budget.set_carry"] {
+        assert!(!names.contains(&retired), "`{retired}` still registered");
     }
     // A per-kind verb belongs to its app; an app's schema joins this list with its commands;
     // `vault` is the singleton's own.
@@ -173,7 +173,7 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
                 "touch",
                 "goal",
                 "account",
-                "txn",
+                "transaction",
                 "category",
                 "concept",
                 "budget",
@@ -214,13 +214,13 @@ fn a_command_executes_and_reports_the_tables_it_changed() {
     run(
         &scratch.vault,
         &registry,
-        "container.create",
+        "container.add",
         serde_json::json!({"kind": "notebook", "title": "First"}),
     );
     let outcome = run(
         &scratch.vault,
         &registry,
-        "container.create",
+        "container.add",
         serde_json::json!({"kind": "notebook", "title": "Recipes"}),
     );
     assert_eq!(

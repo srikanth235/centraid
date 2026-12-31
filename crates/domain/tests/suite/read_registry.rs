@@ -245,7 +245,7 @@ fn reconnect_counts_only_overdue_contacts_and_seeks_the_next_cadence() {
         match name {
             "At cutoff" => {
                 world.ok(
-                    "touch.log",
+                    "touch.add",
                     json!({
                         "people": [person], "kind": "Met up", "starts": "2026-01-02T00:00:00Z"
                     }),
@@ -301,8 +301,8 @@ fn contacts_use_the_members_date_for_payments_and_the_actual_instant_for_zoned_e
         json!({"title":"Cash","type":"checking","currency":"USD"}),
     );
     let txn = world.made(
-        "txn.add",
-        json!({"title":"Eve","account_id":account,"amount_minor":-200,"posted_on":"2026-11-12"}),
+        "transaction.add",
+        json!({"title":"Eve","account_id":account,"amount": "2.00", "flow": "out","posted_on":"2026-11-12"}),
     );
     world.ok("edge.add", json!({"from":txn,"rel":"with","to":person}));
     let now = "2026-11-26T10:00:00.000Z";
@@ -334,7 +334,7 @@ fn contacts_use_the_members_date_for_payments_and_the_actual_instant_for_zoned_e
         ("12:00", "confirmed"),
     ] {
         world.ok(
-            "event.propose",
+            "event.add",
             json!({
                 "title": "Coffee", "starts": format!("2026-11-26T{start}:00Z"),
                 "zone": "Europe/Paris", "status": status, "guests": [{"person_id": person}]
@@ -374,21 +374,21 @@ fn money_activity_filters_apply_before_the_posted_date_page() {
         .to_owned();
     for index in 0..60 {
         world.ok(
-            "txn.add",
+            "transaction.add",
             serde_json::json!({
                 "account_id": account,
                 "posted_on": format!("2026-03-{:02}", (index % 28) + 1),
-                "amount_minor": -100,
+                "amount": "1.00", "flow": "out",
                 "title": format!("Recent {index}"),
             }),
         );
     }
     let pending_categorized = world.ok(
-        "txn.add",
+        "transaction.add",
         serde_json::json!({
             "account_id": account,
             "posted_on": "2026-01-01",
-            "amount_minor": -300,
+            "amount": "3.00", "flow": "out",
             "title": "Older pending category",
             "status": "pending",
         }),
@@ -397,18 +397,18 @@ fn money_activity_filters_apply_before_the_posted_date_page() {
         .expect("transaction id")
         .to_owned();
     world.ok(
-        "txn.split",
+        "transaction.split",
         serde_json::json!({
             "id": pending_categorized,
-            "splits": [{ "category_id": category, "amount_minor": -300 }],
+            "splits": [{ "category_id": category, "amount": "3.00", "flow": "out"}],
         }),
     );
     let pending_uncategorized = world.ok(
-        "txn.add",
+        "transaction.add",
         serde_json::json!({
             "account_id": account,
             "posted_on": "2025-12-31",
-            "amount_minor": -200,
+            "amount": "2.00", "flow": "out",
             "title": "Older pending uncat",
             "status": "pending",
         }),
@@ -790,7 +790,7 @@ fn a_page_walk_serves_each_row_once_newest_first_and_the_extra_row_only_decides_
 fn moved_calendar_exceptions_page_same_series_same_start_without_skipping() {
     let world = World::new("calendar-moved-exception-pages");
     let series = world.ok(
-        "event.propose",
+        "event.add",
         serde_json::json!({
             "title": "Daily series",
             "starts": "2026-03-01T09:00",
@@ -886,7 +886,7 @@ fn calendar_guest_projection_prefers_person_name_then_guest_name_then_address() 
         .expect("person id")
         .to_owned();
     let event = world.ok(
-        "event.propose",
+        "event.add",
         serde_json::json!({
             "title": "Review",
             "starts": "2026-03-01T09:00",
@@ -1426,11 +1426,11 @@ fn money_match_hands_and_candidates_are_paged_without_dropping_dense_matches() {
         serde_json::json!({ "title": "Everyday", "type": "checking", "currency": "USD" }),
     );
     let hand = world.made(
-        "txn.add",
+        "transaction.add",
         serde_json::json!({
             "account_id": account,
             "posted_on": "2026-03-02",
-            "amount_minor": -4250,
+            "amount": "42.50", "flow": "out",
             "title": "Whole Foods"
         }),
     );
@@ -1441,7 +1441,7 @@ fn money_match_hands_and_candidates_are_paged_without_dropping_dense_matches() {
                 "fields": {
                     "title": format!("WHOLE FOODS {number:03}"),
                     "posted_on": "2026-03-03",
-                    "amount_minor": -4250,
+                    "amount": "42.50", "flow": "out",
                     "line": { "memo": "market", "imported_from": "csv" }
                 }
             })
@@ -1504,7 +1504,7 @@ fn money_match_hands_and_candidates_are_paged_without_dropping_dense_matches() {
 
     let dismissed = candidates[0].clone();
     world.ok(
-        "txn.dismiss_match",
+        "transaction.dismiss_match",
         serde_json::json!({ "hand_id": hand, "statement_id": dismissed }),
     );
     let candidates = reader
@@ -1947,17 +1947,17 @@ fn money_window_aggregates_are_posted_only_and_separate_by_currency() {
         (&usd, -900, "pending"),
     ] {
         world.ok(
-            "txn.add",
+            "transaction.add",
             serde_json::json!({
-                "account_id": account, "posted_on": "2026-03-10", "amount_minor": amount,
+                "account_id": account, "posted_on": "2026-03-10", "amount": centraid_vault::commands::money::magnitude(amount, "USD"), "flow": centraid_vault::commands::money::flow(amount),
                 "title": "Groceries", "status": status, "category_id": category
             }),
         );
     }
     world.ok(
-        "txn.add",
+        "transaction.add",
         serde_json::json!({
-            "account_id": usd, "posted_on": "2026-03-11", "amount_minor": -75,
+            "account_id": usd, "posted_on": "2026-03-11", "amount": "0.75", "flow": "out",
             "title": "Uncategorized", "status": "posted"
         }),
     );
@@ -2052,11 +2052,12 @@ fn currency_catalogue_pages_every_live_account_currency_once() {
         );
         accounts.push((account, (*currency).to_owned()));
     }
-    for (account, _) in &accounts {
+    for (account, currency) in &accounts {
         world.ok(
-            "txn.add",
+            "transaction.add",
             serde_json::json!({
-                "account_id": account, "posted_on": "2026-03-10", "amount_minor": -25,
+                "account_id": account, "posted_on": "2026-03-10",
+                "amount": centraid_vault::commands::money::decimal(25, currency), "flow": "out",
                 "title": "Paged currency purchase", "status": "posted", "category_id": category
             }),
         );
@@ -2294,21 +2295,21 @@ fn txn_category_groups_same_category_splits_and_pages_unique_transactions() {
         serde_json::json!({"title": "Food Cursor Fixture"}),
     );
     let first = world.made(
-        "txn.add",
+        "transaction.add",
         serde_json::json!({
-            "account_id": account, "posted_on": "2026-03-09", "amount_minor": -5,
+            "account_id": account, "posted_on": "2026-03-09", "amount": "0.05", "flow": "out",
             "title": "Split receipt", "splits": [
-                {"category_id": category, "amount_minor": -2},
-                {"category_id": category, "amount_minor": -3}
+                {"category_id": category, "amount": "0.02", "flow": "out"},
+                {"category_id": category, "amount": "0.03", "flow": "out"}
             ]
         }),
     );
     let mut ids = BTreeSet::from([first.clone()]);
     for n in 0..50 {
         ids.insert(world.made(
-            "txn.add",
+            "transaction.add",
             serde_json::json!({
-                "account_id": account, "posted_on": "2026-03-10", "amount_minor": -1,
+                "account_id": account, "posted_on": "2026-03-10", "amount": "0.01", "flow": "out",
                 "title": format!("Transaction {n}"), "category_id": category
             }),
         ));

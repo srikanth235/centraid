@@ -21,7 +21,7 @@
 //! ## The words are the source; `mention` is their compilation
 //!
 //! A note's `[[title]]` links are compiled at the commit door ([`crate::commands::mention`]), from every
-//! kind's words alike; this file only names the pins an `@` pick brings (`mentions` on `note.create`
+//! kind's words alike; this file only names the pins an `@` pick brings (`mentions` on `note.add`
 //! and `note.edit`).
 //!
 //! ## A journal entry is a note with a day
@@ -506,6 +506,129 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         clear_teaching_starter(ctx, &input.id)?;
     }
     with_rev(ctx, &input.id, serde_json::json!({ "id": input.id }))
+}
+
+#[derive(serde::Deserialize)]
+struct ItemInput {
+    id: String,
+    items: Vec<String>,
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum ItemError {
+    #[error("That item is already on the note.")]
+    Duplicate(String),
+    #[error("That item is not on the note.")]
+    Missing(String),
+    #[error("Choose one or more items on the note.")]
+    Invalid,
+    #[error("That note is too long. Shorten it, or split it into two notes.")]
+    TooLong,
+}
+
+fn item_label(line: &str) -> &str {
+    let line = line.trim_start();
+    ["- [ ] ", "- [x] ", "- [X] ", "- ", "* "]
+        .into_iter()
+        .find_map(|marker| line.strip_prefix(marker))
+        .unwrap_or(line)
+}
+
+pub fn patched_body(
+    body: &str,
+    command: &str,
+    items: &[String],
+) -> std::result::Result<String, ItemError> {
+    if items.is_empty() || items.len() > 512 {
+        return Err(ItemError::Invalid);
+    }
+    let mut wanted = BTreeMap::new();
+    let mut bytes = 0;
+    for item in items {
+        let item = item.trim();
+        bytes += item.len();
+        if bytes > BODY_BUDGET_BYTES {
+            return Err(ItemError::TooLong);
+        }
+        if item.is_empty() {
+            return Err(ItemError::Invalid);
+        }
+        if wanted.insert(item.to_lowercase(), item).is_some() {
+            return Err(ItemError::Duplicate(item.to_owned()));
+        }
+    }
+    let updated = match command {
+        "note.append" => {
+            let mut checklist = false;
+            for line in body.lines() {
+                let key = item_label(line).trim().to_lowercase();
+                if let Some(&item) = wanted.get(&key) {
+                    return Err(ItemError::Duplicate(item.to_owned()));
+                }
+                checklist |= ["- [ ] ", "- [x] ", "- [X] "]
+                    .iter()
+                    .any(|prefix| line.trim_start().starts_with(prefix));
+            }
+            let mut text = body.to_owned();
+            for item in items {
+                if !text.is_empty() && !text.ends_with('\n') {
+                    text.push('\n');
+                }
+                if checklist {
+                    text.push_str("- [ ] ");
+                }
+                text.push_str(item.trim());
+            }
+            text
+        }
+        "note.remove_item" | "note.toggle_item" => {
+            let mut lines = Vec::new();
+            for line in body.split('\n') {
+                let label = item_label(line);
+                if wanted.remove(&label.trim().to_lowercase()).is_none() {
+                    lines.push(line.to_owned());
+                } else if command == "note.toggle_item" {
+                    let trimmed = line.trim_start();
+                    let indent = &line[..line.len() - trimmed.len()];
+                    let mark = if trimmed.starts_with("- [x] ") || trimmed.starts_with("- [X] ") {
+                        ' '
+                    } else {
+                        'x'
+                    };
+                    lines.push(format!("{indent}- [{mark}] {label}"));
+                }
+            }
+            if let Some(&item) = wanted.values().next() {
+                return Err(ItemError::Missing(item.to_owned()));
+            }
+            lines.join("\n")
+        }
+        _ => return Err(ItemError::Invalid),
+    };
+    if updated.len() > BODY_BUDGET_BYTES {
+        return Err(ItemError::TooLong);
+    }
+    Ok(updated)
+}
+
+fn update_items(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
+    let input: ItemInput = ctx.parse_input()?;
+    let body: String = ctx.connection().query_row(
+        "SELECT body FROM note WHERE id = ?1",
+        [crate::id::parse_id_bytes(&input.id)?],
+        |row| row.get(0),
+    )?;
+    let updated = patched_body(&body, ctx.command, &input.items).map_err(|error| {
+        VaultError::InvalidInput {
+            name: ctx.command.to_owned(),
+            detail: error.to_string(),
+        }
+    })?;
+    let mut edit = serde_json::json!({"id":input.id, "body":updated});
+    if let Some(rev) = ctx.input.get("expected_rev") {
+        edit["expected_rev"] = rev.clone();
+    }
+    (ctx.apply)("note.edit", edit)
 }
 
 #[derive(serde::Deserialize)]
@@ -1449,6 +1572,16 @@ pub fn definitions() -> Vec<CommandDefinition> {
             check: pre_edit,
         },
     ];
+    const ITEMS: &str = r#"{
+        "type": "object",
+        "required": ["id", "items"],
+        "additionalProperties": false,
+        "properties": {
+            "id": {"type": "string", "minLength": 1},
+            "items": {"type": "array", "minItems": 1, "maxItems": 512, "items": {"type": "string", "minLength": 1}},
+            "expected_rev": {"type": "integer", "minimum": 0}
+        }
+    }"#;
     const RESTORE: &[CommandCondition] = &[CommandCondition {
         predicate: "note_is_live_and_version_is_its_own",
         check: pre_restore_version,
@@ -1506,7 +1639,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
             export,
         ),
         CommandDefinition::plain(
-            "note.create",
+            "note.add",
             "note",
             concat!(
                 r#"{
@@ -1562,6 +1695,30 @@ pub fn definitions() -> Vec<CommandDefinition> {
             Idempotency::Idempotent,
             EDIT,
             edit,
+        ),
+        CommandDefinition::plain(
+            "note.append",
+            "note",
+            ITEMS,
+            Idempotency::Once,
+            EDIT,
+            update_items,
+        ),
+        CommandDefinition::plain(
+            "note.remove_item",
+            "note",
+            ITEMS,
+            Idempotency::Once,
+            EDIT,
+            update_items,
+        ),
+        CommandDefinition::plain(
+            "note.toggle_item",
+            "note",
+            ITEMS,
+            Idempotency::Once,
+            EDIT,
+            update_items,
         ),
         CommandDefinition::plain(
             "note.restore_version",
@@ -1631,4 +1788,44 @@ pub fn definitions() -> Vec<CommandDefinition> {
             asset_reorder,
         ),
     ]
+}
+
+#[cfg(test)]
+mod item_tests {
+    use super::{BODY_BUDGET_BYTES, ItemError, patched_body};
+
+    #[test]
+    fn item_edits_preserve_order_marks_and_unrelated_lines() {
+        let body = "Heading\n  - [X] One\n* Two\nTwo\n";
+        let items = ["one".to_owned(), "TWO".to_owned()];
+        let toggled = patched_body(body, "note.toggle_item", &items).unwrap();
+        assert_eq!(toggled, "Heading\n  - [ ] One\n- [x] Two\nTwo\n");
+        assert_eq!(
+            patched_body(body, "note.remove_item", &items).unwrap(),
+            "Heading\nTwo\n"
+        );
+        let added = patched_body(body, "note.append", &["Z".into(), "A".into()]).unwrap();
+        assert_eq!(added, format!("{body}- [ ] Z\n- [ ] A"));
+    }
+
+    #[test]
+    fn item_edits_refuse_the_whole_request_on_any_invalid_item() {
+        let body = "- [x] One";
+        assert_eq!(
+            patched_body(body, "note.append", &["Two".into(), "one".into()]),
+            Err(ItemError::Duplicate("one".into()))
+        );
+        assert_eq!(
+            patched_body(body, "note.remove_item", &["One".into(), "Two".into()]),
+            Err(ItemError::Missing("Two".into()))
+        );
+        assert_eq!(
+            patched_body(body, "note.append", &["x".repeat(BODY_BUDGET_BYTES)]),
+            Err(ItemError::TooLong)
+        );
+        assert_eq!(
+            patched_body(body, "note.toggle_item", &[]),
+            Err(ItemError::Invalid)
+        );
+    }
 }

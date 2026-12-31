@@ -173,7 +173,7 @@ pub fn row(reads: &mut impl Reads, cx: &Context, step: &wire::AssistPendingStep)
     let said = || Said::new(cx.zone.name(), cx.twelve, cx.now_ms);
     if act == Act::Add {
         let mut parts = Vec::new();
-        if kind == "txn" {
+        if kind == "transaction" {
             let account = current("account id").unwrap_or_default();
             if let Some(minor) = current("amount minor").and_then(|raw| raw.parse::<i64>().ok())
                 && let Some(unit) = reads
@@ -227,6 +227,29 @@ pub fn row(reads: &mut impl Reads, cx: &Context, step: &wire::AssistPendingStep)
             }
             return row;
         }
+        "split" if kind == "transaction" => {
+            row.details.extend(first().map(str::to_owned));
+            if let Some(unit) = reads
+                .rows(
+                    &money::CURRENCY_OF,
+                    &Args::new().text("account", "").text("id", &step.id),
+                )
+                .first()
+            {
+                for (key, raw, category) in lines {
+                    if key == "split"
+                        && let Ok(minor) = raw.parse::<i64>()
+                    {
+                        let amount = super::super::changes::money_text(minor, &unit.currency);
+                        row.details.push(fill(
+                            words::reply_now(),
+                            &[("label", category), ("to", &amount)],
+                        ));
+                    }
+                }
+            }
+            return row;
+        }
         "merge" => {
             row.details
                 .extend(step.changes.lines().take(2).map(str::to_owned));
@@ -242,6 +265,10 @@ pub fn row(reads: &mut impl Reads, cx: &Context, step: &wire::AssistPendingStep)
                 person_detail(&lines)
             };
             row.details.extend(shown);
+            return row;
+        }
+        "append" | "remove_item" | "toggle_item" if kind == "note" => {
+            row.details.extend(step.changes.lines().map(str::to_owned));
             return row;
         }
         "edit" if kind == "note" && lines.is_empty() => {
@@ -272,6 +299,7 @@ pub fn row(reads: &mut impl Reads, cx: &Context, step: &wire::AssistPendingStep)
         }
     }
     let dated = !row.after.is_empty() || !row.before.is_empty();
+    let fields = centraid_domain::chat::write_fields(&format!("{kind}.{}", step.verb));
     for (name, from, to) in lines {
         if DATES.contains(&name)
             || (dated && name == "ends")
@@ -281,11 +309,37 @@ pub fn row(reads: &mut impl Reads, cx: &Context, step: &wire::AssistPendingStep)
         {
             continue;
         }
-        let (Some(from), Some(to)) = (value(reads, cx, name, from), value(reads, cx, name, to))
-        else {
+        let input = name
+            .strip_suffix(" minor")
+            .unwrap_or(name)
+            .replace(' ', "_");
+        let field = fields.iter().find(|field| field.name == input);
+        let label = card::label(&input);
+        let currency = if field.is_some_and(|field| field.unit == Some("major"))
+            && [from, to].iter().any(|raw| raw.parse::<i64>().is_ok())
+        {
+            reads
+                .rows(
+                    &money::CURRENCY_OF,
+                    &Args::new().text("account", "").text("id", &step.id),
+                )
+                .into_iter()
+                .next()
+                .map(|unit| unit.currency)
+        } else {
+            None
+        };
+        let mut display = |raw: &str| {
+            if let Some(unit) = &currency
+                && let Ok(minor) = raw.parse::<i64>()
+            {
+                return Some(super::super::changes::money_text(minor, unit));
+            }
+            value(reads, cx, name, raw)
+        };
+        let (Some(from), Some(to)) = (display(from), display(to)) else {
             continue;
         };
-        let label = card::label(&name.replace(' ', "_"));
         row.details.push(match (from.as_str(), to.as_str()) {
             ("", to) => fill(words::reply_now(), &[("label", &label), ("to", to)]),
             (from, "") => fill(

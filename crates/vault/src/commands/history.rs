@@ -31,6 +31,7 @@ use rusqlite::OptionalExtension;
 use serde_json::json;
 
 use crate::commands::entity::lookup_live;
+use crate::commands::money;
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency};
 use crate::error::Result;
 use crate::history::{self, Scope};
@@ -170,8 +171,8 @@ struct StatementLayoutUndo {
 struct CheckpointUndo {
     account_id: String,
     day: String,
-    expected_balance_minor: Option<i64>,
-    restore_balance_minor: Option<i64>,
+    expected_balance: Option<String>,
+    restore_balance: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -208,15 +209,10 @@ impl MeasurementState {
     }
 }
 
-fn default_budget_currency() -> String {
-    "USD".to_owned()
-}
-
 #[derive(serde::Deserialize)]
 struct BudgetUndo {
     category_id: String,
     month: String,
-    #[serde(default = "default_budget_currency")]
     currency: String,
     expected_current: Option<BudgetState>,
     restore: Option<BudgetState>,
@@ -224,7 +220,7 @@ struct BudgetUndo {
 
 #[derive(serde::Deserialize)]
 struct BudgetState {
-    amount_minor: i64,
+    amount: String,
     carry: bool,
 }
 
@@ -406,7 +402,10 @@ fn pre_import_metadata(
                 |row| row.get(0),
             )
             .optional()?;
-        if held != item.expected_balance_minor {
+        let currency = money::account_currency(ctx.connection(), &item.account_id)?;
+        let balance = |raw: &str| money::signed(raw, &currency);
+        item.restore_balance.as_deref().map(balance).transpose()?;
+        if held != item.expected_balance.as_deref().map(balance).transpose()? {
             return Ok(Some(CHANGED_SINCE.to_owned()));
         }
     }
@@ -534,10 +533,11 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        let expected = item
-            .expected_current
-            .as_ref()
-            .map(|state| (state.amount_minor, state.carry));
+        let state = |state: &BudgetState| {
+            money::parse(&state.amount, &item.currency).map(|n| (n, state.carry))
+        };
+        item.restore.as_ref().map(state).transpose()?;
+        let expected = item.expected_current.as_ref().map(state).transpose()?;
         if held != expected {
             return Ok(Some(CHANGED_SINCE.to_owned()));
         }
@@ -749,7 +749,9 @@ fn restore_many(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let mut checkpoints = Vec::new();
     for item in &input.checkpoints {
         let account_bytes = crate::id::parse_id_bytes(&item.account_id)?;
-        if let Some(balance) = item.restore_balance_minor {
+        if let Some(raw) = &item.restore_balance {
+            let currency = money::account_currency(ctx.connection(), &item.account_id)?;
+            let balance = money::signed(raw, &currency)?;
             ctx.connection().execute(
                 "INSERT INTO checkpoint(account_id, day, balance_minor) VALUES (?1, ?2, ?3)
                  ON CONFLICT(account_id, day) DO UPDATE SET balance_minor = excluded.balance_minor",
@@ -793,7 +795,7 @@ fn restore_many(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
                     category_bytes,
                     item.month,
                     item.currency,
-                    state.amount_minor,
+                    money::parse(&state.amount, &item.currency)?,
                     state.carry
                 ],
             )?;
@@ -1018,7 +1020,7 @@ const RESTORE: &[CommandCondition] = &[CommandCondition {
 
 const RESTORE_MANY: &[CommandCondition] = &[CommandCondition {
     predicate: "every record is live and each version is in its history",
-    check: pre_restore_many,
+    check: |ctx| money::checked(pre_restore_many(ctx)),
 }];
 
 const UNDO: &[CommandCondition] = &[CommandCondition {
@@ -1061,10 +1063,10 @@ pub fn definitions() -> Vec<CommandDefinition> {
                   "oneOf": [
                     { "type": "null" },
                     {
-                      "type": "object", "required": ["amount_minor", "carry"],
+                      "type": "object", "required": ["amount", "carry"],
                       "additionalProperties": false,
                       "properties": {
-                        "amount_minor": { "type": "integer", "minimum": 0 },
+                        "amount": { "type": "string", "minLength": 1 },
                         "carry": { "type": "boolean" }
                       }
                     }
@@ -1137,13 +1139,13 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "checkpoints": {
                   "type": "array", "maxItems": 200,
                   "items": {
-                    "type": "object", "required": ["account_id", "day", "expected_balance_minor", "restore_balance_minor"],
+                    "type": "object", "required": ["account_id", "day", "expected_balance", "restore_balance"],
                     "additionalProperties": false,
                     "properties": {
                       "account_id": { "type": "string", "minLength": 1 },
                       "day": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
-                      "expected_balance_minor": { "type": ["integer", "null"] },
-                      "restore_balance_minor": { "type": ["integer", "null"] }
+                      "expected_balance": { "type": ["string", "null"], "minLength": 1 },
+                      "restore_balance": { "type": ["string", "null"], "minLength": 1 }
                     }
                   }
                 },
@@ -1166,7 +1168,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                   "type": "array", "maxItems": 200,
                   "items": {
                     "type": "object",
-                    "required": ["category_id", "month", "expected_current", "restore"],
+                    "required": ["category_id", "month", "currency", "expected_current", "restore"],
                     "additionalProperties": false,
                     "properties": {
                       "category_id": { "type": "string", "minLength": 1 },

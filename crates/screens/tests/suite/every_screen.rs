@@ -1031,7 +1031,7 @@ fn world(dir: &Path) {
 fn unseeded(phone: &Phone, routes: &[String]) -> Vec<String> {
     let item = "018f0000-0000-7000-8000-000000000002";
     let note = phone.command(
-        "note.create",
+        "note.add",
         json!({ "title": "Tagged", "body": "x" }),
         "tagged",
     );
@@ -1041,7 +1041,7 @@ fn unseeded(phone: &Phone, routes: &[String]) -> Vec<String> {
             json!({ "type": "run", "starts": "2026-11-26T07:00:00.000Z", "ends": "2026-11-26T07:30:00.000Z", "title": "Morning loop" }),
         ),
         (
-            "measurement.log",
+            "measurement.add",
             json!({ "metric": "steps", "day": "2026-11-26", "value": 8500 }),
         ),
         (
@@ -1075,7 +1075,7 @@ fn unseeded(phone: &Phone, routes: &[String]) -> Vec<String> {
     let renamed: String = ODD.chars().skip(1).take(199).collect();
     for (name, input) in [
         (
-            "txn.edit",
+            "transaction.edit",
             json!({ "id": id("money/txn/"), "title": renamed }),
         ),
         (
@@ -1102,7 +1102,7 @@ fn unseeded(phone: &Phone, routes: &[String]) -> Vec<String> {
 fn trashed(phone: &Phone, account: &str) {
     let rows = [
         (
-            "event.propose",
+            "event.add",
             json!({ "title": "Binned", "starts": "2026-11-27T12:00", "ends": "2026-11-27T13:00", "timing": "floating" }),
         ),
         ("document.create_text", json!({ "title": "Binned" })),
@@ -1115,10 +1115,10 @@ fn trashed(phone: &Phone, account: &str) {
             json!({ "id": "018f0000-0000-7000-8000-000000000001", "title": "Binned", "type": "login" }),
         ),
         (
-            "txn.add",
-            json!({ "account_id": account, "posted_on": "2026-11-26", "amount_minor": -1, "title": "Binned" }),
+            "transaction.add",
+            json!({ "account_id": account, "posted_on": "2026-11-26", "amount": "0.01", "flow": "out", "title": "Binned" }),
         ),
-        ("note.create", json!({ "title": "Binned", "body": "x" })),
+        ("note.add", json!({ "title": "Binned", "body": "x" })),
         ("person.add", json!({ "title": "Binned" })),
         ("task.add", json!({ "title": "Binned" })),
     ];
@@ -1153,7 +1153,7 @@ fn odd_content(phone: &Phone) -> Vec<String> {
     };
     make(
         "notes/note/",
-        "note.create",
+        "note.add",
         json!({ "title": title, "body": "" }),
     );
     make("person/", "person.add", json!({ "title": title }));
@@ -1165,7 +1165,7 @@ fn odd_content(phone: &Phone) -> Vec<String> {
     );
     make(
         "calendar/event/",
-        "event.propose",
+        "event.add",
         json!({ "title": title, "starts": "2026-11-26T12:00", "ends": "2026-11-26T13:00", "timing": "floating" }),
     );
     let account = make(
@@ -1175,13 +1175,13 @@ fn odd_content(phone: &Phone) -> Vec<String> {
     );
     make(
         "money/txn/",
-        "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-11-26", "amount_minor": -999_999_999_999_i64, "title": title }),
+        "transaction.add",
+        json!({ "account_id": account, "posted_on": "2026-11-26", "amount": "9999999999.99", "flow": "out", "title": title }),
     );
     for n in 0..55 {
         make(
             "notes/note/",
-            "note.create",
+            "note.add",
             json!({ "title": format!("Note {n}"), "body": "x" }),
         );
         make(
@@ -1196,8 +1196,8 @@ fn odd_content(phone: &Phone) -> Vec<String> {
         );
         make(
             "money/txn/",
-            "txn.add",
-            json!({ "account_id": account, "posted_on": "2026-11-20", "amount_minor": -100, "title": format!("Buy {n}") }),
+            "transaction.add",
+            json!({ "account_id": account, "posted_on": "2026-11-20", "amount": "1.00", "flow": "out", "title": format!("Buy {n}") }),
         );
     }
     routes.truncate(7);

@@ -44,7 +44,7 @@ fn an_edge_is_added_exactly_where_a_shape_joins_the_two_kinds() {
         Kind::LockerItem,
         Kind::Workout,
         Kind::Touch,
-        Kind::Txn,
+        Kind::Transaction,
         Kind::Place,
         Kind::Event,
         Kind::Account,

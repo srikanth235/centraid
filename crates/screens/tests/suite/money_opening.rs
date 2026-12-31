@@ -62,8 +62,8 @@ fn a_day_ahead_is_refused_and_an_edit_says_what_changes_before_it_saves() {
     for (day, minor) in [("2026-11-01", -10_000), ("2026-11-20", -5_000)] {
         command(
             &handle,
-            "txn.add",
-            json!({ "account_id": account, "posted_on": day, "amount_minor": minor, "title": "Tea" }),
+            "transaction.add",
+            json!({ "account_id": account, "posted_on": day, "amount": centraid_vault::commands::money::magnitude(minor, "USD"), "flow": centraid_vault::commands::money::flow(minor), "title": "Tea" }),
             day,
         );
     }
@@ -122,7 +122,7 @@ fn emptying_the_box_clears_a_starting_balance() {
         "account.add",
         json!({
             "title": "Visa", "type": "credit_card", "currency": "INR",
-            "opening_minor": 90_050, "opening_owed": true, "opening_on": "2026-11-01"
+            "opening": "900.50", "opening_owed": true, "opening_on": "2026-11-01"
         }),
         "visa",
     )["id"]
@@ -141,4 +141,41 @@ fn emptying_the_box_clears_a_starting_balance() {
     );
     tap(&handle, form.instance, "form/save");
     assert_eq!(opening(&handle, "Visa"), (0, None));
+}
+
+#[test]
+fn undo_of_an_edited_card_restores_its_name_and_signed_debt_together() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-opening-debt-undo");
+    let account = command(
+        &handle,
+        "account.add",
+        json!({
+            "title":"Visa", "type":"credit_card", "currency":"INR",
+            "opening": "900.50", "opening_owed":true, "opening_on":"2026-11-01"
+        }),
+        "card",
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let page = format!("money/account/{account}");
+    let detail = open(&handle, &page, false);
+    let form = first(tap(&handle, detail.instance, "menu/edit"));
+    change_text(&handle, form.instance, "field/title", "Visa Gold");
+    change_text(&handle, form.instance, "field/opening", "1250");
+    change_moment(&handle, form.instance, "field/opening_on", "2026-11-10");
+    let saved = shown_at(&tap(&handle, form.instance, "form/save"), &page);
+    assert_eq!(
+        opening(&handle, "Visa Gold"),
+        (-125_000, Some("2026-11-10".to_owned()))
+    );
+    let undo = &status_of(&saved)
+        .expect("one edit is offered for Undo")
+        .action_selector_id;
+    tap(&handle, saved.instance, undo);
+    assert_eq!(
+        opening(&handle, "Visa"),
+        (-90_050, Some("2026-11-01".to_owned()))
+    );
 }

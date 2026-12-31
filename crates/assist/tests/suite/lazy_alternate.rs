@@ -192,9 +192,9 @@ fn run(said: &str, primary: &str, prob: f32, other: Other) -> Ran {
     }
 }
 
-const OPEN_TASKS: &str = "* FROM tasks WHERE status = 'open'";
-const ALL_TASKS: &str = "* FROM tasks";
-const DUE_TODAY: &str = "* FROM tasks WHERE status = 'open' AND during('today')";
+const OPEN_TASKS: &str = "* FROM task WHERE status = 'open'";
+const ALL_TASKS: &str = "* FROM task";
+const DUE_TODAY: &str = "* FROM task WHERE status = 'open' AND during('today')";
 const ADD_TASK: &str = "do(task.add(title='Stretch', due=at('today 07:00')))";
 const TRASH: &str = "do(entity.trash(id=ref('Passport')))";
 
@@ -299,7 +299,7 @@ fn a_read_names_its_app_once_before_generation_ends() {
         &select_scalar(OPEN_TASKS),
         &format!(
             "$1 = {}; EVAL $1 + 100",
-            select_scalar("count(*) FROM tasks")
+            select_scalar("count(*) FROM task")
         ),
     ] {
         let ran = run("how many are open", primary, 0.95, Other::Fails);
@@ -325,9 +325,10 @@ fn a_search_of_everything_and_a_write_name_no_app_early() {
         &select_scalar("* FROM vault WHERE about('passport')"),
         &format!(
             "do(note.add(title='Copy', body='{}'))",
-            select_scalar("* FROM notes ")
+            select_scalar("* FROM note ")
         ),
         &select_scalar("* FROM locker_items "),
+        &select_scalar("* FROM locker_item "),
     ] {
         let ran = run("about the passport", primary, 0.95, Other::Fails);
         assert!(

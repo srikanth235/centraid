@@ -20,7 +20,7 @@ use common::*;
 fn note(handle: &centraid_core::Handle, title: &str, body: &str) {
     command(
         handle,
-        "note.create",
+        "note.add",
         &json!({ "title": title, "body": body, "format": "plain" }),
         &format!("note:{title}"),
     );
@@ -736,7 +736,7 @@ fn a_phone_that_heard_the_vault_moved_refuses_every_write_and_a_follow_stops_qui
     assert!(status(&old).frozen);
 
     let written = old.command(
-        "note.create",
+        "note.add",
         &json!({ "title": "After", "body": "x", "format": "plain" }),
         "note:after",
     );

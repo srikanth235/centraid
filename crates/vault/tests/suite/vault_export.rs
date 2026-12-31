@@ -117,24 +117,21 @@ fn has_bytes(haystack: &[u8], needle: &[u8]) -> bool {
 fn seeded() -> (World, Vec<u8>, Vec<u8>) {
     let w = World::new();
     let book = w.id(
-        "container.create",
+        "container.add",
         json!({ "kind": "notebook", "title": "Ideas" }),
     );
     w.ok(
-        "note.create",
+        "note.add",
         json!({ "title": "Boat", "body": "Plans for a boat #sea", "notebook_id": book }),
     );
+    w.ok("note.add", json!({ "title": "Loose", "body": "No book" }));
     w.ok(
-        "note.create",
-        json!({ "title": "Loose", "body": "No book" }),
-    );
-    w.ok(
-        "note.create",
+        "note.add",
         json!({ "title": "Grateful", "body": "A quiet day by the sea.", "journal_on": "2026-03-04" }),
     );
     w.ok("person.add", json!({ "title": "Maya Rao" }));
     w.ok(
-        "event.propose",
+        "event.add",
         json!({ "title": "Review", "starts": "2026-03-03T10:00" }),
     );
     w.ok(
@@ -146,11 +143,11 @@ fn seeded() -> (World, Vec<u8>, Vec<u8>) {
         json!({ "title": "Everyday", "type": "checking", "currency": "USD" }),
     );
     w.ok(
-        "txn.add",
-        json!({ "account_id": account, "posted_on": "2026-03-01", "amount_minor": -450, "title": "Cafe" }),
+        "transaction.add",
+        json!({ "account_id": account, "posted_on": "2026-03-01", "amount": "4.50", "flow": "out", "title": "Cafe" }),
     );
     w.ok(
-        "measurement.log",
+        "measurement.add",
         json!({ "day": "2026-03-01", "metric": "steps", "value": 7500 }),
     );
     w.ok(
@@ -163,7 +160,7 @@ fn seeded() -> (World, Vec<u8>, Vec<u8>) {
     );
 
     let folder = w.id(
-        "container.create",
+        "container.add",
         json!({ "kind": "folder", "title": "Taxes" }),
     );
     let pdf: Vec<u8> = (0..200_000_u32).map(|n| (n % 253) as u8).collect();
@@ -308,7 +305,11 @@ fn every_app_has_its_folder_the_text_is_each_apps_own_export_and_the_originals_a
     for (path, command, input) in [
         ("Calendar/calendar.ics", "event.export_ics", json!({})),
         ("Reminders/reminders.ics", "task.export_ics", json!({})),
-        ("Money/transactions.csv", "txn.export_csv", json!({})),
+        (
+            "Money/transactions.csv",
+            "transaction.export_csv",
+            json!({}),
+        ),
         (
             "Health/Daily totals.csv",
             "health.export_csv",
@@ -445,7 +446,7 @@ fn an_empty_vault_still_makes_an_archive_and_a_second_export_replaces_the_first(
 impl World {
     fn note_with_asset(&self, title: &str, name: &str, bytes: &[u8]) -> (String, String) {
         let id = self.id(
-            "note.create",
+            "note.add",
             json!({ "title": title, "body": "see the picture" }),
         );
         let hash = self.stage(bytes);
@@ -522,50 +523,50 @@ fn lossless_export_all_preserves_money_ledger_photo_companions_people_events_and
         json!({ "title": "Savings", "type": "savings", "currency": "USD" }),
     );
     w.ok(
-        "checkpoint.record",
-        json!({ "account_id": &acct1, "day": "2026-03-01", "balance_minor": 100_000 }),
+        "checkpoint.add",
+        json!({ "account_id": &acct1, "day": "2026-03-01", "balance": "1000.00"}),
     );
     w.ok(
         "budget.set",
-        json!({ "month": "2026-03", "category_id": "category:food.groceries", "amount_minor": 50_000, "carry": true }),
+        json!({ "month": "2026-03", "category_id": "category:food.groceries", "amount": "500.00", "carry": true }),
     );
     w.ok(
         "rule.add",
         json!({ "match_mode": "contains", "match_text": "market", "category_id": "category:food.groceries" }),
     );
     w.ok(
-        "txn.add",
+        "transaction.add",
         json!({
             "account_id": &acct1,
             "posted_on": "2026-03-02",
-            "amount_minor": -2500,
+            "amount": "25.00", "flow": "out",
             "title": "Green Market",
             "splits": [
-                { "category_id": "category:food.groceries", "amount_minor": -2000 },
-                { "category_id": "category:food", "amount_minor": -500 }
+                { "category_id": "category:food.groceries", "amount": "20.00", "flow": "out"},
+                { "category_id": "category:food", "amount": "5.00", "flow": "out"}
             ]
         }),
     );
     let outflow = w.id(
-        "txn.add",
+        "transaction.add",
         json!({
             "account_id": &acct1,
             "posted_on": "2026-03-03",
-            "amount_minor": -10_000,
+            "amount": "100.00", "flow": "out",
             "title": "Transfer out"
         }),
     );
     let inflow = w.id(
-        "txn.add",
+        "transaction.add",
         json!({
             "account_id": &acct2,
             "posted_on": "2026-03-03",
-            "amount_minor": 10_000,
+            "amount": "100.00", "flow": "in",
             "title": "Transfer in"
         }),
     );
     w.ok(
-        "txn.link_transfer",
+        "transaction.link_transfer",
         json!({ "id": &outflow, "other_id": &inflow }),
     );
 
@@ -624,7 +625,7 @@ fn lossless_export_all_preserves_money_ledger_photo_companions_people_events_and
 
     // Events: conference_url + lat/lon on event and on an occurrence override.
     let series_id = w.id(
-        "event.propose",
+        "event.add",
         json!({
             "title": "Optics Sync",
             "starts": "2026-04-06T09:00",
@@ -758,8 +759,8 @@ fn lossless_export_all_preserves_money_ledger_photo_companions_people_events_and
 fn a_note_whose_file_name_was_taken_keeps_its_title_on_reimport() {
     use centraid_vault::commands::note_portable::{SourceFile, parse};
     let w = World::new();
-    w.id("note.create", json!({"title":"Today","body":"first"}));
-    w.id("note.create", json!({"title":"Today","body":"second"}));
+    w.id("note.add", json!({"title":"Today","body":"first"}));
+    w.id("note.add", json!({"title":"Today","body":"second"}));
     let (_, entries) = w.all();
     let second = parse(&SourceFile {
         path: "Today 2.md".to_owned(),
@@ -808,8 +809,8 @@ fn damaged_originals_are_left_out_of_every_archive() {
 #[test]
 fn a_manual_connection_survives_export_but_never_exports_locker_or_trash() {
     let w = World::new();
-    let note = w.id("note.create", json!({"title":"Map","body":"Local"}));
-    let other = w.id("note.create", json!({"title":"Map","body":"Elsewhere"}));
+    let note = w.id("note.add", json!({"title":"Map","body":"Local"}));
+    let other = w.id("note.add", json!({"title":"Map","body":"Elsewhere"}));
     let person = w.id("person.add", json!({"title":"Maya"}));
     let gone = w.id("person.add", json!({"title":"Former"}));
     let locked = locker::item_id(w.world());
@@ -916,18 +917,18 @@ fn notebook_paths_cannot_replace_a_markdown_file_or_its_attachment_directory() {
     for root_first in [true, false] {
         let w = World::new();
         let notebook = w.id(
-            "container.create",
+            "container.add",
             json!({"kind":"notebook","title":"Roadmap.md"}),
         );
         let nested = || {
             w.id(
-                "note.create",
+                "note.add",
                 json!({"title":"Week","body":"Weekend","notebook_id":notebook}),
             )
         };
         let root = || {
             w.id(
-                "note.create",
+                "note.add",
                 json!({"title":"Roadmap","body":"Whole project"}),
             )
         };
@@ -939,15 +940,15 @@ fn notebook_paths_cannot_replace_a_markdown_file_or_its_attachment_directory() {
         };
         w.ok("link.add", json!({"a":first,"b":second}));
         w.id(
-            "note.create",
+            "note.add",
             json!({"title":"Friday","body":"Review","notebook_id":notebook}),
         );
         let assets = w.id(
-            "container.create",
+            "container.add",
             json!({"kind":"notebook","title":"Trip.assets"}),
         );
         w.id(
-            "note.create",
+            "note.add",
             json!({"title":"Day","body":"Walk","notebook_id":assets}),
         );
         w.note_with_asset("Trip", "view.png", b"the image");
@@ -996,7 +997,7 @@ fn notebook_paths_cannot_replace_a_markdown_file_or_its_attachment_directory() {
 #[test]
 fn document_directories_and_missing_files_report_have_separate_paths() {
     let w = World::new();
-    let folder = |title: &str| w.id("container.create", json!({"kind":"folder","title":title}));
+    let folder = |title: &str| w.id("container.add", json!({"kind":"folder","title":title}));
     let first = folder("Café");
     let second = folder("CAFE\u{301}");
     let doc = |title: &str, folder: Option<&str>, data: &[u8]| {

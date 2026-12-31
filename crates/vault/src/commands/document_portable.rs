@@ -178,7 +178,7 @@ pub(crate) fn vault_folders(connection: &Connection) -> Result<BTreeMap<String, 
             "note" => "Note",
             "task" => "Reminder",
             "event" => "Event",
-            "txn" => "Transaction",
+            "transaction" => "Transaction",
             "workout" => "Workout",
             _ => continue,
         };

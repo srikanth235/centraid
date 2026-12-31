@@ -9,7 +9,7 @@
 
 /// The verbs a member or the assistant intends. System verbs belong to services such as
 /// chat history and are never exposed to the assistant as actions.
-pub const ACTION_VERBS: [&str; 108] = [
+pub const ACTION_VERBS: [&str; 106] = [
     "add",
     "add_date",
     "add_guest",
@@ -18,6 +18,7 @@ pub const ACTION_VERBS: [&str; 108] = [
     "add_org",
     "add_relationship",
     "add_repeat",
+    "append",
     "apply",
     "apply_repeat",
     "asset_add",
@@ -28,7 +29,6 @@ pub const ACTION_VERBS: [&str; 108] = [
     "clear",
     "complete",
     "confirm_match",
-    "create",
     "create_pdf",
     "create_text",
     "delete",
@@ -67,12 +67,12 @@ pub const ACTION_VERBS: [&str; 108] = [
     "organize",
     "pay_loan",
     "prefer_contact_point",
-    "propose",
     "purge",
     "record",
     "remove",
     "remove_contact_point",
     "remove_date",
+    "remove_item",
     "remove_org",
     "remove_field",
     "add_mention",
@@ -96,15 +96,12 @@ pub const ACTION_VERBS: [&str; 108] = [
     "section_remove",
     "set",
     "set_avatar",
-    "set_carry",
     "set_birthday_alerts",
     "set_cover",
     "set_field",
     "set_loan",
     "set_new_alerts",
-    "set_opening",
     "set_passkey",
-    "set_place",
     "set_relationship",
     "set_signature",
     "snooze",
@@ -113,6 +110,7 @@ pub const ACTION_VERBS: [&str; 108] = [
     "stop_repeat",
     "style",
     "take_stated",
+    "toggle_item",
     "totp_code",
     "transfer",
     "trash",
@@ -183,6 +181,15 @@ pub struct Field {
     /// An id the core mints when the input leaves it out.
     pub minted: bool,
     pub screen: bool,
+    pub money: bool,
+}
+
+impl Field {
+    #[must_use]
+    pub const fn money(mut self) -> Self {
+        self.money = true;
+        self
+    }
 }
 
 /// A required field.
@@ -194,6 +201,7 @@ pub const fn req(name: &'static str, ty: Ty) -> Field {
         required: true,
         minted: false,
         screen: false,
+        money: false,
     }
 }
 
@@ -206,6 +214,7 @@ pub const fn opt(name: &'static str, ty: Ty) -> Field {
         required: false,
         minted: false,
         screen: false,
+        money: false,
     }
 }
 
@@ -226,6 +235,7 @@ pub const fn mint(name: &'static str) -> Field {
         required: false,
         minted: true,
         screen: false,
+        money: false,
     }
 }
 
@@ -238,6 +248,7 @@ pub const fn mint_req(name: &'static str) -> Field {
         required: true,
         minted: true,
         screen: false,
+        money: false,
     }
 }
 
@@ -311,8 +322,6 @@ pub struct Say {
     /// Chat kinds ([`crate::chat::KINDS`]), by id.
     pub kinds: &'static [&'static str],
     pub qualifier: Option<&'static str>,
-    /// `(input field, the names the model says it under)`, the first name canonical.
-    pub names: &'static [(&'static str, &'static [&'static str])],
     /// `(input field, JSON)` for a field this action can only take one value of.
     pub fixed: &'static [(&'static str, &'static str)],
     /// `(input field, JSON)` for a field the model leaves out and the action fills.
@@ -330,9 +339,16 @@ pub enum Chat {
     Card(Handoff, Say),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Planner {
+    InApp,
+    Write,
+}
+
 /// One action.
 #[derive(Debug, Clone, Copy)]
 pub struct ActionDecl {
+    pub planner: Planner,
     /// An entity kind, or a command group (`entity`, `flag`, `edge`, …).
     pub kind: &'static str,
     pub verb: &'static str,
@@ -351,8 +367,6 @@ pub struct ActionDecl {
     pub inverse: Inverse,
     pub confirm: Confirm,
     pub chat: Chat,
-    /// Staged chat names, retained so builder calls work in either order.
-    pub chat_names: &'static [(&'static str, &'static [&'static str])],
     /// Staged fixed chat fields, retained so builder calls work in either order.
     pub chat_fixed: &'static [(&'static str, &'static str)],
     /// Staged filled chat fields, retained so builder calls work in either order.
@@ -393,12 +407,14 @@ impl ActionDecl {
 /// its chat surface.
 #[must_use]
 pub const fn act(
+    planner: Planner,
     kind: &'static str,
     verb: &'static str,
     command: &'static str,
     input: &'static [Field],
 ) -> ActionDecl {
     ActionDecl {
+        planner,
         kind,
         verb,
         qualifier: None,
@@ -410,7 +426,6 @@ pub const fn act(
         inverse: Inverse::Restore,
         confirm: Confirm::None,
         chat: Chat::Handoff(Handoff::PickFile),
-        chat_names: &[],
         chat_fixed: &[],
         chat_filled: &[],
     }
@@ -476,7 +491,6 @@ impl ActionDecl {
             verb,
             kinds,
             qualifier: None,
-            names: self.chat_names,
             fixed: self.chat_fixed,
             filled: self.chat_filled,
         });
@@ -495,25 +509,9 @@ impl ActionDecl {
             verb,
             kinds,
             qualifier: Some(qualifier),
-            names: self.chat_names,
             fixed: self.chat_fixed,
             filled: self.chat_filled,
         });
-        self
-    }
-
-    /// The names the model says the input fields under.
-    #[must_use]
-    pub const fn names(
-        mut self,
-        names: &'static [(&'static str, &'static [&'static str])],
-    ) -> Self {
-        self.chat_names = names;
-        if let Chat::Direct(say) = &mut self.chat {
-            say.names = names;
-        } else if let Chat::Card(_, say) = &mut self.chat {
-            say.names = names;
-        }
         self
     }
 
@@ -555,7 +553,6 @@ impl ActionDecl {
                 verb,
                 kinds,
                 qualifier: None,
-                names: self.chat_names,
                 fixed: self.chat_fixed,
                 filled: self.chat_filled,
             },
@@ -575,7 +572,7 @@ impl ActionDecl {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SemanticType {
     Text,
-    MoneyMinor,
+    Money,
     Date,
     DateTime,
     Number,
@@ -591,17 +588,14 @@ pub enum SemanticType {
 /// Returns the semantic type for one field of `decl`.
 #[must_use]
 pub fn semantic_type(decl: &ActionDecl, field: &Field) -> SemanticType {
+    if field.money {
+        return SemanticType::Money;
+    }
     let name = field.name;
     match field.ty {
         Ty::OneOf(vals) | Ty::NullableOneOf(vals) => SemanticType::Enum(vals),
         Ty::Bool => SemanticType::Bool,
-        Ty::Int | Ty::Num => {
-            if name.ends_with("_minor") || name == "amount" || name == "balance" {
-                SemanticType::MoneyMinor
-            } else {
-                SemanticType::Number
-            }
-        }
+        Ty::Int | Ty::Num => SemanticType::Number,
         Ty::List => {
             if name == "ids" {
                 SemanticType::SetRef
@@ -655,7 +649,7 @@ pub fn field_label(field_name: &str) -> &'static str {
         "posted_on" | "date" | "day" | "opening_on" => "Date",
         "month" => "Month",
         "remind_at" => "Remind at",
-        "amount_minor" | "amount" => "Amount",
+        "amount" => "Amount",
         "balance" => "Balance",
         "account_id" => "Account",
         "category_id" => "Category",
@@ -697,7 +691,7 @@ pub fn slot_prompt(kind: &str, field_name: &str) -> &'static str {
         (_, "remind_at") => "When should I remind you?",
         (_, "posted_on" | "date" | "day" | "opening_on") => "What date?",
         (_, "month") => "Which month?",
-        (_, "amount_minor" | "amount") => "What is the amount?",
+        (_, "amount") => "What is the amount?",
         (_, "balance") => "What is the balance?",
         (_, "account_id") => "Which account?",
         (_, "category_id") => "Which category?",

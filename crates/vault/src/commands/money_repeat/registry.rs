@@ -3,11 +3,12 @@ use serde_json::{Value, json};
 use std::sync::LazyLock;
 
 fn payment() -> Value {
-    json!({"type":"object", "additionalProperties":false, "required":["title","amount_minor"],
+    json!({"type":"object", "additionalProperties":false, "required":["title","amount","flow"],
     "properties":{
        "title":{"type":"string","minLength":1,"maxLength":200},
-       "amount_minor":{"type":"integer"},
-       "to_amount_minor":{"type":["integer","null"],"minimum":1},
+       "amount":{"type":"string","minLength":1},
+       "flow":{"type":"string","enum":["in","out"]},
+       "to_amount":{"type":["string","null"],"minLength":1},
        "category_id":{"type":["string","null"],"minLength":1},
        "memo":{"type":["string","null"],"maxLength":2000}
     }})
@@ -72,56 +73,56 @@ pub fn definitions() -> Vec<CommandDefinition> {
     }];
     vec![
         CommandDefinition::plain(
-            "txn.add_repeat",
-            "txn",
+            "transaction.add_repeat",
+            "transaction",
             &ADD,
             Idempotency::Once,
             CHECK,
             super::add,
         ),
         CommandDefinition::plain(
-            "txn.edit_repeat",
-            "txn",
+            "transaction.edit_repeat",
+            "transaction",
             &EDIT,
             Idempotency::Idempotent,
             CHECK,
             super::edit,
         ),
         CommandDefinition::plain(
-            "txn.stop_repeat",
-            "txn",
+            "transaction.stop_repeat",
+            "transaction",
             &TARGET,
             Idempotency::Idempotent,
             CHECK,
             super::stop,
         ),
         CommandDefinition::plain(
-            "txn.respond_repeat",
-            "txn",
+            "transaction.respond_repeat",
+            "transaction",
             &RESPOND,
             Idempotency::Idempotent,
             CHECK,
             super::respond,
         ),
         CommandDefinition::plain(
-            "txn.apply_repeat",
-            "txn",
+            "transaction.apply_repeat",
+            "transaction",
             &TARGET,
             Idempotency::Idempotent,
             CHECK,
             super::automatic::apply,
         ),
         CommandDefinition::plain(
-            "txn.restore_repeat",
-            "txn",
+            "transaction.restore_repeat",
+            "transaction",
             &TARGET,
             Idempotency::Idempotent,
             CHECK,
             super::restore,
         ),
         CommandDefinition::plain(
-            "txn.import_repeat",
-            "txn",
+            "transaction.import_repeat",
+            "transaction",
             &IMPORT,
             Idempotency::Once,
             CHECK,

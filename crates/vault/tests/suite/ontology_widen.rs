@@ -33,7 +33,7 @@ fn edge(w: &World, from: &str, rel: &str, to: &str) {
 }
 
 fn note(w: &World, title: &str, body: &str) -> String {
-    w.ok("note.create", json!({ "title": title, "body": body }))["id"]
+    w.ok("note.add", json!({ "title": title, "body": body }))["id"]
         .as_str()
         .expect("an id")
         .to_owned()
@@ -65,7 +65,7 @@ impl Things {
     fn new(w: &World) -> Self {
         Self {
             doc: w.made(Kind::Document, "Lease"),
-            line: w.made(Kind::Txn, "RENT"),
+            line: w.made(Kind::Transaction, "RENT"),
             photo: w.made(Kind::Photo, "p1"),
             login: w.made(Kind::LockerItem, "Bank"),
         }

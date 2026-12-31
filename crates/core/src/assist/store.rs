@@ -200,7 +200,7 @@ fn card_json(item: &Item) -> serde_json::Value {
 }
 
 pub(super) fn is_entity_backed_item(item: &Item) -> bool {
-    !matches!(item.kind.as_str(), "daily_figure" | "budget" | "rule")
+    !matches!(item.kind.as_str(), "measurement" | "budget" | "rule")
 }
 
 fn command_input(turned: &Turned<'_>, thread: Option<&str>) -> serde_json::Value {
@@ -520,7 +520,7 @@ mod tests {
             outcome: "answered",
             text: "Found 1 daily figure: Sleep (7 hr 15 min, today).".to_owned(),
             items: vec![Item {
-                kind: "daily_figure".to_owned(),
+                kind: "measurement".to_owned(),
                 id: "2026-12-20:sleep_min".to_owned(),
                 qualifier: String::new(),
             }],

@@ -1583,7 +1583,7 @@ impl RoomScreen for NewNotebookForm {
             }
             let id = mint_uuid_v7(e.door.now_ms());
             let act = Act::new(
-                "container.create",
+                "container.add",
                 json!({ "id": id, "kind": "notebook", "title": name }),
             );
             match e.door.act(&act) {
@@ -1890,7 +1890,7 @@ impl RoomScreen for JournalEntryForm {
         if !mood.is_empty() {
             note["mood"] = json!(mood);
         }
-        let act = Act::new("note.create", note);
+        let act = Act::new("note.add", note);
         match e.door.act(&act) {
             Ok(done) => {
                 super::draft::clear(e.door, JOURNAL_DRAFT);
@@ -2534,7 +2534,7 @@ impl NoteEditor {
             if let Some(day) = &self.journal_on {
                 input["journal_on"] = json!(day);
             }
-            match door.act(&Act::new("note.create", input)) {
+            match door.act(&Act::new("note.add", input)) {
                 Ok(done) => {
                     self.id = Some(id);
                     self.expected_rev = Some(0);
@@ -2771,7 +2771,7 @@ impl RoomScreen for MissingNoteSheet {
         }
         let id = mint_uuid_v7(e.door.now_ms());
         let act = Act::new(
-            "note.create",
+            "note.add",
             json!({ "id": id, "title": self.title.trim(), "body": "" }),
         );
         match e.door.act(&act) {

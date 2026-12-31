@@ -56,9 +56,9 @@ fn monthly_spending_and_category_pages_agree_through_splits_refunds_and_trash() 
     let eur = account(&world, "EUR");
     let food = |day: &str, title: &str, amount: i64| {
         world.made(
-            "txn.add",
+            "transaction.add",
             json!({
-                "account_id": usd, "posted_on": day, "amount_minor": amount, "title": title,
+                "account_id": usd, "posted_on": day, "amount": centraid_vault::commands::money::magnitude(amount, "USD"), "flow": centraid_vault::commands::money::flow(amount), "title": title,
                 "category_id": FOOD
             }),
         )
@@ -66,20 +66,20 @@ fn monthly_spending_and_category_pages_agree_through_splits_refunds_and_trash() 
     food("2025-07-31", "Too early", -80_000);
     food("2025-08-01", "Old shop", -1000);
     world.ok(
-        "txn.add",
+        "transaction.add",
         json!({
-            "account_id": usd, "posted_on": "2025-10-31", "amount_minor": -1000,
+            "account_id": usd, "posted_on": "2025-10-31", "amount": "10.00", "flow": "out",
             "category_id": "category:health"
         }),
     );
     let split = world.made(
-        "txn.add",
+        "transaction.add",
         json!({
-            "account_id": usd, "posted_on": "2025-11-01", "amount_minor": -1000,
+            "account_id": usd, "posted_on": "2025-11-01", "amount": "10.00", "flow": "out",
             "title": "Market", "splits": [
-                {"category_id": FOOD, "amount_minor": -300},
-                {"category_id": "category:transport", "amount_minor": -500},
-                {"category_id": FOOD, "amount_minor": -200}
+                {"category_id": FOOD, "amount": "3.00", "flow": "out"},
+                {"category_id": "category:transport", "amount": "5.00", "flow": "out"},
+                {"category_id": FOOD, "amount": "2.00", "flow": "out"}
             ]
         }),
     );
@@ -87,25 +87,28 @@ fn monthly_spending_and_category_pages_agree_through_splits_refunds_and_trash() 
     let trashed = food("2025-12-01", "Deleted", -5000);
     world.ok("entity.trash", json!({"id": trashed}));
     world.ok(
-        "txn.add",
+        "transaction.add",
         json!({
-            "account_id": usd, "posted_on": "2025-12-02", "amount_minor": -9000,
+            "account_id": usd, "posted_on": "2025-12-02", "amount": "90.00", "flow": "out",
             "category_id": FOOD, "status": "pending"
         }),
     );
     let out = food("2025-12-03", "Savings", -2000);
     let into = world.made(
-        "txn.add",
+        "transaction.add",
         json!({
-            "account_id": eur, "posted_on": "2025-12-03", "amount_minor": 1800,
+            "account_id": eur, "posted_on": "2025-12-03", "amount": "18.00", "flow": "in",
             "category_id": FOOD
         }),
     );
-    world.ok("txn.link_transfer", json!({"id": out, "other_id": into}));
     world.ok(
-        "txn.add",
+        "transaction.link_transfer",
+        json!({"id": out, "other_id": into}),
+    );
+    world.ok(
+        "transaction.add",
         json!({
-            "account_id": eur, "posted_on": "2025-12-04", "amount_minor": -2400,
+            "account_id": eur, "posted_on": "2025-12-04", "amount": "24.00", "flow": "out",
             "category_id": FOOD
         }),
     );
@@ -113,16 +116,16 @@ fn monthly_spending_and_category_pages_agree_through_splits_refunds_and_trash() 
     food("2026-01-08", "Corner shop", -200);
     for amount in [-100, 9000] {
         world.ok(
-            "txn.add",
+            "transaction.add",
             json!({
-                "account_id": usd, "posted_on": "2026-01-13", "amount_minor": amount
+                "account_id": usd, "posted_on": "2026-01-13", "amount": centraid_vault::commands::money::magnitude(amount, "USD"), "flow": centraid_vault::commands::money::flow(amount)
             }),
         );
     }
     world.ok(
-        "txn.add",
+        "transaction.add",
         json!({
-            "account_id": usd, "posted_on": "2026-01-13", "amount_minor": 20_000,
+            "account_id": usd, "posted_on": "2026-01-13", "amount": "200.00", "flow": "in",
             "category_id": "category:income.pay"
         }),
     );
@@ -252,28 +255,28 @@ fn split_payment_count_uses_each_category_net_and_the_full_prior_year() {
     let account = account(&world, "USD");
     for (day, amount) in [("2024-03-31", -900), ("2024-04-01", -200)] {
         world.ok(
-            "txn.add",
-            json!({"account_id": account, "posted_on": day, "amount_minor": amount, "category_id": FOOD}),
+            "transaction.add",
+            json!({"account_id": account, "posted_on": day, "amount": centraid_vault::commands::money::magnitude(amount, "USD"), "flow": centraid_vault::commands::money::flow(amount), "category_id": FOOD}),
         );
     }
     let paid = world.made(
-        "txn.add",
+        "transaction.add",
         json!({
-            "account_id": account, "posted_on": "2025-04-01", "amount_minor": -100,
+            "account_id": account, "posted_on": "2025-04-01", "amount": "1.00", "flow": "out",
             "title": "Shop", "splits": [
-                {"category_id": FOOD, "amount_minor": 50},
-                {"category_id": FOOD, "amount_minor": -150}
+                {"category_id": FOOD, "amount": "0.50", "flow": "in"},
+                {"category_id": FOOD, "amount": "1.50", "flow": "out"}
             ]
         }),
     );
     world.ok(
-        "txn.add",
+        "transaction.add",
         json!({
-            "account_id": account, "posted_on": "2025-04-02", "amount_minor": -800,
+            "account_id": account, "posted_on": "2025-04-02", "amount": "8.00", "flow": "out",
             "title": "Station", "splits": [
-                {"category_id": FOOD, "amount_minor": -300},
-                {"category_id": FOOD, "amount_minor": 300},
-                {"category_id": "category:transport", "amount_minor": -800}
+                {"category_id": FOOD, "amount": "3.00", "flow": "out"},
+                {"category_id": FOOD, "amount": "3.00", "flow": "in"},
+                {"category_id": "category:transport", "amount": "8.00", "flow": "out"}
             ]
         }),
     );
@@ -324,9 +327,9 @@ fn empty_periods_exact_refunds_and_an_unfinished_month_stay_distinct() {
     ));
     for amount in [-300, 300] {
         world.ok(
-            "txn.add",
+            "transaction.add",
             json!({
-                "account_id": account, "posted_on": "2024-02-29", "amount_minor": amount,
+                "account_id": account, "posted_on": "2024-02-29", "amount": centraid_vault::commands::money::magnitude(amount, "USD"), "flow": centraid_vault::commands::money::flow(amount),
                 "category_id": FOOD, "title": "Refunded"
             }),
         );
@@ -338,9 +341,9 @@ fn empty_periods_exact_refunds_and_an_unfinished_month_stay_distinct() {
     assert_eq!(report.summary.full_month_average_minor, None);
     assert_eq!(report.categories[0].share_bp, None);
     world.ok(
-        "txn.add",
+        "transaction.add",
         json!({
-            "account_id": account, "posted_on": "2024-03-01", "amount_minor": -100,
+            "account_id": account, "posted_on": "2024-03-01", "amount": "1.00", "flow": "out",
             "category_id": FOOD
         }),
     );
@@ -369,11 +372,11 @@ fn reports_group_eighteen_thousand_lines_before_paging_and_break_payment_ties_by
     tx.execute_batch(
         "WITH RECURSIVE series(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM series WHERE i < 18000)
          INSERT INTO entity(id,kind,title,created_at,updated_at)
-         SELECT CAST(printf('%016d',i) AS BLOB), 'txn', printf('Shop %03d', i % 450), 1, 1 FROM series;"
+         SELECT CAST(printf('%016d',i) AS BLOB), 'transaction', printf('Shop %03d', i % 450), 1, 1 FROM series;"
     ).expect("transaction entities");
     tx.execute(
         "INSERT INTO txn(id,account_id,posted_on,amount_minor)
-         SELECT id,?1,'2026-03-01',-100 FROM entity WHERE kind='txn'",
+         SELECT id,?1,'2026-03-01',-100 FROM entity WHERE kind='transaction'",
         [parse_id_bytes(&account).expect("account id")],
     )
     .expect("statement lines");

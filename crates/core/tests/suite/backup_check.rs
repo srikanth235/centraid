@@ -325,7 +325,7 @@ fn a_check_uses_every_owner_and_preserves_unrelated_media_receipts() {
     );
     let note = command(
         &phone,
-        "note.create",
+        "note.add",
         &json!({"title":"Shared original","body":"A video attachment","format":"plain"}),
         "shared-original-note",
     )["id"]
@@ -585,7 +585,7 @@ fn note_videos_stay_included_but_a_metered_check_never_opens_them() {
     let staged = stage(&handle, owned("video/mp4", &bytes), &bytes);
     let note = command(
         &handle,
-        "note.create",
+        "note.add",
         &json!({"title":"Video","body":"Attached","format":"plain"}),
         "video-check-note",
     );

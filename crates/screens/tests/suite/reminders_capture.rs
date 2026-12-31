@@ -365,12 +365,7 @@ fn an_inline_pick_survives_a_card_and_restart_only_while_its_marker_remains() {
         let dir = tempfile::tempdir().expect("dir");
         let handle = phone(dir.path(), "capture-inline");
         let [alpha, beta] = ["Alpha", "Beta"].map(|name| {
-            command(
-                &handle,
-                "note.create",
-                json!({"title":name, "body":""}),
-                name,
-            )["id"]
+            command(&handle, "note.add", json!({"title":name, "body":""}), name)["id"]
                 .as_str()
                 .expect("a note")
                 .to_owned()
@@ -405,7 +400,7 @@ fn distinct_notes_with_the_same_title_can_be_removed_independently_after_restart
         let [first, second] = ["first", "second"].map(|body| {
             command(
                 &handle,
-                "note.create",
+                "note.add",
                 json!({"title":"Alpha", "body":body}),
                 body,
             )["id"]
@@ -457,7 +452,7 @@ fn a_link_picked_from_the_link_key_is_a_card_and_is_linked_when_the_reminder_is_
     let handle = phone(dir.path(), "capture-link");
     let note = command(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Lisbon trip", "body": "flights and hotel" }),
         "lisbon",
     )["id"]
@@ -487,7 +482,7 @@ fn a_link_card_comes_off_with_its_cross_and_is_not_linked() {
     let handle = phone(dir.path(), "capture-unlink");
     let note = command(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Lisbon trip", "body": "flights and hotel" }),
         "lisbon",
     )["id"]
@@ -556,7 +551,7 @@ fn a_single_undo_after_return_takes_back_the_whole_capture() {
     let handle = phone(dir.path(), "capture-both");
     let note = command(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Lisbon trip", "body": "flights and hotel" }),
         "lisbon",
     )["id"]
@@ -637,7 +632,7 @@ fn a_stale_link_names_the_note_and_keeps_the_whole_draft_until_one_corrected_sav
     let handle = phone(dir.path(), "capture-refusal");
     let note = command(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "", "body": "Lisbon trip\nPrivate second line" }),
         "lisbon",
     )["id"]
@@ -932,7 +927,7 @@ fn back_asks_before_throwing_away_quick_words_and_discard_clears_both_routes() {
     let handle = phone(dir.path(), "quick-discard");
     let list = command(
         &handle,
-        "container.create",
+        "container.add",
         json!({"kind":"task_list","title":"Garden"}),
         "garden",
     )["id"]
@@ -1018,7 +1013,7 @@ fn choices(shown: &wire::RoomShown) -> Vec<&wire::RoomRow> {
 fn new_list(handle: &centraid_core::Handle, title: &str) -> String {
     command(
         handle,
-        "container.create",
+        "container.add",
         json!({"kind":"task_list","title":title}),
         title,
     )["id"]

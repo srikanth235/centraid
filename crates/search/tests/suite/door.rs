@@ -1221,16 +1221,16 @@ fn an_unnamed_transaction_is_searchable_by_its_memo() {
         .expect("account id")
         .to_owned();
     let txn = world.run(
-        "txn.add",
+        "transaction.add",
         serde_json::json!({
-            "account_id": account, "posted_on": "2026-03-10", "amount_minor": -125,
+            "account_id": account, "posted_on": "2026-03-10", "amount": "1.25", "flow": "out",
             "memo": "rare receipt phrase"
         }),
     )["id"]
         .as_str()
         .expect("transaction id")
         .to_owned();
-    let response = world.answer(&request(&["txn"], "rare receipt phrase", 10));
+    let response = world.answer(&request(&["transaction"], "rare receipt phrase", 10));
     let found = response.targets().expect("search result");
     assert!(found.iter().any(|target| target.id == txn), "{found:?}");
 }
@@ -1255,14 +1255,14 @@ fn money_facets_and_card_facts_include_amounts_dates_names_and_stated_text() {
         .as_str()
         .expect("id")
         .to_owned();
-    let txn=world.run("txn.add",serde_json::json!({"account_id":account,"posted_on":"2024-03-12","amount_minor":-121200,"memo":"lunch"}))["id"].as_str().expect("id").to_owned();
+    let txn=world.run("transaction.add",serde_json::json!({"account_id":account,"posted_on":"2024-03-12","amount": "1212.00", "flow": "out","memo":"lunch"}))["id"].as_str().expect("id").to_owned();
     let origin = world.vault.ids().next();
     let source = world.vault.ids().next();
     world.vault.commit(|tx|{
         let origin=centraid_vault::id::parse_id_bytes(&origin)?;
         let account=centraid_vault::id::parse_id_bytes(&account)?;
         tx.connection().execute("INSERT INTO origin(id,system,ref,label,fills,fills_kind,created_at) VALUES(?1,'statement','bank','Bank',?2,'account',1)",rusqlite::params![origin,account])?;
-        tx.connection().execute("INSERT INTO source(id,origin_id,system,external_id,entity_id,entity_kind,stated,stated_title,seen_at,stated_shape) VALUES(?1,?2,'statement','line',?3,'txn','{}','SWIGGY*BLR 8841',1,1)",rusqlite::params![centraid_vault::id::parse_id_bytes(&source)?,origin,centraid_vault::id::parse_id_bytes(&txn)?])?;
+        tx.connection().execute("INSERT INTO source(id,origin_id,system,external_id,entity_id,entity_kind,stated,stated_title,seen_at,stated_shape) VALUES(?1,?2,'statement','line',?3,'transaction','{}','SWIGGY*BLR 8841',1,1)",rusqlite::params![centraid_vault::id::parse_id_bytes(&source)?,origin,centraid_vault::id::parse_id_bytes(&txn)?])?;
         Ok(())
     }).expect("bank text");
     for query in [
@@ -1274,7 +1274,7 @@ fn money_facets_and_card_facts_include_amounts_dates_names_and_stated_text() {
         "swiggy",
         "8841",
     ] {
-        let answer = world.answer(&request(&["txn"], query, 10));
+        let answer = world.answer(&request(&["transaction"], query, 10));
         let target = answer
             .targets()
             .expect("data")
@@ -1297,20 +1297,20 @@ fn money_facets_and_card_facts_include_amounts_dates_names_and_stated_text() {
             Ok(())
         })
         .expect("change bank text only");
-    assert!(world.ask(&["txn"], "swiggy").is_empty());
+    assert!(world.ask(&["transaction"], "swiggy").is_empty());
     assert!(
         world
-            .answer(&request(&["txn"], "zomato", 10))
+            .answer(&request(&["transaction"], "zomato", 10))
             .targets()
             .expect("data")
             .iter()
             .any(|t| t.id == txn)
     );
     world.run(
-        "txn.edit",
-        serde_json::json!({"id":txn,"amount_minor":-33300,"posted_on":"2026-07-22"}),
+        "transaction.edit",
+        serde_json::json!({"id":txn,"amount": "333.00", "flow": "out","posted_on":"2026-07-22"}),
     );
-    let old = world.answer(&request(&["txn"], "1212 march 2024", 10));
+    let old = world.answer(&request(&["transaction"], "1212 march 2024", 10));
     let old = old.targets().expect("earlier amount");
     assert_eq!(old.len(), 1);
     assert_eq!(old[0].id, txn);
@@ -1318,7 +1318,7 @@ fn money_facets_and_card_facts_include_amounts_dates_names_and_stated_text() {
     world.vault.rebuild_index().expect("rebuild");
     assert_eq!(
         world
-            .answer(&request(&["txn"], "1212 march 2024", 10))
+            .answer(&request(&["transaction"], "1212 march 2024", 10))
             .targets()
             .expect("after rebuild")
             .len(),

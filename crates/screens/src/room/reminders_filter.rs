@@ -782,7 +782,7 @@ impl FilterForm {
                 input["id"] = json!(id);
                 Act::new("task_filter.edit", input)
             }
-            None => Act::new("task_filter.create", input),
+            None => Act::new("task_filter.add", input),
         };
         match e.door.act(&act) {
             Ok(done) => {

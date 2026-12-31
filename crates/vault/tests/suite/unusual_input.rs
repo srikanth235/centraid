@@ -223,12 +223,12 @@ fn notes_with_unusual_text_survive_an_export_an_import_and_a_second_export_uncha
         } else {
             text.clone()
         };
-        a.ok("note.create", json!({ "title": title, "body": text }));
+        a.ok("note.add", json!({ "title": title, "body": text }));
         made.push((title, text));
     }
     // Control characters: saved without a panic, and the export is still a zip.
     a.run(
-        "note.create",
+        "note.add",
         json!({ "title": "Control", "body": controls() }),
     );
 
@@ -349,7 +349,7 @@ fn calendar_and_reminders_export_unusual_text_as_text_that_reads_back() {
             text.clone()
         };
         w.ok(
-            "event.propose",
+            "event.add",
             json!({ "title": title, "starts": format!("2026-03-{:02}T10:00", i + 1), "description": text }),
         );
         w.ok(
@@ -359,7 +359,7 @@ fn calendar_and_reminders_export_unusual_text_as_text_that_reads_back() {
         made.push((title, text));
     }
     w.run(
-        "event.propose",
+        "event.add",
         json!({ "title": controls(), "starts": "2026-03-20T10:00" }),
     );
     w.run("task.add", json!({ "title": controls() }));
@@ -411,7 +411,7 @@ fn money_and_health_export_unusual_text_as_csv_that_reads_back() {
                 "records": [{
                     "external_id": format!("t{i}"),
                     "fields": { "title": title, "posted_on": "2026-03-01",
-                                "amount_minor": -100 - i as i64, "line": {} }
+                                "amount": centraid_vault::commands::money::magnitude(-100 - i as i64, "USD"), "flow": centraid_vault::commands::money::flow(-100 - i as i64), "line": {} }
                 }],
             }),
         );
@@ -427,12 +427,12 @@ fn money_and_health_export_unusual_text_as_csv_that_reads_back() {
         json!({ "type": "run", "title": controls(), "starts": "2026-03-20" }),
     );
 
-    let money = String::from_utf8(w.content("txn.export_csv", json!({}))).expect("utf-8");
+    let money = String::from_utf8(w.content("transaction.export_csv", json!({}))).expect("utf-8");
     let health = String::from_utf8(w.content("health.export_csv", json!({ "what": "workouts" })))
         .expect("utf-8");
     assert_eq!(
         money.as_bytes(),
-        w.content("txn.export_csv", json!({})),
+        w.content("transaction.export_csv", json!({})),
         "deterministic"
     );
     for (what, text) in [("money", money), ("health", health)] {
@@ -455,12 +455,9 @@ fn money_and_health_export_unusual_text_as_csv_that_reads_back() {
 fn documents_photos_and_the_whole_archive_name_unusual_titles_safely() {
     let w = World::new("files");
     let mut bodies = Vec::new();
-    let folder = w.id(
-        "container.create",
-        json!({ "kind": "folder", "title": "F" }),
-    );
+    let folder = w.id("container.add", json!({ "kind": "folder", "title": "F" }));
     let album = w.id(
-        "container.create",
+        "container.add",
         json!({ "kind": "album", "title": "Album" }),
     );
     for (i, (label, text)) in samples().into_iter().enumerate() {
@@ -507,14 +504,8 @@ fn documents_photos_and_the_whole_archive_name_unusual_titles_safely() {
     );
     // An album and a folder with the awkward names themselves.
     for (_, text) in samples().into_iter().filter(|(_, t)| t.len() <= 200) {
-        w.run(
-            "container.create",
-            json!({ "kind": "album", "title": text }),
-        );
-        w.run(
-            "container.create",
-            json!({ "kind": "folder", "title": text }),
-        );
+        w.run("container.add", json!({ "kind": "album", "title": text }));
+        w.run("container.add", json!({ "kind": "folder", "title": text }));
     }
 
     let entries = w.all();

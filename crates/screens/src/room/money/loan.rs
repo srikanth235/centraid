@@ -573,7 +573,7 @@ impl TermsForm {
             let Some(terms) = self.terms() else {
                 return Outcome::default();
             };
-            input["terms"] = json!(terms);
+            input["terms"] = terms.input(&loan.currency);
             words::loan_terms_saved(EN)
         };
         match e.door.act(&Act::new("account.set_loan", input)) {
@@ -731,13 +731,13 @@ impl PaySheet {
         let mut input = json!({
             "id": self.id,
             "expected_rev": loan.revision,
-            "expected_owed_minor": owed,
+            "expected_owed": money_input::decimal(owed, &loan.currency),
             "posted_on": self.day,
         });
         if let Some(extra) = self.extra.minor(&loan.currency) {
-            input["extra_minor"] = json!(extra);
+            input["extra"] = json!(money_input::decimal(extra, &loan.currency));
         }
-        match e.door.act(&Act::new("txn.pay_loan", input)) {
+        match e.door.act(&Act::new("transaction.pay_loan", input)) {
             Ok(done) => Outcome {
                 nav: Nav::Pop,
                 ..Outcome::done(&words::loan_recorded(EN), done.undo)

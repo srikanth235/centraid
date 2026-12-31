@@ -246,7 +246,7 @@ impl RoomScreen for AddSheet {
             }
             "save" => {
                 let act = Act::new(
-                    "note.create",
+                    "note.add",
                     json!({ "id": mint_uuid_v7(e.door.now_ms()), "title": "", "body": typed(e) }),
                 );
                 match e.door.act(&act) {

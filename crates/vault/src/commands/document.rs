@@ -14,7 +14,7 @@
 //!
 //! Everything else a member does to a document is a shared verb: the name (`entity.retitle`), the
 //! trash, the purge and the emptied trash (`entity.*`), a star (`entity.star`), a label
-//! (`tag.add`), a folder (`container.create` of kind `folder`), an attachment to anything
+//! (`tag.add`), a folder (`container.add` of kind `folder`), an attachment to anything
 //! (`edge.add`), and the words extracted from the bytes (`derivative.write` of variant `text`).
 //! What is here is what only a document has.
 //!

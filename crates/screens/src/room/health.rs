@@ -2472,7 +2472,7 @@ impl RoomScreen for DayFiguresForm {
                 });
             }
             acts.push(Act::new(
-                "measurement.log",
+                "measurement.add",
                 json!({ "day": self.day, "metric": code, "value": value }),
             ));
         }

@@ -240,10 +240,8 @@ pub fn classify_sensitive_domain(
 
 fn classify_table_domain(table: &str) -> Option<SensitiveDomain> {
     match table {
-        "transactions" | "accounts" | "budgets" | "categories" | "rules" => {
-            Some(SensitiveDomain::Money)
-        }
-        "daily_figures" | "workouts" => Some(SensitiveDomain::Health),
+        "transaction" | "account" | "budget" | "category" | "rule" => Some(SensitiveDomain::Money),
+        "measurement" | "workout" => Some(SensitiveDomain::Health),
         t if t.contains("locker") => Some(SensitiveDomain::Locker),
         _ => None,
     }
@@ -357,31 +355,12 @@ fn singularize_like_term(raw: &str) -> String {
     }
 }
 
-fn table_to_kind(table: &str) -> &'static str {
-    match table {
-        "tasks" => "task",
-        "events" => "event",
-        "notes" => "note",
-        "documents" => "document",
-        "people" => "person",
-        "photos" => "photo",
-        "albums" => "album",
-        "transactions" => "transaction",
-        "workouts" => "workout",
-        "accounts" => "account",
-        "categories" => "category",
-        "daily_figures" => "daily_figure",
-        _ => "",
-    }
-}
-
 fn normalize_about_text(table: &str, raw: &str, exec_mode: bool) -> String {
     let clean = raw.trim().to_ascii_lowercase();
     if !exec_mode {
         return clean;
     }
-    let k = table_to_kind(table);
-    centraid_domain::chat_query::kind(k).map_or_else(
+    centraid_domain::chat_query::kind(table).map_or_else(
         |_| singularize_like_term(&clean),
         |ck| {
             centraid_domain::chat_query::normalize_query_text(ck, &clean)
@@ -403,12 +382,9 @@ fn canonical_ref(target: &RefTarget) -> String {
 
 fn canonical_pred_val(_table: &str, col: &str, val: &PredValue, exec_mode: bool) -> String {
     match val {
-        PredValue::Str(s) => {
-            if exec_mode && col == "category" {
-                format!("'{}'", singularize_like_term(s))
-            } else {
-                format!("'{}'", s.trim().to_ascii_lowercase())
-            }
+        PredValue::Str(s) => format!("'{}'", s.trim().to_ascii_lowercase()),
+        PredValue::Ref(RefTarget::Name(s)) if exec_mode && col == "category_id" => {
+            format!("ref({})", singularize_like_term(s))
         }
         PredValue::Number(n) => n.clone(),
         PredValue::Bool(b) => b.to_string(),
@@ -957,8 +933,8 @@ mod tests {
 
     #[test]
     fn exec_ir_eq_matches_equivalent_queries_while_exact_match_stays_strict() {
-        let note_gold_s = select_where("*", "notes", "about('interview prep')");
-        let note_pred_s = select_where("*", "notes", "about('interview prep notes')");
+        let note_gold_s = select_where("*", "note", "about('interview prep')");
+        let note_pred_s = select_where("*", "note", "about('interview prep notes')");
         let note_gold = parse_statement(&note_gold_s).unwrap();
         let note_pred = parse_statement(&note_pred_s).unwrap();
         assert!(!canonical_ir_eq(&note_gold, &note_pred));
@@ -966,13 +942,13 @@ mod tests {
 
         let txn_gold_s = select_where(
             "sum(amount)",
-            "transactions",
-            "category = 'restaurants' AND during('last month')",
+            "transaction",
+            "category_id = ref('restaurants') AND during('last month')",
         );
         let txn_pred_s = select_where(
             "sum(amount)",
-            "transactions",
-            "during('last month') AND category = 'restaurant'",
+            "transaction",
+            "during('last month') AND category_id = ref('restaurant')",
         );
         let txn_gold = parse_statement(&txn_gold_s).unwrap();
         let txn_pred = parse_statement(&txn_pred_s).unwrap();

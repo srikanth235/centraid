@@ -49,7 +49,7 @@ const FIELDS: [(Kind, &str, Store); 14] = [
     (Kind::Task, "", Store::Column("task", "description")),
     (Kind::Touch, "", Store::Column("activity", "notes")),
     (Kind::Workout, "", Store::Column("activity", "notes")),
-    (Kind::Txn, "", Store::Column("txn", "memo")),
+    (Kind::Transaction, "", Store::Column("txn", "memo")),
     (Kind::Person, "role", Store::Column("person", "role")),
     (Kind::Person, "org", Store::Column("person", "org")),
     (

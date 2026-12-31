@@ -125,7 +125,7 @@ impl VaultDoor for Round5Door {
         if let Some(preset) = self.results.lock().unwrap().get(&query.kind).cloned() {
             return Ok(preset);
         }
-        if *self.relax_non_empty.lock().unwrap() && !query.filters.contains_key("posted") {
+        if *self.relax_non_empty.lock().unwrap() && !query.filters.contains_key("posted_on") {
             return Ok(QueryResult {
                 working_set: WorkingSet {
                     handle: String::new(),
@@ -353,7 +353,7 @@ fn round5_temporal_day_after_tomorrow_past_weekdays_and_christmas() {
     let door = Round5Door::new();
 
     // Case 11: day after tomorrow -> 2026-12-19 (sim date 2026-12-17)
-    let m11 = ScriptedModel::stmt(select_where("*", "events", "during('day after tomorrow')"));
+    let m11 = ScriptedModel::stmt(select_where("*", "event", "during('day after tomorrow')"));
     let _ = engine
         .run_turn(
             &m11,
@@ -369,7 +369,7 @@ fn round5_temporal_day_after_tomorrow_past_weekdays_and_christmas() {
         .unwrap();
     let queries = door.queries.lock().unwrap();
     assert_eq!(
-        queries[0].filters.get("start"),
+        queries[0].filters.get("starts"),
         Some(&SlotValue::Text("2026-12-19".to_owned()))
     );
     drop(queries);
@@ -377,7 +377,7 @@ fn round5_temporal_day_after_tomorrow_past_weekdays_and_christmas() {
     // Case 2: last monday / last tuesday -> 2026-12-14,2026-12-15
     let m2 = ScriptedModel::stmt(select_where(
         "day, value",
-        "daily_figures",
+        "measurement",
         "metric = 'steps' AND (during('last monday') OR during('last tuesday'))",
     ));
     let out2 = engine
@@ -396,8 +396,8 @@ fn round5_temporal_day_after_tomorrow_past_weekdays_and_christmas() {
     let queries = door.queries.lock().unwrap();
     let df_query = queries
         .iter()
-        .find(|q| q.kind == "daily_figure" && q.filters.contains_key("day"))
-        .expect("daily_figure query with day filter");
+        .find(|q| q.kind == "measurement" && q.filters.contains_key("day"))
+        .expect("measurement query with day filter");
     assert_eq!(
         df_query.filters.get("day"),
         Some(&SlotValue::Text("2026-12-14,2026-12-15".to_owned()))
@@ -442,7 +442,7 @@ fn round5_money_compare_spending_flow_and_empty_relaxation() {
     // Empty this-month query relaxes and finds 2 records outside date window
     let m14 = ScriptedModel::stmt(select_where(
         "sum(amount)",
-        "transactions",
+        "transaction",
         "about('electricity') AND during('this month')",
     ));
     let out14 = engine
@@ -486,10 +486,10 @@ fn round5_money_compare_spending_flow_and_empty_relaxation() {
         },
     );
     let m7 = ScriptedModel::stmt(format!(
-        "{} GROUP BY category",
+        "{} GROUP BY category_id",
         select_where(
-            "category, sum(amount)",
-            "transactions",
+            "category_id, sum(amount)",
+            "transaction",
             "(about('groceries') OR about('fuel')) AND during('last month')"
         )
     ));
@@ -612,7 +612,7 @@ fn round5_vault_cross_kind_free_at_and_low_margin_guard() {
         "how is my resting heart rate looking",
     ] {
         let m38 = ScriptedModel::low_margin(
-            select_where("*", "daily_figures", "metric = 'resting_hr_bpm'"),
+            select_where("*", "measurement", "metric = 'resting_hr_bpm'"),
             0.47,
             None,
         );
@@ -660,34 +660,36 @@ fn round5_gbnf_and_parser_validate_clean_dialect_and_reject_invented_ops() {
     for stmt_str in [
         select_where(
             "day, value",
-            "daily_figures",
+            "measurement",
             "metric = 'steps' AND (during('last monday') OR during('last tuesday'))",
         ),
         format!(
             "{} ORDER BY amount DESC LIMIT 1",
-            select_where(
-                "*",
-                "transactions",
-                "flow = 'spending' AND during('this year')"
-            )
+            select_where("*", "transaction", "flow = 'out' AND during('this year')")
         ),
         eval_expr("18% * 2450"),
         eval_expr("weekday(date('christmas'))"),
         format!(
             "do(event.cancel(id={}))",
-            subquery_ids("events", Some("during('tomorrow')"))
+            subquery_ids("event", Some("during('tomorrow')"))
         ),
         "do(note.append(id=ref('groceries'), items=['milk', 'eggs']))".to_owned(),
-        "do(task.edit(id=ref('dentist'), shift=interval '2 hours'))".to_owned(),
+        "do(task.edit(id=ref('dentist'), due=interval '2 hours'))".to_owned(),
+        "do(event.edit(id=ref('lunch'), starts=interval '2 hours'))".to_owned(),
+        "do(transaction.add(title='Refund', amount=12.50, flow=in))".to_owned(),
+        "do(checkpoint.add(account_id=ref('Cash'), balance=40.25))".to_owned(),
     ] {
         let parsed = parse_statement(&stmt_str).unwrap_or_else(|e| panic!("{stmt_str}: {e}"));
         validate_statement(&parsed, schema).unwrap_or_else(|e| panic!("{stmt_str}: {e}"));
     }
 
-    let bad_tag = select_where("*", "tasks", "tag = 'passport'");
+    let bad_tag = select_where("*", "task", "tag = 'passport'");
     for invalid in [
         "do(reminder.remove(id=ref('clean')))",
         "do(reading.add(at=at('6am')))",
+        "do(task.edit(id=ref('dentist'), due=at('today'), due=interval '2 days'))",
+        "do(transaction.add(title='Refund', amount=12.50))",
+        "do(checkpoint.add(account_id=ref('Cash'), amount=40.25))",
         bad_tag.as_str(),
     ] {
         let parsed = parse_statement(invalid);
@@ -705,10 +707,10 @@ fn round6_guards_sorts_limit_group_by_and_weekday_direction() {
     let engine = TurnEngine::compiled();
     let door = Round5Door::new();
 
-    // Case 2: bare weekdays in past-tense daily_figure question resolve backward (sim date Thu 2026-12-17)
+    // Case 2: bare weekdays in past-tense measurement question resolve backward (sim date Thu 2026-12-17)
     let m2 = ScriptedModel::stmt(select_where(
         "day, value",
-        "daily_figures",
+        "measurement",
         "metric = 'steps' AND (during('wednesday') OR during('thursday'))",
     ));
     let _ = engine
@@ -728,8 +730,8 @@ fn round6_guards_sorts_limit_group_by_and_weekday_direction() {
         let queries = door.queries.lock().unwrap();
         let df = queries
             .iter()
-            .find(|q| q.kind == "daily_figure")
-            .expect("daily_figure query");
+            .find(|q| q.kind == "measurement")
+            .expect("measurement query");
         assert_eq!(
             df.filters.get("day"),
             Some(&SlotValue::Text("2026-12-16,2026-12-10".to_owned()))
@@ -767,7 +769,7 @@ fn round6_guards_sorts_limit_group_by_and_weekday_direction() {
     // Cases 5, 6, 11, 30, 44: LIMIT, ORDER BY, and GROUP BY forwarded in ReadPlan.filters
     let m5 = ScriptedModel::stmt(format!(
         "{} ORDER BY due ASC",
-        select_where("*", "tasks", "status = 'open'")
+        select_where("*", "task", "status = 'open'")
     ));
     let _ = engine
         .run_turn(
@@ -783,11 +785,11 @@ fn round6_guards_sorts_limit_group_by_and_weekday_direction() {
         )
         .unwrap();
     let m6 = ScriptedModel::stmt(format!(
-        "{} GROUP BY category",
+        "{} GROUP BY category_id",
         select_where(
-            "category, sum(amount)",
-            "transactions",
-            "flow = 'spending' AND during('this month')"
+            "category_id, sum(amount)",
+            "transaction",
+            "flow = 'out' AND during('this month')"
         )
     ));
     let _ = engine
@@ -805,11 +807,7 @@ fn round6_guards_sorts_limit_group_by_and_weekday_direction() {
         .unwrap();
     let m44 = ScriptedModel::stmt(format!(
         "{} ORDER BY amount DESC LIMIT 3",
-        select_where(
-            "*",
-            "transactions",
-            "flow = 'spending' AND during('this month')"
-        )
+        select_where("*", "transaction", "flow = 'out' AND during('this month')")
     ));
     let _ = engine
         .run_turn(
@@ -828,7 +826,7 @@ fn round6_guards_sorts_limit_group_by_and_weekday_direction() {
         "{} ORDER BY value DESC LIMIT 1",
         select_where(
             "*",
-            "daily_figures",
+            "measurement",
             "metric = 'sleep_min' AND during('this month')"
         )
     ));
@@ -853,7 +851,7 @@ fn round6_guards_sorts_limit_group_by_and_weekday_direction() {
             .iter()
             .find(|q| q.kind == "transaction" && q.group_by.is_some())
             .expect("group q");
-        assert_eq!(group_q.group_by.as_deref(), Some("category"));
+        assert_eq!(group_q.group_by.as_deref(), Some("category_id"));
         let lim3_q = queries
             .iter()
             .find(|q| q.kind == "transaction" && q.limit.is_some())
@@ -861,7 +859,7 @@ fn round6_guards_sorts_limit_group_by_and_weekday_direction() {
         assert_eq!(lim3_q.limit, Some(3));
         let sleep_q = queries
             .iter()
-            .find(|q| q.kind == "daily_figure" && q.limit.is_some())
+            .find(|q| q.kind == "measurement" && q.limit.is_some())
             .expect("sleep q");
         assert_eq!(sleep_q.sort.as_deref(), Some("value_desc"));
         assert_eq!(sleep_q.limit, Some(1));
@@ -905,7 +903,7 @@ fn round6_guards_sorts_limit_group_by_and_weekday_direction() {
     }
 
     // Case 41: external send boundary fires even when model misroutes to transaction.add
-    let m41 = ScriptedModel::stmt("do(transaction.add(title='Rent', amount=100))");
+    let m41 = ScriptedModel::stmt("do(transaction.add(title='Rent', amount=100, flow=out))");
     let mut state41 = SessionState::default();
     let out41 = engine
         .run_turn(
@@ -1027,8 +1025,8 @@ fn round7_month_parsing_guards_fallbacks_and_write_lowering() {
     {
         let door = Round5Door::new();
         let dec_bare = ScriptedModel::stmt(select_where(
-            "category, sum(amount)",
-            "transactions",
+            "category_id, sum(amount)",
+            "transaction",
             "during('december')",
         ));
         let _ = engine
@@ -1044,7 +1042,7 @@ fn round7_month_parsing_guards_fallbacks_and_write_lowering() {
                 &mut |_| {},
             )
             .unwrap();
-        let jan_bare = ScriptedModel::stmt(select_where("*", "events", "during('january')"));
+        let jan_bare = ScriptedModel::stmt(select_where("*", "event", "during('january')"));
         let _ = engine
             .run_turn(
                 &jan_bare,
@@ -1063,7 +1061,7 @@ fn round7_month_parsing_guards_fallbacks_and_write_lowering() {
         let txn_ranges: Vec<_> = queries
             .iter()
             .filter(|q| q.kind == "transaction")
-            .filter_map(|q| q.filters.get("posted").cloned())
+            .filter_map(|q| q.filters.get("posted_on").cloned())
             .collect();
         assert_eq!(
             txn_ranges,
@@ -1074,12 +1072,12 @@ fn round7_month_parsing_guards_fallbacks_and_write_lowering() {
             .find(|q| q.kind == "event")
             .expect("event query");
         assert_eq!(
-            ev.filters.get("start"),
+            ev.filters.get("starts"),
             Some(&SlotValue::Text("2027-01-01..2027-01-31".to_owned()))
         );
     }
 
-    // Case 7: unasked rule is dropped and shift overrides conflicting due=at('today')
+    // Case 7: the relative due date is applied and the unasked rule is dropped
     struct WriteDoor {
         hits: Vec<CeixHit>,
         calls: Mutex<Vec<Vec<ActCall>>>,
@@ -1176,7 +1174,7 @@ fn round7_month_parsing_guards_fallbacks_and_write_lowering() {
         calls: Mutex::new(Vec::new()),
     };
     let m7 = ScriptedModel::stmt(
-        "do(task.edit(id=ref('electricity'), due=at('today'), rule='revised payment date', shift=interval '2 days'))",
+        "do(task.edit(id=ref('electricity'), due=interval '2 days', rule='revised payment date'))",
     );
     let out7 = engine
         .run_turn(
@@ -1272,7 +1270,7 @@ fn round7_month_parsing_guards_fallbacks_and_write_lowering() {
         "{out39:?}"
     );
 
-    // Case 17: in_notebook maps to note search query cleanly
+    // Case 17: notebook_id maps to note search query cleanly
     let door17 = Round5Door::new();
     door17.results.lock().unwrap().insert(
         "note".to_owned(),
@@ -1294,8 +1292,8 @@ fn round7_month_parsing_guards_fallbacks_and_write_lowering() {
     );
     let m17 = ScriptedModel::stmt(select_where(
         "*",
-        "notes",
-        "in_notebook = ref('trip') AND in_notebook = ref('trip')",
+        "note",
+        "notebook_id = ref('trip') AND notebook_id = ref('trip')",
     ));
     let out17 = engine
         .run_turn(
@@ -1487,7 +1485,7 @@ fn round8_phase_a_and_b_regressions() {
         .run_turn(
             &ScriptedModel::stmt(select_where(
                 "*",
-                "daily_figures",
+                "measurement",
                 "metric = 'steps' AND value > 5",
             )),
             &door,
@@ -1744,8 +1742,8 @@ fn round8_phase_a_and_b_regressions() {
             &ScriptedModel::stmt(eval_with(
                 &[&select_where(
                     "sum(amount)",
-                    "transactions",
-                    "flow = 'spending' AND during('this month')",
+                    "transaction",
+                    "flow = 'out' AND during('this month')",
                 )],
                 "$1 / days('this month')",
             )),
@@ -1772,13 +1770,13 @@ fn round8_phase_a_and_b_regressions() {
                 &[
                     &select_where(
                         "sum(amount)",
-                        "transactions",
-                        "flow = 'spending' AND during('this month')",
+                        "transaction",
+                        "flow = 'out' AND during('this month')",
                     ),
                     &select_where(
                         "sum(amount)",
-                        "transactions",
-                        "flow = 'spending' AND during('last month')",
+                        "transaction",
+                        "flow = 'out' AND during('last month')",
                     ),
                 ],
                 "$1 - $2",
@@ -1826,13 +1824,13 @@ fn round8_phase_a_and_b_regressions() {
                 &[
                     &select_where(
                         "sum(amount)",
-                        "transactions",
-                        "flow = 'spending' AND during('this month')",
+                        "transaction",
+                        "flow = 'out' AND during('this month')",
                     ),
                     &select_where(
                         "sum(amount)",
-                        "transactions",
-                        "flow = 'spending' AND during('this month') AND about('groceries')",
+                        "transaction",
+                        "flow = 'out' AND during('this month') AND about('groceries')",
                     ),
                 ],
                 "($2 / $1) in %",
@@ -1896,7 +1894,7 @@ fn round8_phase_a_and_b_regressions() {
 
     let out_reconnect = engine
         .run_turn(
-            &ScriptedModel::stmt(select_where("*", "people", "reconnect = true")),
+            &ScriptedModel::stmt(select_where("*", "person", "reconnect = true")),
             &sum_door,
             &mut SessionState::default(),
             "which friends should i get back in touch with",
@@ -1912,10 +1910,7 @@ fn round8_phase_a_and_b_regressions() {
             let qs = sum_door.queries.lock().unwrap();
             let last = qs.last().unwrap();
             assert_eq!(last.kind, "person");
-            assert_eq!(
-                last.filters.get("due_reconnect"),
-                Some(&SlotValue::Bool(true))
-            );
+            assert_eq!(last.filters.get("reconnect"), Some(&SlotValue::Bool(true)));
         }
         other => panic!("{other:?}"),
     }
@@ -1949,8 +1944,8 @@ fn round9_regressions() {
     let out_limit = engine
         .run_turn(
             &ScriptedModel::stmt(format!(
-                "{} ORDER BY moving DESC LIMIT 1",
-                select_cols("*", "workouts")
+                "{} ORDER BY moving_s DESC LIMIT 1",
+                select_cols("*", "workout")
             )),
             &limit_door,
             &mut SessionState::default(),
@@ -2053,7 +2048,7 @@ fn round9_regressions() {
     ];
     let out_ppl = engine
         .run_turn(
-            &ScriptedModel::stmt(select_where("*", "people", "during('afternoon')")),
+            &ScriptedModel::stmt(select_where("*", "person", "during('afternoon')")),
             &ppl_door,
             &mut SessionState::default(),
             "which friends haven't i spoken to in a while",
@@ -2183,7 +2178,7 @@ fn round10_regressions() {
 
     let monthly = parse_statement(&format!(
         "{} GROUP BY month ORDER BY amount ASC LIMIT 1",
-        select_where("month, sum(amount)", "transactions", "flow = 'spending'")
+        select_where("month, sum(amount)", "transaction", "flow = 'out'")
     ))
     .expect("parses monthly");
     validate_statement(&monthly, schema).expect("valid monthly");
@@ -2200,7 +2195,7 @@ fn round10_regressions() {
     let mut state = SessionState::default();
     let _ = engine
         .run_turn(
-            &ScriptedModel::stmt(select_where("*", "people", "ref('Ana Diaz')")),
+            &ScriptedModel::stmt(select_where("*", "person", "ref('Ana Diaz')")),
             &door,
             &mut state,
             "tell me about ana diaz",
@@ -2219,7 +2214,7 @@ fn round10_regressions() {
 
     let _ = engine
         .run_turn(
-            &ScriptedModel::stmt(select_where("*", "photos", "during('christmas')")),
+            &ScriptedModel::stmt(select_where("*", "photo", "during('christmas')")),
             &door,
             &mut SessionState::default(),
             "did i take any photos on christmas",
@@ -2232,7 +2227,7 @@ fn round10_regressions() {
         .unwrap();
     let photo_q = door.queries.lock().unwrap().last().cloned().unwrap();
     assert_eq!(
-        photo_q.filters.get("taken"),
+        photo_q.filters.get("taken_at"),
         Some(&SlotValue::Text("2025-12-25".to_owned()))
     );
 
@@ -2420,8 +2415,8 @@ fn round10_regressions() {
             &ScriptedModel::stmt(eval_with(
                 &[&select_where(
                     "sum(amount)",
-                    "transactions",
-                    "flow = 'spending' AND during('this month')",
+                    "transaction",
+                    "flow = 'out' AND during('this month')",
                 )],
                 "$1 / 3",
             )),
@@ -2474,7 +2469,7 @@ fn round10_regressions() {
     );
     let out_person = engine
         .run_turn(
-            &ScriptedModel::stmt(select_where("*", "people", "ref('Rohan')")),
+            &ScriptedModel::stmt(select_where("*", "person", "ref('Rohan')")),
             &person_door,
             &mut SessionState::default(),
             "what is rohan's email",
@@ -2499,12 +2494,12 @@ fn round11_phase1_gbnf_guards_calc_currency_and_clarify() {
     let schema = AssistSchema::compiled();
     assert!(
         schema
-            .table("events")
+            .table("event")
             .unwrap()
             .columns
             .iter()
             .any(|c| c.name == "day"),
-        "events schema should expose virtual `day` column for per-day grouping"
+        "event schema should expose virtual `day` column for per-day grouping"
     );
 
     let gbnf_jan = compile_gbnf(
@@ -2592,9 +2587,9 @@ fn round11_phase1_gbnf_guards_calc_currency_and_clarify() {
     let out_low = engine
         .run_turn(
             &ScriptedModel::low_margin(
-                select_where("*", "events", "during('today')"),
+                select_where("*", "event", "during('today')"),
                 0.41,
-                Some(select_where("*", "events", "during('tomorrow')")),
+                Some(select_where("*", "event", "during('tomorrow')")),
             ),
             &door,
             &mut st_low,
@@ -2660,7 +2655,7 @@ fn round11_phase1_gbnf_guards_calc_currency_and_clarify() {
     let mut st_cnt = SessionState::default();
     let out_cnt = engine
         .run_turn(
-            &ScriptedModel::stmt(select_where("count(*)", "tasks", "during('this week')")),
+            &ScriptedModel::stmt(select_where("count(*)", "task", "during('this week')")),
             &RelaxCountDoor,
             &mut st_cnt,
             "how many tasks did I finish this week",
@@ -2847,7 +2842,7 @@ fn round11_phase1_gbnf_guards_calc_currency_and_clarify() {
     let out_usd = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(transaction.add(title='Lunch', amount=18, posted_on=at('today')))",
+                "do(transaction.add(title='Lunch', amount=18, flow=out, posted_on=at('today')))",
             ),
             &inr_only,
             &mut st_usd,
@@ -2878,7 +2873,7 @@ fn round11_phase1_gbnf_guards_calc_currency_and_clarify() {
     let out_usd_ok = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(transaction.add(title='Lunch', amount=18, posted_on=at('today')))",
+                "do(transaction.add(title='Lunch', amount=18, flow=out, posted_on=at('today')))",
             ),
             &with_usd,
             &mut st_usd_ok,
@@ -3121,7 +3116,7 @@ fn typed_months_are_read_locked_and_used() {
         assert!(has_rule(&open, "during-lit ::= temporal-lit"), "{prompt}");
     }
 
-    let spend = |filter: &str| select_where("sum(amount)", "transactions", filter);
+    let spend = |filter: &str| select_where("sum(amount)", "transaction", filter);
     let wrong = run_stmt("fuel cost in November", spend("during('december')"));
     assert_eq!(
         wrong.text,
@@ -3156,24 +3151,24 @@ fn typed_months_are_read_locked_and_used() {
     );
     assert_eq!(both.queries.len(), 2, "{}", both.text);
     assert_eq!(
-        text_filter(&both.queries[0], "posted"),
+        text_filter(&both.queries[0], "posted_on"),
         "2026-10-01..2026-10-31"
     );
     assert_eq!(
-        text_filter(&both.queries[1], "posted"),
+        text_filter(&both.queries[1], "posted_on"),
         "2026-11-01..2026-11-30"
     );
 
     let person = run_stmt(
         "show April's reminders",
-        select_where("*", "tasks", "ref('April')"),
+        select_where("*", "task", "ref('April')"),
     );
     assert_eq!(person.status, "passed", "{}", person.text);
     assert_eq!(text_filter(&person.queries[0], "query"), "April");
 
     let verb = run_stmt(
         "may I see my recipes",
-        select_where("*", "notes", "about('recipes')"),
+        select_where("*", "note", "about('recipes')"),
     );
     assert_eq!(verb.status, "passed", "{}", verb.text);
 
@@ -3183,9 +3178,9 @@ fn typed_months_are_read_locked_and_used() {
     let blocked_low = run_on(
         &Round5Door::new(),
         &ScriptedModel::low_margin(
-            select_where("*", "events", "during('november')"),
+            select_where("*", "event", "during('november')"),
             0.3,
-            Some(select_where("*", "events", "during('december')")),
+            Some(select_where("*", "event", "during('december')")),
         ),
         &mut SessionState::default(),
         "meetings in november",
@@ -3196,9 +3191,9 @@ fn typed_months_are_read_locked_and_used() {
     let offered = run_on(
         &Round5Door::new(),
         &ScriptedModel::low_margin(
-            select_where("*", "events", "during('november')"),
+            select_where("*", "event", "during('november')"),
             0.85,
-            Some(select_where("*", "events", "during('december')")),
+            Some(select_where("*", "event", "during('december')")),
         ),
         &mut SessionState::default(),
         "meetings in november",
@@ -3212,7 +3207,7 @@ fn no_condition_is_silently_dropped() {
     const TOO_MANY: &str =
         "That combines too many alternatives for one lookup. Could you ask for one part at a time?";
     const CONFLICT: &str = "Those conditions don't fit together in one lookup. Could you rephrase?";
-    let txns = |filter: &str| select_where("*", "transactions", filter);
+    let txns = |filter: &str| select_where("*", "transaction", filter);
 
     let mixed = run_stmt(
         "fuel or anything yesterday over 500",
@@ -3220,8 +3215,8 @@ fn no_condition_is_silently_dropped() {
     );
     assert_eq!(mixed.queries.len(), 2, "{}", mixed.text);
     assert_eq!(text_filter(&mixed.queries[0], "query"), "fuel");
-    assert!(!mixed.queries[0].filters.contains_key("posted"));
-    assert_eq!(text_filter(&mixed.queries[1], "posted"), "2026-12-16");
+    assert!(!mixed.queries[0].filters.contains_key("posted_on"));
+    assert_eq!(text_filter(&mixed.queries[1], "posted_on"), "2026-12-16");
     for q in &mixed.queries {
         assert_eq!(text_filter(q, "amount_after"), "500");
     }
@@ -3234,7 +3229,7 @@ fn no_condition_is_silently_dropped() {
 
     let columns = run_stmt(
         "starred notes or ones about tiles",
-        select_where("*", "notes", "starred = true OR about('tiles')"),
+        select_where("*", "note", "starred = true OR about('tiles')"),
     );
     assert_eq!(columns.queries.len(), 2, "{}", columns.text);
     assert_eq!(
@@ -3271,9 +3266,9 @@ fn no_condition_is_silently_dropped() {
 
     for stmt in [
         txns("about('green garden hose') AND about('brass nozzle')"),
-        select_where("*", "photos", "about('beach') AND about('dog')"),
+        select_where("*", "photo", "about('beach') AND about('dog')"),
         txns("during('today') AND during('yesterday')"),
-        txns("flow = 'spending' AND flow = 'income'"),
+        txns("flow = 'out' AND flow = 'in'"),
     ] {
         let refused = run_stmt("look that up", stmt.clone());
         assert_eq!(refused.text, CONFLICT, "{stmt}");
@@ -3284,16 +3279,16 @@ fn no_condition_is_silently_dropped() {
         "soup in my cooking notebook",
         select_where(
             "*",
-            "notes",
-            "about('soup') AND in_notebook = ref('Cooking')",
+            "note",
+            "about('soup') AND notebook_id = ref('Cooking')",
         ),
     );
     assert_eq!(text_filter(&notebook.queries[0], "query"), "soup");
-    assert_eq!(text_filter(&notebook.queries[0], "in_notebook"), "Cooking");
+    assert_eq!(text_filter(&notebook.queries[0], "notebook_id"), "Cooking");
 
     for stmt in [
-        select_where("*", "tasks", "ref(it)"),
-        select_where("*", "notes", "in_notebook = ref(it)"),
+        select_where("*", "task", "ref(it)"),
+        select_where("*", "note", "notebook_id = ref(it)"),
     ] {
         let unfocused = run_stmt("show that one", stmt.clone());
         assert!(
@@ -3308,7 +3303,7 @@ fn no_condition_is_silently_dropped() {
         "steps on monday or tuesday",
         select_where(
             "*",
-            "daily_figures",
+            "measurement",
             "metric = 'steps' AND (during('last monday') OR during('last tuesday'))",
         ),
     );
@@ -3326,7 +3321,7 @@ fn no_condition_is_silently_dropped() {
         "steps this month or last month",
         select_where(
             "sum(value)",
-            "daily_figures",
+            "measurement",
             "metric = 'steps' AND (during('this month') OR during('last month'))",
         ),
     );
@@ -3380,7 +3375,7 @@ fn no_condition_is_silently_dropped() {
         "finish the taxes and filing reminders",
         format!(
             "do(task.complete(id={}))",
-            subquery_ids("tasks", Some("about('taxes') OR about('filing')"))
+            subquery_ids("task", Some("about('taxes') OR about('filing')"))
         ),
     );
     assert_eq!(
@@ -3473,13 +3468,13 @@ fn date_spans_run_forward_from_the_earlier_date() {
 
 #[test]
 fn low_margin_reads_clarify_instead_of_guessing() {
-    let events = |when: &str| select_where("*", "events", &format!("during('{when}')"));
+    let events = |when: &str| select_where("*", "event", &format!("during('{when}')"));
     let door = Round5Door::new();
     let confident = ScriptedModel::low_margin(events("tomorrow"), 0.85, Some(events("today")));
     let mut state = SessionState::default();
     let ran = run_on(&door, &confident, &mut state, "anything on the calendar");
     assert_eq!(ran.status, "passed");
-    assert_eq!(text_filter(&ran.queries[0], "start"), "2026-12-18");
+    assert_eq!(text_filter(&ran.queries[0], "starts"), "2026-12-18");
 
     let low_model = ScriptedModel::low_margin(events("tomorrow"), 0.75, Some(events("today")));
     let door = Round5Door::new();
@@ -3497,17 +3492,13 @@ fn low_margin_reads_clarify_instead_of_guessing() {
     );
     assert!(matches!(tapped, TurnOutcome::Answered { .. }), "{tapped:?}");
     assert_eq!(
-        text_filter(&door.queries.lock().unwrap()[0], "start"),
+        text_filter(&door.queries.lock().unwrap()[0], "starts"),
         "2026-12-17"
     );
 
     let grounded = run_on(
         &Round5Door::new(),
-        &ScriptedModel::low_margin(
-            select_where("*", "transactions", "amount > 250"),
-            0.85,
-            None,
-        ),
+        &ScriptedModel::low_margin(select_where("*", "transaction", "amount > 250"), 0.85, None),
         &mut SessionState::default(),
         "anything above 250",
     );
@@ -3592,13 +3583,13 @@ fn a_locker_guide_the_text_does_not_ground_is_answered_as_chat() {
 #[test]
 fn a_bare_day_of_spending_is_the_latest_one_and_of_plans_the_next() {
     for (table, key, day, expected) in [
-        ("transactions", "posted", 14, "2026-12-14"),
-        ("transactions", "posted", 17, "2026-12-17"),
-        ("transactions", "posted", 24, "2026-11-24"),
-        ("transactions", "posted", 31, "2026-10-31"),
-        ("workouts", "start", 9, "2026-12-09"),
-        ("events", "start", 14, "2027-01-14"),
-        ("tasks", "due", 24, "2026-12-24"),
+        ("transaction", "posted_on", 14, "2026-12-14"),
+        ("transaction", "posted_on", 17, "2026-12-17"),
+        ("transaction", "posted_on", 24, "2026-11-24"),
+        ("transaction", "posted_on", 31, "2026-10-31"),
+        ("workout", "starts", 9, "2026-12-09"),
+        ("event", "starts", 14, "2027-01-14"),
+        ("task", "due", 24, "2026-12-24"),
     ] {
         let turn = run_stmt(
             &format!("what about the {day}th"),
@@ -3614,7 +3605,7 @@ fn a_bare_day_of_spending_is_the_latest_one_and_of_plans_the_next() {
 
 #[test]
 fn a_named_priority_needs_no_typed_number_and_an_unnamed_one_does() {
-    let stmt = || select_where("*", "tasks", "status = 'open' AND priority = 1");
+    let stmt = || select_where("*", "task", "status = 'open' AND priority = 1");
     for prompt in ["show my urgent reminders", "which tasks are top priority"] {
         let turn = run_stmt(prompt, stmt());
         assert_ne!(turn.status, "number_provenance", "{prompt}");
@@ -3623,7 +3614,7 @@ fn a_named_priority_needs_no_typed_number_and_an_unnamed_one_does() {
     for order in ["ASC", "DESC"] {
         let turn = run_stmt(
             "rank my reminders by priority",
-            select_cols("*", &format!("tasks ORDER BY priority {order}")),
+            select_cols("*", &format!("task ORDER BY priority {order}")),
         );
         assert_eq!(turn.queries[0].sort.as_deref(), Some("priority"), "{order}");
     }
@@ -3631,7 +3622,7 @@ fn a_named_priority_needs_no_typed_number_and_an_unnamed_one_does() {
     assert_eq!(turn.status, "number_provenance");
     let budget = run_stmt(
         "is my most important budget blown",
-        select_where("*", "budgets", "amount <= 1"),
+        select_where("*", "budget", "amount <= 1"),
     );
     assert_eq!(budget.status, "number_provenance");
 }
@@ -3641,8 +3632,8 @@ fn zero_sign_boundary_filters_need_no_typed_zero_but_arbitrary_thresholds_do() {
     let over_budget = run_stmt(
         "which budgets am i over in may",
         select_where(
-            "category, remaining",
-            "budgets",
+            "category_id, remaining",
+            "budget",
             "remaining < 0 AND during('may')",
         ),
     );
@@ -3655,8 +3646,8 @@ fn zero_sign_boundary_filters_need_no_typed_zero_but_arbitrary_thresholds_do() {
     let arbitrary_budget = run_stmt(
         "which budgets am i over in may",
         select_where(
-            "category, remaining",
-            "budgets",
+            "category_id, remaining",
+            "budget",
             "remaining < 500 AND during('may')",
         ),
     );
@@ -3664,13 +3655,13 @@ fn zero_sign_boundary_filters_need_no_typed_zero_but_arbitrary_thresholds_do() {
 
     let overdrawn = run_stmt(
         "any overdrawn accounts",
-        select_where("*", "accounts", "balance < 0"),
+        select_where("*", "account", "balance < 0"),
     );
     assert_ne!(overdrawn.status, "number_provenance");
 
     let arbitrary_balance = run_stmt(
         "any overdrawn accounts",
-        select_where("*", "accounts", "balance < 100"),
+        select_where("*", "account", "balance < 100"),
     );
     assert_eq!(arbitrary_balance.status, "number_provenance");
 }
@@ -3679,7 +3670,8 @@ fn zero_sign_boundary_filters_need_no_typed_zero_but_arbitrary_thresholds_do() {
 fn round14_step1_and_step2_guards_cover_provenance_exclusions_touch_open_and_weekdays() {
     let phantom = run_stmt(
         "taxi costs in November",
-        "do(transaction.add(title='Taxi', amount=1, posted_on=at('november')))".to_owned(),
+        "do(transaction.add(title='Taxi', amount=1, flow=out, posted_on=at('november')))"
+            .to_owned(),
     );
     assert_eq!(phantom.status, "number_provenance");
     assert!(
@@ -3710,7 +3702,7 @@ fn round14_step1_and_step2_guards_cover_provenance_exclusions_touch_open_and_wee
     for expr in ["$1 - today()", "today() - $1"] {
         let unit_mismatch = run_on(
             &mismatch_door,
-            &ScriptedModel::stmt(eval_with(&[&select_cols("sum(moving)", "workouts")], expr)),
+            &ScriptedModel::stmt(eval_with(&[&select_cols("sum(moving_s)", "workout")], expr)),
             &mut SessionState::default(),
             "how long did I cycle on Saturday",
         );
@@ -3722,9 +3714,9 @@ fn round14_step1_and_step2_guards_cover_provenance_exclusions_touch_open_and_wee
     }
 
     for (table, key) in [
-        ("workouts", "start"),
-        ("transactions", "posted"),
-        ("photos", "taken"),
+        ("workout", "starts"),
+        ("transaction", "posted_on"),
+        ("photo", "taken_at"),
     ] {
         let past_wd = run_stmt(
             "how far did I run on Monday",
@@ -3773,7 +3765,7 @@ fn phase1_fail_closed_semantic_guards() {
 
     let fake_week = run_stmt(
         "summarize my week",
-        select_where("*", "people", "during('last week')"),
+        select_where("*", "person", "during('last week')"),
     );
     assert_eq!(fake_week.status, "temporal_ungrounded");
 
@@ -3785,13 +3777,13 @@ fn phase1_fail_closed_semantic_guards() {
 
     let grounded_wd = run_stmt(
         "events on Saturday",
-        select_where("*", "events", "during('saturday')"),
+        select_where("*", "event", "during('saturday')"),
     );
     assert_eq!(grounded_wd.status, "passed");
 
     let ungrounded_write = run_stmt(
         "my dentist appointment tomorrow",
-        "do(event.propose(title='Dentist', starts=at('tomorrow')))".to_owned(),
+        "do(event.add(title='Dentist', starts=at('tomorrow')))".to_owned(),
     );
     assert_eq!(ungrounded_write.status, "write_ungrounded");
 
@@ -3834,7 +3826,7 @@ fn clarify_statement_parses_validates_and_abstains_without_clobbering_context() 
 
     let door = Round5Door::new();
     let mut state = SessionState {
-        prev_stmt: Some(select_where("*", "tasks", "status = 'open'")),
+        prev_stmt: Some(select_where("*", "task", "status = 'open'")),
         ..SessionState::default()
     };
     let out = engine
@@ -3872,7 +3864,7 @@ fn clarify_statement_parses_validates_and_abstains_without_clobbering_context() 
     assert!(trace.executed_query.is_none());
     assert_eq!(
         state.prev_stmt.as_deref(),
-        Some(select_where("*", "tasks", "status = 'open'").as_str())
+        Some(select_where("*", "task", "status = 'open'").as_str())
     );
 
     let mut ext_state = SessionState::default();
@@ -4016,13 +4008,13 @@ fn round15_step1_harness_guards_dates_and_clarify_rescue() {
     let mon_door = Round5Door::new();
     let mon_ran = run_on(
         &mon_door,
-        &ScriptedModel::stmt(select_where("*", "events", "during('monday night')")),
+        &ScriptedModel::stmt(select_where("*", "event", "during('monday night')")),
         &mut SessionState::default(),
         "what did i have on monday night",
     );
     assert_eq!(mon_ran.status, "passed");
     assert_eq!(
-        text_filter(&mon_ran.queries[0], "start"),
+        text_filter(&mon_ran.queries[0], "starts"),
         "2026-12-14T20:00..2026-12-14T23:59"
     );
 
@@ -4091,13 +4083,13 @@ fn round15_step1_harness_guards_dates_and_clarify_rescue() {
     for (prompt, stmt) in [
         (
             "overdu remindrs",
-            select_where("*", "tasks", "status = 'open' AND during('overdue')"),
+            select_where("*", "task", "status = 'open' AND during('overdue')"),
         ),
         (
             "most stpes day this mnth",
             select_where(
                 "day, value",
-                "daily_figures",
+                "measurement",
                 "metric = 'steps' AND during('this month')",
             ),
         ),
@@ -4109,8 +4101,8 @@ fn round15_step1_harness_guards_dates_and_clarify_rescue() {
             "bigest grocery spend novmber",
             select_where(
                 "sum(amount)",
-                "transactions",
-                "flow = 'spending' AND during('november')",
+                "transaction",
+                "flow = 'out' AND during('november')",
             ),
         ),
         (
@@ -4131,9 +4123,7 @@ fn round15_step1_harness_guards_dates_and_clarify_rescue() {
     let mut sched_state = SessionState::default();
     let _ = engine
         .run_turn(
-            &ScriptedModel::stmt(
-                "do(event.propose(title='Call Rohan', starts=at('monday 16:00')))",
-            ),
+            &ScriptedModel::stmt("do(event.add(title='Call Rohan', starts=at('monday 16:00')))"),
             &sched_door,
             &mut sched_state,
             "schedul call w rohan mon 4-4:30pm",
@@ -4157,7 +4147,7 @@ fn round15_step1_harness_guards_dates_and_clarify_rescue() {
     let _ = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(transaction.add(title='Parking', amount=300, posted_on=at('today')))",
+                "do(transaction.add(title='Parking', amount=300, flow=out, posted_on=at('today')))",
             ),
             &spend_door,
             &mut spend_state,
@@ -4195,8 +4185,8 @@ fn round15_step1_harness_guards_dates_and_clarify_rescue() {
         .run_turn(
             &ScriptedModel::stmt(select_where(
                 "sum(amount)",
-                "transactions",
-                "flow = 'spending' AND about('wifi')",
+                "transaction",
+                "flow = 'out' AND about('wifi')",
             )),
             &Round5Door::new(),
             &mut SessionState::default(),
@@ -4217,7 +4207,7 @@ fn round15_step1_harness_guards_dates_and_clarify_rescue() {
     let _ = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(measurement.log(value=71.8, metric='weight_kg', day=at('today morning')))",
+                "do(measurement.add(value=71.8, metric='weight_kg', day=at('today morning')))",
             ),
             &wt_door,
             &mut SessionState::default(),
@@ -4239,7 +4229,7 @@ fn round15_step1_harness_guards_dates_and_clarify_rescue() {
     let _ = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(measurement.log(value=8000, metric='steps', day=at('today morning')))",
+                "do(measurement.add(value=8000, metric='steps', day=at('today morning')))",
             ),
             &st_door,
             &mut SessionState::default(),
@@ -4252,7 +4242,7 @@ fn round15_step1_harness_guards_dates_and_clarify_rescue() {
         )
         .unwrap();
     let st_calls = st_door.previewed.lock().unwrap();
-    assert_eq!(st_calls[0][0].op, "measurement.log");
+    assert_eq!(st_calls[0][0].op, "measurement.add");
     assert_eq!(
         st_calls[0][0].slots.get("day"),
         Some(&SlotValue::Text("2026-12-17".to_owned()))
@@ -4354,7 +4344,7 @@ fn round15_step1_harness_guards_dates_and_clarify_rescue() {
     );
     let ada_out = engine
         .run_turn(
-            &ScriptedModel::stmt(select_where("*", "people", "ref('Ada')")),
+            &ScriptedModel::stmt(select_where("*", "person", "ref('Ada')")),
             &ada_door,
             &mut SessionState::default(),
             "what is ada's email address",
@@ -4570,7 +4560,7 @@ fn v2_vault_first_guards_links_and_match_conservation() {
     let mut s_1970 = SessionState::default();
     let out_1970 = engine
         .run_turn(
-            &ScriptedModel::stmt("do(event.propose(title='Brunch', starts=at('1970-01-01')))"),
+            &ScriptedModel::stmt("do(event.add(title='Brunch', starts=at('1970-01-01')))"),
             &Round5Door::new(),
             &mut s_1970,
             "add brunch on new year's day",
@@ -4607,7 +4597,7 @@ fn v2_vault_first_guards_links_and_match_conservation() {
     let out_wt = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(measurement.log(value=71.6, metric='weight_kg', day=at('today')))",
+                "do(measurement.add(value=71.6, metric='weight_kg', day=at('today')))",
             ),
             &MatchesDoor {
                 inner: Round5Door::new(),
@@ -4639,8 +4629,8 @@ fn v2_vault_first_guards_links_and_match_conservation() {
         .run_turn(
             &ScriptedModel::stmt(select_where(
                 "*",
-                "transactions",
-                "flow = 'spending' AND during('november') AND NOT about('Rent')",
+                "transaction",
+                "flow = 'out' AND during('november') AND NOT about('Rent')",
             )),
             &not_door,
             &mut s_not,
@@ -4670,7 +4660,7 @@ fn v2_vault_first_guards_links_and_match_conservation() {
     let mut s_match = SessionState::default();
     let _ = engine
         .run_turn(
-            &ScriptedModel::stmt(select_where("*", "photos", "in_album = ref(@m1)")),
+            &ScriptedModel::stmt(select_where("*", "photo", "album_id = ref(@m1)")),
             &match_door,
             &mut s_match,
             "show my goa photos",
@@ -4684,7 +4674,7 @@ fn v2_vault_first_guards_links_and_match_conservation() {
     assert_eq!(
         match_door.inner.queries.lock().unwrap()[0]
             .filters
-            .get("in_album"),
+            .get("album_id"),
         Some(&SlotValue::Text(album_match.entity_id.clone()))
     );
 
@@ -4732,16 +4722,16 @@ fn v2_vault_first_guards_links_and_match_conservation() {
         (
             "place",
             "Mysuru",
-            "at_place",
+            "place_id",
             "pictures taken around mysuru",
-            "at_place",
+            "place_id",
         ),
         (
             "place",
             "Pondicherry",
-            "at_place",
+            "place_id",
             "pondichery photos",
-            "at_place",
+            "place_id",
         ),
         (
             "person",
@@ -4751,13 +4741,13 @@ fn v2_vault_first_guards_links_and_match_conservation() {
             "with_person",
         ),
     ] {
-        let (out, filters) = run_link(kind, title, "photos", column, prompt);
+        let (out, filters) = run_link(kind, title, "photo", column, prompt);
         assert_eq!(filters.len(), 1, "{prompt}: {out:?}");
         assert!(
             filters[0].contains_key(expected_key),
             "{prompt}: {filters:?}"
         );
-        assert!(!filters[0].contains_key("in_album"), "{prompt}");
+        assert!(!filters[0].contains_key("album_id"), "{prompt}");
     }
     let place_match = other_kind("place", "Mysuru");
     let person_match = other_kind("person", "Tara Bose");
@@ -4768,11 +4758,11 @@ fn v2_vault_first_guards_links_and_match_conservation() {
         None,
         std::slice::from_ref(&place_match),
     );
-    assert!(g_place.contains("at_place"), "{g_place}");
+    assert!(g_place.contains("place_id"), "{g_place}");
     assert!(
         !g_place
             .lines()
-            .any(|l| l.contains("\"in_album\"") && l.contains("\"@m1\"")),
+            .any(|l| l.contains("\"album_id\"") && l.contains("\"@m1\"")),
         "{g_place}"
     );
     let g_person = compile_gbnf(
@@ -4787,28 +4777,28 @@ fn v2_vault_first_guards_links_and_match_conservation() {
         (
             "place",
             "Mysuru",
-            "photos",
-            "in_album",
+            "photo",
+            "album_id",
             "pictures taken around mysuru",
         ),
         (
             "person",
             "Tara Bose",
-            "photos",
-            "in_album",
+            "photo",
+            "album_id",
             "pictures taken around mysuru",
         ),
         (
             "place",
             "Mysuru",
-            "events",
+            "event",
             "with_person",
             "who is coming to mysuru",
         ),
         (
             "folder",
             "Garage",
-            "events",
+            "event",
             "with_person",
             "what is on my garage list",
         ),
@@ -4829,9 +4819,9 @@ fn v2_vault_first_guards_links_and_match_conservation() {
     let _ = engine
         .run_turn(
             &ScriptedModel::low_margin(
-                select_where("*", "photos", "in_album = ref(@m1)"),
+                select_where("*", "photo", "album_id = ref(@m1)"),
                 0.42,
-                Some(select_where("*", "photos", "about(@m1)")),
+                Some(select_where("*", "photo", "about(@m1)")),
             ),
             &agreed_door,
             &mut s_agreed,
@@ -4856,9 +4846,9 @@ fn v2_vault_first_guards_links_and_match_conservation() {
     let out_cross = engine
         .run_turn(
             &ScriptedModel::low_margin(
-                select_where("*", "events", "during('tomorrow')"),
+                select_where("*", "event", "during('tomorrow')"),
                 0.40,
-                Some(select_where("*", "tasks", "during('tomorrow')")),
+                Some(select_where("*", "task", "during('tomorrow')")),
             ),
             &Round5Door::new(),
             &mut s_cross,
@@ -4893,7 +4883,7 @@ fn v2_vault_first_guards_links_and_match_conservation() {
     let mut s_sunday = SessionState::default();
     let _ = engine
         .run_turn(
-            &ScriptedModel::stmt(select_where("*", "events", "during('sunday night')")),
+            &ScriptedModel::stmt(select_where("*", "event", "during('sunday night')")),
             &sunday_door,
             &mut s_sunday,
             "what was i doing on sunday night",
@@ -4906,7 +4896,7 @@ fn v2_vault_first_guards_links_and_match_conservation() {
         .unwrap();
     let sunday_qs = sunday_door.inner.queries.lock().unwrap();
     assert_eq!(
-        sunday_qs[0].filters.get("start"),
+        sunday_qs[0].filters.get("starts"),
         Some(&SlotValue::Text(
             "2026-12-20T20:00..2026-12-20T23:59".to_owned()
         ))
@@ -4920,7 +4910,7 @@ fn v2_vault_first_guards_links_and_match_conservation() {
     let out_nyd = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(event.propose(title='Dinner with Priya', starts=at('new year 19:00')))",
+                "do(event.add(title='Dinner with Priya', starts=at('new year 19:00')))",
             ),
             &nyd_door,
             &mut s_nyd,
@@ -4951,9 +4941,7 @@ fn v2_vault_first_guards_links_and_match_conservation() {
     let mut s_jan = SessionState::default();
     let out_jan = engine
         .run_turn(
-            &ScriptedModel::stmt(
-                "do(event.propose(title='Team lunch', starts=at('january 8 12:00')))",
-            ),
+            &ScriptedModel::stmt("do(event.add(title='Team lunch', starts=at('january 8 12:00')))"),
             &jan_door,
             &mut s_jan,
             "put a team lunch on 8 january at noon",
@@ -5018,7 +5006,7 @@ fn v2_vault_first_guards_links_and_match_conservation() {
     let mut s_star = SessionState::default();
     let out_star = engine
         .run_turn(
-            &ScriptedModel::stmt(select_where("*", "notes", "starred = true")),
+            &ScriptedModel::stmt(select_where("*", "note", "starred = true")),
             &star_door,
             &mut s_star,
             "show my starred notes",
@@ -5077,6 +5065,12 @@ fn wave1_kind_typed_gbnf_canonical_state_and_guards() {
             "0102030405060708090a0b0c0d0e0f05",
             "Packing list",
         ),
+        mk(
+            "@m7",
+            "task_list",
+            "0102030405060708090a0b0c0d0e0f07",
+            "Chores",
+        ),
     ];
     let g = compile_gbnf(
         schema,
@@ -5105,29 +5099,33 @@ fn wave1_kind_typed_gbnf_canonical_state_and_guards() {
                 && l.contains(&format!("\"{handle}\""))
         })
     };
-    assert!(rule_allows("\"in_album\" \" = \"", "@m3"), "{g}");
-    assert!(!rule_allows("\"in_album\" \" = \"", "@m2"), "{g}");
-    assert!(rule_allows("\"at_place\" \" = \"", "@m2"), "{g}");
-    assert!(!rule_allows("\"at_place\" \" = \"", "@m3"), "{g}");
+    assert!(rule_allows("\"album_id\" \" = \"", "@m3"), "{g}");
+    assert!(!rule_allows("\"album_id\" \" = \"", "@m2"), "{g}");
+    assert!(rule_allows("\"place_id\" \" = \"", "@m2"), "{g}");
+    assert!(!rule_allows("\"place_id\" \" = \"", "@m3"), "{g}");
     assert!(rule_allows("\"note.append(\" \"id\" \"=\"", "@m6"), "{g}");
     assert!(!rule_allows("\"note.append(\" \"id\" \"=\"", "@m5"), "{g}");
     assert!(rule_allows("\"with_person\" \" = \"", "@m1"), "{g}");
     assert!(!rule_allows("\"with_person\" \" = \"", "@m2"), "{g}");
+    assert!(rule_allows("\"parent_id\" \" = \"", "@m5"), "{g}");
+    assert!(rule_allows("\"parent_id\" \" = \"", "@m7"), "{g}");
+    assert!(!rule_allows("\"parent_id\" \" = \"", "@m2"), "{g}");
     assert!(g.contains("clashes_at("), "{g}");
     assert!(g.contains("\" IS NULL\" | \" IS NOT NULL\""), "{g}");
 
     let cols_line = g
         .lines()
-        .find(|l| l.starts_with("select-tasks ::="))
-        .expect("select-tasks");
+        .find(|l| l.starts_with("select-task ::="))
+        .expect("select-task");
     assert!(cols_line.contains(")?"), "{cols_line}");
     assert!(!cols_line.contains(")*"), "{cols_line}");
 
     for stmt_txt in [
-        select_where("*", "photos", "at_place = ref(@m2)"),
-        select_where("*", "photos", "with_person = ref(@m1)"),
-        select_where("*", "photos", "in_album IS NULL"),
-        select_where("*", "tasks", "due IS NULL"),
+        select_where("*", "photo", "place_id = ref(@m2)"),
+        select_where("*", "photo", "with_person = ref(@m1)"),
+        select_where("*", "photo", "album_id IS NULL"),
+        select_where("*", "task", "due IS NULL"),
+        select_where("*", "task", "parent_id = ref(@m7)"),
         format!(
             "{} clashes_at('today')",
             centraid_domain::chat_dialect::SELECT_KW
@@ -5304,7 +5302,7 @@ fn wave1_kind_typed_gbnf_canonical_state_and_guards() {
     let mut st_canon = SessionState::default();
     let _ = engine
         .run_turn(
-            &ScriptedModel::stmt(select_where("*", "notes", "about(@m1)")),
+            &ScriptedModel::stmt(select_where("*", "note", "about(@m1)")),
             &door,
             &mut st_canon,
             "notes about priya",
@@ -5317,7 +5315,7 @@ fn wave1_kind_typed_gbnf_canonical_state_and_guards() {
         .unwrap();
     assert_eq!(
         st_canon.prev_stmt.as_deref(),
-        Some(select_where("*", "notes", "about('Priya')").as_str())
+        Some(select_where("*", "note", "about('Priya')").as_str())
     );
 
     let mut st_b = SessionState::default();
@@ -5341,7 +5339,7 @@ fn wave1_kind_typed_gbnf_canonical_state_and_guards() {
     };
     let out_bday = engine
         .run_turn(
-            &ScriptedModel::stmt(select_where("*", "events", "about('Priya birthday')")),
+            &ScriptedModel::stmt(select_where("*", "event", "about('Priya birthday')")),
             &bday_door,
             &mut st_b,
             "when does priya turn 37",
@@ -5361,11 +5359,11 @@ fn wave1_kind_typed_gbnf_canonical_state_and_guards() {
     let out_eq = engine
         .run_turn(
             &ScriptedModel::low_margin(
-                select_where("*", "events", "during('today')"),
+                select_where("*", "event", "during('today')"),
                 0.60,
                 Some(format!(
-                    "{} ORDER BY start ASC",
-                    select_where("*", "events", "during('today')")
+                    "{} ORDER BY starts ASC",
+                    select_where("*", "event", "during('today')")
                 )),
             ),
             &door,
@@ -5454,11 +5452,7 @@ fn wave1_kind_typed_gbnf_canonical_state_and_guards() {
     let mut st_total = SessionState::default();
     let _ = engine
         .run_turn(
-            &ScriptedModel::stmt(select_where(
-                "sum(amount)",
-                "transactions",
-                "flow = 'spending'",
-            )),
+            &ScriptedModel::stmt(select_where("sum(amount)", "transaction", "flow = 'out'")),
             &door,
             &mut st_total,
             "what is my total spend",
@@ -5474,7 +5468,7 @@ fn wave1_kind_typed_gbnf_canonical_state_and_guards() {
             .lock()
             .unwrap()
             .last()
-            .is_some_and(|q| q.kind == "transaction" && !q.filters.contains_key("posted")),
+            .is_some_and(|q| q.kind == "transaction" && !q.filters.contains_key("posted_on")),
         "{:?}",
         door.queries.lock().unwrap().last()
     );
@@ -5591,7 +5585,7 @@ fn round19_phase1_and_phase2_semantic_invariants() {
     let out_future = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(touch.log(people=ref(@m1), kind=in_person, starts=at('tuesday 11:00')))",
+                "do(touch.add(people=ref(@m1), kind=in_person, starts=at('tuesday 11:00')))",
             ),
             &future_door,
             &mut st_future,
@@ -5607,7 +5601,7 @@ fn round19_phase1_and_phase2_semantic_invariants() {
         TurnOutcome::Answered {
             pending: Some(p), ..
         } => {
-            assert_eq!(p.calls[0].op, "event.propose");
+            assert_eq!(p.calls[0].op, "event.add");
             assert_eq!(
                 p.calls[0].slots.get("title"),
                 Some(&SlotValue::Text("Meeting with Rohan Mehta".to_owned()))
@@ -5640,7 +5634,7 @@ fn round19_phase1_and_phase2_semantic_invariants() {
     let mut st_twin = SessionState::default();
     let _ = engine
         .run_turn(
-            &ScriptedModel::stmt(select_where("*", "photos", "with_person = ref(@m1)")),
+            &ScriptedModel::stmt(select_where("*", "photo", "with_person = ref(@m1)")),
             &twin_door,
             &mut st_twin,
             "find pictures with ada in the frame",
@@ -5674,8 +5668,8 @@ fn round19_phase1_and_phase2_semantic_invariants() {
         .run_turn(
             &ScriptedModel::stmt(select_where(
                 "*",
-                "transactions",
-                "flow = 'spending' AND during('october') ORDER BY amount DESC LIMIT 1",
+                "transaction",
+                "flow = 'out' AND during('october') ORDER BY amount DESC LIMIT 1",
             )),
             &cat_door,
             &mut st_cat,
@@ -5718,7 +5712,7 @@ fn round19_phase1_and_phase2_semantic_invariants() {
     let mut st_album = SessionState::default();
     let _ = engine
         .run_turn(
-            &ScriptedModel::stmt(select_where("*", "albums", "ref(@m1)")),
+            &ScriptedModel::stmt(select_where("*", "album", "ref(@m1)")),
             &container_door,
             &mut st_album,
             "show the walks album",
@@ -5732,7 +5726,7 @@ fn round19_phase1_and_phase2_semantic_invariants() {
     let mut st_folder = SessionState::default();
     let _ = engine
         .run_turn(
-            &ScriptedModel::stmt(select_where("count(*)", "folders", "ref(@m2)")),
+            &ScriptedModel::stmt(select_where("count(*)", "folder", "ref(@m2)")),
             &container_door,
             &mut st_folder,
             "how many files are in my receipts folder",
@@ -5746,7 +5740,7 @@ fn round19_phase1_and_phase2_semantic_invariants() {
     let cqs = container_door.inner.queries.lock().unwrap();
     assert_eq!(cqs[0].kind, "photo");
     assert_eq!(
-        cqs[0].filters.get("in_album"),
+        cqs[0].filters.get("album_id"),
         Some(&SlotValue::Text(
             "44444444444444444444444444444444".to_owned()
         ))
@@ -5754,7 +5748,7 @@ fn round19_phase1_and_phase2_semantic_invariants() {
     assert_eq!(cqs[1].kind, "document");
     assert_eq!(cqs[1].aggregate.as_deref(), Some("count"));
     assert_eq!(
-        cqs[1].filters.get("in_folder"),
+        cqs[1].filters.get("folder_id"),
         Some(&SlotValue::Text(
             "55555555555555555555555555555555".to_owned()
         ))
@@ -5817,9 +5811,10 @@ fn round19_phase1_and_phase2_semantic_invariants() {
             pending: Some(p), ..
         } => {
             assert_eq!(p.calls.len(), 1, "{:?}", p.calls);
+            assert_eq!(p.calls[0].op, "note.append");
             assert_eq!(
-                p.calls[0].slots.get("append"),
-                Some(&SlotValue::Text("Sunscreen".to_owned()))
+                p.calls[0].slots.get("items"),
+                Some(&SlotValue::Json(serde_json::json!(["Sunscreen"])))
             );
         }
         other => panic!("{other:?}"),
@@ -5829,7 +5824,7 @@ fn round19_phase1_and_phase2_semantic_invariants() {
     let out_run = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(workout.log(type='run', starts=at('today morning'), distance_m=5))",
+                "do(workout.log(type='run', starts=at('today morning'), distance_m=5000))",
             ),
             &prov_door,
             &mut st_run,
@@ -5860,7 +5855,7 @@ fn round19_phase1_and_phase2_semantic_invariants() {
         .run_turn(
             &ScriptedModel::stmt(select_where(
                 "*",
-                "daily_figures",
+                "measurement",
                 "metric = 'sleep_min' AND during('saturday night')",
             )),
             &sleep_door,
@@ -6022,7 +6017,7 @@ fn round19_gap_fixes() {
         )
         .unwrap();
     assert_eq!(
-        text_filter(&free_door.inner.queries.lock().unwrap()[0], "start"),
+        text_filter(&free_door.inner.queries.lock().unwrap()[0], "starts"),
         "2027-01-15T09:00..2027-01-15T09:01"
     );
 
@@ -6041,9 +6036,9 @@ fn round19_gap_fixes() {
     let _ = engine
         .run_turn(
             &ScriptedModel::low_margin(
-                select_where("*", "people", "about(@m1)"),
+                select_where("*", "person", "about(@m1)"),
                 0.70,
-                Some(select_where("*", "people", "ref(@m1)")),
+                Some(select_where("*", "person", "ref(@m1)")),
             ),
             &eq_door,
             &mut st_eq,
@@ -6066,7 +6061,7 @@ fn round19_gap_fixes() {
     let mut st_uncontested = SessionState::default();
     let _ = engine
         .run_turn(
-            &ScriptedModel::low_margin(select_where("*", "people", "about(@m1)"), 0.70, None),
+            &ScriptedModel::low_margin(select_where("*", "person", "about(@m1)"), 0.70, None),
             &eq_door,
             &mut st_uncontested,
             "who is priya",
@@ -6088,7 +6083,7 @@ fn round19_gap_fixes() {
     let mut st_low_clarify = SessionState::default();
     let out_low_clarify = engine
         .run_turn(
-            &ScriptedModel::low_margin(select_where("*", "people", "about(@m1)"), 0.50, None),
+            &ScriptedModel::low_margin(select_where("*", "person", "about(@m1)"), 0.50, None),
             &eq_door,
             &mut st_low_clarify,
             "who is priya",
@@ -6117,9 +6112,9 @@ fn round19_gap_fixes() {
     let out_two_chips = engine
         .run_turn(
             &ScriptedModel::low_margin(
-                select_where("*", "people", "about(@m1)"),
+                select_where("*", "person", "about(@m1)"),
                 0.60,
-                Some(select_where("*", "notes", "about(@m1)")),
+                Some(select_where("*", "note", "about(@m1)")),
             ),
             &eq_door,
             &mut st_two_chips,
@@ -6163,7 +6158,7 @@ fn round19_gap_fixes() {
     let out_twin = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(touch.log(people=ref(@m1), kind=in_person, starts=at('yesterday')))",
+                "do(touch.add(people=ref(@m1), kind=in_person, starts=at('yesterday')))",
             ),
             &twin_door,
             &mut st_twin_write,
@@ -6186,7 +6181,7 @@ fn round19_gap_fixes() {
     let out_glued = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(workout.log(type='run', starts=at('today morning'), distance_m=5))",
+                "do(workout.log(type='run', starts=at('today morning'), distance_m=5000))",
             ),
             &free_door,
             &mut st_glued,
@@ -6213,7 +6208,7 @@ fn round19_gap_fixes() {
     let mut st_pending = SessionState::default();
     let _ = engine
         .run_turn(
-            &ScriptedModel::stmt("do(event.propose(title='Lunch', starts=at('tomorrow 12:00')))"),
+            &ScriptedModel::stmt("do(event.add(title='Lunch', starts=at('tomorrow 12:00')))"),
             &free_door,
             &mut st_pending,
             "add lunch tomorrow at 12:00",
@@ -6450,7 +6445,7 @@ fn wave1_round21_fixes() {
 
     let out_cash = engine
         .run_turn(
-            &ScriptedModel::stmt("do(transaction.add(title='Auto', amount=250))"),
+            &ScriptedModel::stmt("do(transaction.add(title='Auto', amount=250, flow=out))"),
             &door,
             &mut SessionState::default(),
             "paid 250 cash for an auto today",
@@ -6576,8 +6571,8 @@ fn wave1_round21_fixes() {
         .run_turn(
             &ScriptedModel::stmt(select_where(
                 "sum(amount)",
-                "transactions",
-                "flow = 'spending' AND about('restaurants') AND during('this month')",
+                "transaction",
+                "flow = 'out' AND about('restaurants') AND during('this month')",
             )),
             &budget_door,
             &mut SessionState::default(),
@@ -6597,7 +6592,7 @@ fn wave1_round21_fixes() {
     let diary_door = Round5Door::new();
     engine
         .run_turn(
-            &ScriptedModel::stmt(select_where("*", "events", "during('today')")),
+            &ScriptedModel::stmt(select_where("*", "event", "during('today')")),
             &diary_door,
             &mut SessionState::default(),
             "what's in today's diary entry",
@@ -6616,7 +6611,7 @@ fn wave1_round21_fixes() {
     let urgent_door = Round5Door::new();
     engine
         .run_turn(
-            &ScriptedModel::stmt(select_where("*", "tasks", "status = 'open'")),
+            &ScriptedModel::stmt(select_where("*", "task", "status = 'open'")),
             &urgent_door,
             &mut SessionState::default(),
             "what's the most urgent thing on my plate",
@@ -6664,7 +6659,7 @@ fn wave1_round21_fixes() {
     let out_twin = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(event.propose(title='Dinner', starts=at('friday 20:00'), guests=ref(@m1)))",
+                "do(event.add(title='Dinner', starts=at('friday 20:00'), guests=ref(@m1)))",
             ),
             &twin_door,
             &mut SessionState::default(),
@@ -6688,13 +6683,13 @@ fn wave1_round21_fixes() {
             &ScriptedModel::low_margin(
                 select_where(
                     "sum(amount)",
-                    "transactions",
-                    "flow = 'spending' AND about('restaurants') AND during('this month')",
+                    "transaction",
+                    "flow = 'out' AND about('restaurants') AND during('this month')",
                 ),
                 0.60,
                 Some(select_where(
                     "*",
-                    "budgets",
+                    "budget",
                     "about('restaurants') AND during('this month')",
                 )),
             ),
@@ -6719,7 +6714,7 @@ fn wave1_round21_fixes() {
     let eq_q = eq_door.queries.lock().unwrap().last().unwrap().clone();
     assert_eq!(eq_q.kind, "budget");
     assert_eq!(
-        eq_q.filters.get("category"),
+        eq_q.filters.get("category_id"),
         Some(&SlotValue::Text("Eating out".to_owned()))
     );
 
@@ -6728,7 +6723,7 @@ fn wave1_round21_fixes() {
         .run_turn(
             &ScriptedModel::stmt(select_where(
                 "*",
-                "budgets",
+                "budget",
                 "about('restaurants') AND during('this month')",
             )),
             &direct_budget_door,
@@ -6750,7 +6745,7 @@ fn wave1_round21_fixes() {
         .clone();
     assert_eq!(db_q.kind, "budget");
     assert_eq!(
-        db_q.filters.get("category"),
+        db_q.filters.get("category_id"),
         Some(&SlotValue::Text("Eating out".to_owned()))
     );
 
@@ -6845,7 +6840,7 @@ fn wave1_round21_fixes() {
     };
     let out_ev = engine
         .run_turn(
-            &ScriptedModel::stmt(select_where("*", "events", "during('today')")),
+            &ScriptedModel::stmt(select_where("*", "event", "during('today')")),
             &event_stage2_door,
             &mut SessionState::default(),
             "what does my note say about dinner",
@@ -6888,7 +6883,7 @@ fn wave1_round21_fixes() {
     };
     let out_person_plain = engine
         .run_turn(
-            &ScriptedModel::stmt(select_where("*", "people", "about(@m1)")),
+            &ScriptedModel::stmt(select_where("*", "person", "about(@m1)")),
             &person_plain_door,
             &mut SessionState::default(),
             "what is leo allergic to?",
@@ -6912,7 +6907,7 @@ fn wave1_round21_fixes() {
     };
     let out_person_notes = engine
         .run_turn(
-            &ScriptedModel::stmt(select_where("*", "people", "about(@m1)")),
+            &ScriptedModel::stmt(select_where("*", "person", "about(@m1)")),
             &person_notes_door,
             &mut SessionState::default(),
             "what is leo allergic to?",
@@ -6948,7 +6943,7 @@ fn wave1_round21_fixes() {
     };
     let out_doc = engine
         .run_turn(
-            &ScriptedModel::stmt(select_where("*", "documents", "about('insurance')")),
+            &ScriptedModel::stmt(select_where("*", "document", "about('insurance')")),
             &doc_folder_door,
             &mut SessionState::default(),
             "which folder is my insurance policy in",
@@ -6989,7 +6984,7 @@ fn wave1_round21_fixes() {
     let out_cash_ovr = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(transaction.add(title='Auto', amount=250, account_id=ref(@m1)))",
+                "do(transaction.add(title='Auto', amount=250, flow=out, account_id=ref(@m1)))",
             ),
             &cash_override_door,
             &mut SessionState::default(),
@@ -7027,7 +7022,7 @@ fn wave1_round21_fixes() {
     let out_cash_txn = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(transaction.add(title='Auto', amount=250, account_id=ref(@m1)))",
+                "do(transaction.add(title='Auto', amount=250, flow=out, account_id=ref(@m1)))",
             ),
             &cash_txn_door,
             &mut SessionState::default(),
@@ -7059,7 +7054,7 @@ fn wave1_round21_fixes() {
         .run_turn(
             &ScriptedModel::stmt(select_where(
                 "day, value",
-                "daily_figures",
+                "measurement",
                 "metric = 'steps' AND during('today') AND during('yesterday')",
             )),
             &multiday_door,
@@ -7080,7 +7075,7 @@ fn wave1_round21_fixes() {
         .first()
         .unwrap()
         .clone();
-    assert_eq!(multi_q.kind, "daily_figure");
+    assert_eq!(multi_q.kind, "measurement");
     assert_eq!(
         multi_q.filters.get("day"),
         Some(&SlotValue::Text("2026-12-17,2026-12-16".to_owned()))

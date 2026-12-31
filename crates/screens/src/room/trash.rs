@@ -61,7 +61,7 @@ static APPS: &[App] = &[
         key: "money",
         title: crate::strings::money::title,
         read: &money_reads::TRASH,
-        kinds: &["txn", "account", "goal"],
+        kinds: &["transaction", "account", "goal"],
     },
     App {
         key: "notes",
@@ -192,7 +192,7 @@ pub(super) fn noun(kind: &str) -> String {
         "task" => words::trash_noun_reminder(EN),
         "thread" => words::trash_noun_chat(EN),
         "touch" => words::trash_noun_touch(EN),
-        "txn" => words::trash_noun_transaction(EN),
+        "transaction" => words::trash_noun_transaction(EN),
         "workout" => words::trash_noun_workout(EN),
         "food_entry" => words::trash_noun_food(EN),
         "medicine" => words::trash_noun_medicine(EN),
@@ -227,7 +227,7 @@ pub(crate) fn count_of(kind: &str, n: u64) -> String {
         "task" => words::held_reminders(EN, n),
         "thread" => words::held_chats(EN, n),
         "touch" => words::held_touches(EN, n),
-        "txn" => words::held_transactions(EN, n),
+        "transaction" => words::held_transactions(EN, n),
         "workout" => words::held_workouts(EN, n),
         "food_entry" => words::held_foods(EN, n),
         "medicine" => words::held_medicines(EN, n),
@@ -252,7 +252,7 @@ fn bare_name(kind: &str) -> String {
         "video" => crate::strings::photos::kind_video(EN),
         "photo" => words::trash_bare_photo(EN),
         "reading" => words::trash_bare_reading(EN),
-        "txn" => words::trash_bare_transaction(EN),
+        "transaction" => words::trash_bare_transaction(EN),
         _ => words::trash_untitled(EN),
     }
 }

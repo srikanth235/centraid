@@ -72,7 +72,7 @@ fn first_database_streams_without_a_spool_and_restores_on_a_fresh_phone() {
         let body = bytes_of(&format!("database range {index}"), 32 * 1024);
         command(
             &source,
-            "note.create",
+            "note.add",
             &json!({"title": format!("Note {index}"), "body": hex::encode(body), "format": "plain"}),
             &format!("note-{index}"),
         );
@@ -121,7 +121,7 @@ fn first_setup_records_restore_on_a_fresh_phone_while_media_waits() {
     let source = phone(original.path());
     command(
         &source,
-        "note.create",
+        "note.add",
         &json!({"title": "Saved before upload", "body": "recover this first", "format": "plain"}),
         "saved-note",
     );
@@ -256,7 +256,7 @@ fn single_chunk_restore_keeps_tier_order_and_reuses_a_verified_local_file() {
         if index == 0 {
             let note = command(
                 &source,
-                "note.create",
+                "note.add",
                 &json!({"title":"Travel","body":"Here","format":"plain"}),
                 "travel",
             );

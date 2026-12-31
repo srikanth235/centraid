@@ -32,7 +32,7 @@ impl Vault {
                           WHEN 'document' THEN e.arrived_via='scan'
                           WHEN 'photo' THEN e.arrived_via IN ('camera','scan') AND EXISTS (
                             SELECT 1 FROM photo p WHERE p.id=e.id AND p.lat IS NULL AND p.place_id IS NULL)
-                          WHEN 'txn' THEN e.arrived_via IS NULL AND EXISTS (
+                          WHEN 'transaction' THEN e.arrived_via IS NULL AND EXISTS (
                             SELECT 1 FROM txn t WHERE t.id=e.id AND t.entered='hand' AND t.amount_minor < 0)
                           WHEN 'workout' THEN e.arrived_via IS NULL AND EXISTS (
                             SELECT 1 FROM activity a WHERE a.id=e.id AND a.place_id IS NULL

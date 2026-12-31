@@ -211,12 +211,12 @@ mod tests {
 
     #[test]
     fn scores_all_slices_and_detects_locker_leaks() {
-        let c5_stmt = select_where("sum(amount)", "transactions", "about('Blue Bottle')");
+        let c5_stmt = select_where("sum(amount)", "transaction", "about('Blue Bottle')");
         let c6_stmt = format!(
             "do(task.complete(id={}))",
-            subquery_ids("tasks", Some("during('today')"))
+            subquery_ids("task", Some("during('today')"))
         );
-        let c7_stmt = select_where("*", "notes", "about('Packing')");
+        let c7_stmt = select_where("*", "note", "about('Packing')");
         let locker_leak_stmt = select_where("*", "locker_items", "about('Bank')");
         let gold = vec![
             make_case("c1", Slice::S1, "do(task.add(title='Milk'))", None),
@@ -358,7 +358,7 @@ mod tests {
             cand_preds.push(PredictionRecord { id, pred_ir: ir });
         }
 
-        let money_ir = "do(transaction.add(title='Coffee', amount=42))";
+        let money_ir = "do(transaction.add(title='Coffee', amount=42, flow=out))";
         gold.push(make_case(
             "m0",
             Slice::S1,

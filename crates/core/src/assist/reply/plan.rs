@@ -31,11 +31,20 @@ pub(in crate::assist) fn plan(
     let fields = read_predicate(read.set).ok()?.fields;
     let filters = Filters(&fields);
     let total = read.set.total_count;
-    let of = kind.entity.to_owned();
-    if kind.id == "daily_figure" {
+    let of = kind.id.to_owned();
+    if kind.id == "measurement" {
         return figures(conn, cx, &filters, read).map(|reply| (reply, Vec::new()));
     }
     let mut asked = filters.asked(cx, kind.date.map_or("", |(name, _)| name), read.question);
+    if filters.words().is_none()
+        && let Some(id) = filters.of("category_id")
+        && (centraid_vault::id::parse_uuid_bytes(id).is_some() || id.starts_with("category:"))
+    {
+        asked.about = crate::assist::query::trusted_card(conn, "category", id)
+            .ok()
+            .flatten()
+            .map(|card| card.title);
+    }
     let nothing = || Reply::Nothing {
         of: of.clone(),
         asked: Asked {
@@ -83,7 +92,7 @@ pub(in crate::assist) fn plan(
         .into_iter()
         .take(ITEMS)
         .map(|id| Item {
-            kind: of.clone(),
+            kind: kind.id.to_owned(),
             id,
             qualifier: String::new(),
         })
@@ -148,12 +157,7 @@ impl Filters<'_> {
     }
 
     fn days(&self, cx: &Context, name: &str) -> Option<Days> {
-        let named = |suffix: &str| {
-            [name, "date"]
-                .into_iter()
-                .find_map(|name| self.of(&format!("{}{suffix}", name.replace(' ', "_"))))
-                .and_then(period)
-        };
+        let named = |suffix: &str| self.of(&format!("{name}{suffix}")).and_then(period);
         if let Some(days) = named("") {
             return Some(days);
         }
@@ -168,7 +172,7 @@ impl Filters<'_> {
     }
 
     fn asked(&self, cx: &Context, date: &str, question: &str) -> Asked {
-        let done = self.of("status") == Some("completed");
+        let done = self.of("status") == Some("done");
         let by = self
             .of("due_before")
             .and_then(period)
@@ -184,11 +188,14 @@ impl Filters<'_> {
             _ => self.days(cx, date),
         };
         Asked {
-            about: self.words().or_else(|| self.of("category")).map(|words| {
-                typed(question, words)
-                    .map_or(words, |(_, typed)| typed)
-                    .to_owned()
-            }),
+            about: self
+                .words()
+                .or_else(|| self.of("category_id"))
+                .map(|words| {
+                    typed(question, words)
+                        .map_or(words, |(_, typed)| typed)
+                        .to_owned()
+                }),
             days,
             state,
         }
@@ -319,21 +326,20 @@ fn spending(
     if filters.0.iter().any(|filter| {
         !(matches!(
             filter.name.as_str(),
-            "category" | "title" | "query" | "text" | "field"
-        ) || (filter.name == "flow" && filter.value == "outflow")
-            || filter.name.starts_with("posted")
-            || filter.name.starts_with("date"))
+            "category_id" | "title" | "query" | "text" | "field"
+        ) || (filter.name == "flow" && filter.value == "out")
+            || filter.name.starts_with("posted_on"))
     }) {
         return None;
     }
     let mut reads = On(conn);
-    let category = match filters.of("category") {
+    let category = match filters.of("category_id") {
         Some(name) => {
             let wanted = name.trim().to_lowercase();
             let rows = reads.every(&money::CATEGORIES, &Args::new());
             let Some(row) = rows
                 .iter()
-                .find(|row| row.title.to_lowercase() == wanted)
+                .find(|row| row.id == wanted || row.title.to_lowercase() == wanted)
                 .or_else(|| {
                     rows.iter()
                         .find(|row| row.title.to_lowercase().contains(&wanted))

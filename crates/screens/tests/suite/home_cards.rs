@@ -97,7 +97,7 @@ fn a_starter_note_is_on_no_card_and_in_no_count() {
 
     command(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Groceries", "body": "milk" }),
         "groceries",
     );
@@ -117,14 +117,14 @@ fn home_and_notes_say_the_same_number_of_notes() {
     for at in 0..53 {
         command(
             &handle,
-            "note.create",
+            "note.add",
             json!({ "title": format!("Note {at}"), "body": "words" }),
             &format!("note-{at}"),
         );
     }
     command(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "", "body": "A day", "journal_on": "2026-11-26" }),
         "entry",
     );
@@ -146,7 +146,7 @@ fn a_calendar_with_nothing_left_today_names_the_next_event() {
     let event = |title: &str, starts: &str, ends: &str| {
         command(
             &handle,
-            "event.propose",
+            "event.add",
             json!({ "title": title, "starts": starts, "ends": ends, "timing": "floating" }),
             title,
         );
@@ -181,7 +181,7 @@ fn an_event_that_repeats_is_on_the_card_like_any_other() {
     let handle = phone(dir.path(), "cards-series");
     command(
         &handle,
-        "event.propose",
+        "event.add",
         json!({ "title": "Team call", "starts": "2026-11-05T18:00", "ends": "2026-11-05T18:30",
             "timing": "floating", "rule": "FREQ=WEEKLY" }),
         "call",
@@ -285,7 +285,7 @@ fn health_shows_the_latest_workout_on_the_members_day_until_steps_are_available(
     assert_eq!(latest.a11y_label, "Open Health, 09:42 Run");
     command(
         &handle,
-        "measurement.log",
+        "measurement.add",
         json!({ "day": "2026-11-26", "metric": "steps", "value": 980 }),
         "steps",
     );
@@ -298,7 +298,7 @@ fn a_document_in_a_folder_is_on_the_docs_card() {
     let handle = super::promise_support::phone(dir.path(), "cards-docs");
     let folder = made(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "folder", "title": "Home" }),
         "folder",
     );
@@ -323,7 +323,7 @@ fn home_previews_only_the_documents_and_photos_in_their_libraries() {
     let handle = super::promise_support::phone(dir.path(), "cards-libraries");
     let note = made(
         &handle,
-        "note.create",
+        "note.add",
         json!({ "title": "Travel", "body": "Tickets" }),
         "note",
     );
@@ -372,14 +372,14 @@ fn an_app_whose_items_are_all_in_trash_is_empty_and_not_new() {
     let ids = [
         made(
             &handle,
-            "note.create",
+            "note.add",
             json!({ "title": "Groceries", "body": "milk" }),
             "note",
         ),
         made(&handle, "person.add", json!({ "title": "Ada" }), "person"),
         made(
             &handle,
-            "event.propose",
+            "event.add",
             json!({ "title": "Lunch", "starts": "2026-11-26T12:00", "ends": "2026-11-26T13:00", "timing": "floating" }),
             "event",
         ),

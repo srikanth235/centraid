@@ -1672,7 +1672,7 @@ mod first_item_tests {
                 registry,
                 principal,
                 &Command::new(
-                    "note.create",
+                    "note.add",
                     json!({"title": title, "body": "Typed note body"}),
                 ),
             )

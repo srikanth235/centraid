@@ -2,20 +2,47 @@
 //! (app-plane section 4). Each row's input is the vault command's own, typed; the registry test
 //! holds each field to the command's schema and each row to the rules of the catalogue.
 
+use crate::action::Planner::{InApp, Write};
 use centraid_vault::lookups;
 
 use crate::action::{ActionDecl, Handoff, Scope, Ty, act, mint, mint_req, opt, req, screen};
 
+const NOTE_ITEMS: &[crate::action::Field] = &[
+    req("id", Ty::Text),
+    opt("expected_rev", Ty::Int),
+    req("items", Ty::List),
+];
+
 const fn restore_repeat(qualifier: &'static str, inverse: &'static str) -> ActionDecl {
     const INPUT: &[crate::action::Field] = &[req("expected_rev", Ty::Int), req("id", Ty::Text)];
-    act("txn", "restore_repeat", "txn.restore_repeat", INPUT)
-        .q(qualifier)
-        .pair(inverse)
-        .hand(Handoff::Open)
+    act(
+        InApp,
+        "transaction",
+        "restore_repeat",
+        "transaction.restore_repeat",
+        INPUT,
+    )
+    .q(qualifier)
+    .pair(inverse)
+    .hand(Handoff::Open)
 }
+
+const ACCOUNT_EDIT: &[crate::action::Field] = &[
+    opt("currency", Ty::Text),
+    opt("expected_rev", Ty::Int),
+    opt("external_ref", Ty::NullableText),
+    req("id", Ty::Text),
+    opt("on_budget", Ty::Bool),
+    opt("opening", Ty::Text).money(),
+    opt("opening_owed", Ty::Bool),
+    opt("opening_on", Ty::NullableText),
+    opt("title", Ty::Text),
+    opt("type", Ty::Text),
+];
 
 pub const ACTIONS: &[ActionDecl] = &[
     act(
+        InApp,
         "vault",
         "add_item",
         "vault.add_item",
@@ -29,6 +56,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("entity.trash")
     .hand(Handoff::Open),
     act(
+        InApp,
         "vault",
         "edit_item",
         "vault.edit_item",
@@ -42,6 +70,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .q("widget")
     .hand(Handoff::Open),
     act(
+        InApp,
         "goal",
         "add",
         "goal.add",
@@ -50,15 +79,16 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("by_day", Ty::NullableText),
             req("currency", Ty::Text),
             mint_req("id"),
-            opt("monthly_minor", Ty::Int),
-            req("starting_minor", Ty::Int),
-            req("target_minor", Ty::Int),
+            opt("monthly", Ty::Text).money(),
+            req("starting", Ty::Text).money(),
+            req("target", Ty::Text).money(),
             req("title", Ty::Text),
         ],
     )
     .pair("entity.trash")
     .hand(Handoff::Open),
     act(
+        InApp,
         "goal",
         "edit",
         "goal.edit",
@@ -68,19 +98,21 @@ pub const ACTIONS: &[ActionDecl] = &[
             req("currency", Ty::Text),
             opt("expected_rev", Ty::Int),
             req("id", Ty::Text),
-            opt("monthly_minor", Ty::Int),
-            req("starting_minor", Ty::Int),
-            req("target_minor", Ty::Int),
+            opt("monthly", Ty::Text).money(),
+            req("starting", Ty::Text).money(),
+            req("target", Ty::Text).money(),
             req("title", Ty::Text),
         ],
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "goal",
         "record",
         "goal.record",
         &[
-            req("amount_minor", Ty::Int),
+            req("amount", Ty::Text).money(),
+            req("flow", Ty::OneOf(&centraid_vault::commands::money::FLOWS)),
             req("day", Ty::Text),
             req("entry_id", Ty::Text),
             opt("expected_rev", Ty::Int),
@@ -89,6 +121,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        Write,
         "account",
         "add",
         "account.add",
@@ -97,7 +130,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("external_ref", Ty::Text),
             mint("id"),
             opt("on_budget", Ty::Bool),
-            opt("opening_minor", Ty::Int),
+            opt("opening", Ty::Text).money(),
             opt("opening_owed", Ty::Bool),
             opt("opening_on", Ty::NullableText),
             req("title", Ty::Text),
@@ -105,57 +138,17 @@ pub const ACTIONS: &[ActionDecl] = &[
         ],
     )
     .pair("entity.trash")
-    .say("create", &["account"])
-    .names(&[("title", &["name"]), ("type", &["type"])]),
+    .say("create", &["account"]),
+    act(Write, "account", "edit", "account.edit", ACCOUNT_EDIT)
+        .pair("account.edit")
+        .say("edit", &["account"]),
+    act(InApp, "account", "edit", "account.edit", ACCOUNT_EDIT)
+        .q("currency")
+        .pair("account.edit/currency")
+        .outlined()
+        .hand(Handoff::Destructive),
     act(
-        "account",
-        "edit",
-        "account.edit",
-        &[
-            opt("currency", Ty::Text),
-            opt("expected_rev", Ty::Int),
-            opt("external_ref", Ty::NullableText),
-            req("id", Ty::Text),
-            opt("on_budget", Ty::Bool),
-            opt("title", Ty::Text),
-            opt("type", Ty::Text),
-        ],
-    )
-    .pair("account.edit")
-    .say("edit", &["account"])
-    .names(&[("title", &["name"])]),
-    act(
-        "account",
-        "edit",
-        "account.edit",
-        &[
-            opt("currency", Ty::Text),
-            opt("expected_rev", Ty::Int),
-            opt("external_ref", Ty::NullableText),
-            req("id", Ty::Text),
-            opt("on_budget", Ty::Bool),
-            opt("title", Ty::Text),
-            opt("type", Ty::Text),
-        ],
-    )
-    .q("currency")
-    .pair("account.edit/currency")
-    .outlined()
-    .hand(Handoff::Destructive),
-    act(
-        "account",
-        "set_opening",
-        "account.set_opening",
-        &[
-            opt("expected_rev", Ty::Int),
-            req("id", Ty::Text),
-            req("opening_minor", Ty::Int),
-            opt("opening_owed", Ty::Bool),
-            opt("opening_on", Ty::NullableText),
-        ],
-    )
-    .say_q("edit", &["account"], "opening"),
-    act(
+        InApp,
         "account",
         "set_loan",
         "account.set_loan",
@@ -168,23 +161,25 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
-        "txn",
+        InApp,
+        "transaction",
         "pay_loan",
-        "txn.pay_loan",
+        "transaction.pay_loan",
         &[
-            req("expected_owed_minor", Ty::Int),
+            req("expected_owed", Ty::Text).money(),
             req("expected_rev", Ty::Int),
-            opt("extra_minor", Ty::Int),
+            opt("extra", Ty::Text).money(),
             req("id", Ty::Text),
             req("posted_on", Ty::Text),
         ],
     )
-    .pair("txn.undo_loan_payment/pay")
+    .pair("transaction.undo_loan_payment/pay")
     .hand(Handoff::Open),
     act(
-        "txn",
+        InApp,
+        "transaction",
         "import_loan_payment",
-        "txn.import_loan_payment",
+        "transaction.import_loan_payment",
         &[
             req("expected_rev", Ty::Int),
             req("id", Ty::Text),
@@ -194,12 +189,13 @@ pub const ACTIONS: &[ActionDecl] = &[
             req("outflow_id", Ty::Text),
         ],
     )
-    .pair("txn.undo_loan_payment/import")
+    .pair("transaction.undo_loan_payment/import")
     .hand(Handoff::Open),
     act(
-        "txn",
+        InApp,
+        "transaction",
         "undo_loan_payment",
-        "txn.undo_loan_payment",
+        "transaction.undo_loan_payment",
         &[
             req("expected_rev", Ty::Int),
             req("id", Ty::Text),
@@ -208,12 +204,13 @@ pub const ACTIONS: &[ActionDecl] = &[
         ],
     )
     .q("pay")
-    .pair("txn.pay_loan")
+    .pair("transaction.pay_loan")
     .hand(Handoff::Open),
     act(
-        "txn",
+        InApp,
+        "transaction",
         "undo_loan_payment",
-        "txn.undo_loan_payment",
+        "transaction.undo_loan_payment",
         &[
             req("expected_rev", Ty::Int),
             req("id", Ty::Text),
@@ -222,14 +219,15 @@ pub const ACTIONS: &[ActionDecl] = &[
         ],
     )
     .q("import")
-    .pair("txn.import_loan_payment")
+    .pair("transaction.import_loan_payment")
     .hand(Handoff::Open),
     act(
+        Write,
         "budget",
         "set",
         "budget.set",
         &[
-            req("amount_minor", Ty::Int),
+            opt("amount", Ty::NullableText).money(),
             opt("carry", Ty::Bool),
             req("category_id", Ty::Text),
             opt("currency", Ty::Text),
@@ -239,19 +237,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("budget.set")
     .say("edit", &["budget"]),
     act(
-        "budget",
-        "set_carry",
-        "budget.set_carry",
-        &[
-            req("carry", Ty::Bool),
-            req("category_id", Ty::Text),
-            opt("currency", Ty::Text),
-            req("month", Ty::Text),
-        ],
-    )
-    .pair("budget.set_carry")
-    .say_q("edit", &["budget"], "carry"),
-    act(
+        Write,
         "category",
         "add",
         "category.add",
@@ -262,9 +248,9 @@ pub const ACTIONS: &[ActionDecl] = &[
         ],
     )
     .pair("entity.purge")
-    .say("create", &["category"])
-    .names(&[("title", &["name"])]),
+    .say("create", &["category"]),
     act(
+        Write,
         "category",
         "delete",
         "category.delete",
@@ -274,22 +260,24 @@ pub const ACTIONS: &[ActionDecl] = &[
     .outlined()
     .hand(Handoff::Destructive),
     act(
+        Write,
         "checkpoint",
-        "record",
-        "checkpoint.record",
+        "add",
+        "checkpoint.add",
         &[
             req("account_id", Ty::Text),
-            req("balance_minor", Ty::Int),
+            req("balance", Ty::NullableText).money(),
             req("day", Ty::Text),
         ],
     )
     .here(&[Scope::Account])
-    .pair("checkpoint.record")
+    .pair("checkpoint.add")
     .say("log", &["account"]),
     act(
-        "txn",
+        InApp,
+        "transaction",
         "add_repeat",
-        "txn.add_repeat",
+        "transaction.add_repeat",
         &[
             req("account_id", Ty::Text),
             mint_req("id"),
@@ -298,32 +286,35 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("to_account_id", Ty::NullableText),
         ],
     )
-    .pair("txn.restore_repeat/add")
+    .pair("transaction.restore_repeat/add")
     .hand(Handoff::Open),
     act(
-        "txn",
+        InApp,
+        "transaction",
         "edit_repeat",
-        "txn.edit_repeat",
+        "transaction.edit_repeat",
         &[
             req("expected_rev", Ty::Int),
             req("id", Ty::Text),
             req("term", Ty::Object),
         ],
     )
-    .pair("txn.restore_repeat/edit")
+    .pair("transaction.restore_repeat/edit")
     .hand(Handoff::Open),
     act(
-        "txn",
+        InApp,
+        "transaction",
         "stop_repeat",
-        "txn.stop_repeat",
+        "transaction.stop_repeat",
         &[req("expected_rev", Ty::Int), req("id", Ty::Text)],
     )
-    .pair("txn.restore_repeat/stop")
+    .pair("transaction.restore_repeat/stop")
     .hand(Handoff::Open),
     act(
-        "txn",
+        InApp,
+        "transaction",
         "respond_repeat",
-        "txn.respond_repeat",
+        "transaction.respond_repeat",
         &[
             req("day", Ty::Text),
             req("decision", Ty::OneOf(&["add", "change", "skip"])),
@@ -332,31 +323,34 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("payment", Ty::Object),
         ],
     )
-    .pair("txn.restore_repeat/respond")
+    .pair("transaction.restore_repeat/respond")
     .hand(Handoff::Open),
     act(
-        "txn",
+        InApp,
+        "transaction",
         "apply_repeat",
-        "txn.apply_repeat",
+        "transaction.apply_repeat",
         &[req("expected_rev", Ty::Int), req("id", Ty::Text)],
     )
-    .pair("txn.restore_repeat/apply")
+    .pair("transaction.restore_repeat/apply")
     .hand(Handoff::Open),
     act(
-        "txn",
+        InApp,
+        "transaction",
         "import_repeat",
-        "txn.import_repeat",
+        "transaction.import_repeat",
         &[req("item", Ty::Object)],
     )
-    .pair("txn.restore_repeat/import")
+    .pair("transaction.restore_repeat/import")
     .hand(Handoff::Open),
-    restore_repeat("add", "txn.add_repeat"),
-    restore_repeat("edit", "txn.edit_repeat"),
-    restore_repeat("stop", "txn.stop_repeat"),
-    restore_repeat("respond", "txn.respond_repeat"),
-    restore_repeat("apply", "txn.apply_repeat"),
-    restore_repeat("import", "txn.import_repeat"),
+    restore_repeat("add", "transaction.add_repeat"),
+    restore_repeat("edit", "transaction.edit_repeat"),
+    restore_repeat("stop", "transaction.stop_repeat"),
+    restore_repeat("respond", "transaction.respond_repeat"),
+    restore_repeat("apply", "transaction.apply_repeat"),
+    restore_repeat("import", "transaction.import_repeat"),
     act(
+        Write,
         "rule",
         "add",
         "rule.add",
@@ -368,8 +362,8 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("enabled", Ty::Bool),
             mint("id"),
             req("match_mode", Ty::OneOf(&lookups::RuleMatchMode::CODES)),
-            opt("max_minor", Ty::Int),
-            opt("min_minor", Ty::Int),
+            opt("max", Ty::NullableText).money(),
+            opt("min", Ty::NullableText).money(),
             opt("position", Ty::Num),
             opt("scope", Ty::OneOf(&lookups::RULE_SCOPE)),
             req("match_text", Ty::Text),
@@ -377,13 +371,9 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .here(&[Scope::Account])
     .pair("rule.delete")
-    .say("create", &["rule"])
-    .names(&[
-        ("category_id", &["category"]),
-        ("match_mode", &["match"]),
-        ("match_text", &["name"]),
-    ]),
+    .say("create", &["rule"]),
     act(
+        Write,
         "rule",
         "edit",
         "rule.edit",
@@ -396,24 +386,26 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("expected_current", Ty::Object),
             req("id", Ty::Text),
             opt("match_mode", Ty::OneOf(&lookups::RuleMatchMode::CODES)),
-            opt("max_minor", Ty::Int),
-            opt("min_minor", Ty::Int),
+            opt("max", Ty::NullableText).money(),
+            opt("min", Ty::NullableText).money(),
             opt("position", Ty::Num),
             opt("scope", Ty::OneOf(&lookups::RULE_SCOPE)),
             opt("match_text", Ty::Text),
         ],
     )
     .pair("rule.edit")
-    .say("edit", &["rule"])
-    .names(&[
-        ("category_id", &["category"]),
-        ("position", &["position"]),
-        ("match_text", &["name"]),
-    ]),
-    act("rule", "delete", "rule.delete", &[req("id", Ty::Text)])
-        .pair("rule.add")
-        .say("delete", &["rule"]),
+    .say("edit", &["rule"]),
     act(
+        Write,
+        "rule",
+        "delete",
+        "rule.delete",
+        &[req("id", Ty::Text)],
+    )
+    .pair("rule.add")
+    .say("delete", &["rule"]),
+    act(
+        InApp,
         "rule",
         "apply",
         "rule.apply",
@@ -425,19 +417,21 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
-        "txn",
+        Write,
+        "transaction",
         "add",
-        "txn.add",
+        "transaction.add",
         &[
             req("account_id", Ty::Text),
-            req("amount_minor", Ty::Int),
+            req("amount", Ty::Text).money(),
+            req("flow", Ty::OneOf(&centraid_vault::commands::money::FLOWS)),
             opt("arrived_label", Ty::Text),
             opt("arrived_via", Ty::OneOf(&["csv"])),
             opt("category_id", Ty::Text),
             opt("check_number", Ty::NullableText),
             mint("id"),
             opt("memo", Ty::Text),
-            opt("original_amount_minor", Ty::Int),
+            opt("original_amount", Ty::Text).money(),
             opt("original_currency", Ty::Text),
             req("posted_on", Ty::Text),
             opt("splits", Ty::List),
@@ -449,18 +443,12 @@ pub const ACTIONS: &[ActionDecl] = &[
     .here(&[Scope::Account, Scope::Day, Scope::Person])
     .with(&["edge.add"])
     .pair("entity.trash")
-    .say("create", &["transaction"])
-    .names(&[
-        ("account_id", &["account"]),
-        ("amount_minor", &["amount"]),
-        ("category_id", &["category"]),
-        ("posted_on", &["date"]),
-        ("title", &["name"]),
-    ]),
+    .say("create", &["transaction"]),
     act(
-        "txn",
+        InApp,
+        "transaction",
         "import",
-        "txn.import",
+        "transaction.import",
         &[
             req("account_id", Ty::Text),
             req("rows", Ty::List),
@@ -473,17 +461,19 @@ pub const ACTIONS: &[ActionDecl] = &[
     .say("import", &["transactions"])
     .hand(Handoff::PickFile),
     act(
-        "txn",
+        Write,
+        "transaction",
         "edit",
-        "txn.edit",
+        "transaction.edit",
         &[
             opt("account_id", Ty::Text),
-            opt("amount_minor", Ty::Int),
+            opt("amount", Ty::Text).money(),
+            opt("flow", Ty::OneOf(&centraid_vault::commands::money::FLOWS)),
             opt("check_number", Ty::NullableText),
             opt("expected_rev", Ty::Int),
             req("id", Ty::Text),
             opt("memo", Ty::NullableText),
-            opt("original_amount_minor", Ty::Int),
+            opt("original_amount", Ty::NullableText).money(),
             opt("original_currency", Ty::NullableText),
             opt("posted_on", Ty::Text),
             opt("splits", Ty::List),
@@ -492,18 +482,12 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("value_date", Ty::NullableText),
         ],
     )
-    .say("edit", &["transaction"])
-    .names(&[
-        ("account_id", &["account"]),
-        ("amount_minor", &["amount"]),
-        ("posted_on", &["date"]),
-        ("status", &["status"]),
-        ("title", &["name"]),
-    ]),
+    .say("edit", &["transaction"]),
     act(
-        "txn",
+        Write,
+        "transaction",
         "categorize",
-        "txn.categorize",
+        "transaction.categorize",
         &[
             req("category_id", Ty::NullableText),
             opt("expected_rev", Ty::Int),
@@ -512,12 +496,12 @@ pub const ACTIONS: &[ActionDecl] = &[
         ],
     )
     .set()
-    .say("categorize", &["transaction"])
-    .names(&[("category_id", &["category"])]),
+    .say("categorize", &["transaction"]),
     act(
-        "txn",
+        Write,
+        "transaction",
         "split",
-        "txn.split",
+        "transaction.split",
         &[
             opt("expected_rev", Ty::Int),
             req("id", Ty::Text),
@@ -526,12 +510,13 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .say_q("edit", &["transaction"], "split"),
     act(
-        "txn",
+        InApp,
+        "transaction",
         "transfer",
-        "txn.transfer",
+        "transaction.transfer",
         &[
             req("account_id", Ty::Text),
-            req("amount_minor", Ty::Int),
+            req("amount", Ty::Text).money(),
             opt("from_rev", Ty::Int),
             mint_req("id"),
             opt("memo", Ty::Text),
@@ -539,55 +524,61 @@ pub const ACTIONS: &[ActionDecl] = &[
             req("posted_on", Ty::Text),
             opt("title", Ty::Text),
             req("to_account_id", Ty::Text),
-            opt("to_amount_minor", Ty::Int),
+            opt("to_amount", Ty::Text).money(),
             opt("to_rev", Ty::Int),
         ],
     )
     .pair("entity.trash")
     .hand(Handoff::Open),
     act(
-        "txn",
+        Write,
+        "transaction",
         "link_transfer",
-        "txn.link_transfer",
+        "transaction.link_transfer",
         &[req("id", Ty::Text), req("other_id", Ty::Text)],
     )
-    .pair("txn.unlink_transfer")
+    .pair("transaction.unlink_transfer")
     .hand(Handoff::Open),
     act(
-        "txn",
+        Write,
+        "transaction",
         "unlink_transfer",
-        "txn.unlink_transfer",
+        "transaction.unlink_transfer",
         &[req("id", Ty::Text)],
     )
-    .pair("txn.link_transfer")
+    .pair("transaction.link_transfer")
     .say_q("unlink", &["transaction"], "transfer"),
     act(
-        "txn",
+        InApp,
+        "transaction",
         "confirm_match",
-        "txn.confirm_match",
+        "transaction.confirm_match",
         &[req("hand_id", Ty::Text), req("statement_id", Ty::Text)],
     )
     .hand(Handoff::Open),
     act(
-        "txn",
+        InApp,
+        "transaction",
         "dismiss_match",
-        "txn.dismiss_match",
+        "transaction.dismiss_match",
         &[req("hand_id", Ty::Text), req("statement_id", Ty::Text)],
     )
-    .pair("txn.reconsider_match")
+    .pair("transaction.reconsider_match")
     .hand(Handoff::Open),
     act(
-        "txn",
+        InApp,
+        "transaction",
         "reconsider_match",
-        "txn.reconsider_match",
+        "transaction.reconsider_match",
         &[req("hand_id", Ty::Text), req("statement_id", Ty::Text)],
     )
-    .pair("txn.dismiss_match")
+    .pair("transaction.dismiss_match")
     .hand(Handoff::Open),
     act(
-        "txn",
+        InApp,
+        "transaction",
         "export_csv",
-        "txn.export_csv",
+        "transaction.export_csv",
         &[
             opt("account_id", Ty::NullableText),
             opt("transaction_id", Ty::NullableText),
@@ -598,9 +589,10 @@ pub const ACTIONS: &[ActionDecl] = &[
     .owner()
     .hand(Handoff::OwnerCheck),
     act(
-        "txn",
+        InApp,
+        "transaction",
         "export_json",
-        "txn.export_json",
+        "transaction.export_json",
         &[
             opt("account_id", Ty::NullableText),
             opt("include_trashed", Ty::Bool),
@@ -610,9 +602,10 @@ pub const ACTIONS: &[ActionDecl] = &[
     .owner()
     .hand(Handoff::OwnerCheck),
     act(
+        Write,
         "container",
-        "create",
-        "container.create",
+        "add",
+        "container.add",
         &[
             opt("color", Ty::NullableText),
             opt("icon", Ty::NullableText),
@@ -625,9 +618,9 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .here(&[Scope::Home])
     .pair("entity.trash")
-    .say("create", &["folder", "notebook", "album", "list"])
-    .names(&[("parent", &["area", "parent"]), ("title", &["name"])]),
+    .say("create", &["folder", "notebook", "album", "task_list"]),
     act(
+        InApp,
         "container",
         "move",
         "container.move",
@@ -637,8 +630,13 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("position", Ty::Num),
         ],
     )
-    .say_q("edit", &["folder", "notebook", "album", "list"], "position"),
+    .say_q(
+        "edit",
+        &["folder", "notebook", "album", "task_list"],
+        "position",
+    ),
     act(
+        InApp,
         "container",
         "style",
         "container.style",
@@ -648,8 +646,13 @@ pub const ACTIONS: &[ActionDecl] = &[
             req("id", Ty::Text),
         ],
     )
-    .say_q("edit", &["folder", "notebook", "album", "list"], "color"),
+    .say_q(
+        "edit",
+        &["folder", "notebook", "album", "task_list"],
+        "color",
+    ),
     act(
+        Write,
         "album",
         "set_cover",
         "album.set_cover",
@@ -657,6 +660,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .say_q("edit", &["album"], "cover"),
     act(
+        Write,
         "entity",
         "trash",
         "entity.trash",
@@ -679,12 +683,13 @@ pub const ACTIONS: &[ActionDecl] = &[
             "folder",
             "notebook",
             "album",
-            "list",
+            "task_list",
             "account",
             "category",
         ],
     ),
     act(
+        Write,
         "entity",
         "restore",
         "entity.restore",
@@ -707,11 +712,12 @@ pub const ACTIONS: &[ActionDecl] = &[
             "folder",
             "notebook",
             "album",
-            "list",
+            "task_list",
             "account",
         ],
     ),
     act(
+        Write,
         "entity",
         "move",
         "entity.move",
@@ -730,6 +736,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "move",
     ),
     act(
+        InApp,
         "entity",
         "retitle",
         "entity.retitle",
@@ -754,17 +761,23 @@ pub const ACTIONS: &[ActionDecl] = &[
             "folder",
             "notebook",
             "album",
-            "list",
+            "task_list",
             "account",
         ],
         "title",
-    )
-    .names(&[("title", &["name"])]),
-    act("entity", "purge", "entity.purge", &[req("id", Ty::Text)])
-        .irreversible()
-        .outlined()
-        .hand(Handoff::Destructive),
+    ),
     act(
+        Write,
+        "entity",
+        "purge",
+        "entity.purge",
+        &[req("id", Ty::Text)],
+    )
+    .irreversible()
+    .outlined()
+    .hand(Handoff::Destructive),
+    act(
+        Write,
         "entity",
         "empty_trash",
         "entity.empty_trash",
@@ -782,6 +795,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .outlined()
     .hand(Handoff::Destructive),
     act(
+        Write,
         "flag",
         "set",
         "flag.set",
@@ -800,6 +814,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .fixed(&[("flag", "\"starred\"")]),
     act(
+        Write,
         "flag",
         "set",
         "flag.set",
@@ -815,6 +830,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .say("archive", &["locker_item", "account", "category", "photo"])
     .fixed(&[("flag", "\"archived\"")]),
     act(
+        Write,
         "flag",
         "clear",
         "flag.clear",
@@ -833,6 +849,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .fixed(&[("flag", "\"starred\"")]),
     act(
+        Write,
         "flag",
         "clear",
         "flag.clear",
@@ -851,6 +868,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .fixed(&[("flag", "\"archived\"")]),
     act(
+        Write,
         "tag",
         "add",
         "tag.add",
@@ -877,9 +895,9 @@ pub const ACTIONS: &[ActionDecl] = &[
             "transaction",
             "locker_item",
         ],
-    )
-    .names(&[("label", &["label"])]),
+    ),
     act(
+        Write,
         "tag",
         "remove",
         "tag.remove",
@@ -906,9 +924,9 @@ pub const ACTIONS: &[ActionDecl] = &[
             "transaction",
             "locker_item",
         ],
-    )
-    .names(&[("label", &["label"])]),
+    ),
     act(
+        InApp,
         "edge",
         "add",
         "edge.add",
@@ -929,6 +947,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("edge.remove")
     .hand(Handoff::Open),
     act(
+        InApp,
         "edge",
         "add",
         "edge.add",
@@ -949,9 +968,9 @@ pub const ACTIONS: &[ActionDecl] = &[
     .q("contains")
     .pair("edge.remove/contains")
     .say("add_to", &["photo"])
-    .names(&[("from", &["to"])])
     .fixed(&[("rel", "\"contains\"")]),
     act(
+        InApp,
         "edge",
         "remove",
         "edge.remove",
@@ -970,6 +989,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("edge.add")
     .hand(Handoff::Open),
     act(
+        InApp,
         "edge",
         "remove",
         "edge.remove",
@@ -988,9 +1008,9 @@ pub const ACTIONS: &[ActionDecl] = &[
     .q("contains")
     .pair("edge.add/contains")
     .say("remove_from", &["photo"])
-    .names(&[("from", &["from"])])
     .fixed(&[("rel", "\"contains\"")]),
     act(
+        InApp,
         "edge",
         "move",
         "edge.move",
@@ -1003,6 +1023,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("edge.move")
     .hand(Handoff::Open),
     act(
+        InApp,
         "link",
         "add",
         "link.add",
@@ -1028,6 +1049,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         ],
     ),
     act(
+        InApp,
         "link",
         "remove",
         "link.remove",
@@ -1053,6 +1075,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         ],
     ),
     act(
+        InApp,
         "link",
         "add_mention",
         "link.add_mention",
@@ -1060,6 +1083,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "link",
         "remove_mention",
         "link.remove_mention",
@@ -1067,6 +1091,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "photo",
         "mark_gone",
         "photo.mark_gone",
@@ -1074,6 +1099,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "photo",
         "keep_here",
         "photo.keep_here",
@@ -1081,6 +1107,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "concept",
         "merge",
         "concept.merge",
@@ -1094,6 +1121,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .outlined()
     .hand(Handoff::Destructive),
     act(
+        InApp,
         "history",
         "keep_version",
         "history.keep_version",
@@ -1101,23 +1129,31 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "history",
         "restore_version",
         "history.restore_version",
         &[req("id", Ty::Text), req("seq", Ty::Int)],
     )
     .hand(Handoff::Open),
-    act("vault", "rename", "vault.rename", &[req("name", Ty::Text)])
-        .pair("vault.rename")
-        .hand(Handoff::Open),
-    act("vault", "export_all", "vault.export_all", &[])
+    act(
+        InApp,
+        "vault",
+        "rename",
+        "vault.rename",
+        &[req("name", Ty::Text)],
+    )
+    .pair("vault.rename")
+    .hand(Handoff::Open),
+    act(InApp, "vault", "export_all", "vault.export_all", &[])
         .irreversible()
         .owner()
         .hand(Handoff::OwnerCheck),
     act(
+        Write,
         "event",
-        "propose",
-        "event.propose",
+        "add",
+        "event.add",
         &[
             opt("arrived_label", Ty::Text),
             opt("arrived_via", Ty::OneOf(&lookups::ARRIVAL_VIA)),
@@ -1148,17 +1184,12 @@ pub const ACTIONS: &[ActionDecl] = &[
     .here(&[Scope::Home, Scope::Day, Scope::Person])
     .with(&["edge.add"])
     .pair("entity.trash")
-    .say("create", &["event"])
-    .names(&[
-        ("description", &["description"]),
-        ("ends", &["duration"]),
-        ("starts", &["date", "start"]),
-        ("title", &["name"]),
-    ]),
+    .say("create", &["event"]),
     act(
+        InApp,
         "event",
-        "propose",
-        "event.propose",
+        "add",
+        "event.add",
         &[
             opt("arrived_label", Ty::Text),
             opt("arrived_via", Ty::OneOf(&lookups::ARRIVAL_VIA)),
@@ -1191,6 +1222,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("entity.trash")
     .hand(Handoff::PickFile),
     act(
+        InApp,
         "event",
         "import_ics",
         "event.import_ics",
@@ -1208,6 +1240,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("entity.trash")
     .hand(Handoff::PickFile),
     act(
+        InApp,
         "event",
         "set_new_alerts",
         "event.set_new_alerts",
@@ -1220,6 +1253,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("event.set_new_alerts")
     .hand(Handoff::Open),
     act(
+        Write,
         "event",
         "add_guest",
         "event.add_guest",
@@ -1235,6 +1269,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .say_q("edit", &["event"], "guest"),
     act(
+        Write,
         "event",
         "edit",
         "event.edit",
@@ -1264,13 +1299,9 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("zone", Ty::NullableText),
         ],
     )
-    .say("edit", &["event"])
-    .names(&[
-        ("description", &["description"]),
-        ("ends", &["duration"]),
-        ("title", &["name"]),
-    ]),
+    .say("edit", &["event"]),
     act(
+        InApp,
         "event",
         "edit_occurrence",
         "event.edit_occurrence",
@@ -1301,6 +1332,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("event.edit_occurrence")
     .say("reschedule", &["event"]),
     act(
+        InApp,
         "event",
         "split",
         "event.split",
@@ -1332,6 +1364,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .say_q("reschedule", &["event"], "split"),
     act(
+        Write,
         "event",
         "cancel",
         "event.cancel",
@@ -1339,6 +1372,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .say("cancel", &["event"]),
     act(
+        Write,
         "event",
         "respond",
         "event.respond",
@@ -1349,9 +1383,9 @@ pub const ACTIONS: &[ActionDecl] = &[
             req("status", Ty::OneOf(&lookups::GUEST_RESPONSE)),
         ],
     )
-    .say("respond", &["event"])
-    .names(&[("status", &["answer"])]),
+    .say("respond", &["event"]),
     act(
+        InApp,
         "event",
         "export_ics",
         "event.export_ics",
@@ -1364,6 +1398,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .owner()
     .hand(Handoff::OwnerCheck),
     act(
+        InApp,
         "alert",
         "snooze",
         "alert.snooze",
@@ -1379,6 +1414,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "snooze",
     ),
     act(
+        InApp,
         "reminder",
         "add",
         "reminder.add",
@@ -1397,6 +1433,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "reminder",
     ),
     act(
+        InApp,
         "reminder",
         "remove",
         "reminder.remove",
@@ -1409,6 +1446,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "no_reminder",
     ),
     act(
+        Write,
         "task",
         "add",
         "task.add",
@@ -1439,17 +1477,9 @@ pub const ACTIONS: &[ActionDecl] = &[
     .here(&[Scope::Home, Scope::Day, Scope::Person])
     .with(&["edge.add"])
     .pair("entity.trash")
-    .say("create", &["task"])
-    .names(&[
-        ("anchor", &["anchor"]),
-        ("description", &["description"]),
-        ("due", &["date", "due"]),
-        ("parent_id", &["list", "parent"]),
-        ("priority", &["priority"]),
-        ("rule", &["rule"]),
-        ("title", &["name"]),
-    ]),
+    .say("create", &["task"]),
     act(
+        Write,
         "task",
         "edit",
         "task.edit",
@@ -1477,14 +1507,9 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("zone", Ty::NullableText),
         ],
     )
-    .say("edit", &["task"])
-    .names(&[
-        ("description", &["description"]),
-        ("due", &["date"]),
-        ("priority", &["priority"]),
-        ("title", &["name"]),
-    ]),
+    .say("edit", &["task"]),
     act(
+        InApp,
         "task",
         "edit",
         "task.edit",
@@ -1513,17 +1538,18 @@ pub const ACTIONS: &[ActionDecl] = &[
         ],
     )
     .q("reschedule")
-    .say("reschedule", &["task"])
-    .names(&[
-        ("description", &["description"]),
-        ("due", &["date"]),
-        ("priority", &["priority"]),
-        ("title", &["name"]),
-    ]),
-    act("task", "complete", "task.complete", &[req("id", Ty::Text)])
-        .pair("task.reopen")
-        .say("complete", &["task"]),
+    .say("reschedule", &["task"]),
     act(
+        Write,
+        "task",
+        "complete",
+        "task.complete",
+        &[req("id", Ty::Text)],
+    )
+    .pair("task.reopen")
+    .say("complete", &["task"]),
+    act(
+        Write,
         "task",
         "reopen",
         "task.reopen",
@@ -1535,8 +1561,16 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .pair("task.complete")
     .say("reopen", &["task"]),
-    act("task", "cancel", "task.cancel", &[req("id", Ty::Text)]).say("cancel", &["task"]),
     act(
+        Write,
+        "task",
+        "cancel",
+        "task.cancel",
+        &[req("id", Ty::Text)],
+    )
+    .say("cancel", &["task"]),
+    act(
+        InApp,
         "task",
         "organize",
         "task.organize",
@@ -1550,6 +1584,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .say("add_to", &["task"]),
     act(
+        InApp,
         "task_list",
         "section_add",
         "task_list.section_add",
@@ -1562,6 +1597,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "task_list",
         "section_edit",
         "task_list.section_edit",
@@ -1574,6 +1610,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "task_list",
         "section_remove",
         "task_list.section_remove",
@@ -1581,9 +1618,10 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "task_filter",
-        "create",
-        "task_filter.create",
+        "add",
+        "task_filter.add",
         &[
             opt("due", Ty::OneOf(&lookups::FilterDue::CODES)),
             mint("id"),
@@ -1599,6 +1637,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("entity.trash")
     .hand(Handoff::Open),
     act(
+        InApp,
         "task_filter",
         "edit",
         "task_filter.edit",
@@ -1616,6 +1655,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "task",
         "export_ics",
         "task.export_ics",
@@ -1628,9 +1668,10 @@ pub const ACTIONS: &[ActionDecl] = &[
     .owner()
     .hand(Handoff::OwnerCheck),
     act(
+        Write,
         "note",
-        "create",
-        "note.create",
+        "add",
+        "note.add",
         &[
             opt("body", Ty::Text),
             opt("format", Ty::OneOf(&lookups::NOTE_FORMAT)),
@@ -1645,13 +1686,20 @@ pub const ACTIONS: &[ActionDecl] = &[
     .here(&[Scope::Home, Scope::Member, Scope::Person, Scope::Day])
     .with(&["edge.add"])
     .pair("entity.trash")
-    .say("create", &["note"])
-    .names(&[
-        ("body", &["body"]),
-        ("notebook_id", &["notebook"]),
-        ("title", &["name"]),
-    ]),
+    .say("create", &["note"]),
+    act(Write, "note", "append", "note.append", NOTE_ITEMS).say_q("edit", &["note"], "append"),
+    act(Write, "note", "remove_item", "note.remove_item", NOTE_ITEMS).say_q(
+        "edit",
+        &["note"],
+        "remove_item",
+    ),
+    act(Write, "note", "toggle_item", "note.toggle_item", NOTE_ITEMS).say_q(
+        "edit",
+        &["note"],
+        "toggle_item",
+    ),
     act(
+        Write,
         "note",
         "edit",
         "note.edit",
@@ -1666,9 +1714,9 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("title", Ty::Text),
         ],
     )
-    .say("edit", &["note"])
-    .names(&[("body", &["body"]), ("title", &["name"])]),
+    .say("edit", &["note"]),
     act(
+        InApp,
         "note",
         "asset_add",
         "note.asset_add",
@@ -1683,6 +1731,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("note.asset_remove")
     .hand(Handoff::Open),
     act(
+        InApp,
         "note",
         "asset_remove",
         "note.asset_remove",
@@ -1691,6 +1740,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("note.asset_add")
     .hand(Handoff::Open),
     act(
+        InApp,
         "note",
         "asset_reorder",
         "note.asset_reorder",
@@ -1698,6 +1748,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "note",
         "import",
         "note.import",
@@ -1711,6 +1762,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("entity.trash")
     .hand(Handoff::PickFile),
     act(
+        InApp,
         "note",
         "export",
         "note.export",
@@ -1720,6 +1772,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .owner()
     .hand(Handoff::OwnerCheck),
     act(
+        InApp,
         "note",
         "restore_version",
         "note.restore_version",
@@ -1727,6 +1780,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .say_q("restore", &["note"], "version"),
     act(
+        InApp,
         "document",
         "add",
         "document.add",
@@ -1752,6 +1806,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("entity.trash")
     .hand(Handoff::PickFile),
     act(
+        Write,
         "document",
         "create_text",
         "document.create_text",
@@ -1766,13 +1821,9 @@ pub const ACTIONS: &[ActionDecl] = &[
     .here(&[Scope::Home, Scope::Member, Scope::Person])
     .with(&["edge.add"])
     .pair("entity.trash")
-    .say("create", &["document"])
-    .names(&[
-        ("body_text", &["text"]),
-        ("folder_id", &["folder"]),
-        ("title", &["name"]),
-    ]),
+    .say("create", &["document"]),
     act(
+        Write,
         "document",
         "edit",
         "document.edit",
@@ -1784,9 +1835,9 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("title", Ty::Text),
         ],
     )
-    .say("edit", &["document"])
-    .names(&[("body_text", &["text"]), ("title", &["name"])]),
+    .say("edit", &["document"]),
     act(
+        InApp,
         "document",
         "edit_pdf",
         "document.edit_pdf",
@@ -1798,6 +1849,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "document",
         "create_pdf",
         "document.create_pdf",
@@ -1811,6 +1863,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("entity.trash")
     .hand(Handoff::Open),
     act(
+        InApp,
         "document",
         "set_signature",
         "document.set_signature",
@@ -1822,6 +1875,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("document.set_signature")
     .hand(Handoff::Open),
     act(
+        InApp,
         "document",
         "replace",
         "document.replace",
@@ -1837,6 +1891,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::PickFile),
     act(
+        InApp,
         "document",
         "restore_version",
         "document.restore_version",
@@ -1844,6 +1899,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .say_q("restore", &["document"], "version"),
     act(
+        InApp,
         "document",
         "export_zip",
         "document.export_zip",
@@ -1853,6 +1909,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .owner()
     .hand(Handoff::OwnerCheck),
     act(
+        InApp,
         "photo",
         "add",
         "photo.add",
@@ -1894,6 +1951,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("entity.trash")
     .hand(Handoff::PickFile),
     act(
+        Write,
         "photo",
         "edit",
         "photo.edit",
@@ -1905,22 +1963,13 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("lat", Ty::Num),
             opt("lon", Ty::Num),
             opt("offset_min", Ty::Int),
+            opt("place_id", Ty::NullableText),
             opt("taken_at", Ty::NullableText),
         ],
     )
     .say("edit", &["photo"]),
     act(
-        "photo",
-        "set_place",
-        "photo.set_place",
-        &[
-            opt("expected_rev", Ty::Int),
-            req("id", Ty::Text),
-            opt("place_id", Ty::NullableText),
-        ],
-    )
-    .say_q("edit", &["photo"], "place"),
-    act(
+        InApp,
         "photo",
         "export_zip",
         "photo.export_zip",
@@ -1930,6 +1979,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .owner()
     .hand(Handoff::OwnerCheck),
     act(
+        Write,
         "place",
         "add",
         "place.add",
@@ -1945,6 +1995,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("entity.trash")
     .hand(Handoff::Open),
     act(
+        Write,
         "place",
         "edit",
         "place.edit",
@@ -1959,6 +2010,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "place",
         "locate",
         "place.locate",
@@ -1966,6 +2018,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        Write,
         "place",
         "merge",
         "place.merge",
@@ -1975,6 +2028,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .outlined()
     .hand(Handoff::Destructive),
     act(
+        Write,
         "person",
         "add",
         "person.add",
@@ -2000,14 +2054,9 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .here(&[Scope::Home])
     .pair("entity.trash")
-    .say("create", &["person"])
-    .names(&[
-        ("cadence_days", &["cadence"]),
-        ("nickname", &["nickname"]),
-        ("role", &["role"]),
-        ("title", &["name"]),
-    ]),
+    .say("create", &["person"]),
     act(
+        InApp,
         "person",
         "save",
         "person.save",
@@ -2037,6 +2086,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("entity.trash")
     .hand(Handoff::Open),
     act(
+        Write,
         "person",
         "edit",
         "person.edit",
@@ -2061,15 +2111,9 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("title", Ty::Text),
         ],
     )
-    .say("edit", &["person"])
-    .names(&[
-        ("cadence_days", &["cadence"]),
-        ("met", &["met"]),
-        ("nickname", &["nickname"]),
-        ("role", &["role"]),
-        ("title", &["name"]),
-    ]),
+    .say("edit", &["person"]),
     act(
+        InApp,
         "person",
         "edit",
         "person.edit",
@@ -2095,15 +2139,9 @@ pub const ACTIONS: &[ActionDecl] = &[
         ],
     )
     .q("cadence")
-    .say_q("edit", &["person"], "cadence")
-    .names(&[
-        ("cadence_days", &["cadence"]),
-        ("met", &["met"]),
-        ("nickname", &["nickname"]),
-        ("role", &["role"]),
-        ("title", &["name"]),
-    ]),
+    .say_q("edit", &["person"], "cadence"),
     act(
+        Write,
         "person",
         "add_date",
         "person.add_date",
@@ -2117,6 +2155,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "person",
         "edit_date",
         "person.edit_date",
@@ -2129,6 +2168,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "person",
         "remove_date",
         "person.remove_date",
@@ -2136,6 +2176,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        Write,
         "person",
         "add_note",
         "person.add_note",
@@ -2150,6 +2191,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("entity.trash")
     .say_q("create", &["note"], "person"),
     act(
+        Write,
         "person",
         "add_relationship",
         "person.add_relationship",
@@ -2164,6 +2206,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("person.set_relationship")
     .hand(Handoff::Open),
     act(
+        InApp,
         "person",
         "set_relationship",
         "person.set_relationship",
@@ -2177,6 +2220,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("person.set_relationship")
     .hand(Handoff::Open),
     act(
+        InApp,
         "person",
         "set_birthday_alerts",
         "person.set_birthday_alerts",
@@ -2190,6 +2234,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("person.set_birthday_alerts")
     .hand(Handoff::Open),
     act(
+        Write,
         "person",
         "save_contact_point",
         "person.save_contact_point",
@@ -2204,6 +2249,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "person",
         "remove_contact_point",
         "person.remove_contact_point",
@@ -2211,6 +2257,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "person",
         "prefer_contact_point",
         "person.prefer_contact_point",
@@ -2218,6 +2265,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "person",
         "add_org",
         "person.add_org",
@@ -2232,6 +2280,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "person",
         "edit_org",
         "person.edit_org",
@@ -2247,6 +2296,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "person",
         "remove_org",
         "person.remove_org",
@@ -2258,6 +2308,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "person",
         "reorder_contact_points",
         "person.reorder_contact_points",
@@ -2265,6 +2316,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "person",
         "set_avatar",
         "person.set_avatar",
@@ -2272,14 +2324,15 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "person",
         "move",
         "person.move",
         &[req("id", Ty::Text), opt("list_id", Ty::NullableText)],
     )
-    .say("add_to", &["person"])
-    .names(&[("list_id", &["to", "from"])]),
+    .say("add_to", &["person"]),
     act(
+        Write,
         "person",
         "merge",
         "person.merge",
@@ -2289,6 +2342,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .outlined()
     .hand(Handoff::Destructive),
     act(
+        InApp,
         "person",
         "import_vcf",
         "person.import_vcf",
@@ -2303,6 +2357,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("entity.trash")
     .hand(Handoff::PickFile),
     act(
+        InApp,
         "person",
         "import_csv",
         "person.import_csv",
@@ -2317,6 +2372,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("entity.trash")
     .hand(Handoff::PickFile),
     act(
+        InApp,
         "person",
         "export_vcf",
         "person.export_vcf",
@@ -2330,6 +2386,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .owner()
     .hand(Handoff::OwnerCheck),
     act(
+        InApp,
         "person",
         "export_csv",
         "person.export_csv",
@@ -2343,9 +2400,10 @@ pub const ACTIONS: &[ActionDecl] = &[
     .owner()
     .hand(Handoff::OwnerCheck),
     act(
+        Write,
         "touch",
-        "log",
-        "touch.log",
+        "add",
+        "touch.add",
         &[
             opt("ends", Ty::Text),
             mint("id"),
@@ -2362,10 +2420,12 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("entity.trash")
     .say("log", &["person"]),
     act(
+        Write,
         "touch",
         "edit",
         "touch.edit",
         &[
+            opt("append", Ty::Bool),
             opt("ends", Ty::NullableText),
             opt("expected_rev", Ty::Int),
             req("id", Ty::Text),
@@ -2379,6 +2439,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "medicine",
         "add",
         "medicine.add",
@@ -2394,6 +2455,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("entity.trash")
     .hand(Handoff::Open),
     act(
+        InApp,
         "medicine",
         "edit",
         "medicine.edit",
@@ -2410,6 +2472,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "medicine",
         "record",
         "medicine.record",
@@ -2421,6 +2484,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "cycle_day",
         "add",
         "cycle_day.add",
@@ -2435,6 +2499,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("entity.trash")
     .hand(Handoff::Open),
     act(
+        InApp,
         "cycle_day",
         "edit",
         "cycle_day.edit",
@@ -2449,6 +2514,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "food_entry",
         "add",
         "food_entry.add",
@@ -2470,6 +2536,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("entity.trash")
     .hand(Handoff::Open),
     act(
+        InApp,
         "food_entry",
         "edit",
         "food_entry.edit",
@@ -2491,6 +2558,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "reading",
         "log",
         "reading.log",
@@ -2506,6 +2574,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .with(&["reading.add"])
     .hand(Handoff::Open),
     act(
+        InApp,
         "reading",
         "remove",
         "reading.remove",
@@ -2515,6 +2584,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .with(&["entity.trash"])
     .hand(Handoff::Open),
     act(
+        InApp,
         "reading",
         "restore",
         "reading.restore",
@@ -2524,6 +2594,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .with(&["entity.restore"])
     .hand(Handoff::Open),
     act(
+        InApp,
         "workout",
         "add",
         "workout.add",
@@ -2540,6 +2611,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .with(&["workout.log"])
     .hand(Handoff::Open),
     act(
+        InApp,
         "workout",
         "save",
         "workout.save",
@@ -2553,6 +2625,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .with(&["workout.edit"])
     .hand(Handoff::Open),
     act(
+        InApp,
         "health",
         "import",
         "health.import",
@@ -2567,6 +2640,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("entity.trash")
     .hand(Handoff::PickFile),
     act(
+        Write,
         "workout",
         "log",
         "workout.log",
@@ -2591,19 +2665,9 @@ pub const ACTIONS: &[ActionDecl] = &[
     .here(&[Scope::Person, Scope::Day])
     .with(&["edge.add"])
     .pair("entity.trash")
-    .say("create", &["workout"])
-    .names(&[
-        ("climb_m", &["climb"]),
-        ("distance_m", &["distance"]),
-        ("ends", &["end"]),
-        ("energy_kcal", &["energy"]),
-        ("heart_bpm", &["heart_rate"]),
-        ("moving_s", &["moving"]),
-        ("starts", &["date", "start"]),
-        ("title", &["name"]),
-        ("type", &["type"]),
-    ]),
+    .say("create", &["workout"]),
     act(
+        Write,
         "workout",
         "edit",
         "workout.edit",
@@ -2626,19 +2690,9 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("with", Ty::List),
         ],
     )
-    .say("edit", &["workout"])
-    .names(&[
-        ("climb_m", &["climb"]),
-        ("distance_m", &["distance"]),
-        ("ends", &["end"]),
-        ("energy_kcal", &["energy"]),
-        ("heart_bpm", &["heart_rate"]),
-        ("moving_s", &["moving"]),
-        ("starts", &["date", "start"]),
-        ("title", &["name"]),
-        ("type", &["type"]),
-    ]),
+    .say("edit", &["workout"]),
     act(
+        InApp,
         "workout_kind",
         "add",
         "workout_kind.add",
@@ -2647,6 +2701,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("entity.purge")
     .hand(Handoff::Open),
     act(
+        InApp,
         "reading",
         "add",
         "reading.add",
@@ -2666,6 +2721,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("entity.trash")
     .hand(Handoff::Open),
     act(
+        InApp,
         "reading",
         "edit",
         "reading.edit",
@@ -2682,9 +2738,10 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        Write,
         "measurement",
-        "log",
-        "measurement.log",
+        "add",
+        "measurement.add",
         &[
             opt("day", Ty::Text),
             opt("id", Ty::Text),
@@ -2695,13 +2752,9 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .here(&[Scope::Day])
     .pair("measurement.clear")
-    .say("create", &["daily_figure"])
-    .names(&[
-        ("day", &["date", "day"]),
-        ("metric", &["name", "metric"]),
-        ("value", &["value"]),
-    ]),
+    .say("create", &["measurement"]),
     act(
+        Write,
         "measurement",
         "clear",
         "measurement.clear",
@@ -2712,9 +2765,10 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("person_id", Ty::Text),
         ],
     )
-    .pair("measurement.log")
-    .say("delete", &["daily_figure"]),
+    .pair("measurement.add")
+    .say("delete", &["measurement"]),
     act(
+        InApp,
         "health",
         "export_csv",
         "health.export_csv",
@@ -2728,6 +2782,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .owner()
     .hand(Handoff::OwnerCheck),
     act(
+        InApp,
         "health",
         "import_apple_xml",
         "health.import_apple_xml",
@@ -2741,6 +2796,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("entity.trash")
     .hand(Handoff::PickFile),
     act(
+        InApp,
         "locker",
         "add_item",
         "locker.add_item",
@@ -2757,9 +2813,9 @@ pub const ACTIONS: &[ActionDecl] = &[
         ],
     )
     .pair("entity.trash")
-    .say("create", &["locker_item"])
-    .names(&[("title", &["name"]), ("type", &["type"])]),
+    .say("create", &["locker_item"]),
     act(
+        InApp,
         "locker",
         "import",
         "locker.import",
@@ -2772,6 +2828,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("entity.trash")
     .hand(Handoff::PickFile),
     act(
+        InApp,
         "locker",
         "edit_item",
         "locker.edit_item",
@@ -2787,9 +2844,9 @@ pub const ACTIONS: &[ActionDecl] = &[
         ],
     )
     .owner()
-    .say("edit", &["locker_item"])
-    .names(&[("title", &["name"])]),
+    .say("edit", &["locker_item"]),
     act(
+        InApp,
         "locker",
         "duplicate_item",
         "locker.duplicate_item",
@@ -2802,6 +2859,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("entity.trash")
     .hand(Handoff::Open),
     act(
+        InApp,
         "locker",
         "set_field",
         "locker.set_field",
@@ -2829,6 +2887,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .owner()
     .say_q("edit", &["locker_item"], "field"),
     act(
+        InApp,
         "locker",
         "remove_field",
         "locker.remove_field",
@@ -2836,6 +2895,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .say_q("delete", &["locker_item"], "field"),
     act(
+        InApp,
         "locker",
         "set_passkey",
         "locker.set_passkey",
@@ -2856,6 +2916,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .owner()
     .hand(Handoff::Open),
     act(
+        InApp,
         "locker",
         "remove_passkey",
         "locker.remove_passkey",
@@ -2863,6 +2924,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "locker",
         "totp_code",
         "locker.totp_code",
@@ -2872,6 +2934,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .owner()
     .card(Handoff::Reveal, "reveal", &["locker_item"]),
     act(
+        InApp,
         "locker",
         "export",
         "locker.export",
@@ -2886,6 +2949,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .owner()
     .hand(Handoff::OwnerCheck),
     act(
+        InApp,
         "follow",
         "stop",
         "follow.stop",
@@ -2895,6 +2959,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .outlined()
     .hand(Handoff::Open),
     act(
+        InApp,
         "follow",
         "take_stated",
         "follow.take_stated",
@@ -2907,6 +2972,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .hand(Handoff::Open),
     act(
+        InApp,
         "thread",
         "rename",
         "thread.rename",

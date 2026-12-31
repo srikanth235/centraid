@@ -41,7 +41,7 @@ fn several_selected_photos_go_to_an_album_in_one_pick() {
     let second = photo(&handle, "two");
     let album = command(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "album", "title": "Lisbon" }),
         "album",
     )["id"]
@@ -71,7 +71,7 @@ fn the_album_picker_says_its_sentence_once_whether_or_not_something_is_chosen() 
     let first = photo(&handle, "one");
     let album = command(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "album", "title": "Coorg trip" }),
         "album",
     )["id"]
@@ -99,7 +99,7 @@ fn the_album_picker_draws_every_tile_with_its_ring() {
     let handle = phone(dir.path(), "picker-rings");
     let album = command(
         &handle,
-        "container.create",
+        "container.add",
         json!({ "kind": "album", "title": "Rings" }),
         "album",
     )["id"]

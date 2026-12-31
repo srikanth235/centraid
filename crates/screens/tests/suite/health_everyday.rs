@@ -22,7 +22,7 @@ fn figure(handle: &Handle, metric: &str, back: i64, value: f64) {
     let day = day_before(back);
     command(
         handle,
-        "measurement.log",
+        "measurement.add",
         json!({ "day": day, "metric": metric, "value": value }),
         &format!("{metric}-{day}"),
     );

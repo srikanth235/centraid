@@ -29,7 +29,7 @@ fn a_minute_moves_only_the_clock_on_the_visible_day_and_week() {
     let handle = phone_at(dir.path(), "calendar-minute", clock.clone());
     command(
         &handle,
-        "event.propose",
+        "event.add",
         json!({ "title": "Lunch", "starts": "2026-11-26T12:00", "ends": "2026-11-26T13:00", "timing": "floating" }),
         "event",
     );
@@ -79,7 +79,7 @@ fn a_calendar_built_before_the_day_is_known_moves_to_today() {
     let handle = phone_at(dir.path(), "calendar-today", clock.clone());
     command(
         &handle,
-        "event.propose",
+        "event.add",
         json!({ "title": "Lunch", "starts": "2026-11-26T12:00", "ends": "2026-11-26T13:00", "timing": "floating" }),
         "event",
     );
@@ -99,7 +99,7 @@ fn a_day_the_member_chose_stays_when_the_date_changes() {
     let handle = phone_at(dir.path(), "calendar-chosen", clock.clone());
     command(
         &handle,
-        "event.propose",
+        "event.add",
         json!({ "title": "Lunch", "starts": "2026-11-26T12:00", "ends": "2026-11-26T13:00", "timing": "floating" }),
         "event",
     );
@@ -130,7 +130,7 @@ fn an_overdue_reminder_with_a_time_is_counted() {
     );
     command(
         &handle,
-        "event.propose",
+        "event.add",
         json!({ "title": "Lunch", "starts": "2026-11-26T12:00", "ends": "2026-11-26T13:00", "timing": "floating" }),
         "event",
     );
