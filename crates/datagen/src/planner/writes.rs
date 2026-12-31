@@ -415,6 +415,99 @@ mod tests {
     }
 
     #[test]
+    fn generated_money_writes_round_trip_through_preview_commit_and_undo() {
+        use centraid_assist::model::CancelFlag;
+        use centraid_assist::state::SessionState;
+        use centraid_assist::turn::{CommitOutcome, TurnEngine, TurnOutcome};
+        use centraid_core::api_proto::value::Kind;
+        use centraid_vault::{CommandStatus, Ids, SeededIds, commands::money};
+        use serde_json::json;
+
+        let world = crate::worlds::seed_world(0).expect("synthetic training vault");
+        let ids = SeededIds::new("decimal test");
+        for (currency, amount, minor) in [
+            ("JPY", "19", 19),
+            ("USD", "19.05", 1905),
+            ("KWD", "19.005", 19005),
+        ] {
+            let account = ids.next();
+            let title = format!("Travel {currency}");
+            let add = world.core.command(
+                "account.add",
+                &json!({"id": account, "title": title, "type":"checking", "currency":currency, "opening":"0"}),
+                &ids.next(),
+            ).expect("account");
+            assert_eq!(add.status, CommandStatus::Executed);
+            let balance = || {
+                world
+                    .core
+                    .with_vault(|vault| {
+                        Ok(vault.read(|conn| money::balance_on(conn, &account, "2030-01-01"))?)
+                    })
+                    .expect("read balance")
+                    .expect("account")
+            };
+            for (flow, verb, expected) in [("in", "received", minor), ("out", "paid", -minor)] {
+                let query = format!("I {verb} {amount} for postage on {title} today");
+                let ir = write(
+                    AssistSchema::compiled(),
+                    "transaction.add",
+                    [
+                        ("account_id", format!("ref({})", sq(&title))),
+                        ("title", sq("postage")),
+                        ("amount", amount.to_owned()),
+                        ("flow", flow.to_owned()),
+                        ("posted_on", "at('today')".into()),
+                    ],
+                )
+                .expect("write");
+                let outcome = TurnEngine::compiled()
+                    .run_turn(
+                        &crate::planner::StaticModel { text: ir },
+                        &world.door,
+                        &mut SessionState::default(),
+                        &query,
+                        &[],
+                        None,
+                        "UTC",
+                        CancelFlag::new(),
+                        &mut |_| {},
+                    )
+                    .expect("route");
+                let TurnOutcome::Answered {
+                    pending: Some(proposal),
+                    ..
+                } = outcome
+                else {
+                    panic!("no preview for {currency} {flow}: {outcome:?}");
+                };
+                assert!(proposal.ready, "{proposal:?}");
+                assert_eq!(balance(), 0);
+                let committed = world
+                    .door
+                    .commit_pending_detailed(&proposal, "UTC")
+                    .expect("confirm");
+                assert!(matches!(committed.outcome, CommitOutcome::Applied { .. }));
+                assert_eq!(balance(), expected);
+                assert!(committed.complete_undo);
+                assert_eq!(committed.undo.len(), 1);
+                let undo = &committed.undo[0];
+                assert_eq!(undo.action, "history.restore_many");
+                let Some(Kind::Text(items)) = &undo.input["trash_items"].kind else {
+                    panic!("missing transaction undo receipt")
+                };
+                let rows: serde_json::Value = serde_json::from_str(items).expect("undo items");
+                let reverted = world
+                    .core
+                    .command(&undo.action, &json!({"trash_items": rows}), &ids.next())
+                    .expect("undo");
+                assert_eq!(reverted.status, CommandStatus::Executed);
+                assert_eq!(balance(), 0);
+            }
+        }
+    }
+
+    #[test]
     fn invalid_templates_fail_before_sampling() {
         let schema = AssistSchema::compiled();
         let id = ("id", "ref('Checking')".to_owned());

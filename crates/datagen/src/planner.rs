@@ -1053,9 +1053,15 @@ fn partial_ref(title: &str, rng: &mut SeededRng, allow_short: bool) -> String {
     title.to_owned()
 }
 
-fn amt_text(sym: &str, val: usize, rng: &mut SeededRng) -> (String, String) {
-    let value = if rng.gen_range(3) == 0 {
-        format!("{val}.50")
+fn amt_text(
+    world: &crate::worlds::WorldConfig,
+    val: usize,
+    rng: &mut SeededRng,
+) -> (String, String) {
+    let sym = &world.currency_sym;
+    let units = centraid_domain::money::minor_units(&world.currency);
+    let value = if rng.gen_range(3) == 0 && units > 0 {
+        format!("{val}.5{}", "0".repeat(usize::from(units) - 1))
     } else {
         val.to_string()
     };
@@ -4725,7 +4731,7 @@ pub fn generate_split(
         } else {
             8 + rng.gen_range(140)
         };
-        let (raw_amt, clean_amt) = amt_text(&w.spec.currency_sym, base_val, &mut rng);
+        let (raw_amt, clean_amt) = amt_text(&w.spec, base_val, &mut rng);
         let base_text = fill(
             pick_tmpl(bank, "txn_add_spend", split, &mut rng),
             &[("amt", &raw_amt), ("shop", shop)],
@@ -4782,7 +4788,7 @@ pub fn generate_split(
         } else {
             150 + rng.gen_range(3500)
         };
-        let (raw_amt, clean_amt) = amt_text(&w.spec.currency_sym, base_val, &mut rng);
+        let (raw_amt, clean_amt) = amt_text(&w.spec, base_val, &mut rng);
         let base_text = fill(
             pick_tmpl(bank, "txn_add_income", split, &mut rng),
             &[("amt", &raw_amt), ("shop", source)],
@@ -4833,7 +4839,7 @@ pub fn generate_split(
         } else {
             6 + rng.gen_range(85)
         };
-        let (raw_amt, clean_amt) = amt_text(&w.spec.currency_sym, base_val, &mut rng);
+        let (raw_amt, clean_amt) = amt_text(&w.spec, base_val, &mut rng);
         let tmpl = pick_tmpl(bank, "txn_add_cash", split, &mut rng);
         let base_text = fill(
             tmpl,
@@ -4923,8 +4929,8 @@ pub fn generate_split(
         } else {
             15 + rng.gen_range(160)
         };
-        let (old_amt, _) = amt_text(&w.spec.currency_sym, old_val, &mut rng);
-        let (raw_amt, clean_amt) = amt_text(&w.spec.currency_sym, new_val, &mut rng);
+        let (old_amt, _) = amt_text(&w.spec, old_val, &mut rng);
+        let (raw_amt, clean_amt) = amt_text(&w.spec, new_val, &mut rng);
         let text = fill(
             pick_tmpl(bank, "txn_edit_amount", split, &mut rng),
             &[
@@ -5168,7 +5174,7 @@ pub fn generate_split(
             } else {
                 (15 + rng.gen_range(50)) * 10
             };
-            let (raw_amt, clean_amt) = amt_text(&w.spec.currency_sym, base_val, &mut rng);
+            let (raw_amt, clean_amt) = amt_text(&w.spec, base_val, &mut rng);
             let (m_disp, m_canon) = *pick(MONTHS, &mut rng);
             let tmpl = pick_tmpl(bank, fam, split, &mut rng);
             let text = fill(
@@ -5363,13 +5369,27 @@ pub fn generate_split(
             let (when_txt, when_ir) =
                 *pick(&[("today", "today"), ("yesterday", "yesterday")], &mut rng);
             let tmpl = pick_tmpl(bank, fam, split, &mut rng);
-            let day_ir = if tmpl.contains("{when}") {
-                when_ir
-            } else if tmpl.contains("yesterday") {
-                "yesterday"
+            let (op, field) = if metric == "weight_kg" {
+                ("reading.add", "at")
             } else {
-                default_day
+                ("measurement.add", "day")
             };
+            let mut args = vec![
+                ArgSpec::Raw("metric", metric.to_owned()),
+                ArgSpec::Raw("value", val.to_string()),
+            ];
+            let date = if tmpl.contains("{when}") {
+                Some(when_ir)
+            } else if tmpl.contains("yesterday") {
+                Some("yesterday")
+            } else if field == "day" || tmpl.contains("today") {
+                Some(default_day)
+            } else {
+                None
+            };
+            if let Some(date) = date {
+                args.push(ArgSpec::Raw(field, format!("at('{date}')")));
+            }
             let text = fill(tmpl, &[("num", &val.to_string()), ("when", when_txt)]);
             push_s(
                 &mut candidates,
@@ -5377,15 +5397,8 @@ pub fn generate_split(
                 Slice::S4,
                 wi,
                 text,
-                TargetSpec::Do {
-                    op: "measurement.add",
-                    args: vec![
-                        ArgSpec::Raw("metric", sq(metric)),
-                        ArgSpec::Raw("value", val.to_string()),
-                        ArgSpec::Raw("day", format!("at('{day_ir}')")),
-                    ],
-                },
-                "measurement.add",
+                TargetSpec::Do { op, args },
+                op,
             );
         }
     }
@@ -5466,7 +5479,7 @@ pub fn generate_split(
         } else {
             10 + rng.gen_range(120)
         };
-        let (raw_amt, clean_amt) = amt_text(&w.spec.currency_sym, base_val, &mut rng);
+        let (raw_amt, clean_amt) = amt_text(&w.spec, base_val, &mut rng);
         let t = *pick(new_tasks, &mut rng);
         let (when_txt, when_ir) = *pick(REL_WHENS, &mut rng);
         let text = fill(
@@ -9487,7 +9500,7 @@ pub fn generate_split(
         } else {
             12 + rng.gen_range(95)
         };
-        let (raw_amt, clean_amt) = amt_text(&w.spec.currency_sym, new_val, &mut rng);
+        let (raw_amt, clean_amt) = amt_text(&w.spec, new_val, &mut rng);
         let text = fill(
             pick_tmpl(bank, "followup_pending_amount", split, &mut rng),
             &[("amt", &raw_amt)],
@@ -10515,7 +10528,7 @@ pub fn generate_split(
         } else {
             6 + rng.gen_range(85)
         };
-        let (raw_amt, clean_amt) = amt_text(&w.spec.currency_sym, base_val, &mut rng);
+        let (raw_amt, clean_amt) = amt_text(&w.spec, base_val, &mut rng);
         let (wd_disp, wd_ir) = *pick(WEEKDAYS, &mut rng);
         let (when_txt, when_ir) = pick(
             &[
@@ -10576,7 +10589,7 @@ pub fn generate_split(
         } else {
             10 + rng.gen_range(120)
         };
-        let (raw_amt, clean_amt) = amt_text(&w.spec.currency_sym, base_val, &mut rng);
+        let (raw_amt, clean_amt) = amt_text(&w.spec, base_val, &mut rng);
         let t = *pick(new_tasks, &mut rng);
         let (when_txt, when_ir) = *pick(REL_WHENS, &mut rng);
         let text = fill(
@@ -10642,7 +10655,7 @@ pub fn generate_split(
         } else {
             12 + rng.gen_range(80)
         };
-        let (raw_amt, clean_amt) = amt_text(&w.spec.currency_sym, base_val, &mut rng);
+        let (raw_amt, clean_amt) = amt_text(&w.spec, base_val, &mut rng);
         let shop = w.spec.ambiguous_shop.as_str();
         let text = fill(
             pick_tmpl(bank, "clarify_ambiguous_payment", split, &mut rng),
@@ -11194,7 +11207,7 @@ pub fn generate_split(
         } else {
             11 + rng.gen_range(95)
         };
-        let (raw_amt, clean_amt) = amt_text(&w.spec.currency_sym, new_val, &mut rng);
+        let (raw_amt, clean_amt) = amt_text(&w.spec, new_val, &mut rng);
         let text = fill(
             pick_tmpl(bank, "mt_pending_fix_amount", split, &mut rng),
             &[("amt", raw_amt.as_str())],
@@ -12059,7 +12072,7 @@ pub fn generate_split(
         } else {
             10 + rng.gen_range(140)
         };
-        let (raw_amt, _) = amt_text(&w.spec.currency_sym, base_val, &mut rng);
+        let (raw_amt, _) = amt_text(&w.spec, base_val, &mut rng);
         let text = fill(
             pick_tmpl(bank, "clarify_money_missing_target", split, &mut rng),
             &[("amt", raw_amt.as_str())],
@@ -12149,7 +12162,7 @@ pub fn generate_split(
         } else {
             12 + rng.gen_range(95)
         };
-        let (raw_amt, clean_amt) = amt_text(&w.spec.currency_sym, base_val, &mut rng);
+        let (raw_amt, clean_amt) = amt_text(&w.spec, base_val, &mut rng);
         let text = fill(
             pick_tmpl(bank, "contrast_txn_split_vs_add_new", split, &mut rng),
             &[("shop", shop), ("amt", raw_amt.as_str())],
@@ -12388,7 +12401,7 @@ pub fn generate_split(
         } else {
             (5 + rng.gen_range(60)) * 50
         };
-        let (raw_amt, clean_amt) = amt_text(&w.spec.currency_sym, base_val, &mut rng);
+        let (raw_amt, clean_amt) = amt_text(&w.spec, base_val, &mut rng);
         let (m_disp, m_canon) = *pick(MONTHS, &mut rng);
         let day = 1 + rng.gen_range(28);
         let (date_disp, date_ir) = month_day_surface(m_disp, m_canon, day, &mut rng);
@@ -12502,7 +12515,7 @@ pub fn generate_split(
         } else {
             (4 + rng.gen_range(50)) * 50
         };
-        let (raw_amt, clean_amt) = amt_text(&w.spec.currency_sym, base_val, &mut rng);
+        let (raw_amt, clean_amt) = amt_text(&w.spec, base_val, &mut rng);
         let (m_disp, m_canon) = *pick(MONTHS, &mut rng);
         let day = 1 + rng.gen_range(28);
         let (date_disp, date_ir) = month_day_surface(m_disp, m_canon, day, &mut rng);
@@ -12939,6 +12952,9 @@ pub fn generate_split(
     for _ in 0..rc(70, 6) {
         let wi = pick_w(&mut rng);
         let (m_word, m_key) = *pick(metric_words, &mut rng);
+        if !centraid_vault::lookups::DAILY_HEALTH_METRICS.contains(&m_key) {
+            continue;
+        }
         let (when_txt, when_ir, anchor) = match rng.gen_range(4) {
             0 => {
                 let d = 18 + rng.gen_range(13) as i8;
@@ -12969,7 +12985,7 @@ pub fn generate_split(
         };
         let tmpl = pick_tmpl(bank, "measurement_clear", split, &mut rng);
         let text = fill(tmpl, &[("metric", m_word), ("when", &when_txt)]);
-        let mut args = vec![ArgSpec::Raw("metric", sq(m_key))];
+        let mut args = vec![ArgSpec::Raw("metric", m_key.to_owned())];
         if tmpl.contains("{when}") {
             args.push(ArgSpec::Raw("day", format!("at('{when_ir}')")));
         }
@@ -14686,7 +14702,7 @@ pub fn generate_split(
         } else {
             12 + rng.gen_range(95)
         };
-        let (raw_amt, clean_amt) = amt_text(&w.spec.currency_sym, new_val, &mut rng);
+        let (raw_amt, clean_amt) = amt_text(&w.spec, new_val, &mut rng);
         let new_t = *pick(new_tasks, &mut rng);
         let text = fill(
             tmpl,
