@@ -3940,7 +3940,7 @@ enum MemberWidgetTone {
 }
 
 enum MemberWidgetSky {
-  MEMBER_WIDGET_SKY_NONE = 0;
+  MEMBER_WIDGET_SKY_UNSPECIFIED = 0;
   MEMBER_WIDGET_SKY_SUN = 1;
   MEMBER_WIDGET_SKY_MOON = 2;
 }

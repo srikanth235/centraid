@@ -855,7 +855,7 @@ private class MemberTile(
             }
             else -> counting(card.answer, card.answer_until_ms, 16f, top, w - 32, 46f)
         }
-        val clear = card.sky == MemberWidgetSky.MEMBER_WIDGET_SKY_NONE
+        val clear = card.sky == MemberWidgetSky.MEMBER_WIDGET_SKY_UNSPECIFIED
         words(card.note, 16f, y + 2, if (clear) w - 32 else 200f, 15f, Ink.Soft, false, 2)
         y = h - 16
         val spare = (h - 354).coerceIn(0f, 140f)

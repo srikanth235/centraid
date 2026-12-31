@@ -157,7 +157,7 @@ impl Targets {
             }
             .into(),
             sky: match view.sky {
-                Sky::None => wire::MemberWidgetSky::None,
+                Sky::None => wire::MemberWidgetSky::Unspecified,
                 Sky::Sun => wire::MemberWidgetSky::Sun,
                 Sky::Moon => wire::MemberWidgetSky::Moon,
             }
