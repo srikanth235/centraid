@@ -73,7 +73,7 @@ pub enum Reply {
     Figure {
         metric: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        day: Option<String>,
+        days: Option<Days>,
     },
     Totals {
         days: Days,
@@ -309,7 +309,7 @@ pub fn tell(
         }
         Reply::Which { name, picked } => facts::which(reads, cx, name, *picked, items),
         Reply::Count { of, total, asked } => lists::count(cx, of, *total, asked),
-        Reply::Figure { metric, day } => facts::figure(reads, cx, metric, day.as_deref())?,
+        Reply::Figure { metric, days } => facts::figure(reads, cx, metric, days.as_ref())?,
         Reply::Totals { days } => facts::totals(reads, cx, days)?,
         Reply::Health { metric, days } => {
             let days = view.days.as_ref().unwrap_or(days);

@@ -3712,6 +3712,63 @@ mod tests {
     }
 
     #[test]
+    fn weight_replies_respect_local_day_boundaries_and_empty_days() {
+        use crate::assist::reply::{self, Context, Days, On, Reply, View};
+
+        let (_dir, handle) = open_test_core();
+        for (at, value) in [
+            ("2026-12-20T18:30:00.000Z", 71.2),
+            ("2026-12-22T17:30:00.000Z", 71.8),
+            ("2026-12-22T18:30:00.000Z", 72.4),
+        ] {
+            let added = handle
+                .command(
+                    "reading.add",
+                    &serde_json::json!({"metric": "weight_kg", "at": at, "value": value}),
+                    at,
+                )
+                .unwrap();
+            assert_eq!(added.status, crate::CommandStatus::Executed);
+        }
+        let now = centraid_vault::clock::parse_iso_ms("2026-12-23T10:00:00.000Z").unwrap();
+        let cx = Context::new("Asia/Kolkata", now, false, false).unwrap();
+        let answer = |days| {
+            let request = Reply::Figure {
+                metric: "weight_kg".into(),
+                days,
+            };
+            handle
+                .with_vault(|vault| {
+                    Ok(vault.read(|conn| {
+                        Ok(
+                            reply::tell(&mut On(conn), &cx, &request, &[], &View::default())
+                                .map(|told| told.words()),
+                        )
+                    })?)
+                })
+                .unwrap()
+        };
+        assert!(
+            answer(Some(Days::new("2026-12-21", "2026-12-21")))
+                .unwrap()
+                .contains("71.2 kg")
+        );
+        assert!(
+            answer(Some(Days::new("2026-12-22", "2026-12-22")))
+                .unwrap()
+                .contains("71.8 kg")
+        );
+        assert!(answer(Some(Days::new("2026-12-20", "2026-12-20"))).is_none());
+        assert!(answer(Some(Days::new("2026-12-24", "2026-12-24"))).is_none());
+        assert!(
+            answer(Some(Days::new("2026-12-21", "2026-12-22")))
+                .unwrap()
+                .contains("71.8 kg")
+        );
+        assert!(answer(None).unwrap().contains("72.4 kg"));
+    }
+
+    #[test]
     fn synced_figures_explain_why_chat_cannot_change_them() {
         let (_dir, handle) = open_test_core();
         let door = handle.assist_door();

@@ -270,10 +270,7 @@ fn figures(
     read: &Read<'_>,
 ) -> Option<Reply> {
     let days = filters.days(cx, "day");
-    let one_day = days
-        .as_ref()
-        .filter(|days| days.from == days.to)
-        .map(|days| days.from.clone());
+    let one_day = days.as_ref().is_some_and(|days| days.from == days.to);
     let nothing = |days: Option<Days>| Reply::Nothing {
         of: "measurement".to_owned(),
         asked: Asked {
@@ -290,7 +287,7 @@ fn figures(
             None => nothing(Some(days)),
         });
     };
-    if DRAWN.contains(&metric) && one_day.is_none() {
+    if DRAWN.contains(&metric) && !one_day {
         let days = graph::health_days(cx, metric, days)?;
         return Some(match graph::health(&mut reads, cx, metric, &days) {
             Some(told) if !told.empty => Reply::Health {
@@ -300,15 +297,13 @@ fn figures(
             _ => nothing(Some(days)),
         });
     }
-    Some(
-        match facts::figure(&mut reads, cx, metric, one_day.as_deref()) {
-            Some(_) => Reply::Figure {
-                metric: metric.to_owned(),
-                day: one_day,
-            },
-            None => nothing(days),
+    Some(match facts::figure(&mut reads, cx, metric, days.as_ref()) {
+        Some(_) => Reply::Figure {
+            metric: metric.to_owned(),
+            days,
         },
-    )
+        None => nothing(days),
+    })
 }
 
 /// Spending over a period. `None` when the question filtered on something the figures of spending

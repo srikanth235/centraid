@@ -5,8 +5,9 @@ use centraid_domain::apps::health::{self, WorkoutSummary};
 use centraid_domain::apps::money::TxnSummary;
 use centraid_domain::apps::reminders::TaskSummary;
 use centraid_domain::apps::{calendar, entity, people};
-use centraid_domain::civil::shift_day;
+use centraid_domain::civil::{day_start, shift_day};
 use centraid_domain::read::Args;
+use centraid_domain::read::cursor::{self, Term};
 
 use super::graph::away;
 use super::repeats::{self, Series};
@@ -425,30 +426,34 @@ pub(super) fn figure(
     reads: &mut impl Reads,
     cx: &Context,
     metric: &str,
-    day: Option<&str>,
+    days: Option<&Days>,
 ) -> Option<Told> {
     let person = owner(reads)?;
-    let from = match day {
-        Some(day) => day.to_owned(),
-        None => shift_day(&cx.today, -89)?,
-    };
-    let to = day.unwrap_or(&cx.today);
-    let reading = (metric == "weight_kg").then(|| {
-        reads
-            .rows(
-                &health::LATEST_READING,
-                &Args::new().text("person", &person).text("metric", metric),
+    let (day, value) = if metric == "weight_kg" {
+        let mut args = Args::new().text("person", &person).text("metric", metric);
+        if let Some(days) = days {
+            let end = day_start(&cx.zone, &shift_day(&days.to, 1)?)?;
+            let until = centraid_vault::clock::parse_iso_ms(&end)?;
+            let before = cursor::encode(
+                &health::LATEST_READING.decl,
+                &[Term::Int(until), Term::Blob(Vec::new())],
             )
+            .ok()?;
+            args = args.after(before);
+        }
+        let row = reads
+            .rows(&health::LATEST_READING, &args)
             .into_iter()
-            .next()
-            .and_then(|row| {
-                let wall = cx.wall(&row.at)?;
-                Some((wall.get(..10)?.to_owned(), row.value))
-            })
-    });
-    let (day, value) = match reading.flatten() {
-        Some(latest) => latest,
-        None => day_value(reads, &person, metric, &from, to)?,
+            .next()?;
+        let wall = cx.wall(&row.at)?;
+        let day = wall.get(..10)?;
+        if days.is_some_and(|days| day < days.from.as_str() || day > days.to.as_str()) {
+            return None;
+        }
+        (day.to_owned(), row.value)
+    } else {
+        let range = days.cloned().or_else(|| Days::ending(&cx.today, 90))?;
+        day_value(reads, &person, metric, &range.from, &range.to)?
     };
     let when = cx.on_day(&day);
     let so_far = cx.so_far(&Days::new(&day, &day));
