@@ -1,0 +1,96 @@
+{"family":"read_person_met","group":"A","register":"terse","text":"where met {p}"}
+{"family":"read_person_met","group":"A","register":"plain","text":"Where did I meet {p}?"}
+{"family":"read_person_met","group":"A","register":"conversational","text":"I remember {p} but where did we first meet?"}
+{"family":"read_person_met","group":"A","register":"indirect","text":"Did I save how I got to know {p}?"}
+{"family":"read_album_named","group":"A","register":"terse","text":"album named {album}?"}
+{"family":"read_album_named","group":"A","register":"plain","text":"Check whether I have an album called {album}."}
+{"family":"read_album_named","group":"A","register":"conversational","text":"Did I already make a {album} album?"}
+{"family":"read_album_named","group":"A","register":"indirect","text":"I might have saved an album under {album}. Can you check?"}
+{"family":"read_rule_merchant","group":"A","register":"terse","text":"rule for {shop}?"}
+{"family":"read_rule_merchant","group":"A","register":"plain","text":"Find my categorization rule for {shop}."}
+{"family":"read_rule_merchant","group":"A","register":"conversational","text":"What rule did I set up to handle charges from {shop}?"}
+{"family":"read_rule_merchant","group":"A","register":"indirect","text":"I keep seeing purchases at {shop}. Is there a rule for them?"}
+{"family":"read_txn_since_weekday","group":"A","register":"terse","text":"spent since {wd}?"}
+{"family":"read_txn_since_weekday","group":"A","register":"plain","text":"Add up my spending from {wd} till now."}
+{"family":"read_txn_since_weekday","group":"A","register":"conversational","text":"How much has gone out since {wd}?"}
+{"family":"read_txn_since_weekday","group":"A","register":"indirect","text":"I want to know what I spent from {wd} until today."}
+{"family":"read_month_transfers","group":"A","register":"terse","text":"transfers in {month}"}
+{"family":"read_month_transfers","group":"A","register":"plain","text":"List the money I moved between accounts in {month}."}
+{"family":"read_month_transfers","group":"A","register":"conversational","text":"Show me both sides of my transfers for {month}."}
+{"family":"read_month_transfers","group":"A","register":"indirect","text":"Which entries in {month} were transfers between my accounts?"}
+{"family":"read_spend_without_transfers","group":"A","register":"terse","text":"{month} spend excluding transfers"}
+{"family":"read_spend_without_transfers","group":"A","register":"plain","text":"Total my expenses across all accounts for {month}, leaving out transfers."}
+{"family":"read_spend_without_transfers","group":"A","register":"conversational","text":"How much did I spend in {month} if we ignore transfers?"}
+{"family":"read_spend_without_transfers","group":"A","register":"indirect","text":"I moved money around in {month}. What did I actually spend after excluding transfers?"}
+{"family":"multi_pair_star_task","group":"A","register":"terse","text":"new tasks {a} and {b}, star the {which} one"}
+{"family":"multi_pair_star_task","group":"A","register":"plain","text":"Create tasks for {a} and {b}. Mark the {which} as a favorite."}
+{"family":"multi_pair_star_task","group":"A","register":"conversational","text":"Could you remind me to {a} and separately to {b}, then star the {which} reminder?"}
+{"family":"multi_pair_star_task","group":"A","register":"indirect","text":"I need two tasks, {a} and {b}, with a star on the {which} one."}
+{"family":"mt_transaction_account","group":"A","register":"terse","text":"move it to {acct}"}
+{"family":"mt_transaction_account","group":"A","register":"plain","text":"Change that payment to the {acct} account."}
+{"family":"mt_transaction_account","group":"A","register":"conversational","text":"Actually that one came out of {acct}."}
+{"family":"mt_transaction_account","group":"A","register":"indirect","text":"I used {acct} for it. Could you correct the account?"}
+{"family":"mt_transaction_category","group":"A","register":"terse","text":"put it in {cat}"}
+{"family":"mt_transaction_category","group":"A","register":"plain","text":"Change the category for that payment to {cat}."}
+{"family":"mt_transaction_category","group":"A","register":"conversational","text":"That one should go under {cat}, can you change it?"}
+{"family":"mt_transaction_category","group":"A","register":"indirect","text":"I think {cat} is a better category for that purchase."}
+{"family":"read_events_month","group":"A","register":"terse","text":"{month} appointments and events"}
+{"family":"read_events_month","group":"A","register":"plain","text":"Show my calendar for the whole of {month}."}
+{"family":"read_events_month","group":"A","register":"conversational","text":"What did I put in my calendar for {month}?"}
+{"family":"read_events_month","group":"A","register":"indirect","text":"I need an idea of how busy my calendar is in {month}."}
+{"family":"read_photos_place","group":"A","register":"terse","text":"{when} photos from {place}"}
+{"family":"read_photos_place","group":"A","register":"plain","text":"Show me pictures from {place} taken in {when}."}
+{"family":"read_photos_place","group":"A","register":"conversational","text":"Can you pull up my {when} shots from {place}?"}
+{"family":"read_photos_place","group":"A","register":"indirect","text":"I took some photos at {place} in {when}. Do I still have any?"}
+{"family":"read_workouts_kind_list","group":"A","register":"terse","text":"{wkind} sessions logged {when}"}
+{"family":"read_workouts_kind_list","group":"A","register":"plain","text":"List the {wkind} workouts I recorded for {when}."}
+{"family":"read_workouts_kind_list","group":"A","register":"conversational","text":"Can I see my completed {wkind} workouts for {when}?"}
+{"family":"read_workouts_kind_list","group":"A","register":"indirect","text":"I want to look back at my {wkind} training for {when}."}
+{"family":"read_txn_sum_all_month","group":"A","register":"terse","text":"all accounts total spent in {month}"}
+{"family":"read_txn_sum_all_month","group":"A","register":"plain","text":"Add up spending from every account in {month}."}
+{"family":"read_txn_sum_all_month","group":"A","register":"conversational","text":"What did {month} cost me across all my accounts?"}
+{"family":"read_txn_sum_all_month","group":"A","register":"indirect","text":"I used several cards in {month}. How much did I spend altogether?"}
+{"family":"read_txn_account_sum","group":"A","register":"terse","text":"{acct} spending total for {month}"}
+{"family":"read_txn_account_sum","group":"A","register":"plain","text":"Add up everything I spent from {acct} during {month}."}
+{"family":"read_txn_account_sum","group":"A","register":"conversational","text":"How much did I pay out of {acct} in {month}?"}
+{"family":"read_txn_account_sum","group":"A","register":"indirect","text":"I am checking my {month} statement. What was my total spending on {acct}?"}
+{"family":"read_note_fact_lookup","group":"A","register":"terse","text":"{topic} in my {nt} note?"}
+{"family":"read_note_fact_lookup","group":"A","register":"plain","text":"Find the part of {nt} that mentions {topic}."}
+{"family":"read_note_fact_lookup","group":"A","register":"conversational","text":"What did I write down about {topic} in the note {nt}?"}
+{"family":"read_note_fact_lookup","group":"A","register":"indirect","text":"I think the {nt} note says something about {topic}. What does it say?"}
+{"family":"contrast_doc_clause_lookup","group":"A","register":"terse","text":"{doc} wording on {topic}"}
+{"family":"contrast_doc_clause_lookup","group":"A","register":"plain","text":"Find the clause on {topic} in {doc}."}
+{"family":"contrast_doc_clause_lookup","group":"A","register":"conversational","text":"What exactly does the file {doc} say about {topic}?"}
+{"family":"contrast_doc_clause_lookup","group":"A","register":"indirect","text":"I need to check {topic}. Is that covered in the document {doc}?"}
+{"family":"followup_pending_time","group":"A","register":"terse","text":"switch to {time}"}
+{"family":"followup_pending_time","group":"A","register":"plain","text":"Move that appointment to {time} instead."}
+{"family":"followup_pending_time","group":"A","register":"conversational","text":"On second thought could we make that {time}?"}
+{"family":"followup_pending_time","group":"A","register":"indirect","text":"I can get there by {time}. Use that time instead."}
+{"family":"mt2_note_op_switch","group":"A","register":"terse","text":"remove {item} instead"}
+{"family":"mt2_note_op_switch","group":"A","register":"plain","text":"Drop {item} off the same checklist."}
+{"family":"mt2_note_op_switch","group":"A","register":"conversational","text":"While we are on that list, could you scratch {item} from it?"}
+{"family":"mt2_note_op_switch","group":"A","register":"indirect","text":"I no longer need {item} on there. Remove it."}
+{"family":"guide_locker_wall_distracted","group":"A","register":"terse","text":"bank card PIN while checking payments"}
+{"family":"guide_locker_wall_distracted","group":"A","register":"plain","text":"Show my saved card expiry date so I can renew the subscription."}
+{"family":"guide_locker_wall_distracted","group":"A","register":"conversational","text":"I am paying for train tickets. Where is the CVV on my stored card?"}
+{"family":"guide_locker_wall_distracted","group":"A","register":"indirect","text":"While I am sorting receipts, can you tell me my saved debit card PIN?"}
+{"family":"chat_trivia_offline_boundary","group":"A","register":"terse","text":"largest salt flat on earth?"}
+{"family":"chat_trivia_offline_boundary","group":"A","register":"plain","text":"Which year did the first electric tram enter service?"}
+{"family":"chat_trivia_offline_boundary","group":"A","register":"conversational","text":"Do you remember who first measured the depth of the Pacific Ocean?"}
+{"family":"chat_trivia_offline_boundary","group":"A","register":"indirect","text":"I am trying to remember the national flower of Mongolia. What is it?"}
+{"family":"multi_task_complete_note_append","group":"A","register":"terse","text":"finish {t}, add {item} to {nt}"}
+{"family":"multi_task_complete_note_append","group":"A","register":"plain","text":"Complete the reminder {t} and put {item} on the {nt} list."}
+{"family":"multi_task_complete_note_append","group":"A","register":"conversational","text":"Could you mark {t} done and then add {item} to my {nt} checklist?"}
+{"family":"multi_task_complete_note_append","group":"A","register":"indirect","text":"I have finished {t}. Mark that done, and I still need {item} on {nt}."}
+{"family":"measurement_weight","group":"A","register":"terse","text":"weigh in {num} kg {when}"}
+{"family":"measurement_weight","group":"A","register":"plain","text":"Record my weight as {num} kg for {when}."}
+{"family":"measurement_weight","group":"A","register":"conversational","text":"I weighed {num} kilos {when}. Can you log it?"}
+{"family":"measurement_weight","group":"A","register":"indirect","text":"My scale showed {num} kg. Save that as my weight."}
+{"family":"read_category_month","group":"A","register":"terse","text":"{cat} total for {month}"}
+{"family":"read_category_month","group":"A","register":"plain","text":"What did I spend in the {cat} category in {month}?"}
+{"family":"read_category_month","group":"A","register":"conversational","text":"Can you total my {month} payments categorized as {cat}?"}
+{"family":"read_category_month","group":"A","register":"indirect","text":"I am reviewing {month}. How much got booked under {cat}?"}
+{"family":"read_income_account","group":"A","register":"terse","text":"{acct} income for {month}"}
+{"family":"read_income_account","group":"A","register":"plain","text":"How much came into {acct} in {month}?"}
+{"family":"read_income_account","group":"A","register":"conversational","text":"Could you add up the income in my {acct} account for {month}?"}
+{"family":"read_income_account","group":"A","register":"indirect","text":"I am checking my {month} credits. What was my total income on {acct}?"}

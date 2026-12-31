@@ -237,7 +237,7 @@ mod tests {
         let lexed = LexedTurn::extract("today 5 km in 25 minutes", &[], None);
         let grammar = compile_gbnf(schema, &lexed, &[], None, &[]);
         for (op, key, value) in [
-            ("workout.log", "starts", "at('today')"),
+            ("workout.add", "starts", "at('today')"),
             ("workout.edit", "id", "ref('Run')"),
         ] {
             let mut target = TargetSpec::Do {

@@ -6,6 +6,8 @@ use serde::Deserialize;
 use crate::rng::SeededRng;
 use crate::synth::Split;
 
+const SUPPLEMENT: &str = "everyday.jsonl";
+
 const CORPUS_SOURCES: &[(&str, &str)] = &[
     ("money.jsonl", include_str!("../corpus/money.jsonl")),
     ("cal_tasks.jsonl", include_str!("../corpus/cal_tasks.jsonl")),
@@ -42,6 +44,7 @@ const CORPUS_SOURCES: &[(&str, &str)] = &[
         "actions_pr1316.jsonl",
         include_str!("../corpus/actions_pr1316.jsonl"),
     ),
+    (SUPPLEMENT, include_str!("../corpus/everyday.jsonl")),
 ];
 
 #[derive(Debug, Clone, Deserialize)]
@@ -71,6 +74,9 @@ impl CorpusBank {
                 }
                 let entry: CorpusEntry = serde_json::from_str(trimmed)
                     .map_err(|e| format!("{name}:{}: {e}", idx + 1))?;
+                if *name == SUPPLEMENT && entry.group != "A" {
+                    return Err(format!("{name}:{}: training additions only", idx + 1));
+                }
                 if !matches!(entry.group.as_str(), "A" | "B1" | "B2") {
                     return Err(format!(
                         "{name}:{}: invalid group {:?}",
@@ -177,10 +183,34 @@ mod tests {
     use crate::synth::{canonical_prompt_stem, normalize};
 
     #[test]
-    fn corpus_has_372_families_and_zero_cross_group_collisions() {
+    fn corpus_keeps_every_shared_family_and_has_zero_cross_group_collisions() {
         let b = bank();
-        assert_eq!(b.total(), 16_479);
-        assert_eq!(b.families().len(), 372);
+        let training_only = [
+            "read_person_met",
+            "read_album_named",
+            "read_rule_merchant",
+            "read_txn_since_weekday",
+            "read_month_transfers",
+            "read_spend_without_transfers",
+            "read_category_month",
+            "read_income_account",
+            "multi_pair_star_task",
+            "mt_transaction_account",
+            "mt_transaction_category",
+        ];
+        assert_eq!(b.total(), 16_479 + 96);
+        assert_eq!(b.families().len(), 372 + training_only.len());
+        for family in training_only {
+            let registers = b
+                .get(family, Split::Train)
+                .iter()
+                .map(|e| e.register.as_str())
+                .collect::<BTreeSet<_>>();
+            assert_eq!(
+                registers,
+                BTreeSet::from(["terse", "plain", "conversational", "indirect"])
+            );
+        }
 
         let mut exact_by_group: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
         let mut norm_by_group: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
@@ -189,6 +219,10 @@ mod tests {
         for fam in b.families() {
             for grp in ["A", "B1", "B2"] {
                 let entries = b.get_group(fam, grp);
+                if training_only.contains(&fam.as_str()) && grp != "A" {
+                    assert!(entries.is_empty(), "unexpected extension of frozen split");
+                    continue;
+                }
                 assert!(!entries.is_empty(), "missing {fam}/{grp}");
                 let exacts = exact_by_group.entry(grp).or_default();
                 let norms = norm_by_group.entry(grp).or_default();
@@ -206,25 +240,17 @@ mod tests {
         }
 
         for (ga, gb) in [("A", "B1"), ("A", "B2"), ("B1", "B2")] {
-            let exact_hits: Vec<_> = exact_by_group[ga]
-                .intersection(&exact_by_group[gb])
-                .collect();
             assert!(
-                exact_hits.is_empty(),
-                "exact collisions {ga}/{gb}: {:?}",
-                &exact_hits[..exact_hits.len().min(10)]
+                exact_by_group[ga].is_disjoint(&exact_by_group[gb]),
+                "exact collisions {ga}/{gb}"
             );
-            let norm_hits: Vec<_> = norm_by_group[ga].intersection(&norm_by_group[gb]).collect();
             assert!(
-                norm_hits.is_empty(),
-                "norm collisions {ga}/{gb}: {:?}",
-                &norm_hits[..norm_hits.len().min(10)]
+                norm_by_group[ga].is_disjoint(&norm_by_group[gb]),
+                "normalized collisions {ga}/{gb}"
             );
-            let stem_hits: Vec<_> = stem_by_group[ga].intersection(&stem_by_group[gb]).collect();
             assert!(
-                stem_hits.is_empty(),
-                "stem collisions {ga}/{gb}: {:?}",
-                &stem_hits[..stem_hits.len().min(10)]
+                stem_by_group[ga].is_disjoint(&stem_by_group[gb]),
+                "stem collisions {ga}/{gb}"
             );
         }
     }

@@ -1060,7 +1060,8 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
         });
     }
 
-    for p in &spec.people {
+    let training = world_indices_for(Split::Train, false).contains(&world_idx);
+    for (position, p) in spec.people.iter().enumerate() {
         let id = mint();
         let mut contacts = Vec::new();
         if let Some(phone) = &p.phone {
@@ -1087,6 +1088,9 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
             "contacts": contacts,
             "dates": dates,
         });
+        if training && !spec.places.is_empty() {
+            payload["met"] = json!(spec.places[position % spec.places.len()].title);
+        }
         if let Some(cadence) = p.cadence_days {
             payload["cadence_days"] = json!(cadence);
         }
@@ -1410,7 +1414,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
 
     let menu_id = mint();
     run(
-        "document.create_text",
+        "document.add",
         json!({
             "id": menu_id,
             "title": spec.cafe_menu_title,
@@ -1431,7 +1435,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
     for doc in &spec.docs {
         let id = mint();
         run(
-            "document.create_text",
+            "document.add",
             json!({
                 "id": id,
                 "title": doc.title,
@@ -1464,7 +1468,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
 
     let ambig_dc_id = mint();
     run(
-        "document.create_text",
+        "document.add",
         json!({
             "id": ambig_dc_id,
             "title": spec.ambiguous_topic_doc_title,
@@ -2004,7 +2008,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
     for w in &spec.workouts {
         let id = mint();
         run(
-            "workout.log",
+            "workout.add",
             json!({
                 "id": id,
                 "type": w.kind,

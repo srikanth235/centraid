@@ -424,26 +424,6 @@ mod tests {
     }
 
     #[test]
-    fn evaluation_is_frozen_across_training_seeds() {
-        let digest = |split, seed| {
-            let rows = generate_split_scaled(
-                split,
-                AssistSchema::compiled(),
-                seed,
-                &BTreeSet::new(),
-                true,
-            )
-            .expect("generate split");
-            let bytes = serde_json::to_vec(&rows).expect("serialize split");
-            blake3::hash(&bytes)
-        };
-        for split in [Split::Val, Split::Test] {
-            assert_eq!(digest(split, 46), digest(split, 68));
-        }
-        assert_ne!(digest(Split::Train, 46), digest(Split::Train, 68));
-    }
-
-    #[test]
     fn exclusion_matches_exact_stems_and_jaccard_neighbors() {
         let prompts = BTreeSet::from(["find the pink postcards in my desk".to_owned()]);
         let exclusions = planner::Exclusions::new(&prompts);
@@ -474,8 +454,27 @@ mod tests {
         assert_eq!(report.gbnf_invalid_count, 0);
         assert_eq!(report.split_blake3.len(), 3);
         assert_eq!(report.training.actions.len(), catalog_summary().actions);
-        assert_eq!(report.training.reads.len(), catalog_summary().reads);
+        assert_eq!(
+            report.training.reads.len(),
+            AssistSchema::compiled().tables.len()
+        );
+        assert!(report.training.reads["vault"].count > 0);
         assert_eq!(report.training.gaps().count(), 0);
+        for split in Split::ALL {
+            let rows =
+                generate_split_scaled(split, AssistSchema::compiled(), 68, &BTreeSet::new(), true)
+                    .expect("generate split with a fresh training seed");
+            let mut digest = blake3::Hasher::new();
+            for row in rows {
+                serde_json::to_writer(&mut digest, &row).expect("serialize split");
+                digest.update(b"\n");
+            }
+            assert_eq!(
+                report.split_blake3[split.as_str()] == digest.finalize().to_hex().as_str(),
+                split != Split::Train,
+                "only training may vary, checked {split:?}"
+            );
+        }
         let extra = dir.path().join(TRAIN_REPO_DIR).join("notes.txt");
         std::fs::write(&extra, "unlisted").expect("write unexpected file");
         assert!(

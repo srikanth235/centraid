@@ -1,3 +1,4 @@
+mod training;
 mod writes;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -211,6 +212,39 @@ struct Candidate {
     allow_repeat_text: bool,
     allow_typo: bool,
     tag: &'static str,
+}
+
+fn sample(
+    rng: &mut SeededRng,
+    slice: Slice,
+    wi: usize,
+    text: String,
+    target: TargetSpec,
+    tag: &'static str,
+) -> Candidate {
+    Candidate {
+        slice,
+        world_idx: wi,
+        anchor: random_anchor(rng),
+        hour: 9 + (rng.gen_range(9) as i8),
+        minute: if rng.gen_range(2) == 0 { 0 } else { 30 },
+        user_text: text,
+        prev_ask: None,
+        prev_stmt: None,
+        prev_results: Vec::new(),
+        prev_val: None,
+        focus: None,
+        pending: None,
+        pending_proposal: None,
+        undo: None,
+        extra_actions: Vec::new(),
+        ocr_lines: Vec::new(),
+        image_card: None,
+        target_builder: target,
+        allow_repeat_text: false,
+        allow_typo: true,
+        tag,
+    }
 }
 
 #[derive(Clone)]
@@ -2273,29 +2307,7 @@ pub fn generate_split(
                   text: String,
                   target: TargetSpec,
                   tag: &'static str| {
-        out.push(Candidate {
-            slice,
-            world_idx: wi,
-            anchor: random_anchor(rng),
-            hour: 9 + (rng.gen_range(9) as i8),
-            minute: if rng.gen_range(2) == 0 { 0 } else { 30 },
-            user_text: text,
-            prev_ask: None,
-            prev_stmt: None,
-            prev_results: Vec::new(),
-            prev_val: None,
-            focus: None,
-            pending: None,
-            pending_proposal: None,
-            undo: None,
-            extra_actions: Vec::new(),
-            ocr_lines: Vec::new(),
-            image_card: None,
-            target_builder: target,
-            allow_repeat_text: false,
-            allow_typo: true,
-            tag,
-        });
+        out.push(sample(rng, slice, wi, text, target, tag));
     };
 
     let push_rep = |out: &mut Vec<Candidate>,
@@ -2307,27 +2319,9 @@ pub fn generate_split(
                     allow_typo: bool,
                     tag: &'static str| {
         out.push(Candidate {
-            slice,
-            world_idx: wi,
-            anchor: random_anchor(rng),
-            hour: 9 + (rng.gen_range(9) as i8),
-            minute: if rng.gen_range(2) == 0 { 0 } else { 30 },
-            user_text: text,
-            prev_ask: None,
-            prev_stmt: None,
-            prev_results: Vec::new(),
-            prev_val: None,
-            focus: None,
-            pending: None,
-            pending_proposal: None,
-            undo: None,
-            extra_actions: Vec::new(),
-            ocr_lines: Vec::new(),
-            image_card: None,
-            target_builder: target,
             allow_repeat_text: true,
             allow_typo,
-            tag,
+            ..sample(rng, slice, wi, text, target, tag)
         });
     };
 
@@ -2806,7 +2800,7 @@ pub fn generate_split(
                         fallback_name: Some(surface.clone()),
                     },
                     ArgSpec::ListRef {
-                        field: "parent",
+                        field: "parent_id",
                         kind: "task_list",
                         item: dest.clone(),
                         fallback_name: dest.title,
@@ -4116,13 +4110,13 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "document.create_text",
+                op: "document.add",
                 args: vec![
                     ArgSpec::Raw("title", sq(title)),
                     ArgSpec::Raw("body_text", sq(body)),
                 ],
             },
-            "document.create_text",
+            "document.add",
         );
     }
 
@@ -4230,7 +4224,7 @@ pub fn generate_split(
                         fallback_name: Some(surface.clone()),
                     },
                     ArgSpec::ListRef {
-                        field: "parent",
+                        field: "parent_id",
                         kind: "folder",
                         item: dest.clone(),
                         fallback_name: dest.title,
@@ -4278,7 +4272,7 @@ pub fn generate_split(
                         fallback_name: Some(surface.clone()),
                     },
                     ArgSpec::ListRef {
-                        field: "parent",
+                        field: "parent_id",
                         kind: "notebook",
                         item: dest.clone(),
                         fallback_name: dest.title,
@@ -4325,7 +4319,7 @@ pub fn generate_split(
                         fallback_name: Some(ph.title),
                     },
                     ArgSpec::ListRef {
-                        field: "parent",
+                        field: "parent_id",
                         kind: "album",
                         item: alb.clone(),
                         fallback_name: alb.title,
@@ -5299,10 +5293,10 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "workout.log",
+                op: "workout.add",
                 args,
             },
-            "workout.log",
+            "workout.add",
         );
     }
 
@@ -8526,7 +8520,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "document.create_text",
+                op: "document.add",
                 args: vec![
                     ArgSpec::Raw("title", sq(title)),
                     ArgSpec::Raw("body_text", sq(body)),
@@ -11949,27 +11943,13 @@ pub fn generate_split(
                          allow_typo: bool,
                          tag: &'static str| {
         out.push(Candidate {
-            slice,
-            world_idx: wi,
-            anchor: random_anchor(rng),
-            hour: 9 + (rng.gen_range(9) as i8),
-            minute: if rng.gen_range(2) == 0 { 0 } else { 30 },
-            user_text: text,
             prev_ask,
             prev_stmt,
             prev_results,
             prev_val,
-            focus: None,
-            pending: None,
-            pending_proposal: None,
-            undo: None,
-            extra_actions: Vec::new(),
-            ocr_lines: Vec::new(),
-            image_card: None,
-            target_builder: target,
             allow_repeat_text,
             allow_typo,
-            tag,
+            ..sample(rng, slice, wi, text, target, tag)
         });
     };
 
@@ -13330,7 +13310,7 @@ pub fn generate_split(
             text,
             TargetSpec::MultiDo(vec![
                 StepSpec {
-                    op: "workout.log",
+                    op: "workout.add",
                     args: vec![
                         ArgSpec::Raw("title", sq(label)),
                         ArgSpec::Raw("type", sq(wtype)),
@@ -14979,6 +14959,9 @@ pub fn generate_split(
         );
     }
 
+    if is_train {
+        training::extend(&mut candidates, &worlds, &mut rng, rc(110, 0));
+    }
     for candidate in &mut candidates {
         writes::prepare(schema, &mut candidate.target_builder)
             .map_err(|error| format!("{}: {error}", candidate.tag))?;
