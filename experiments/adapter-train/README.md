@@ -29,7 +29,7 @@ To validate a local job without loading data or a model, run the following with 
 
 ## Dataset verification
 
-The [publisher](../../scripts/publish_dataset.py) and trainer use the same [manifest checks](adapter_train/dataset.py). Both requirements files pin the BLAKE3 verifier. After [local verification](../../crates/datagen/README.md), run `python3 scripts/publish_dataset.py --in "$out" --tag v0 --dry-run` from the repository root with the pinned environment above. This validates both directories without contacting Hugging Face.
+The [publisher](../../scripts/publish_dataset.py) and trainer use the same [manifest checks](adapter_train/dataset.py). Both requirements files pin the BLAKE3 verifier. After [building, verifying and packaging](../../crates/datagen/README.md), run `python3 scripts/publish_dataset.py --in "$payload" --tag v38 --dry-run` on the directory written by `datagen package` from the repository root with the pinned environment above. This validates both directories without contacting Hugging Face.
 
 Publication requires distinct private repositories. It tags the exact upload commits. The trainer resolves a dataset tag to one commit before downloading the manifest and training or validation files. A missing digest, unavailable verifier or mismatch stops the run.
 
