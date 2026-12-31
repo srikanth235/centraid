@@ -43,7 +43,7 @@ pub(super) fn snapshot(conn: &Connection, id: &str) -> centraid_vault::Result<Va
     let Some(marks) = one(conn, &entity::MARKS, &Args::new().text("id", id))? else {
         return Ok(Value::Null);
     };
-    let (kind, version) = (marks.kind, marks.version);
+    let (kind, version) = (marks.kind, marks.edit_version);
     if kind == "locker_item" || kind == "locker" {
         return Err(VaultError::InvalidInput {
             name: "assist.preview".into(),

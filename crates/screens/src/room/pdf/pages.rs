@@ -74,7 +74,10 @@ fn sources<'a>(own: &Open, leaves: impl IntoIterator<Item = &'a Leaf>) -> Vec<So
     let mut runs: Vec<Source> = Vec::new();
     for leaf in leaves {
         let file = leaf.from.as_deref().unwrap_or(&own.file);
-        let rev = leaf.from.as_ref().map_or(own.form.rev, |file| file.rev);
+        let rev = leaf
+            .from
+            .as_ref()
+            .map_or(own.form.rev, |file| file.edit_version);
         let pages = super::is_pdf(&file.media_type).then(|| vec![leaf.page]);
         match runs.last_mut() {
             Some(run) if run.id == file.id && run.pages.is_some() => {

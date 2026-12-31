@@ -22,7 +22,19 @@ pub struct DocRow {
     pub lead_text: Option<String>,
 }
 
+fn editable_text(media_type: &str, size: i64, text: Option<&str>) -> bool {
+    use centraid_vault::commands::note::BODY_BUDGET_BYTES;
+    centraid_vault::blob::base_media_type(media_type).starts_with("text/")
+        && usize::try_from(size).is_ok_and(|bytes| bytes <= BODY_BUDGET_BYTES)
+        && (size == 0 || text.is_some_and(|s| !s.is_empty() && s.len() <= BODY_BUDGET_BYTES))
+}
+
 impl DocRow {
+    #[must_use]
+    pub fn can_edit_text(&self) -> bool {
+        editable_text(&self.media_type, self.size, self.lead_text.as_deref())
+    }
+
     pub(crate) fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: id(row, "id")?,
@@ -82,10 +94,18 @@ pub struct DocDetail {
     pub file_created_at: Option<String>,
     pub expires_on: Option<String>,
     pub size: i64,
-    pub body_text: Option<String>,
+    pub search_text: Option<String>,
 }
 
 impl DocDetail {
+    #[must_use]
+    pub fn editable_body(&self) -> Option<&str> {
+        let words = self.search_text.as_deref().unwrap_or_default();
+        (editable_text(&self.media_type, self.size, Some(words))
+            && usize::try_from(self.size).ok() == Some(words.len()))
+        .then_some(words)
+    }
+
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: id(row, "id")?,
@@ -102,7 +122,7 @@ impl DocDetail {
             file_created_at: opt_instant(row, "file_created_at")?,
             expires_on: row.get("expires_on")?,
             size: row.get("size")?,
-            body_text: row.get("body_text")?,
+            search_text: row.get("search_text")?,
         })
     }
 }
@@ -511,7 +531,7 @@ pub const BY_ID: Read<DocDetail> = read(
                      entity.starred_at IS NOT NULL AS starred, entity.arrived_via, entity.arrived_label, \
                      document.blob, document.media_type, document.original_name, document.file_created_at, \
                      document.expires_on, blob.size, \
-                     (SELECT text FROM derivative WHERE blob = document.blob AND variant = 'text') AS body_text \
+                     (SELECT text FROM derivative WHERE blob = document.blob AND variant = 'text') AS search_text \
               FROM entity JOIN document ON document.id = entity.id JOIN blob ON blob.hash = document.blob \
               WHERE entity.id = :id AND entity.deleted_at IS NULL",
         params: &[param("id", ParamTy::Id)],

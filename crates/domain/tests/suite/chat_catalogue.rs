@@ -319,3 +319,52 @@ fn every_declared_chat_write_and_only_those_writes_reach_the_planner() {
         assert_eq!(action.op.split('/').next(), Some(action.decl.command));
     }
 }
+
+#[test]
+fn chat_displays_a_notes_first_line_without_making_it_the_edited_title() {
+    use centraid_domain::{apps::notes, chat_query, read::Args};
+    let world = World::new("note-display");
+    let conn = connection(&world);
+    for title in ["", "Packing", "My trip"] {
+        let id = world.made(
+            "note.add",
+            serde_json::json!({"title":title,"body":"# Packing\nMap"}),
+        );
+        let key = centraid_vault::id::parse_id_bytes(&id).unwrap();
+        let (_, query) = chat_query::card("note", key.to_vec(), None).unwrap();
+        let display: String = conn
+            .query_row(&query.sql, rusqlite::params![key, "note"], |r| r.get(0))
+            .unwrap();
+        assert_eq!(display, if title.is_empty() { "Packing" } else { title });
+        let detail = world
+            .reader()
+            .run(&notes::BY_ID, &Args::new().text("id", &id))
+            .unwrap();
+        assert_eq!(detail.rows[0].title, title);
+    }
+}
+
+#[test]
+fn file_search_words_are_editable_only_when_the_whole_text_document_is_present() {
+    use centraid_domain::{apps::docs, read::Args};
+    let world = World::new("document-text");
+    for (i, (media, size, words, body)) in [
+        ("text/plain", 3, "One", Some("One")),
+        ("text/markdown", 5, "# One", Some("# One")),
+        ("text/plain", 9, "One", None),
+        ("application/pdf", 3, "One", None),
+        ("application/octet-stream", 3, "One", None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id=world.made("document.add",serde_json::json!({"title":"Trip","blob":format!("{:064x}",i+1),"size":size,"media_type":media,"extracted_text":words}));
+        let detail = world
+            .reader()
+            .run(&docs::BY_ID, &Args::new().text("id", &id))
+            .unwrap();
+        let doc = &detail.rows[0];
+        assert_eq!(doc.search_text.as_deref(), Some(words));
+        assert_eq!(doc.editable_body(), body, "{media}");
+    }
+}

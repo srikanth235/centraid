@@ -86,7 +86,7 @@ impl Find {
         let pages = if same {
             self.text.take().and_then(|text| text.pages)
         } else {
-            doc.body_text
+            doc.search_text
                 .as_deref()
                 .map(|words| words.split('\u{c}').map(flat).collect())
         };

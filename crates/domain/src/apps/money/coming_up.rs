@@ -67,7 +67,7 @@ impl Input {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         if row.get::<_, Option<i64>>("head")?.is_some() {
             let title: Option<String> = row.get("source_title")?;
-            let amount = row.get("source_amount")?;
+            let amount = row.get("source_amount_minor")?;
             return Ok(Self::Plan(
                 Box::new(RepeatWindow::of(row)?),
                 title.zip(amount),
@@ -95,7 +95,7 @@ pub(super) const COMING_UP: Read<Input> = read(
             "SELECT t.effective_on || ':' || t.revision AS sort_day, t.repeat_id AS sort_id, ",
             repeat_columns!(),
             repeat_window!(":today", ":to_day"),
-            ", source.title AS source_title, original.amount_minor AS source_amount ",
+            ", source.title AS source_title, original.amount_minor AS source_amount_minor ",
             repeat_joins!(
                 "LEFT JOIN txn original ON original.id=r.source_id
                  LEFT JOIN entity source ON source.id=original.id AND source.deleted_at IS NULL"

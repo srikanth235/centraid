@@ -108,7 +108,7 @@ pub const TRASHED_WITH: Read<WentWith> = read(
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TrashedState {
     pub body: String,
-    pub done_at: Option<String>,
+    pub starts: Option<String>,
     pub currency: Option<String>,
     pub account_id: Option<String>,
     pub at: Option<String>,
@@ -119,7 +119,7 @@ impl TrashedState {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             body: row.get::<_, Option<String>>("body")?.unwrap_or_default(),
-            done_at: opt_instant(row, "done_at")?,
+            starts: opt_instant(row, "starts")?,
             currency: row.get("currency")?,
             account_id: opt_id(row, "account_id")?,
             at: opt_instant(row, "at")?,
@@ -132,7 +132,7 @@ pub const TRASHED_STATE: Read<TrashedState> = read(
     ReadDecl {
         name: "shared.trashed_state",
         shape: Shape::BoundedChild,
-        sql: "SELECT note.body, activity.starts AS done_at, account.currency, txn.account_id, \
+        sql: "SELECT note.body, activity.starts, account.currency, txn.account_id, \
                      reading.at, place.address \
               FROM entity \
               LEFT JOIN note ON note.id = entity.id \

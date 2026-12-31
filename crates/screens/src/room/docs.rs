@@ -410,7 +410,8 @@ fn doc_tap(doc: &reads::DocRow, selecting: bool) -> Handler {
 
 fn doc_row_menu(sel: &mut Sel, prefix: &str, doc: &reads::DocRow) -> wire::RoomMenu {
     let id = &doc.id;
-    let edit = editable_text(&doc.media_type, doc.size, doc.lead_text.as_deref())
+    let edit = doc
+        .can_edit_text()
         .then(|| Handler::Open(format!("docs/doc/{id}/edit")));
     let at = format!("{prefix}/{id}/menu");
     let pdf = super::pdf::is_pdf(&doc.media_type).then(|| super::pdf::edit_menu(sel, &at, id));
@@ -435,15 +436,6 @@ fn name_of(title: &str) -> &str {
 
 fn is_text(media_type: &str) -> bool {
     media_type.to_ascii_lowercase().starts_with("text/")
-}
-
-// A file imported before text extraction can have a preview but no saved words. Editing
-// that as an empty string would let the next autosave replace the original contents.
-fn editable_text(media_type: &str, size: i64, text: Option<&str>) -> bool {
-    use centraid_vault::commands::note::BODY_BUDGET_BYTES;
-    is_text(media_type)
-        && usize::try_from(size).is_ok_and(|bytes| bytes <= BODY_BUDGET_BYTES)
-        && (size == 0 || text.is_some_and(|s| !s.is_empty() && s.len() <= BODY_BUDGET_BYTES))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -2076,7 +2068,7 @@ impl DocDetail {
             .ok()
             .and_then(|answer| answer.rows.first().map(|row| row.seq));
         let flipped = doc.as_ref().and_then(|doc| {
-            let body = doc.body_text.as_deref()?;
+            let body = doc.editable_body()?;
             rich_text::toggle(body, line.parse().ok()?)
         });
         let (Some(doc), Some(rev), Some(body)) = (doc, rev, flipped) else {
@@ -2115,12 +2107,10 @@ impl DocDetail {
             )
             .ok()
             .and_then(|answer| answer.rows.first().map(|row| row.seq));
-        let Some(doc) =
-            doc.filter(|doc| editable_text(&doc.media_type, doc.size, doc.body_text.as_deref()))
-        else {
+        let Some(doc) = doc.filter(|doc| doc.editable_body().is_some()) else {
             return Outcome::refuse(&words::not_found(EN));
         };
-        let body = doc.body_text.unwrap_or_default();
+        let body = doc.search_text.unwrap_or_default();
         let markdown = is_markdown(&doc.media_type, &doc.title);
         let caret = tapped.map(|tap| {
             if markdown {
@@ -2368,7 +2358,7 @@ impl RoomScreen for DocDetail {
 
         let mut content = Vec::new();
         let kind = super::doc_kind::kind_of(&doc.media_type, &doc.title);
-        let missing = doc.body_text.as_deref().unwrap_or_default().is_empty()
+        let missing = doc.search_text.as_deref().unwrap_or_default().is_empty()
             && not_on_this_phone(b.door, &self.id, &doc.blob);
         if missing {
             content.push(blocks::placeholder_card(&words::missing(EN)));
@@ -2393,9 +2383,9 @@ impl RoomScreen for DocDetail {
             content.push(open_row(&mut b.sel, kind));
         }
         let text_doc = is_text(&doc.media_type);
-        let editable = editable_text(&doc.media_type, doc.size, doc.body_text.as_deref());
+        let editable = doc.editable_body().is_some();
         let markdown = is_markdown(&doc.media_type, &doc.title);
-        let whole = doc.body_text.as_deref().unwrap_or_default();
+        let whole = doc.search_text.as_deref().unwrap_or_default();
         let capped = if text_doc { text_card(whole) } else { None }.unwrap_or_default();
         let body = if capped.is_empty() {
             whole

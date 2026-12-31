@@ -449,7 +449,7 @@ pub const REVISIONS: Read<RevisionRow> = read(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntityMarks {
     pub kind: String,
-    pub version: i64,
+    pub edit_version: i64,
     pub trashed: bool,
     pub starred: bool,
     pub archived: bool,
@@ -459,7 +459,7 @@ impl EntityMarks {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             kind: row.get("kind")?,
-            version: row.get("version")?,
+            edit_version: row.get("edit_version")?,
             trashed: row.get("trashed")?,
             starred: row.get("starred")?,
             archived: row.get("archived")?,
@@ -471,7 +471,7 @@ pub const MARKS: Read<EntityMarks> = read(
     ReadDecl {
         name: "entity.marks",
         shape: Shape::ByKey,
-        sql: "SELECT kind, edit_version AS version, deleted_at IS NOT NULL AS trashed, \
+        sql: "SELECT kind, edit_version, deleted_at IS NOT NULL AS trashed, \
                      starred_at IS NOT NULL AS starred, \
                      archived_at IS NOT NULL AS archived \
               FROM entity WHERE id = :id",

@@ -582,7 +582,7 @@ fn text_fact(label: &str, value: &str) -> wire::RoomFact {
 
 fn facts_and_body(b: &mut Build<'_>, id: &str, state: TrashedState) -> Vec<wire::RoomBlock> {
     let mut facts = Vec::new();
-    if let Some(at) = state.done_at.as_deref().or(state.at.as_deref()) {
+    if let Some(at) = state.starts.as_deref().or(state.at.as_deref()) {
         facts.push(text_fact(
             &words::history_date(EN),
             &super::said::moment(EN, b.door, at),

@@ -196,7 +196,7 @@ impl Combine {
             .iter()
             .map(|(_, piece)| Source {
                 id: piece.file.id.clone(),
-                expected_rev: piece.file.rev,
+                expected_rev: piece.file.edit_version,
                 pages: None,
             })
             .collect();

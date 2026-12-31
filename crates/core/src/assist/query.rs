@@ -2426,7 +2426,7 @@ pub(super) fn full_record_text(
             {
                 lines.push(format!("Folder: {}", meta.title));
             }
-            let body = d.body_text.unwrap_or_default();
+            let body = d.search_text.unwrap_or_default();
             let trimmed = body.trim();
             if !trimmed.is_empty() {
                 lines.push(trimmed.to_owned());
@@ -5758,7 +5758,7 @@ fn item_text(conn: &Connection, kind: &str, id: &str, now_ms: i64) -> Result<Str
     };
     Ok(match kind {
         "note" => one(conn, &centraid_domain::apps::notes::BY_ID, &args)?.map(|n| n.body),
-        "document" => one(conn, &docs::BY_ID, &args)?.and_then(|d| d.body_text),
+        "document" => one(conn, &docs::BY_ID, &args)?.and_then(|d| d.search_text),
         "event" => one(conn, &calendar::BY_ID, &args)?.map(|e| lines(e.description, e.location)),
         "task" => {
             one(conn, &reminders::BY_ID, &args)?.map(|t| lines(t.description, t.location_name))

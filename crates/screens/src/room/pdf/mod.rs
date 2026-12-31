@@ -186,7 +186,7 @@ impl Open {
             .next()
             .ok_or_else(|| shut("", words::not_found(EN), false))?;
         if let Some(held) = open.as_mut()
-            && (busy || held.form.rev == file.rev)
+            && (busy || held.form.rev == file.edit_version)
         {
             held.file.title = file.title;
             return Ok(false);

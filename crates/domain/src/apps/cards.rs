@@ -121,7 +121,7 @@ pub struct PageSource {
     pub document: bool,
     pub media_type: String,
     pub blob: String,
-    pub rev: i64,
+    pub edit_version: i64,
 }
 
 pub const PAGE_SOURCES: Read<PageSource> = cards!(
@@ -134,10 +134,10 @@ pub const PAGE_SOURCES: Read<PageSource> = cards!(
         document: row.get("document")?,
         media_type: row.get("media_type")?,
         blob: blob_hash(row, "blob")?,
-        rev: row.get("rev")?,
+        edit_version: row.get("edit_version")?,
     }),
     &["photo", "blob"],
-    "SELECT e.id, e.title, e.parent_id, d.id IS NOT NULL AS document, e.edit_version AS rev, \
+    "SELECT e.id, e.title, e.parent_id, d.id IS NOT NULL AS document, e.edit_version, \
             coalesce(d.media_type, p.media_type) AS media_type, coalesce(d.blob, p.blob) AS blob \
        FROM entity e LEFT JOIN document d ON d.id = e.id LEFT JOIN photo p ON p.id = e.id \
        JOIN blob b ON b.hash = coalesce(d.blob, p.blob)"
