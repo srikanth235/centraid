@@ -121,6 +121,8 @@ enum Command {
         cand: PathBuf,
         #[arg(long, default_value_t = DEFAULT_MIN_Z)]
         min_z: f64,
+        #[arg(long)]
+        promotion: bool,
     },
 }
 
@@ -276,9 +278,22 @@ fn run(cmd: Command) -> anyhow::Result<bool> {
             )
             .map_err(|_| anyhow!("stability evaluation failed"))?;
         }
-        Command::VaultCompare { base, cand, min_z } => {
+        Command::VaultCompare {
+            base,
+            cand,
+            min_z,
+            promotion,
+        } => {
             let base_report: VaultEvalReport = read_report(&base)?;
             let cand_report: VaultEvalReport = read_report(&cand)?;
+            if promotion {
+                centraid_assist_eval::vault_bench::require_vault_promotion_coverage(
+                    &base_report,
+                    &cand_report,
+                    min_z,
+                )
+                .map_err(anyhow::Error::msg)?;
+            }
             let comparison = compare_vault_reports(&base_report, &cand_report, min_z)
                 .map_err(anyhow::Error::msg)?;
             println!("{}", serde_json::to_string_pretty(&comparison)?);
@@ -376,13 +391,15 @@ fn predict(
 
 #[cfg(feature = "engine")]
 fn eval_config() -> centraid_assist_llama::Config {
-    let mut cfg = centraid_assist_llama::Config::default();
-    #[cfg(feature = "cuda")]
-    {
-        cfg.gpu_layers = 999;
-        cfg.chunk = 1024;
+    if cfg!(feature = "cuda") {
+        centraid_assist_llama::Config {
+            gpu_layers: 999,
+            chunk: 1024,
+            ..Default::default()
+        }
+    } else {
+        centraid_assist_llama::Config::default()
     }
-    cfg
 }
 
 #[cfg(feature = "engine")]

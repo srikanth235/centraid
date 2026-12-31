@@ -267,6 +267,7 @@ fn execution_scoring_verifies_real_seeded_vault_outcomes_and_comparison_gates() 
     for o in &mut base_report.outcomes {
         if o.area != VaultArea::Safety {
             o.passed = false;
+            o.verdict = centraid_assist_eval::VaultVerdict::Wrong;
             o.failure_reason = Some("baseline miss".to_owned());
         }
     }

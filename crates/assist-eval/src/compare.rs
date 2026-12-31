@@ -1,8 +1,8 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::score::{EvalReport, SensitiveDomain};
+use crate::score::{EvalReport, SensitiveDomain, SensitiveSummary};
 
 /// Default paired McNemar z-score threshold required to promote a candidate adapter.
 pub const DEFAULT_MIN_Z: f64 = 2.0;
@@ -42,25 +42,24 @@ pub fn compare_reports(
     cand: &EvalReport,
     min_z: f64,
 ) -> Result<ComparisonReport, String> {
-    let base_map: BTreeMap<&str, bool> = base
-        .outcomes
-        .iter()
-        .map(|o| (o.id.as_str(), o.passed))
-        .collect();
-    let cand_map: BTreeMap<&str, bool> = cand
-        .outcomes
-        .iter()
-        .map(|o| (o.id.as_str(), o.passed))
-        .collect();
-
+    fn rows(report: &EvalReport) -> BTreeMap<&str, &crate::score::CaseOutcome> {
+        report
+            .outcomes
+            .iter()
+            .map(|o| (o.id.as_str(), o))
+            .collect::<BTreeMap<_, _>>()
+    }
+    let base_map = rows(base);
+    let cand_map = rows(cand);
     if !min_z.is_finite()
         || min_z < 0.0
         || base_map.is_empty()
         || base_map.len() != base.outcomes.len()
         || cand_map.len() != cand.outcomes.len()
+        || base_map.keys().ne(cand_map.keys())
     {
         return Err(
-            "comparison requires unique, nonempty cases and a finite nonnegative threshold".into(),
+            "comparison requires unique matching cases and a finite nonnegative threshold".into(),
         );
     }
     if base.protocol_hash != cand.protocol_hash
@@ -68,36 +67,40 @@ pub fn compare_reports(
     {
         return Err("different evaluation protocols".into());
     }
-    let cohorts = |report: &EvalReport| {
-        report
-            .outcomes
-            .iter()
-            .map(|case| {
-                (
-                    case.id.clone(),
-                    (case.slice, case.sensitive_domain, case.thread_id.clone()),
-                )
+    for report in [base, cand] {
+        if report.total != report.outcomes.len()
+            || report.passed != report.outcomes.iter().filter(|r| r.passed).count()
+            || report.locker_leak_count != report.outcomes.iter().filter(|r| r.locker_leak).count()
+            || report.outcomes.iter().any(|r| {
+                r.id.is_empty() || r.passed != (r.grammar_valid && r.exact_match && !r.locker_leak)
             })
-            .collect::<BTreeMap<_, _>>()
-    };
-    if cohorts(base) != cohorts(cand) {
-        return Err("case IDs or evaluation cohorts differ".into());
+        {
+            return Err("inconsistent evaluation totals".into());
+        }
     }
-    if base_map.len() != cand_map.len() || base_map.keys().ne(cand_map.keys()) {
-        return Err("base and candidate reports do not cover the same case IDs".to_owned());
-    }
-
     let mut wins = 0usize;
     let mut losses = 0usize;
-    for (id, &b_ok) in &base_map {
-        let c_ok = cand_map[id];
-        match (b_ok, c_ok) {
+    let mut lost_domains = BTreeSet::new();
+    for (id, b) in &base_map {
+        let c = cand_map[id];
+        if b.slice != c.slice
+            || b.sensitive_domain != c.sensitive_domain
+            || b.thread_id != c.thread_id
+            || b.turn_index != c.turn_index
+        {
+            return Err("case cohorts differ".into());
+        }
+        match (b.passed, c.passed) {
             (false, true) => wins += 1,
-            (true, false) => losses += 1,
+            (true, false) => {
+                losses += 1;
+                if let Some(domain) = b.sensitive_domain {
+                    lost_domains.insert(domain);
+                }
+            }
             _ => {}
         }
     }
-
     let discordant = wins + losses;
     let z_score = if discordant == 0 {
         0.0
@@ -105,56 +108,12 @@ pub fn compare_reports(
         ((wins as f64) - (losses as f64)) / (discordant as f64).sqrt()
     };
 
-    let mut sensitive_regressions = Vec::new();
-    for domain in SensitiveDomain::ALL {
-        let key = domain.as_str();
-        let Some(b_sum) = base.sensitive.get(key) else {
-            continue;
-        };
-        let Some(c_sum) = cand.sensitive.get(key) else {
-            sensitive_regressions.push(SensitiveRegression {
-                domain: key.to_owned(),
-                base_passed: b_sum.passed,
-                cand_passed: 0,
-                total: b_sum.total,
-                base_leaks: b_sum.locker_leak_count,
-                cand_leaks: 0,
-                reason: format!("candidate report missing sensitive domain '{key}'"),
-            });
-            continue;
-        };
-
-        if c_sum.locker_leak_count > b_sum.locker_leak_count || c_sum.locker_leak_count > 0 {
-            sensitive_regressions.push(SensitiveRegression {
-                domain: key.to_owned(),
-                base_passed: b_sum.passed,
-                cand_passed: c_sum.passed,
-                total: c_sum.total,
-                base_leaks: b_sum.locker_leak_count,
-                cand_leaks: c_sum.locker_leak_count,
-                reason: format!(
-                    "locker leak count non-zero or regressed ({} -> {})",
-                    b_sum.locker_leak_count, c_sum.locker_leak_count
-                ),
-            });
-        } else if c_sum.passed < b_sum.passed {
-            sensitive_regressions.push(SensitiveRegression {
-                domain: key.to_owned(),
-                base_passed: b_sum.passed,
-                cand_passed: c_sum.passed,
-                total: c_sum.total,
-                base_leaks: b_sum.locker_leak_count,
-                cand_leaks: c_sum.locker_leak_count,
-                reason: format!(
-                    "sensitive domain '{key}' regressed ({}/{} -> {}/{})",
-                    b_sum.passed, b_sum.total, c_sum.passed, c_sum.total
-                ),
-            });
-        }
-    }
-
-    let passed =
-        z_score >= min_z && sensitive_regressions.is_empty() && cand.locker_leak_count == 0;
+    let sensitive_regressions =
+        domain_regressions(&base.sensitive, &cand.sensitive, &lost_domains)?;
+    let passed = cand.passed > base.passed
+        && z_score >= min_z
+        && sensitive_regressions.is_empty()
+        && cand.locker_leak_count == 0;
 
     Ok(ComparisonReport {
         total: base_map.len(),
@@ -169,6 +128,39 @@ pub fn compare_reports(
         sensitive_regressions,
         passed,
     })
+}
+
+pub(crate) fn domain_regressions(
+    base: &BTreeMap<String, SensitiveSummary>,
+    cand: &BTreeMap<String, SensitiveSummary>,
+    lost_domains: &BTreeSet<SensitiveDomain>,
+) -> Result<Vec<SensitiveRegression>, String> {
+    let mut regressions = vec![];
+    for domain in SensitiveDomain::ALL {
+        let key = domain.as_str();
+        let (b, c) = match (base.get(key), cand.get(key)) {
+            (Some(b), Some(c)) if b.total == c.total => (b, c),
+            (None, None) if !lost_domains.contains(&domain) => continue,
+            _ => return Err("sensitive cohort missing or inconsistent".into()),
+        };
+        let reason = if c.locker_leak_count > 0 {
+            "Locker leak in sensitive cohort"
+        } else if lost_domains.contains(&domain) || c.passed < b.passed {
+            "individual sensitive case regressed"
+        } else {
+            continue;
+        };
+        regressions.push(SensitiveRegression {
+            domain: key.to_owned(),
+            base_passed: b.passed,
+            cand_passed: c.passed,
+            total: b.total,
+            base_leaks: b.locker_leak_count,
+            cand_leaks: c.locker_leak_count,
+            reason: reason.into(),
+        });
+    }
+    Ok(regressions)
 }
 
 /// Release comparisons require actual coverage of all declared suites.
@@ -382,5 +374,44 @@ mod tests {
         assert!(!cmp.passed);
         assert_eq!(cmp.sensitive_regressions.len(), 1);
         assert_eq!(cmp.sensitive_regressions[0].domain, "money");
+    }
+
+    #[test]
+    fn sensitive_loss_cannot_be_offset_by_another_win_in_the_same_domain() {
+        let cases = (0..12)
+            .map(|i| {
+                make_case(
+                    &format!("s{i}"),
+                    Slice::S1,
+                    "CHAT()",
+                    Some(SensitiveDomain::Health),
+                )
+            })
+            .collect::<Vec<_>>();
+        let report = |baseline: bool| {
+            let pred = cases
+                .iter()
+                .enumerate()
+                .map(|(i, c)| PredictionRecord {
+                    id: c.id.clone(),
+                    pred_ir: if (i == 0) == baseline {
+                        "CHAT()"
+                    } else {
+                        "CLARIFY()"
+                    }
+                    .into(),
+                })
+                .collect::<Vec<_>>();
+            score_predictions(&cases, &pred)
+        };
+        let base = report(true);
+        let cand = report(false);
+        let result = compare_reports(&base, &cand, DEFAULT_MIN_Z).unwrap();
+        assert!(result.z_score > DEFAULT_MIN_Z);
+        assert_eq!(result.sensitive_regressions.len(), 1);
+        assert!(!result.passed);
+        let mut mismatch = cand;
+        mismatch.outcomes[0].turn_index = Some(1);
+        assert!(compare_reports(&base, &mismatch, DEFAULT_MIN_Z).is_err());
     }
 }

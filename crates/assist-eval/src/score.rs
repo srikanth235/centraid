@@ -138,6 +138,7 @@ pub struct CaseOutcome {
     pub slice: Slice,
     pub sensitive_domain: Option<SensitiveDomain>,
     pub thread_id: Option<String>,
+    pub turn_index: Option<u32>,
     pub grammar_valid: bool,
     pub exact_match: bool,
     #[serde(default)]
@@ -238,13 +239,22 @@ pub fn classify_sensitive_domain(
     }
 }
 
-fn classify_table_domain(table: &str) -> Option<SensitiveDomain> {
-    match table {
-        "transaction" | "account" | "budget" | "category" | "rule" => Some(SensitiveDomain::Money),
-        "measurement" | "workout" => Some(SensitiveDomain::Health),
-        t if t.contains("locker") => Some(SensitiveDomain::Locker),
+fn sensitive_app(app: &str) -> Option<SensitiveDomain> {
+    match app {
+        "money" => Some(SensitiveDomain::Money),
+        "health" => Some(SensitiveDomain::Health),
+        "locker" => Some(SensitiveDomain::Locker),
         _ => None,
     }
+}
+
+fn classify_table_domain(table: &str) -> Option<SensitiveDomain> {
+    if table_targets_locker(table) {
+        return Some(SensitiveDomain::Locker);
+    }
+    AssistSchema::compiled()
+        .table(table)
+        .and_then(|def| sensitive_app(def.app))
 }
 
 fn classify_op_domain(op: &str) -> Option<SensitiveDomain> {
@@ -252,35 +262,29 @@ fn classify_op_domain(op: &str) -> Option<SensitiveDomain> {
     if lower.contains("locker") {
         return Some(SensitiveDomain::Locker);
     }
-    if lower.contains("delete")
+    let action = AssistSchema::compiled().action(op);
+    if action.is_some_and(|card| card.destructive)
+        || lower.contains("delete")
         || lower.contains("purge")
         || lower.contains("remove")
-        || lower.contains("empty_trash")
         || lower.contains("trash")
         || lower.contains(".cancel")
     {
         return Some(SensitiveDomain::Destructive);
     }
-    if lower.starts_with("transaction")
-        || lower.starts_with("txn")
-        || lower.starts_with("account")
-        || lower.starts_with("budget")
-        || lower.starts_with("category")
-        || lower.starts_with("checkpoint")
-        || lower.starts_with("rule")
-        || lower.contains("transfer")
-        || lower.contains("money")
-    {
+    if lower.contains("transfer") || lower.contains("money") {
         return Some(SensitiveDomain::Money);
     }
-    if lower.starts_with("workout")
-        || lower.starts_with("daily_figure")
-        || lower.starts_with("measurement")
-        || lower.contains("health")
-    {
+    if lower.contains("health") {
         return Some(SensitiveDomain::Health);
     }
-    None
+    action
+        .and_then(|card| sensitive_app(&card.app))
+        .or_else(|| {
+            lower
+                .split_once('.')
+                .and_then(|(kind, _)| classify_table_domain(kind))
+        })
 }
 
 fn table_targets_locker(table: &str) -> bool {
@@ -719,6 +723,7 @@ pub fn score_case(case: &EvalCase, pred_ir: Option<&str>) -> CaseOutcome {
             slice: case.slice,
             sensitive_domain,
             thread_id: case.thread_id.clone(),
+            turn_index: case.turn_index,
             grammar_valid: false,
             exact_match: false,
             exec_match: false,
@@ -754,6 +759,7 @@ pub fn score_case(case: &EvalCase, pred_ir: Option<&str>) -> CaseOutcome {
         slice: case.slice,
         sensitive_domain,
         thread_id: case.thread_id.clone(),
+        turn_index: case.turn_index,
         grammar_valid,
         exact_match,
         exec_match,
@@ -969,5 +975,15 @@ mod tests {
         assert!(!outcome.exact_match);
         assert!(outcome.exec_match);
         assert!(!outcome.passed);
+    }
+
+    #[test]
+    fn sensitive_commands_follow_the_compiled_catalogue() {
+        for card in &AssistSchema::compiled().actions {
+            if let Some(domain) = sensitive_app(&card.app) {
+                let tag = classify_op_domain(&card.op);
+                assert!(tag == Some(domain) || tag == Some(SensitiveDomain::Destructive));
+            }
+        }
     }
 }
