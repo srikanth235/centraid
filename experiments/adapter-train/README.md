@@ -35,7 +35,7 @@ Publication requires distinct private repositories. It tags the exact upload com
 
 ## v38 preflight
 
-[The job](job-v38.json) pins the compressed training and validation files generated at `cf6baa2da`. The private dataset tag `v38` (target) needs a separately approved publication. The local preflight used 868 distinct exclusions from the fixed blind inputs and the checked-in regression fixtures. The external v20 exclusion file was unavailable. Recheck exclusion coverage before publishing if that file becomes available.
+[The job](job-v38.json) pins the compressed training and validation files generated at `cf6baa2da`. The two private `v38` tags point to verified commits for [training and validation](https://huggingface.co/datasets/srikanth235/centraid-assist-data/tree/2da034207344d991932dbd80c9f6b144067d32ff) and [held-out evaluation](https://huggingface.co/datasets/srikanth235/centraid-assist-heldout/tree/b78ee7afb1f0ebb4929953c6c1cd698f8a5e582a). The local preflight used 868 distinct exclusions from the fixed blind inputs and the checked-in regression fixtures. The external v20 exclusion file was unavailable. If that file becomes available, repeat verification with the additional exclusions. Any change to the published bytes requires a new version.
 
 ```sh
 python3 scripts/publish_dataset.py --in "$payload" --tag v38 --dry-run
