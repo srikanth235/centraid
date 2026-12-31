@@ -869,13 +869,14 @@ fn chat_change_of(out: &mut Out, depth: usize, change: &wire::RoomChatChange) {
         );
     }
     for field in &change.fields {
+        let mark = field.icon.clone();
         out.line(
             depth + 1,
             "field",
             &[
                 ("", q(&field.label)),
                 ("a11y", q(&field.a11y_label)),
-                ("icon", q(&field.icon)),
+                ("mark", q(&mark)),
                 ("missing", flag(field.missing)),
                 ("", sel(&field.selector_id)),
             ],
