@@ -15,8 +15,12 @@ cargo run --locked -p centraid-datagen --bin datagen -- catalog
 out=$(mktemp -d)
 cargo run --locked -p centraid-datagen --bin datagen -- build --seed 42 --out "$out" [--forbidden-file PATH] [--only-split train|val|test]
 cargo run --locked -p centraid-datagen --bin datagen -- eval-prep --in specs.jsonl --out inputs.jsonl
-cargo run --locked -p centraid-datagen --bin datagen -- verify --in "$out"
+cargo run --locked -p centraid-datagen --bin datagen -- verify --in "$out" [--forbidden-file PATH]
 ```
+
+The training seed affects only training. Beginning with the v38 dataset, validation and test each use their own fixed stream from seed 46. Freeze the same source and exclusions for all runs and check that both evaluation hashes in `split_blake3` match. These hashes cover the decompressed JSONL bytes.
+
+Use the same exclusion file for `build` and `verify` when preparing a release. Each uses exact normalized text, canonical stems and token Jaccard similarity. A report with zero `exclusion_keys` did not check benchmark exclusion. Verification reports training counts for all current actions, read views and guides. Each explicitly named field counts once per call or query, including nested queries. Wildcards do not count as explicit field uses. A missing action or view fails verification. Optional fields with no targets stay visible as zero counts.
 
 The output separates `train-repo` (training and validation) from `heldout-repo` (test). Verification checks split directory contents, prompt separation, Locker leaks and whether generated actions parse and satisfy the grammar. Keep worlds disjoint and validation and test answers private. Training-data authors must never open those answers. Use only blind inputs for [prediction](../assist-eval/README.md).
 

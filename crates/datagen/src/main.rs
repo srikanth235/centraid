@@ -43,6 +43,8 @@ enum Command {
     Verify {
         #[arg(long = "in")]
         input: PathBuf,
+        #[arg(long)]
+        forbidden_file: Option<PathBuf>,
     },
 }
 
@@ -63,6 +65,9 @@ fn load_forbidden_set(path: Option<PathBuf>) -> Result<BTreeSet<String>, String>
                     forbidden.insert(stem);
                 }
             }
+        }
+        if forbidden.is_empty() {
+            return Err("empty forbidden file".to_owned());
         }
     }
     Ok(forbidden)
@@ -150,7 +155,12 @@ fn main() -> ExitCode {
                 }
             }
         }
-        Command::Verify { input } => match verify_dataset(&input) {
+        Command::Verify {
+            input,
+            forbidden_file,
+        } => match load_forbidden_set(forbidden_file)
+            .and_then(|prompts| verify_dataset(&input, &prompts))
+        {
             Ok(report) => {
                 match serde_json::to_string_pretty(&report) {
                     Ok(json) => println!("{json}"),

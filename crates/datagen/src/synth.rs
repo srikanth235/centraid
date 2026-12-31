@@ -110,17 +110,12 @@ fn check_forbidden(
     recs: &[DatasetRecord],
     forbidden_prompts: &BTreeSet<String>,
 ) -> Result<(), String> {
-    for rec in recs {
-        let norm = normalize(&rec.user_text);
-        let stem = canonical_prompt_stem(&norm);
-        if forbidden_prompts.contains(&norm)
-            || (!stem.is_empty() && forbidden_prompts.contains(&stem))
-        {
-            return Err(format!(
-                "overlap with forbidden benchmark prompt in {}: {:?}",
-                rec.id, rec.user_text
-            ));
-        }
+    let exclusions = planner::Exclusions::new(forbidden_prompts);
+    if recs
+        .iter()
+        .any(|rec| exclusions.contains(&normalize(&rec.user_text)))
+    {
+        return Err("overlap with forbidden benchmark prompt".to_owned());
     }
     Ok(())
 }
@@ -192,22 +187,18 @@ pub fn eval_prep(input_path: &Path, output_path: &Path) -> Result<usize, String>
         .map_err(|e| format!("read {}: {e}", input_path.display()))?;
     let mut out_lines = Vec::new();
 
-    for (line_no, line) in raw.lines().enumerate() {
+    for line in raw.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
-        let case: EvalCaseInput = serde_json::from_str(trimmed)
-            .map_err(|e| format!("parse line {}: {e}", line_no + 1))?;
+        let case: EvalCaseInput =
+            serde_json::from_str(trimmed).map_err(|_| "malformed evaluation input".to_owned())?;
         let parsed = parse_statement(&case.gold_stmt)
-            .map_err(|e| format!("parse gold on {} ({}): {e}", case.id, case.gold_stmt))?;
+            .map_err(|_| "could not parse evaluation statement".to_owned())?;
         let temp_schema = schema.with_extra_actions(&case.extra_actions);
-        validate_statement(&parsed, &temp_schema).map_err(|e| {
-            format!(
-                "schema validate gold on {} ({}): {e}",
-                case.id, case.gold_stmt
-            )
-        })?;
+        validate_statement(&parsed, &temp_schema)
+            .map_err(|_| "evaluation schema mismatch".to_owned())?;
         let lexed = LexedTurn::extract(&case.user_text, &case.ocr_lines, case.prev_stmt.as_deref());
         let grammar = compile_gbnf(
             schema,
@@ -217,10 +208,7 @@ pub fn eval_prep(input_path: &Path, output_path: &Path) -> Result<usize, String>
             &case.matches,
         );
         if !gbnf_accepts(&grammar, &case.gold_stmt) {
-            return Err(format!(
-                "GBNF rejected gold on {} ({}) | user={:?}",
-                case.id, case.gold_stmt, case.user_text
-            ));
+            return Err("GBNF rejected evaluation statement".to_owned());
         }
         let router_user_text = centraid_assist::prompt::canonicalize_router_input(&case.user_text);
         let dyn_prompt = render_dynamic_prompt(&PromptContext {
@@ -281,7 +269,8 @@ fn read_norm_texts(path: &Path) -> Result<BTreeSet<String>, String> {
         if l.trim().is_empty() {
             continue;
         }
-        let rec: DatasetRecord = serde_json::from_str(&l).map_err(|e| e.to_string())?;
+        let rec: DatasetRecord =
+            serde_json::from_str(&l).map_err(|_| "malformed dataset row".to_owned())?;
         set.insert(normalize(&rec.user_text));
     }
     Ok(set)

@@ -1537,6 +1537,59 @@ fn high_jaccard(a: &BTreeSet<String>, b: &BTreeSet<String>) -> bool {
     union > 0 && inter * 100 >= union * 85
 }
 
+pub(crate) struct Exclusions<'a> {
+    prompts: &'a BTreeSet<String>,
+    tokens: Vec<BTreeSet<String>>,
+    index: BTreeMap<String, Vec<usize>>,
+}
+
+impl<'a> Exclusions<'a> {
+    pub(crate) fn new(prompts: &'a BTreeSet<String>) -> Self {
+        let tokens: Vec<_> = prompts
+            .iter()
+            .map(|prompt| jaccard_tokens(prompt))
+            .filter(|ws| ws.len() >= 4)
+            .collect();
+        let mut index: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (idx, words) in tokens.iter().enumerate() {
+            for word in words {
+                index.entry(word.clone()).or_default().push(idx);
+            }
+        }
+        Self {
+            prompts,
+            tokens,
+            index,
+        }
+    }
+
+    pub(crate) fn contains(&self, normalized: &str) -> bool {
+        self.matches(
+            normalized,
+            &canonical_prompt_stem(normalized),
+            &jaccard_tokens(normalized),
+        )
+    }
+
+    fn matches(&self, norm: &str, stem: &str, words: &BTreeSet<String>) -> bool {
+        if self.prompts.contains(norm) || (!stem.is_empty() && self.prompts.contains(stem)) {
+            return true;
+        }
+        if words.len() < 4 {
+            return false;
+        }
+        let mut checked = BTreeSet::new();
+        let mut tokens: Vec<_> = words.iter().collect();
+        tokens.sort_by_key(|token| self.index.get(*token).map_or(0, Vec::len));
+        tokens
+            .into_iter()
+            .take(words.len() * 15 / 100 + 1)
+            .filter_map(|token| self.index.get(token))
+            .flatten()
+            .any(|&i| checked.insert(i) && high_jaccard(words, &self.tokens[i]))
+    }
+}
+
 fn both_twins_visible(world: &SeededWorld, matches: &[VaultMatch]) -> bool {
     let (Some(a), Some(b)) = (
         world.entities.by_key.get(&world.spec.twin_a_key),
@@ -2083,12 +2136,13 @@ pub fn generate_split(
     forbidden_prompts: &BTreeSet<String>,
     smoke: bool,
 ) -> Result<Vec<DatasetRecord>, String> {
-    let salt = match split {
-        Split::Train => 0x30A1_0001_u64,
-        Split::Val => 0x30A1_0002_u64,
-        Split::Test => 0x30A1_0003_u64,
+    const EVALUATION_SEED: u64 = 46;
+    let seed = match split {
+        Split::Train => master_seed ^ 0x30A1_0001,
+        Split::Val => EVALUATION_SEED ^ 0x30A1_0002,
+        Split::Test => EVALUATION_SEED ^ 0x30A1_0003,
     };
-    let mut rng = SeededRng::new(master_seed ^ salt);
+    let mut rng = SeededRng::new(seed);
     let is_train = matches!(split, Split::Train);
     let bank = corpus::bank();
     let world_indices: Vec<usize> = world_indices_for(split, smoke);
@@ -14917,19 +14971,7 @@ pub fn generate_split(
     rng.shuffle(&mut candidates[..baseline_cand_end]);
     rng.shuffle(&mut candidates[baseline_cand_end..]);
 
-    let forb_jsets: Vec<BTreeSet<String>> = forbidden_prompts
-        .iter()
-        .map(|s| jaccard_tokens(s))
-        .filter(|ws| ws.len() >= 4)
-        .collect();
-    let mut forb_inv: std::collections::HashMap<String, Vec<usize>> =
-        std::collections::HashMap::new();
-    for (idx, ws) in forb_jsets.iter().enumerate() {
-        for tok in ws {
-            forb_inv.entry(tok.clone()).or_default().push(idx);
-        }
-    }
-
+    let exclusions = Exclusions::new(forbidden_prompts);
     let engine = TurnEngine::compiled();
     let prefix = render_static_prefix();
     let mut records: Vec<DatasetRecord> = Vec::new();
@@ -14965,28 +15007,6 @@ pub fn generate_split(
                 t_start.elapsed().as_secs_f32(),
             );
         }
-    };
-    let is_forb = |norm: &str, stem: &str, jset: &BTreeSet<String>| -> bool {
-        if forbidden_prompts.contains(norm)
-            || (!stem.is_empty() && forbidden_prompts.contains(stem))
-        {
-            return true;
-        }
-        if jset.len() >= 4 {
-            let mut checked: BTreeSet<usize> = BTreeSet::new();
-            let mut sorted_toks: Vec<&String> = jset.iter().collect();
-            sorted_toks.sort_by_key(|t| forb_inv.get(*t).map_or(0, Vec::len));
-            for tok in sorted_toks.into_iter().take(jset.len() * 15 / 100 + 1) {
-                if let Some(list) = forb_inv.get(tok) {
-                    for &fi in list {
-                        if checked.insert(fi) && high_jaccard(jset, &forb_jsets[fi]) {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-        false
     };
     let eval_one = |cand: &Candidate,
                     clean_text: &str,
@@ -15089,7 +15109,7 @@ pub fn generate_split(
             let norm_clean = normalize(&clean_text);
             let stem_clean = canonical_prompt_stem(&norm_clean);
             let jset_clean = jaccard_tokens(&norm_clean);
-            if is_forb(&norm_clean, &stem_clean, &jset_clean) {
+            if exclusions.matches(&norm_clean, &stem_clean, &jset_clean) {
                 *rejects.entry("forbidden".to_owned()).or_insert(0) += 1;
                 continue;
             }
@@ -15132,7 +15152,7 @@ pub fn generate_split(
                 let norm_t = normalize(&typo_text);
                 let stem_t = canonical_prompt_stem(&norm_t);
                 let jset_t = jaccard_tokens(&norm_t);
-                !is_forb(&norm_t, &stem_t, &jset_t)
+                !exclusions.matches(&norm_t, &stem_t, &jset_t)
             } else {
                 false
             };
@@ -15241,7 +15261,7 @@ pub fn generate_split(
                 let norm_clean = normalize(&clean_text);
                 let stem_clean = canonical_prompt_stem(&norm_clean);
                 let jset_clean = jaccard_tokens(&norm_clean);
-                if is_forb(&norm_clean, &stem_clean, &jset_clean) {
+                if exclusions.matches(&norm_clean, &stem_clean, &jset_clean) {
                     rng = probe_rng;
                     *rejects.entry("forbidden".to_owned()).or_insert(0) += 1;
                     cursor += 1;
@@ -15300,7 +15320,7 @@ pub fn generate_split(
                     let norm_t = normalize(&typo_text);
                     let stem_t = canonical_prompt_stem(&norm_t);
                     let jset_t = jaccard_tokens(&norm_t);
-                    !is_forb(&norm_t, &stem_t, &jset_t)
+                    !exclusions.matches(&norm_t, &stem_t, &jset_t)
                 } else {
                     false
                 };
@@ -15410,10 +15430,14 @@ pub fn generate_split(
     }
 
     eprintln!(
-        "datagen split={} accepted={} typos_applied={typos_applied} typo_fallbacks={typo_fallbacks} rejects={rejects:?}",
+        "datagen split={} accepted={} typos_applied={typos_applied} typo_fallbacks={typo_fallbacks} rejected={}",
         split.as_str(),
         records.len(),
+        rejects.values().sum::<usize>()
     );
+    if is_train {
+        eprintln!("Training rejections: {rejects:?}");
+    }
     Ok(records)
 }
 
@@ -15496,6 +15520,7 @@ fn evaluate_candidate(
         std::borrow::Cow::Owned(schema.with_extra_actions(&cand.extra_actions))
     };
 
+    let smoke = smoke && is_train;
     let try_matches = |cand_matches: &[VaultMatch], log_smoke: bool| -> Result<String, String> {
         let ir = resolve_target_ir(&cand.target_builder, cand_matches)
             .map_err(|e| format!("{}:{e}", cand.tag))?;

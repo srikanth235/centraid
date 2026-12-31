@@ -1,6 +1,7 @@
 //! Centraid Assist deterministic offline dataset compiler.
 
 pub mod corpus;
+pub mod coverage;
 pub mod gbnf;
 mod planner;
 pub mod rng;
@@ -25,6 +26,7 @@ use centraid_assist::parse::{parse_statement, validate_statement};
 use centraid_assist::schema::AssistSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::coverage::TrainingCoverage;
 use crate::gbnf::gbnf_accepts;
 
 pub use synth::{
@@ -61,7 +63,11 @@ pub struct CatalogSummary {
 pub struct VerifyReport {
     pub total_records: usize,
     pub split_counts: BTreeMap<String, usize>,
+    pub split_blake3: BTreeMap<String, String>,
+    pub training: TrainingCoverage,
     pub overlap_count: usize,
+    pub exclusion_keys: usize,
+    pub forbidden_overlap_count: usize,
     pub locker_leak_count: usize,
     pub invalid_stmt_count: usize,
     pub gbnf_invalid_count: usize,
@@ -101,14 +107,21 @@ fn check_split_files(repo_dir: &Path, payloads: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-pub fn verify_dataset(input_dir: &Path) -> Result<VerifyReport, String> {
+pub fn verify_dataset(
+    input_dir: &Path,
+    forbidden: &BTreeSet<String>,
+) -> Result<VerifyReport, String> {
     check_split_files(
         &input_dir.join(TRAIN_REPO_DIR),
         &["train.jsonl.zst", "val.jsonl.zst"],
     )?;
     check_split_files(&input_dir.join(HELDOUT_REPO_DIR), &["test.jsonl.zst"])?;
     let schema = AssistSchema::compiled();
-    let mut errors = Vec::new();
+    let exclusions = planner::Exclusions::new(forbidden);
+    let mut training = TrainingCoverage::new(schema);
+    let mut split_blake3 = BTreeMap::new();
+    let mut forbidden_overlap_count = 0usize;
+    let mut errors = BTreeSet::new();
     let mut split_counts = BTreeMap::new();
     let mut total_records = 0usize;
     let mut overlap_count = 0usize;
@@ -132,60 +145,67 @@ pub fn verify_dataset(input_dir: &Path) -> Result<VerifyReport, String> {
         let mut count = 0usize;
         let texts = split_texts.entry(split).or_default();
 
-        for (idx, line) in BufReader::new(decoder).lines().enumerate() {
-            let line = line.map_err(|e| format!("read {}: {e}", path.display()))?;
-            if line.trim().is_empty() {
+        let mut digest = blake3::Hasher::new();
+        let mut reader = BufReader::new(decoder);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            let bytes = reader
+                .read_until(b'\n', &mut line)
+                .map_err(|e| format!("read {}: {e}", path.display()))?;
+            if bytes == 0 {
+                break;
+            }
+            digest.update(&line);
+            if line.iter().all(u8::is_ascii_whitespace) {
                 continue;
             }
-            let rec: DatasetRecord = serde_json::from_str(&line)
-                .map_err(|e| format!("parse {} line {}: {e}", path.display(), idx + 1))?;
+            let rec: DatasetRecord = serde_json::from_slice(&line)
+                .map_err(|_| format!("malformed dataset row in {split:?}"))?;
             count += 1;
             total_records += 1;
 
-            if let Some(prev) = seen_ids.insert(rec.id.clone(), split) {
-                overlap_count += 1;
-                errors.push(format!(
-                    "{}: duplicate id across {prev:?} and {split:?}",
-                    rec.id
-                ));
+            if rec.split != split {
+                errors.insert(format!("record in incorrect split {split:?}"));
             }
-            let norm = rec
-                .user_text
-                .split_whitespace()
-                .map(str::to_ascii_lowercase)
-                .collect::<Vec<_>>()
-                .join(" ");
+            if seen_ids.insert(rec.id, split).is_some() {
+                overlap_count += 1;
+                errors.insert(format!("duplicate id in or across splits at {split:?}"));
+            }
+            let norm = synth::normalize(&rec.user_text);
+            if exclusions.contains(&norm) {
+                forbidden_overlap_count += 1;
+                errors.insert(format!("forbidden prompt overlap in {split:?}"));
+            }
             texts.insert(norm);
 
             match parse_statement(&rec.target_ir) {
                 Ok(stmt) => {
-                    if rec.slice != centraid_assist_eval::Slice::S11
-                        && let Err(err) = validate_statement(&stmt, schema)
-                    {
-                        invalid_stmt_count += 1;
-                        errors.push(format!("{}: schema validation error: {err}", rec.id));
+                    if rec.slice != centraid_assist_eval::Slice::S11 {
+                        if validate_statement(&stmt, schema).is_err() {
+                            invalid_stmt_count += 1;
+                            errors.insert(format!("schema validation error in {split:?}"));
+                        } else if split == Split::Train {
+                            training.record(&stmt);
+                        }
                     }
                     if !gbnf_accepts(&rec.grammar, &rec.target_ir) {
                         gbnf_invalid_count += 1;
-                        errors.push(format!("{}: GBNF rejected target_ir", rec.id));
+                        errors.insert(format!("GBNF rejected target in {split:?}"));
                     }
                     if targets_locker(&stmt) {
                         locker_leak_count += 1;
-                        errors.push(format!("{}: Locker target leaked into statement", rec.id));
+                        errors.insert(format!("Locker target leaked in {split:?}"));
                     }
-                    if rec.image_png.is_none()
-                        && let Some(bad_ref) = find_ungrounded_ref(&stmt, &rec.prompt)
+                    if rec.image_png.is_none() && find_ungrounded_ref(&stmt, &rec.prompt).is_some()
                     {
                         invalid_stmt_count += 1;
-                        errors.push(format!(
-                            "{}: ref({bad_ref:?}) invents words missing from prompt/focus ({:?})",
-                            rec.id, rec.user_text
-                        ));
+                        errors.insert(format!("ungrounded reference in {split:?}"));
                     }
                 }
-                Err(err) => {
+                Err(_) => {
                     invalid_stmt_count += 1;
-                    errors.push(format!("{}: parse error: {err}", rec.id));
+                    errors.insert(format!("parse error in {split:?}"));
                 }
             }
 
@@ -194,18 +214,25 @@ pub fn verify_dataset(input_dir: &Path) -> Result<VerifyReport, String> {
                     .decode(png_b64)
                     .ok();
                 if decoded.as_deref().is_none_or(|b| !b.starts_with(PNG_MAGIC)) {
-                    errors.push(format!("{}: invalid inline PNG", rec.id));
+                    errors.insert(format!("invalid inline PNG in {split:?}"));
                 }
             }
         }
+        if count == 0 {
+            errors.insert(format!("empty split {split:?}"));
+        }
         split_counts.insert(split.as_str().to_owned(), count);
+        split_blake3.insert(
+            split.as_str().to_owned(),
+            digest.finalize().to_hex().to_string(),
+        );
     }
 
     if let (Some(tr), Some(va)) = (split_texts.get(&Split::Train), split_texts.get(&Split::Val)) {
         let n = tr.intersection(va).count();
         overlap_count += n;
         if n > 0 {
-            errors.push(format!("train-val prompt overlap: {n}"));
+            errors.insert(format!("train-val prompt overlap: {n}"));
         }
     }
     if let (Some(tr), Some(te)) = (
@@ -215,18 +242,22 @@ pub fn verify_dataset(input_dir: &Path) -> Result<VerifyReport, String> {
         let n = tr.intersection(te).count();
         overlap_count += n;
         if n > 0 {
-            errors.push(format!("train-test prompt overlap: {n}"));
+            errors.insert(format!("train-test prompt overlap: {n}"));
         }
     }
     if let (Some(va), Some(te)) = (split_texts.get(&Split::Val), split_texts.get(&Split::Test)) {
         let n = va.intersection(te).count();
         overlap_count += n;
         if n > 0 {
-            errors.push(format!("val-test prompt overlap: {n}"));
+            errors.insert(format!("val-test prompt overlap: {n}"));
         }
     }
 
+    for name in training.gaps() {
+        errors.insert(format!("missing training targets for {name}"));
+    }
     let passed = errors.is_empty()
+        && forbidden_overlap_count == 0
         && overlap_count == 0
         && locker_leak_count == 0
         && invalid_stmt_count == 0
@@ -235,12 +266,16 @@ pub fn verify_dataset(input_dir: &Path) -> Result<VerifyReport, String> {
     Ok(VerifyReport {
         total_records,
         split_counts,
+        split_blake3,
+        training,
         overlap_count,
+        exclusion_keys: forbidden.len(),
+        forbidden_overlap_count,
         locker_leak_count,
         invalid_stmt_count,
         gbnf_invalid_count,
         passed,
-        errors,
+        errors: errors.into_iter().collect(),
     })
 }
 
@@ -348,6 +383,7 @@ pub(crate) fn find_ungrounded_ref(stmt: &Statement, prompt: &str) -> Option<Stri
 fn targets_locker(stmt: &Statement) -> bool {
     match stmt {
         Statement::Select(SelectStmt::Table(t)) => t.table.contains("locker"),
+        Statement::Eval(program) => program.bindings.iter().any(|t| t.table.contains("locker")),
         Statement::Do(steps) => steps.iter().any(|s| {
             s.op.contains("locker")
                 || s.args.iter().any(
@@ -384,10 +420,41 @@ mod tests {
         let a = generate_split_scaled(Split::Val, schema, 46, &forbidden, true).expect("val a");
         let b = generate_split_scaled(Split::Val, schema, 46, &forbidden, true).expect("val b");
         assert_eq!(a.len(), b.len());
-        assert_eq!(
-            serde_json::to_vec(&a).expect("ser a"),
-            serde_json::to_vec(&b).expect("ser b"),
-        );
+        assert!(serde_json::to_vec(&a).expect("ser a") == serde_json::to_vec(&b).expect("ser b"));
+    }
+
+    #[test]
+    fn evaluation_is_frozen_across_training_seeds() {
+        let digest = |split, seed| {
+            let rows = generate_split_scaled(
+                split,
+                AssistSchema::compiled(),
+                seed,
+                &BTreeSet::new(),
+                true,
+            )
+            .expect("generate split");
+            let bytes = serde_json::to_vec(&rows).expect("serialize split");
+            blake3::hash(&bytes)
+        };
+        for split in [Split::Val, Split::Test] {
+            assert_eq!(digest(split, 46), digest(split, 68));
+        }
+        assert_ne!(digest(Split::Train, 46), digest(Split::Train, 68));
+    }
+
+    #[test]
+    fn exclusion_matches_exact_stems_and_jaccard_neighbors() {
+        let prompts = BTreeSet::from(["find the pink postcards in my desk".to_owned()]);
+        let exclusions = planner::Exclusions::new(&prompts);
+        for text in [
+            "find the pink postcards in my desk",
+            "could you find the pink postcards in my desk?",
+            "find pink postcards in my desk",
+        ] {
+            assert!(exclusions.contains(text));
+        }
+        assert!(!exclusions.contains("find green folders in the attic"));
     }
 
     #[test]
@@ -399,16 +466,20 @@ mod tests {
         assert!(counts["val"] > 50);
         assert!(counts["test"] > 50);
 
-        let report = verify_dataset(dir.path()).expect("verify dataset");
+        let report = verify_dataset(dir.path(), &BTreeSet::new()).expect("verify dataset");
         assert!(report.passed, "verify errors: {:?}", report.errors);
         assert_eq!(report.overlap_count, 0);
         assert_eq!(report.locker_leak_count, 0);
         assert_eq!(report.invalid_stmt_count, 0);
         assert_eq!(report.gbnf_invalid_count, 0);
+        assert_eq!(report.split_blake3.len(), 3);
+        assert_eq!(report.training.actions.len(), catalog_summary().actions);
+        assert_eq!(report.training.reads.len(), catalog_summary().reads);
+        assert_eq!(report.training.gaps().count(), 0);
         let extra = dir.path().join(TRAIN_REPO_DIR).join("notes.txt");
         std::fs::write(&extra, "unlisted").expect("write unexpected file");
         assert!(
-            verify_dataset(dir.path())
+            verify_dataset(dir.path(), &BTreeSet::new())
                 .expect_err("reject extra files")
                 .contains("isolation violation")
         );
