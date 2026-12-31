@@ -58,16 +58,28 @@ fn checked_in_benchmarks_are_blind_disjoint_and_balanced() {
         .collect();
     assert_eq!(blind_norms.len(), blind_inputs.len());
 
-    let templates_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../datagen/src/templates.rs");
-    let templates_raw = std::fs::read_to_string(templates_path).unwrap();
+    fn generator_sources(dir: &Path, out: &mut String) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                generator_sources(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                out.push_str(&std::fs::read_to_string(path).unwrap().to_lowercase());
+                out.push('\n');
+            }
+        }
+    }
+    let mut templates_raw = String::new();
+    generator_sources(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../datagen/src"),
+        &mut templates_raw,
+    );
+    assert!(!templates_raw.is_empty());
     for input in &blind_inputs {
         let norm = normalize_prompt(&input.prompt);
         assert!(
-            !templates_raw
-                .to_lowercase()
-                .contains(&format!("\"{norm}\"")),
-            "blind prompt '{}' collides with datagen templates",
-            input.prompt
+            !templates_raw.contains(&format!("\"{norm}\"")),
+            "a blind prompt collides with a datagen template"
         );
     }
 
