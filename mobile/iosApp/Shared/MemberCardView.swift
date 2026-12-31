@@ -775,27 +775,29 @@ private struct MemberTile: View {
     }
 
     private var document: some View {
-        VStack(spacing: 0) {
+        let foot: CGFloat = flat ? 0 : 10 * k
+        let page = UnevenRoundedRectangle(
+            topLeadingRadius: 10 * k, bottomLeadingRadius: foot, bottomTrailingRadius: foot, topTrailingRadius: 10 * k
+        )
+        return VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                RoundedRectangle(cornerRadius: 10 * k).fill(flat ? paint.panel : .white)
+                page.fill(flat ? paint.panel : .white)
                 if let picture = card.picture, has(picture) {
                     image(picture, alignment: .top)
                 } else {
                     blankPage
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 10 * k))
+            .clipShape(page)
             .overlay {
-                if card.quiet, !flat {
-                    RoundedRectangle(cornerRadius: 10 * k).stroke(paint.panel, lineWidth: 1.5 * k)
-                }
+                if card.quiet, !flat { page.stroke(paint.panel, lineWidth: 1.5 * k) }
             }
-            .padding(inset(18, 20, -10, 20))
+            .padding(inset(18, 20, 0, 20)).padding(.bottom, -foot)
             .accessibilityHidden(true)
             words(card.label, 15, lines: 2)
                 .padding(inset(11, 16, 12, 16))
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(flat ? AnyShapeStyle(.regularMaterial) : AnyShapeStyle(paint.panel))
+                .background(paint.panel)
         }
     }
 
