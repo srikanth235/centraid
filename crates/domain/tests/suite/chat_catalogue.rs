@@ -29,6 +29,9 @@ fn columns(connection: &Connection, table: &str) -> BTreeSet<String> {
 /// The words a CHECK list or a lookup table allows for `table.column`.
 fn allowed(connection: &Connection, table: &str, column: &str) -> Option<BTreeSet<String>> {
     let lookup = match (table, column) {
+        ("rule", "match_mode") => {
+            Some("SELECT code FROM vocab WHERE domain = 'rule_match_mode'".to_owned())
+        }
         ("account", "type") => {
             Some("SELECT code FROM vocab WHERE domain = 'account_type'".to_owned())
         }
@@ -423,5 +426,44 @@ fn file_search_words_are_editable_only_when_the_whole_text_document_is_present()
         let doc = &detail.rows[0];
         assert_eq!(doc.search_text.as_deref(), Some(words));
         assert_eq!(doc.editable_body(), body, "{media}");
+    }
+}
+
+#[test]
+fn every_read_operation_declares_a_source_and_an_executable_shape() {
+    use centraid_domain::chat::{self, ColumnSource, ReadScope};
+    let world = World::new("chat-read-sources");
+    let conn = connection(&world);
+    for table in chat::kinds().iter().filter_map(|kind| kind.table.as_ref()) {
+        if let ReadScope::Search(kinds) = &table.scope {
+            assert!(!kinds.is_empty());
+            for key in kinds {
+                assert!(
+                    *key == "place" || CHAT_KINDS.iter().any(|k| k.id == *key && k.app != "locker")
+                );
+            }
+        }
+        for column in &table.columns {
+            match column.source {
+                ColumnSource::Stored((source, name)) => {
+                    assert!(
+                        columns(&conn, source).contains(name),
+                        "{}.{} references {source}.{name}",
+                        table.name,
+                        column.name
+                    );
+                }
+                ColumnSource::Computed(name) => assert!(!name.trim().is_empty()),
+            }
+            for group in column.groups {
+                assert!(table.supports(Some(group.op), group.field, None, None));
+                assert!(table.supports(
+                    Some(group.op),
+                    group.field,
+                    Some(&column.name),
+                    Some(group.order())
+                ));
+            }
+        }
     }
 }

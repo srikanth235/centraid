@@ -2,7 +2,10 @@ mod columns;
 pub mod query;
 pub mod related;
 
-pub use columns::{ColType, ColumnDef, TableDef, table_from_kind, vault_search_table};
+pub use columns::{
+    ColType, ColumnDef, ColumnSource, FilterOps, Group, OrderKey, ReadScope, TableDef,
+    table_from_kind, vault_search_table,
+};
 
 /// A table and a column: where a value is read from.
 pub type Source = (&'static str, &'static str);
@@ -175,6 +178,13 @@ pub const KINDS: &[View] = &[
                 unit: None,
                 values: &[],
             },
+            ViewField {
+                name: "location",
+                kind: "text",
+                source: ("event", "location"),
+                unit: None,
+                values: &[],
+            },
         ],
         links: &[ViewLink {
             kind: "person",
@@ -288,6 +298,13 @@ pub const KINDS: &[View] = &[
                 name: "starred",
                 kind: "bool",
                 source: ("entity", "starred_at"),
+                unit: None,
+                values: &[],
+            },
+            ViewField {
+                name: "mood",
+                kind: "text",
+                source: ("note", "mood"),
                 unit: None,
                 values: &[],
             },
@@ -567,6 +584,13 @@ pub const KINDS: &[View] = &[
                 unit: None,
                 values: &crate::lookups::TXN_INPUT_STATUS,
             },
+            ViewField {
+                name: "memo",
+                kind: "text",
+                source: ("txn", "memo"),
+                unit: None,
+                values: &[],
+            },
         ],
         links: &[],
         trash: false,
@@ -800,6 +824,34 @@ pub const KINDS: &[View] = &[
                 name: "position",
                 kind: "number",
                 source: ("rule", "position"),
+                unit: None,
+                values: &[],
+            },
+            ViewField {
+                name: "match_mode",
+                kind: "enum",
+                source: ("rule", "match_mode"),
+                unit: None,
+                values: &crate::lookups::RuleMatchMode::CODES,
+            },
+            ViewField {
+                name: "enabled",
+                kind: "bool",
+                source: ("rule", "enabled"),
+                unit: None,
+                values: &[],
+            },
+            ViewField {
+                name: "display_name",
+                kind: "text",
+                source: ("rule", "display_name"),
+                unit: None,
+                values: &[],
+            },
+            ViewField {
+                name: "account_id",
+                kind: "text",
+                source: ("rule", "account_id"),
                 unit: None,
                 values: &[],
             },

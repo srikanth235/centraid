@@ -9,7 +9,7 @@ use centraid_assist::result::{CARD_CAP, Card};
 use centraid_assist::state::{SessionState, WORKING_SET_ID_CAP, WorkingSet};
 use centraid_assist::turn::QueryResult;
 use centraid_domain::apps::{calendar, docs, entity, health, money, reminders};
-use centraid_domain::chat::ChatKind;
+use centraid_domain::chat::{ChatKind, OrderKey};
 use centraid_domain::chat_query::{self as compile, Aggregate, AggregateShape, Bind};
 use centraid_domain::chat_related::{Covers, related_to};
 use centraid_domain::read::{Args, Read, door::run_on};
@@ -383,23 +383,71 @@ fn apply_default_money_currency(conn: &Connection, kind: &ChatKind, pred: &mut P
     }
 }
 
-fn parse_sort(q: &ReadPlan) -> Option<compile::Sort> {
-    q.sort.as_deref().and_then(|s| match s {
-        "newest" => Some(compile::Sort::NewestFirst),
-        "oldest" => Some(compile::Sort::OldestFirst),
-        "amount_desc" => Some(compile::Sort::AmountDesc),
-        "amount_asc" => Some(compile::Sort::AmountAsc),
-        "value_desc" => Some(compile::Sort::ValueDesc),
-        "value_asc" => Some(compile::Sort::ValueAsc),
-        "moving_s_desc" => Some(compile::Sort::MovingDesc),
-        "moving_s_asc" => Some(compile::Sort::MovingAsc),
-        "distance_m_desc" => Some(compile::Sort::DistanceDesc),
-        "distance_m_asc" => Some(compile::Sort::DistanceAsc),
-        "due_asc" => Some(compile::Sort::DueAsc),
-        "due_desc" => Some(compile::Sort::DueDesc),
-        "priority" => Some(compile::Sort::PriorityFirst),
-        _ => None,
-    })
+fn validate_order(q: &ReadPlan, kind: &ChatKind) -> Result<Option<compile::Sort>, String> {
+    let table = centraid_assist::schema::AssistSchema::compiled()
+        .table(kind.id)
+        .ok_or("That view is unavailable.")?;
+    let order = q
+        .sort
+        .as_deref()
+        .map(|sort| {
+            let (key, direction) = sort.rsplit_once('_').ok_or("Unknown order.")?;
+            let descending = match direction {
+                "asc" => false,
+                "desc" => true,
+                _ => return Err("Unknown order direction."),
+            };
+            Ok((key, descending))
+        })
+        .transpose()?;
+    if !table.supports(
+        q.aggregate.as_deref(),
+        q.agg_field.as_deref(),
+        q.group_by.as_deref(),
+        order.map(|(key, _)| key),
+    ) || q
+        .limit
+        .is_some_and(|n| !(1..=50).contains(&n) || (q.aggregate.is_some() && q.group_by.is_none()))
+    {
+        return Err("I can’t run that grouping, calculation or sort on these records.".into());
+    }
+    if let Some((name, descending)) = order
+        && q.group_by.is_none()
+    {
+        let key = table
+            .column(name)
+            .and_then(|c| c.order)
+            .ok_or("Unknown order.")?;
+        return Ok(Some(compile::Sort::By { key, descending }));
+    }
+    Ok(None)
+}
+
+const CHOOSE_CURRENCY: &str = "Choose one currency or account to compare amounts.";
+
+fn check_amount_order(
+    conn: &Connection,
+    q: &ReadPlan,
+    matched: &compile::Matched,
+) -> Result<(), String> {
+    if q.group_by.is_none()
+        && matches!(matched.kind().id, "transaction" | "account")
+        && (matches!(
+            q.sort.as_deref(),
+            Some("amount_asc" | "amount_desc" | "opening_asc" | "opening_desc")
+        ) || matches!(q.aggregate.as_deref(), Some("min" | "max")))
+    {
+        let check = matched.mixed_currencies().map_err(|e| e.0)?;
+        let mixed: bool = conn
+            .query_row(&check.sql, params_from_iter(values(&check.binds)), |r| {
+                r.get(0)
+            })
+            .map_err(|e| e.to_string())?;
+        if mixed {
+            return Err(CHOOSE_CURRENCY.into());
+        }
+    }
+    Ok(())
 }
 
 fn value_to_minor(v: &Value) -> Option<i64> {
@@ -408,23 +456,6 @@ fn value_to_minor(v: &Value) -> Option<i64> {
         Value::Real(x) => Some(x.round() as i64),
         _ => None,
     }
-}
-
-fn is_ranked_sort(sort: compile::Sort) -> bool {
-    matches!(
-        sort,
-        compile::Sort::AmountDesc
-            | compile::Sort::AmountAsc
-            | compile::Sort::ValueDesc
-            | compile::Sort::ValueAsc
-            | compile::Sort::MovingDesc
-            | compile::Sort::MovingAsc
-            | compile::Sort::DistanceDesc
-            | compile::Sort::DistanceAsc
-            | compile::Sort::DueAsc
-            | compile::Sort::DueDesc
-            | compile::Sort::PriorityFirst
-    )
 }
 
 fn format_money_minor(minor: i64, code: &str, abs_outflow: bool) -> String {
@@ -893,10 +924,7 @@ fn event_aggregate(
     said: Option<&super::said::Said>,
 ) -> Result<Option<(String, Option<Card>)>, String> {
     if op == "count" && q.group_by.as_deref() == Some("day") {
-        let ascending = matches!(
-            q.sort.as_deref(),
-            Some("count_asc" | "value_asc" | "oldest")
-        );
+        let ascending = q.sort.as_deref() == Some("count_asc");
         let lim = q.limit.map_or(20, |n| (n as usize).clamp(1, 50));
         let mut days: BTreeMap<&str, usize> = BTreeMap::new();
         for row in &listing.every {
@@ -985,6 +1013,10 @@ fn eval_binding_tx(
 ) -> Result<Option<(Quantity, String)>, String> {
     let (mut pred, _base) = prepare(q, state, tz)?;
     let kind = catalog(&pred.kind)?;
+    validate_order(q, kind)?;
+    if q.group_by.is_some() {
+        return Err("A formula needs one result.".into());
+    }
     apply_reconnect_filter(conn, kind, &mut pred, tz, now_ms)?;
     apply_default_money_currency(conn, kind, &mut pred);
     if kind.id == "budget"
@@ -1006,6 +1038,7 @@ fn eval_binding_tx(
         matched = wider.matched;
         note = wider.note;
     }
+    check_amount_order(conn, q, &matched)?;
     let bound = match listing.filter(|_| kind.id == "event") {
         Some(listing) => bound_events(conn, q, select_col, &listing, tz, now_ms)?,
         None => bound_value(conn, q, select_col, &pred, &matched, tz, now_ms)?,
@@ -1039,26 +1072,35 @@ fn bound_events(
         }
         return Ok(
             event_aggregate(conn, &asked, op, listing, said.as_ref())?.and_then(|(text, _)| {
-                let minutes: i64 = match op {
-                    "sum" => listing.every.iter().filter_map(|r| r.minutes).sum(),
-                    "max" => listing.every.iter().filter_map(|r| r.minutes).max()?,
-                    "min" => listing.every.iter().filter_map(|r| r.minutes).min()?,
+                let mut times = listing.every.iter().filter_map(|r| r.minutes).peekable();
+                times.peek()?;
+                let minutes = match op {
+                    "sum" => Decimal::from_i64(times.sum()),
+                    "avg" => {
+                        Decimal::from_f64(times.clone().sum::<i64>() as f64 / times.count() as f64)?
+                    }
+                    "max" => Decimal::from_i64(times.max()?),
+                    "min" => Decimal::from_i64(times.min()?),
                     _ => return None,
                 };
-                Some((
-                    quantity_from_unit(Decimal::from_i64(minutes), Some("min")),
-                    text,
-                ))
+                Some((quantity_from_unit(minutes, Some("min")), text))
             }),
         );
     }
     if select_col != Some("starts") {
         return Ok(None);
     }
-    let row = if parse_sort(q) == Some(compile::Sort::NewestFirst) {
-        listing.rows.last()
-    } else {
-        listing.rows.first()
+    let row = match q.sort.as_deref() {
+        Some("title_asc") => listing
+            .rows
+            .iter()
+            .min_by_key(|row| (row.title.to_ascii_lowercase(), &row.key)),
+        Some("title_desc") => listing
+            .rows
+            .iter()
+            .max_by_key(|row| (row.title.to_ascii_lowercase(), &row.key)),
+        Some("starts_desc") => listing.rows.last(),
+        _ => listing.rows.first(),
     };
     Ok(row.and_then(|row| {
         let starts = starts_of(&row.facts);
@@ -1197,18 +1239,14 @@ fn bound_value(
     let Some(col) = select_col else {
         return Ok(None);
     };
-    let sort = parse_sort(q).unwrap_or_else(|| {
+    let sort = validate_order(q, kind)?.unwrap_or_else(|| {
         if matched.prefers_oldest_first() {
             compile::Sort::OldestFirst
         } else {
             compile::Sort::NewestFirst
         }
     });
-    let page = if is_ranked_sort(sort) {
-        matched.ranked(sort, 1).map_err(|e| e.0)?
-    } else {
-        matched.page(None, sort, 1).map_err(|e| e.0)?
-    };
+    let page = matched.page(None, sort, 1).map_err(|e| e.0)?;
     let row = conn
         .prepare_cached(&page.sql)
         .map_err(|e| e.to_string())?
@@ -1689,6 +1727,20 @@ fn query_rows(
 ) -> Result<QueryResult, String> {
     let (mut pred, base) = prepare(q, state, tz)?;
     let kind = catalog(&pred.kind)?;
+    let mut continuation;
+    let q = if q.kind == "page"
+        && let Some(saved) = base
+    {
+        if q.sort.is_some() || q.group_by.is_some() || q.aggregate.is_some() {
+            return Err("A page must keep the original query order.".into());
+        }
+        continuation = q.clone();
+        continuation.sort = (!saved.sort.is_empty()).then(|| saved.sort.clone());
+        &continuation
+    } else {
+        q
+    };
+    let sort_override = validate_order(q, kind)?;
     apply_reconnect_filter(conn, kind, &mut pred, tz, now_ms)?;
     apply_default_money_currency(conn, kind, &mut pred);
     if kind.id == "budget" {
@@ -1719,25 +1771,15 @@ fn query_rows(
     };
     if kind.id == "account"
         && (!virtual_account_filters.is_empty()
-            || matches!(q.sort.as_deref(), Some("balance_asc" | "balance_desc")))
+            || matches!(q.agg_field.as_deref(), Some("opening" | "balance"))
+            || matches!(
+                q.sort.as_deref(),
+                Some("balance_asc" | "balance_desc" | "opening_asc" | "opening_desc")
+            ))
     {
         let matched = compile::matched(&pred.compiled(now_ms)?).map_err(|e| e.0)?;
-        return execute_account_computed_query(conn, &matched, q, &virtual_account_filters, &pred);
-    }
-    if kind.id == "event"
-        && q.sort.as_deref() == Some("upcoming")
-        && !pred.fields.iter().any(|f| f.name == "upcoming")
-    {
-        let zone =
-            centraid_vault::time::zone::FireZone::named(if tz.is_empty() { "UTC" } else { tz })
-                .or_else(|_| centraid_vault::time::zone::FireZone::named("UTC"))
-                .map_err(|e| e.to_string())?;
-        let now_wall = centraid_domain::civil::civil_minute(zone.zoned_parts(now_ms));
-        pred.fields.push(Filter {
-            name: "upcoming".to_owned(),
-            value: now_wall,
-            zone: tz.to_owned(),
-        });
+        pred.fields.extend(virtual_account_filters);
+        return execute_account_computed_query(conn, &matched, q, &pred, base, sort_override);
     }
     let mut found = find(conn, pred.clone(), tz, now_ms)?;
     let mut total = found.total;
@@ -1745,7 +1787,7 @@ fn query_rows(
         handle: String::new(),
         kind: kind.id.into(),
         predicate: serde_json::to_string(&found.pred).map_err(|e| e.to_string())?,
-        sort: "updated_at DESC, id DESC".into(),
+        sort: q.sort.clone().unwrap_or_default(),
         total_count: total,
         cursor: None,
         entity_ids: Vec::new(),
@@ -1781,6 +1823,7 @@ fn query_rows(
         empty_filter_summary = None;
     }
     let matched = found.matched;
+    check_amount_order(conn, q, &matched)?;
     let listing = found.listing;
     let with_note = |summary: String| match &widened_note {
         Some(note) => format!("{summary}\n{note}"),
@@ -1811,20 +1854,7 @@ fn query_rows(
                 summary: Some(summary),
             });
         }
-        if kind.id == "account" && op != "count" {
-            let (summary, cards) = aggregate_account_balances(conn, &matched, op)?;
-            let mut current = base.cloned().unwrap_or(set);
-            current.total_count = total;
-            return Ok(QueryResult {
-                working_set: current,
-                cards,
-                has_more: false,
-                next_page_count: None,
-                summary: Some(summary),
-            });
-        }
         if let Some(group_col) = q.group_by.as_deref()
-            && matches!(group_col, "category_id" | "account_id" | "title" | "month")
             && kind.id == "transaction"
             && op == "sum"
         {
@@ -1872,7 +1902,6 @@ fn query_rows(
             });
         }
         if let Some(group_col) = q.group_by.as_deref()
-            && matches!(group_col, "category_id" | "account_id" | "title" | "month")
             && kind.id == "transaction"
             && op == "count"
         {
@@ -1915,10 +1944,7 @@ fn query_rows(
             && kind.id == "event"
             && op == "count"
         {
-            let ascending = matches!(
-                q.sort.as_deref(),
-                Some("count_asc" | "value_asc" | "oldest")
-            );
+            let ascending = q.sort.as_deref() == Some("count_asc");
             let lim = q.limit.map_or(20, |n| (n as usize).clamp(1, 50));
             let compiled = matched
                 .grouped_event_count(ascending, lim)
@@ -1953,6 +1979,44 @@ fn query_rows(
                 next_page_count: None,
                 summary: Some(summary),
             });
+        }
+        if kind.id == "task" && op == "count" && q.group_by.as_deref() == Some("status") {
+            let counts = matched.task_status_counts().map_err(|e| e.0)?;
+            let mut stmt = conn
+                .prepare_cached(&counts.sql)
+                .map_err(|e| e.to_string())?;
+            let mut groups = stmt
+                .query_map(params_from_iter(values(&counts.binds)), |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                })
+                .map_err(|e| e.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?;
+            let ascending = q.sort.as_deref() == Some("count_asc");
+            groups.sort_by(|(a, x), (b, y)| {
+                let order = if ascending { x.cmp(y) } else { y.cmp(x) };
+                order.then_with(|| a.cmp(b))
+            });
+            let lines = groups
+                .into_iter()
+                .take(q.limit.unwrap_or(50) as usize)
+                .map(|(status, count)| format!("{status}: {count}"))
+                .collect::<Vec<_>>();
+            let summary = if lines.is_empty() {
+                "No reminders found.".to_owned()
+            } else {
+                lines.join("\n")
+            };
+            return Ok(QueryResult {
+                working_set: set,
+                cards: Vec::new(),
+                has_more: false,
+                next_page_count: None,
+                summary: Some(with_note(summary)),
+            });
+        }
+        if q.group_by.is_some() {
+            return Err("I can’t group these records that way.".into());
         }
         let field_name = q.agg_field.clone();
         let metric_unit = metric_unit_for(&pred);
@@ -2005,6 +2069,54 @@ fn query_rows(
         set.handle.clone_from(&set0.handle);
         set.cursor.clone_from(&set0.cursor);
     }
+    let (after, back, limit) = page_request(q, base)?;
+    let said = super::said::Said::new(tz, twelve, now_ms);
+    let slice = PageSlice {
+        after: after.as_ref(),
+        back,
+        limit,
+        sort_override,
+        marks_free_time: q.marks_free_time,
+    };
+    let (mut cards, mut has_more, mut next_page_count) = match listing
+        .as_ref()
+        .filter(|_| kind.id != "task" || sort_override.is_none())
+    {
+        Some(listing) => listed_page_cards(kind, listing, &mut set, slice, said.as_ref())?,
+        None => {
+            let mut page = fetch_page_cards(conn, &matched, kind, &mut set, slice, said.as_ref())?;
+            match kind.id {
+                "event" => place_repeating(conn, &mut page.0, tz, now_ms, said.as_ref())?,
+                "account" => show_balances(conn, &mut page.0)?,
+                _ => {}
+            }
+            page
+        }
+    };
+    match kind.id {
+        "event" => show_event_guests(conn, &mut cards)?,
+        "document" => show_document_folders(conn, &mut cards)?,
+        "budget" => show_budget_headroom(conn, &mut cards)?,
+        _ => {}
+    }
+    if q.limit.is_some() {
+        has_more = false;
+        next_page_count = None;
+    }
+    Ok(QueryResult {
+        working_set: set,
+        cards,
+        has_more,
+        next_page_count,
+        summary: empty_filter_summary.or(widened_note),
+    })
+}
+
+fn page_request(
+    q: &ReadPlan,
+    base: Option<&WorkingSet>,
+) -> Result<(Option<compile::Boundary>, bool, usize), String> {
+    let paging = q.kind == "page";
     let direction = q
         .filters
         .get("dir")
@@ -2016,7 +2128,6 @@ fn query_rows(
     }
     let back = paging && direction == "prev";
     let explicit_limit = q.limit.map(|n| (n as usize).clamp(1, 20));
-    let sort_override = parse_sort(q);
     let limit = if let Some(lim) = explicit_limit {
         lim
     } else if paging {
@@ -2041,53 +2152,7 @@ fn query_rows(
         }
         None => None,
     };
-    let said = super::said::Said::new(tz, twelve, now_ms);
-    if kind.id == "person" && q.sort.as_deref() == Some("birthday_asc") {
-        let cards = upcoming_birthdays(conn, limit, said.as_ref())?;
-        return Ok(QueryResult {
-            working_set: set,
-            cards,
-            has_more: false,
-            next_page_count: None,
-            summary: empty_filter_summary.or(widened_note),
-        });
-    }
-    let slice = PageSlice {
-        after: after.as_ref(),
-        back,
-        limit,
-        sort_override,
-        marks_free_time: q.marks_free_time,
-    };
-    let (mut cards, mut has_more, mut next_page_count) = match &listing {
-        Some(listing) => listed_page_cards(kind, listing, &mut set, slice, said.as_ref())?,
-        None => {
-            let mut page = fetch_page_cards(conn, &matched, kind, &mut set, slice, said.as_ref())?;
-            match kind.id {
-                "event" => place_repeating(conn, &mut page.0, tz, now_ms, said.as_ref())?,
-                "account" => show_balances(conn, &mut page.0)?,
-                _ => {}
-            }
-            page
-        }
-    };
-    match kind.id {
-        "event" => show_event_guests(conn, &mut cards)?,
-        "document" => show_document_folders(conn, &mut cards)?,
-        "budget" => show_budget_headroom(conn, &mut cards)?,
-        _ => {}
-    }
-    if explicit_limit.is_some() {
-        has_more = false;
-        next_page_count = None;
-    }
-    Ok(QueryResult {
-        working_set: set,
-        cards,
-        has_more,
-        next_page_count,
-        summary: empty_filter_summary.or(widened_note),
-    })
+    Ok((after, back, limit))
 }
 
 struct PageSlice<'a> {
@@ -2185,21 +2250,45 @@ fn listed_page_cards(
         set.entity_ids = listing.ids();
         set.entity_ids.truncate(ROW_CAP);
     }
-    let descending = kind.id == "event" && sort_override == Some(compile::Sort::NewestFirst);
+    let descending = matches!(
+        sort_override,
+        Some(compile::Sort::By {
+            descending: true,
+            ..
+        })
+    );
+    let by_title = matches!(
+        sort_override,
+        Some(compile::Sort::By {
+            key: OrderKey::Title,
+            ..
+        })
+    );
     let mut ordered: Vec<&listing::Row> = listing.rows.iter().collect();
-    if descending != back {
+    if by_title {
+        if listing.capped {
+            return Err("Choose a shorter date range to sort all matching events.".into());
+        }
+        ordered.sort_by_cached_key(|row| (row.title.to_ascii_lowercase(), &row.key));
+    }
+    let reversed = descending != back;
+    if reversed {
         ordered.reverse();
     }
     if let Some(after) = after {
-        let compile::Stamp::Int(order) = after.stamp else {
-            return Err("Invalid saved cursor".to_owned());
-        };
-        let reversed = descending != back;
-        ordered.retain(|row| {
-            let at = (row.order, row.key.as_slice());
-            let mark = (order, after.key.as_slice());
-            if reversed { at < mark } else { at > mark }
-        });
+        match (&after.stamp, by_title) {
+            (compile::Stamp::Text(title), true) => ordered.retain(|row| {
+                let at = (row.title.to_ascii_lowercase(), &row.key);
+                let mark = (title.clone(), &after.key);
+                if reversed { at < mark } else { at > mark }
+            }),
+            (compile::Stamp::Int(order), false) => ordered.retain(|row| {
+                let at = (row.order, &row.key);
+                let mark = (*order, &after.key);
+                if reversed { at < mark } else { at > mark }
+            }),
+            _ => return Err("Invalid saved cursor".to_owned()),
+        }
     }
     let next_page_count = (!back).then_some(ordered.len().saturating_sub(limit).min(CARD_CAP));
     let extra = ordered.len() > limit;
@@ -2210,7 +2299,11 @@ fn listed_page_cards(
             let mut found = hit(
                 kind,
                 &row.key,
-                compile::Stamp::Int(row.order),
+                if by_title {
+                    compile::Stamp::Text(row.title.to_ascii_lowercase())
+                } else {
+                    compile::Stamp::Int(row.order)
+                },
                 &row.title,
                 row.facts.clone(),
                 said,
@@ -2272,33 +2365,35 @@ fn fetch_page_cards(
             .map_err(|e| e.to_string())?;
         set.entity_ids = rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
     }
-    let sort = if let Some(s) = sort_override {
-        s
-    } else if matched.prefers_oldest_first() {
-        if back {
-            compile::Sort::NewestFirst
-        } else {
+    let sort = sort_override.unwrap_or_else(|| {
+        if matched.prefers_oldest_first() {
             compile::Sort::OldestFirst
+        } else {
+            compile::Sort::NewestFirst
         }
-    } else if back {
-        compile::Sort::OldestFirst
-    } else {
-        compile::Sort::NewestFirst
-    };
-    let page = if is_ranked_sort(sort) {
-        matched.ranked(sort, limit).map_err(|e| e.0)?
-    } else {
-        matched
-            .page(after, sort, limit + CARD_CAP)
-            .map_err(|e| e.0)?
-    };
+    });
+    let page = matched
+        .ordered_page(
+            after,
+            sort,
+            back,
+            limit + CARD_CAP,
+            said.and_then(|s| s.today.get(5..10)),
+        )
+        .map_err(|e| e.0)?;
     let mut stmt = conn.prepare_cached(&page.sql).map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(params_from_iter(values(&page.binds)), |row| {
             let id: Vec<u8> = row.get(0)?;
             let stamp = match row.get::<_, Value>(1)? {
                 Value::Integer(i) => compile::Stamp::Int(i),
+                Value::Text(text) if row.as_ref().column_count() == 5 => compile::Stamp::Title {
+                    text,
+                    created: row.get(4)?,
+                },
                 Value::Text(t) => compile::Stamp::Text(t),
+                Value::Real(x) => compile::Stamp::Real(x),
+                Value::Null => compile::Stamp::Missing,
                 _ => return Err(centraid_vault::rusqlite::Error::InvalidQuery),
             };
             let raw_title: String = row.get(2)?;
@@ -2478,7 +2573,16 @@ pub(super) fn full_record_text(
             &centraid_domain::apps::notes::BY_ID,
             &Args::new().text("id", id),
         )?
-        .map(|n| bounded_text(&strip_wiki_links(&n.body), 4000))),
+        .map(|n| {
+            let mut text = strip_wiki_links(&n.body);
+            if let Some(mood) = n.mood {
+                text.push_str(&format!("\nMood: {mood}"));
+            }
+            bounded_text(&text, 4000)
+        })),
+        "transaction" => Ok(one(conn, &money::TXN_BY_ID, &Args::new().text("id", id))?
+            .and_then(|txn| txn.memo)
+            .map(|memo| bounded_text(&memo, 4000))),
         "document" => Ok(one(
             conn,
             &centraid_domain::apps::docs::BY_ID,
@@ -2766,75 +2870,6 @@ fn unknown_taxonomy_summary(conn: &Connection, kind_id: &str, pred: &Predicate) 
         return Some(msg);
     }
     None
-}
-
-fn aggregate_account_balances(
-    conn: &Connection,
-    matched: &compile::Matched,
-    op: &str,
-) -> Result<(String, Vec<Card>), String> {
-    let Some(ids_q) = matched.ids(WORKING_SET_ID_CAP) else {
-        return Ok(("No matching accounts.".to_owned(), Vec::new()));
-    };
-    let mut stmt = conn.prepare_cached(&ids_q.sql).map_err(|e| e.to_string())?;
-    let raw_ids: Vec<[u8; 16]> = stmt
-        .query_map(params_from_iter(values(&ids_q.binds)), |r| {
-            r.get::<_, [u8; 16]>(0)
-        })
-        .map_err(|e| e.to_string())?
-        .collect::<Result<_, _>>()
-        .map_err(|e| e.to_string())?;
-
-    let mut entries = Vec::new();
-    for raw_id in raw_ids {
-        let Ok(id_str) = centraid_vault::id::format_id_bytes(&raw_id) else {
-            continue;
-        };
-        let Some(acc) = one(
-            conn,
-            &centraid_domain::apps::money::ACCOUNT_BY_ID,
-            &Args::new().text("id", &id_str),
-        )?
-        else {
-            continue;
-        };
-        let balance = account_balance(conn, &acc)?;
-        let formatted = format_money_minor(balance, &acc.currency, false);
-        let card = trusted_card(conn, None, "account", &acc.id)?
-            .unwrap_or_else(|| Card::new("money", "account", &acc.id, &acc.title))
-            .meta(formatted.clone());
-        entries.push((acc, balance, formatted, card));
-    }
-    if entries.is_empty() {
-        return Ok(("No matching accounts.".to_owned(), Vec::new()));
-    }
-    match op {
-        "min" | "max" => {
-            let best = if op == "min" {
-                entries.into_iter().min_by_key(|(_, b, _, _)| *b)
-            } else {
-                entries.into_iter().max_by_key(|(_, b, _, _)| *b)
-            };
-            let Some((acc, _, formatted, card)) = best else {
-                return Ok(("No matching accounts.".to_owned(), Vec::new()));
-            };
-            Ok((format!("{} ({formatted})", acc.title), vec![card]))
-        }
-        _ => {
-            let mut totals: BTreeMap<String, (i64, i64)> = BTreeMap::new();
-            let mut cards = Vec::new();
-            for (acc, bal, _, card) in entries {
-                let entry = totals.entry(acc.currency).or_default();
-                entry.0 = entry.0.saturating_add(bal);
-                entry.1 += 1;
-                if cards.len() < CARD_CAP {
-                    cards.push(card);
-                }
-            }
-            let summary = sum_per_currency(totals, op == "avg", false);
-            Ok((summary, cards))
-        }
-    }
 }
 
 /// The opening balance plus everything posted since.
@@ -3216,7 +3251,7 @@ fn budget_entries(
     resolve_category_filters(conn, pred);
     let mut stored = pred.clone();
     stored.fields.retain(|f| !computed_budget_filter(f));
-    let matched = compile::matched(&stored.compiled()?).map_err(|e| e.0)?;
+    let matched = compile::matched(&stored.compiled(now_ms)?).map_err(|e| e.0)?;
     let page = matched
         .page(None, compile::Sort::NewestFirst, WORKING_SET_ID_CAP + 1)
         .map_err(|e| e.0)?;
@@ -3465,28 +3500,24 @@ fn execute_account_computed_query(
     conn: &Connection,
     matched: &compile::Matched,
     q: &ReadPlan,
-    virtual_filters: &[Filter],
     pred: &Predicate,
+    base: Option<&WorkingSet>,
+    order: Option<compile::Sort>,
 ) -> Result<QueryResult, String> {
-    let Some(ids_q) = matched.ids(WORKING_SET_ID_CAP) else {
-        return Ok(QueryResult {
-            working_set: WorkingSet {
-                handle: String::new(),
-                kind: "account".into(),
-                predicate: serde_json::to_string(pred).map_err(|e| e.to_string())?,
-                sort: q
-                    .sort
-                    .clone()
-                    .unwrap_or_else(|| "updated_at DESC, id DESC".into()),
-                total_count: 0,
-                cursor: None,
-                entity_ids: Vec::new(),
-            },
-            cards: Vec::new(),
-            has_more: false,
-            next_page_count: None,
-            summary: Some("No matching accounts.".to_owned()),
-        });
+    let by_amount = matches!(
+        q.sort.as_deref(),
+        Some("balance_asc" | "balance_desc" | "opening_asc" | "opening_desc")
+    );
+    let opening = q.agg_field.as_deref() == Some("opening")
+        || matches!(q.sort.as_deref(), Some("opening_asc" | "opening_desc"));
+    let ids_q = if let Some(order) = order.filter(|_| !by_amount) {
+        matched
+            .ordered_page(None, order, false, WORKING_SET_ID_CAP + 1, None)
+            .map_err(|e| e.0)?
+    } else {
+        matched
+            .ids(WORKING_SET_ID_CAP + 1)
+            .ok_or("Accounts require an id.")?
     };
     let mut stmt = conn.prepare_cached(&ids_q.sql).map_err(|e| e.to_string())?;
     let raw_ids: Vec<[u8; 16]> = stmt
@@ -3497,23 +3528,27 @@ fn execute_account_computed_query(
         .collect::<Result<_, _>>()
         .map_err(|e| e.to_string())?;
 
+    if raw_ids.len() > WORKING_SET_ID_CAP {
+        return Err("Choose fewer accounts to compare balances.".into());
+    }
     let mut entries = Vec::new();
+    let filters: Vec<_> = pred
+        .fields
+        .iter()
+        .filter(|f| is_virtual_account_filter(&f.name))
+        .collect();
     for raw_id in raw_ids {
-        let Ok(id_str) = centraid_vault::id::format_id_bytes(&raw_id) else {
-            continue;
-        };
-        let Some(acc) = one(
+        let id_str = centraid_vault::id::format_id_bytes(&raw_id).map_err(|e| e.to_string())?;
+        let acc = one(
             conn,
-            &centraid_domain::apps::money::ACCOUNT_BY_ID,
+            &money::ACCOUNT_BY_ID,
             &Args::new().text("id", &id_str),
         )?
-        else {
-            continue;
-        };
-        let bal = account_balance(conn, &acc)?;
+        .ok_or("Account no longer available.")?;
+        let balance = account_balance(conn, &acc)?;
         let mut keep = true;
-        for f in virtual_filters {
-            if !match_signed_minor_filter(bal, f, &acc.currency)? {
+        for f in &filters {
+            if !match_signed_minor_filter(balance, f, &acc.currency)? {
                 keep = false;
                 break;
             }
@@ -3521,35 +3556,45 @@ fn execute_account_computed_query(
         if !keep {
             continue;
         }
+        let amount = if opening { acc.opening_minor } else { balance };
         let mut card = trusted_card(conn, None, "account", &acc.id)?
             .unwrap_or_else(|| Card::new("money", "account", &acc.id, &acc.title));
         card.said = format!(
             "{}, {}",
-            format_money_minor(bal, &acc.currency, false),
+            format_money_minor(amount, &acc.currency, false),
             acc.account_type.replace('_', " ")
         );
         card.meta.clone_from(&card.said);
-        entries.push((bal, acc, card));
+        entries.push((amount, acc, card, raw_id));
     }
-
-    match q.sort.as_deref() {
-        Some("balance_asc") => entries.sort_by_key(|(b, _, _)| *b),
-        Some("balance_desc") => entries.sort_by_key(|(b, _, _)| std::cmp::Reverse(*b)),
-        _ => {}
+    if (by_amount || matches!(q.aggregate.as_deref(), Some("min" | "max")))
+        && entries
+            .windows(2)
+            .any(|pair| pair[0].1.currency != pair[1].1.currency)
+    {
+        return Err(CHOOSE_CURRENCY.into());
     }
-
+    if by_amount {
+        entries.sort_by_key(|(amount, _, _, id)| (*amount, *id));
+        if matches!(
+            order,
+            Some(compile::Sort::By {
+                descending: true,
+                ..
+            })
+        ) {
+            entries.reverse();
+        }
+    }
     let total = entries.len() as u64;
-    let set = WorkingSet {
-        handle: String::new(),
+    let mut set = WorkingSet {
+        handle: base.map(|s| s.handle.clone()).unwrap_or_default(),
         kind: "account".into(),
         predicate: serde_json::to_string(pred).map_err(|e| e.to_string())?,
-        sort: q
-            .sort
-            .clone()
-            .unwrap_or_else(|| "updated_at DESC, id DESC".into()),
+        sort: q.sort.clone().unwrap_or_default(),
         total_count: total,
         cursor: None,
-        entity_ids: Vec::new(),
+        entity_ids: entries.iter().map(|(_, _, _, id)| *id).collect(),
     };
     if let Some(op) = &q.aggregate {
         if entries.is_empty() {
@@ -3565,12 +3610,12 @@ fn execute_account_computed_query(
             "count" => (format!("{total} accounts"), Vec::new()),
             "min" | "max" => {
                 let best = if op == "min" {
-                    entries.into_iter().min_by_key(|(b, _, _)| *b)
+                    entries.into_iter().min_by_key(|(b, _, _, _)| *b)
                 } else {
-                    entries.into_iter().max_by_key(|(b, _, _)| *b)
+                    entries.into_iter().max_by_key(|(b, _, _, _)| *b)
                 };
                 match best {
-                    Some((b, acc, card)) => {
+                    Some((b, acc, card, _)) => {
                         let fmt = format_money_minor(b, &acc.currency, false);
                         (format!("{} ({fmt})", acc.title), vec![card])
                     }
@@ -3580,7 +3625,7 @@ fn execute_account_computed_query(
             _ => {
                 let mut totals: BTreeMap<String, (i64, i64)> = BTreeMap::new();
                 let mut cards = Vec::new();
-                for (b, acc, card) in entries {
+                for (b, acc, card, _) in entries {
                     let e = totals.entry(acc.currency).or_default();
                     e.0 = e.0.saturating_add(b);
                     e.1 += 1;
@@ -3600,52 +3645,42 @@ fn execute_account_computed_query(
         });
     }
 
-    let lim = q.limit.map_or(CARD_CAP, |n| (n as usize).clamp(1, 20));
-    let cards: Vec<Card> = entries.into_iter().take(lim).map(|(_, _, c)| c).collect();
+    let (after, back, limit) = page_request(q, base)?;
+    let anchor = after
+        .map(|at| {
+            entries
+                .iter()
+                .position(|(_, _, _, id)| id.as_slice() == at.key)
+                .ok_or("Account no longer available.")
+        })
+        .transpose()?;
+    let (start, end) = match anchor {
+        Some(i) if back => (i.saturating_sub(limit), i),
+        _ => {
+            let start = anchor.map_or(0, |i| i + 1);
+            (start, (start + limit).min(entries.len()))
+        }
+    };
+    let remaining = entries.len() - end;
+    let hits: Vec<_> = entries
+        .drain(start..end)
+        .map(|(amount, _, card, id)| Hit {
+            at: Boundary {
+                stamp: compile::Stamp::Int(amount),
+                key: hex::encode(id),
+            },
+            card,
+        })
+        .collect();
+    keep_window(&mut set, &hits)?;
+    let has_more = remaining > 0 && q.limit.is_none();
     Ok(QueryResult {
         working_set: set,
-        cards,
-        has_more: false,
-        next_page_count: None,
+        cards: hits.into_iter().map(|hit| hit.card).collect(),
+        has_more,
+        next_page_count: has_more.then_some(remaining.min(CARD_CAP)),
         summary: None,
     })
-}
-
-fn upcoming_birthdays(
-    conn: &Connection,
-    limit: usize,
-    said: Option<&super::said::Said>,
-) -> Result<Vec<Card>, String> {
-    let today_mmdd = said
-        .and_then(|s| s.today.get(5..10))
-        .unwrap_or("01-01")
-        .to_owned();
-    let q = compile::upcoming_birthdays(&today_mmdd, limit.clamp(1, CARD_CAP));
-    let mut stmt = conn.prepare_cached(&q.sql).map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map(params_from_iter(values(&q.binds)), |r| {
-            Ok((
-                r.get::<_, Vec<u8>>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-            ))
-        })
-        .map_err(|e| e.to_string())?;
-    let mut cards = Vec::new();
-    for row in rows {
-        let (raw_id, title, date, label) = row.map_err(|e| e.to_string())?;
-        let id = centraid_vault::id::format_id_bytes(&raw_id).map_err(|e| e.to_string())?;
-        let pretty = super::said::Said::human_iso_date(&date).unwrap_or_else(|| date.clone());
-        let line = format!("{label}: {pretty}");
-        cards.push(
-            Card::new("people", "person", id, title)
-                .subtitle(line.clone())
-                .said(line.clone())
-                .meta(line),
-        );
-    }
-    Ok(cards)
 }
 
 pub(super) fn trashed_match(
@@ -7184,7 +7219,7 @@ mod tests {
                     exclude: Vec::new(),
                     filters: BTreeMap::new(),
                     aggregate: Some("sum".to_owned()),
-                    agg_field: Some("amount".to_owned()),
+                    agg_field: Some("balance".to_owned()),
                     page: None,
                     ..Default::default()
                 },
@@ -7557,7 +7592,7 @@ mod tests {
             .execute_scoped_query(
                 &ReadPlan {
                     kind: "task".to_owned(),
-                    sort: Some("priority".to_owned()),
+                    sort: Some("priority_asc".to_owned()),
                     limit: Some(3),
                     ..Default::default()
                 },
@@ -7627,7 +7662,7 @@ mod tests {
             .execute_scoped_query(
                 &ReadPlan {
                     kind: "photo".to_owned(),
-                    sort: Some("oldest".to_owned()),
+                    sort: Some("taken_at_asc".to_owned()),
                     limit: Some(1),
                     ..Default::default()
                 },

@@ -299,6 +299,75 @@ mod tests {
     }
 
     #[test]
+    fn the_grammar_and_validator_agree_on_read_operations() {
+        use centraid_assist::parse::{parse_statement, validate_statement};
+
+        let grammar = grammar("steps and transactions");
+        let schema = AssistSchema::compiled();
+        let check = |sql: String, valid: bool| {
+            assert_eq!(gbnf_accepts(&grammar, &sql), valid, "grammar: {sql}");
+            let stmt = parse_statement(&sql).unwrap_or_else(|e| panic!("{sql}: {e}"));
+            assert_eq!(
+                validate_statement(&stmt, schema).is_ok(),
+                valid,
+                "validation: {sql}"
+            );
+        };
+        for table in &schema.tables {
+            let read = |cols: &str| {
+                if table.name == "measurement" {
+                    select_where(cols, &table.name, "metric = 'steps'")
+                } else {
+                    select_cols(cols, &table.name)
+                }
+            };
+            check(read("count(*)"), table.records());
+            for col in &table.columns {
+                for dir in ["ASC", "DESC"] {
+                    check(
+                        format!("{} ORDER BY {} {dir}", read("*"), col.name),
+                        col.order.is_some(),
+                    );
+                }
+                for op in col.reductions {
+                    check(read(&format!("{op}({})", col.name)), true);
+                }
+                for group in col.groups {
+                    let agg = format!("{}({})", group.op, group.field.unwrap_or("*"));
+                    check(format!("{} GROUP BY {}", read(&agg), col.name), true);
+                    let pair = format!("{}, {agg}", col.name);
+                    check(
+                        format!(
+                            "{} GROUP BY {} ORDER BY {} DESC",
+                            read(&pair),
+                            col.name,
+                            group.order()
+                        ),
+                        true,
+                    );
+                }
+            }
+        }
+        for (kind, cols, suffix) in [
+            ("task", "*", " GROUP BY status"),
+            ("task", "sum(due)", ""),
+            ("event", "avg(starts)", ""),
+            ("task", "count(*)", " GROUP BY title"),
+            ("event", "count(*)", " GROUP BY day ORDER BY starts DESC"),
+            (
+                "transaction",
+                "sum(amount)",
+                " GROUP BY category_id ORDER BY count DESC",
+            ),
+            ("rule", "avg(position)", ""),
+            ("measurement", "*", " WHERE ref('Test')"),
+            ("transaction", "*", " WHERE status = 'reconciled'"),
+        ] {
+            check(format!("{}{suffix}", select_cols(cols, kind)), false);
+        }
+    }
+
+    #[test]
     fn a_typed_month_rejects_every_other_month() {
         let locked = grammar("rent paid in august 2025");
         let during = |lit: &str| select_where("*", "transaction", &format!("during('{lit}')"));

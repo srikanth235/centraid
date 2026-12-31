@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use centraid_domain::chat::{ArgumentRule, argument_rule};
+use centraid_domain::chat::{ArgumentRule, FilterOps, argument_rule};
 
 use crate::exec::reference_accepts;
 use crate::ground::VaultMatch;
@@ -242,54 +242,72 @@ pub fn compile_gbnf_with_prev(
         rules.extend(where_rules);
         rules.push(format!("cols-{rid} ::= {sel_cols}"));
 
-        let mut clauses = vec![
-            format!("{sel_prefix} cols-{rid} \" FROM {tid}\""),
-            format!("(\" WHERE \" or-{rid})?"),
-        ];
-
-        let group_cols: Vec<String> = table
+        let sort_cols: Vec<_> = table
             .columns
             .iter()
-            .filter(|c| c.ty.is_groupable())
+            .filter(|c| c.order.is_some())
             .map(|c| gbnf_str(&c.name))
             .collect();
-        if !group_cols.is_empty() {
-            rules.push(format!("group-{rid} ::= {}", group_cols.join(" | ")));
-            clauses.push(format!("(\" GROUP BY \" group-{rid})?"));
-        }
-
-        let sort_cols: Vec<String> = table
-            .columns
-            .iter()
-            .filter(|c| c.ty.is_sortable())
-            .map(|c| gbnf_str(&c.name))
-            .collect();
-        if !sort_cols.is_empty() {
+        let order = if sort_cols.is_empty() {
+            String::new()
+        } else {
             rules.push(format!("order-{rid} ::= {}", sort_cols.join(" | ")));
-            clauses.push(format!(
-                "(\" ORDER BY \" order-{rid} (\" ASC\" | \" DESC\"))?"
-            ));
+            format!(r#" (" ORDER BY " order-{rid} (" ASC" | " DESC"))?"#)
+        };
+        let source = format!(r#"" FROM {tid}" (" WHERE " or-{rid})?"#);
+        let limit = r#" (" LIMIT " limit-lit)?"#;
+        let mut rows = vec![format!(
+            "cols-{rid} {source}{order}{}",
+            if table.records() { limit } else { "" }
+        )];
+        let mut bindings = Vec::new();
+        if table.records() {
+            let aggregates = build_aggregate_rule(table, false);
+            rules.push(format!("agg-{rid} ::= {aggregates}"));
+            rows.push(format!("agg-{rid} {source}"));
+            let bound = build_aggregate_rule(table, true);
+            let bind_rule = if bound == aggregates {
+                format!("agg-{rid}")
+            } else {
+                rules.push(format!("bagg-{rid} ::= {bound}"));
+                format!("bagg-{rid}")
+            };
+            bindings.push(format!("{bind_rule} {source}"));
         }
-        clauses.push("(\" LIMIT \" limit-lit)?".to_owned());
-
-        let rname = format!("select-{rid}");
-        rules.push(format!("{rname} ::= {}", clauses.join(" ")));
-        table_select_alts.push(rname);
-
-        if let Some(bind_cols) = build_bind_cols_rule(table) {
-            rules.push(format!("bcols-{rid} ::= {bind_cols}"));
-            let mut bclauses = vec![
-                format!("{sel_prefix} bcols-{rid} \" FROM {tid}\""),
-                format!("(\" WHERE \" or-{rid})?"),
-            ];
-            if !sort_cols.is_empty() {
-                bclauses.push(format!(
-                    "(\" ORDER BY \" order-{rid} (\" ASC\" | \" DESC\"))?"
+        let scalar_cols: Vec<_> = table
+            .columns
+            .iter()
+            .filter(|c| c.scalar)
+            .map(|c| gbnf_str(&c.name))
+            .collect();
+        if !scalar_cols.is_empty() {
+            rules.push(format!("bcols-{rid} ::= {}", scalar_cols.join(" | ")));
+            bindings.push(format!("bcols-{rid} {source}{order}{limit}"));
+        }
+        let mut grouped = Vec::new();
+        for column in &table.columns {
+            let key = gbnf_str(&column.name);
+            for group in column.groups {
+                let reduction = gbnf_str(&format!("{}({})", group.op, group.field.unwrap_or("*")));
+                let order_key = gbnf_str(group.order());
+                grouped.push(format!(
+                    r#"({key} ", ")? {reduction} {source} " GROUP BY " {key} (" ORDER BY " {order_key} (" ASC" | " DESC"))?{limit}"#
                 ));
             }
-            bclauses.push("(\" LIMIT \" limit-lit)?".to_owned());
+        }
+        if !grouped.is_empty() {
+            rules.push(format!("group-{rid} ::= {}", grouped.join(" | ")));
+            rows.push(format!("group-{rid}"));
+        }
+        let rname = format!("select-{rid}");
+        rules.push(format!("{rname} ::= {sel_prefix} ({})", rows.join(" | ")));
+        table_select_alts.push(rname);
+        if !bindings.is_empty() {
             let bname = format!("bselect-{rid}");
-            rules.push(format!("{bname} ::= {}", bclauses.join(" ")));
+            rules.push(format!(
+                "{bname} ::= {sel_prefix} ({})",
+                bindings.join(" | ")
+            ));
             bind_select_alts.push(bname);
         }
 
@@ -519,60 +537,28 @@ fn quoted_numbers<T: ToString>(values: &[T]) -> Vec<String> {
     values.iter().map(|v| gbnf_str(&v.to_string())).collect()
 }
 
-pub(crate) fn build_select_cols_rule(table: &crate::schema::TableDef) -> String {
-    let tid = &table.name;
-    let mut item_alts = Vec::new();
-    let plain_cols: Vec<String> = table
+fn build_select_cols_rule(table: &crate::schema::TableDef) -> String {
+    let items = table
         .columns
         .iter()
-        .filter(|c| c.name != "id")
+        .filter(|c| c.ty != ColType::Id)
         .map(|c| gbnf_str(&c.name))
-        .collect();
-    let agg_cols: Vec<String> = table
-        .columns
-        .iter()
-        .filter(|c| c.ty.is_aggregatable())
-        .map(|c| {
-            format!(
-                "\"sum({n})\" | \"avg({n})\" | \"min({n})\" | \"max({n})\"",
-                n = c.name
-            )
-        })
-        .collect();
-    let date_aggs: Vec<String> = table
-        .columns
-        .iter()
-        .filter(|c| c.ty == ColType::Date)
-        .map(|c| format!("\"min({n})\" | \"max({n})\"", n = c.name))
-        .collect();
-
-    item_alts.extend(plain_cols);
-    item_alts.push("\"count(*)\"".to_owned());
-    item_alts.extend(agg_cols);
-    item_alts.extend(date_aggs);
-
-    let _ = tid;
-    format!(
-        "\"*\" | ({items} (\", \" {items})?)",
-        items = format!("({})", item_alts.join(" | "))
-    )
+        .collect::<Vec<_>>()
+        .join(" | ");
+    format!(r#""*" | ({items}) (", " ({items}))?"#)
 }
 
-fn build_bind_cols_rule(table: &crate::schema::TableDef) -> Option<String> {
-    let mut alts = vec!["\"count(*)\"".to_owned()];
-    for c in &table.columns {
-        if c.ty.is_aggregatable() {
-            alts.push(format!(
-                "\"sum({n})\" | \"avg({n})\" | \"min({n})\" | \"max({n})\"",
-                n = c.name
-            ));
-            alts.push(gbnf_str(&c.name));
-        } else if c.ty == ColType::Date {
-            alts.push(format!("\"min({n})\" | \"max({n})\"", n = c.name));
-            alts.push(gbnf_str(&c.name));
+fn build_aggregate_rule(table: &crate::schema::TableDef, binding: bool) -> String {
+    let mut alts = vec![gbnf_str("count(*)")];
+    for column in &table.columns {
+        if binding && !column.bind_reduction() {
+            continue;
+        }
+        for op in column.reductions {
+            alts.push(gbnf_str(&format!("{op}({})", column.name)));
         }
     }
-    (!alts.is_empty()).then(|| alts.join(" | "))
+    alts.join(" | ")
 }
 
 fn push_eval_expr_rules(suffix: &str, regs: &[&str], rules: &mut Vec<String>) {
@@ -674,51 +660,57 @@ fn build_where_rules(
         let about_handles =
             matching_handles_with_prev(matches, prev_results, |mk| about_accepts(&table.name, mk));
         let about_rule = pools.intern_about(about_handles);
+        atoms.push(format!("\"about(\" {about_rule} \")\""));
+        atoms.push(format!("\"NOT about(\" {about_rule} \")\""));
+    }
+    if table.supports_ref() {
         let tbl_handles = matching_handles_with_prev(matches, prev_results, |mk| {
             table.name == "vault" || mk == table.name
         });
         let tbl_allow_it = focus_kind.is_some_and(|fk| table.name == "vault" || fk == table.name);
         let tbl_ref_rule = pools.intern_ref(tbl_handles, tbl_allow_it);
-        atoms.push(format!("\"about(\" {about_rule} \")\""));
-        atoms.push(format!("\"NOT about(\" {about_rule} \")\""));
         atoms.push(tbl_ref_rule.clone());
         atoms.push(format!("\"NOT \" {tbl_ref_rule}"));
     }
     for col in &table.columns {
+        let comparison = match col.filter {
+            FilterOps::None => continue,
+            FilterOps::Equal => r#"" = ""#,
+            FilterOps::Equality => "cmp-eq",
+            FilterOps::Range => "cmp-ord",
+        };
+        if col.null_test {
+            atoms.push(format!(
+                "{} (\" IS NULL\" | \" IS NOT NULL\")",
+                gbnf_str(&col.name)
+            ));
+        }
         match col.ty {
             ColType::Id => {}
             ColType::Enum(vals) if !vals.is_empty() => {
                 let erule = format!("col-enum-{rid}-{}", gbnf_rule_id(&col.name));
                 let vec_vals: Vec<String> = vals.iter().map(|v| (*v).to_owned()).collect();
                 enum_pool.insert((erule.clone(), vec_vals));
-                atoms.push(format!("{} cmp-eq {erule}", gbnf_str(&col.name)));
+                atoms.push(format!("{} {comparison} {erule}", gbnf_str(&col.name)));
             }
             ColType::Bool => {
-                atoms.push(format!("{} cmp-eq bool-lit", gbnf_str(&col.name)));
+                atoms.push(format!("{} {comparison} bool-lit", gbnf_str(&col.name)));
             }
             ColType::Date => {
-                atoms.push(format!("{} cmp-ord at-expr", gbnf_str(&col.name)));
-                atoms.push(format!(
-                    "{} (\" IS NULL\" | \" IS NOT NULL\")",
-                    gbnf_str(&col.name)
-                ));
+                atoms.push(format!("{} {comparison} at-expr", gbnf_str(&col.name)));
             }
             ColType::Money => {
-                atoms.push(format!("{} cmp-ord money-lit", gbnf_str(&col.name)));
+                atoms.push(format!("{} {comparison} money-lit", gbnf_str(&col.name)));
             }
             ColType::Number => {
                 atoms.push(format!(
-                    "{} cmp-ord {}",
+                    "{} {comparison} {}",
                     gbnf_str(&col.name),
                     field_numbers(lexed, &col.name)
                 ));
             }
             ColType::Text => {
-                atoms.push(format!("{} cmp-eq sql-str", gbnf_str(&col.name)));
-                atoms.push(format!(
-                    "{} (\" IS NULL\" | \" IS NOT NULL\")",
-                    gbnf_str(&col.name)
-                ));
+                atoms.push(format!("{} {comparison} sql-str", gbnf_str(&col.name)));
             }
             ColType::LinkRef(targets) => {
                 let accepts = |kind: &str| targets.contains(&kind);
@@ -726,10 +718,6 @@ fn build_where_rules(
                 let link_allow_it = focus_kind.is_some_and(accepts);
                 let link_ref_rule = pools.intern_ref(link_handles, link_allow_it);
                 atoms.push(format!("{} \" = \" {link_ref_rule}", gbnf_str(&col.name)));
-                atoms.push(format!(
-                    "{} (\" IS NULL\" | \" IS NOT NULL\")",
-                    gbnf_str(&col.name)
-                ));
             }
             ColType::Enum(_) => {}
         }

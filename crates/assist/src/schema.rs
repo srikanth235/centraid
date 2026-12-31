@@ -71,7 +71,7 @@ impl AssistSchema {
             "during(t), [NOT] about('text'|@mN), [NOT] ref('name'|@mN|it). Ignore unrelated MATCHES.".to_owned(),
             centraid_domain::chat_dialect::WRITES_SYNTAX_GUIDE.to_owned(),
             "MORE() CHAT() UNDO() CANCEL()".to_owned(),
-            "kind R=read A=do(<kind>.add(...)) E=do(<kind>.edit(id=..., ...)) *=required on add or explicit op. d=date m=money in major units n=number b=bool id/r=ref. task=reminder. split={category_id=ref, amount=m, flow=in|out, ?memo=text}.".to_owned(),
+            "kind R=read A=do(<kind>.add(...)) E=do(<kind>.edit(id=..., ...)) *=required on add or explicit op. d=date m=money in major units n=number b=bool id/r=ref. S=sort G=group V=avg/min/max T=V+sum. task=reminder. split={category_id=ref, amount=m, flow=in|out, ?memo=text}.".to_owned(),
         ];
         let mut ordinary = BTreeSet::new();
         for kind in kinds() {
@@ -170,6 +170,28 @@ fn render_kind(kind: &KindSchema, add: bool, edit: bool) -> String {
                 && !field.name.ends_with(&format!("_{unit}"))
             {
                 slot.push_str(&format!("[{unit}]"));
+            }
+            if tags.contains('R')
+                && let Some(c) = field.read
+            {
+                let mut ops = String::new();
+                if c.order.is_some() {
+                    ops.push('S');
+                }
+                if !c.groups.is_empty() {
+                    ops.push('G');
+                }
+                if !c.reductions.is_empty() {
+                    ops.push(if c.reductions.contains(&"sum") {
+                        'T'
+                    } else {
+                        'V'
+                    });
+                }
+                if !ops.is_empty() {
+                    slot.push(':');
+                    slot.push_str(&ops);
+                }
             }
             if let Some((_, fields)) = groups.iter_mut().find(|(key, _)| *key == tags) {
                 fields.push(slot);

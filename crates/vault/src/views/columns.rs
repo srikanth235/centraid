@@ -16,38 +16,226 @@ pub enum ColType {
 
 impl ColType {
     #[must_use]
-    pub fn is_aggregatable(self) -> bool {
-        matches!(self, Self::Number | Self::Money)
-    }
-
-    #[must_use]
     pub fn is_comparable(self) -> bool {
         matches!(self, Self::Number | Self::Money | Self::Date)
     }
+}
 
-    #[must_use]
-    pub fn is_groupable(self) -> bool {
-        matches!(
-            self,
-            Self::Enum(_)
-                | Self::Bool
-                | Self::Date
-                | Self::Text
-                | Self::LinkRef(["account" | "category"])
-        )
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColumnSource {
+    Stored(super::Source),
+    Computed(&'static str),
+}
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrderKey {
+    Chronological,
+    Field(&'static str),
+    Title,
+    Birthday,
+    Value,
+    Computed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilterOps {
+    None,
+    Equal,
+    Equality,
+    Range,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Group {
+    pub op: &'static str,
+    pub field: Option<&'static str>,
+}
+
+impl Group {
     #[must_use]
-    pub fn is_sortable(self) -> bool {
-        matches!(self, Self::Date | Self::Number | Self::Money | Self::Text)
+    pub fn order(self) -> &'static str {
+        self.field.unwrap_or(self.op)
     }
 }
+
+const COUNT: Group = Group {
+    op: "count",
+    field: None,
+};
+const SUM_AMOUNT: Group = Group {
+    op: "sum",
+    field: Some("amount"),
+};
+const NUMERIC: &[&str] = &["sum", "avg", "min", "max"];
 
 #[derive(Debug, Clone)]
 pub struct ColumnDef {
     pub name: String,
     pub ty: ColType,
     pub unit: Option<&'static str>,
+    pub source: ColumnSource,
+    pub filter: FilterOps,
+    pub null_test: bool,
+    pub order: Option<OrderKey>,
+    pub reductions: &'static [&'static str],
+    pub groups: &'static [Group],
+    pub scalar: bool,
+}
+
+impl ColumnDef {
+    #[must_use]
+    pub fn bind_reduction(&self) -> bool {
+        !self.reductions.is_empty() && self.order != Some(OrderKey::Computed)
+    }
+
+    fn for_view(view: &View, name: String, ty: ColType, unit: Option<&'static str>) -> Self {
+        let key = (view.id, name.as_str());
+        let source = match key {
+            (_, "id") => ColumnSource::Stored((view.table, view.pk)),
+            ("note", "title") => ColumnSource::Stored(("note", "sort_title")),
+            ("event", "day") => ColumnSource::Computed("occurrence day"),
+            ("event", "duration_min") => ColumnSource::Computed("occurrence duration"),
+            ("transaction", "flow") => ColumnSource::Computed("payment direction"),
+            ("transaction", "month") => ColumnSource::Computed("posting month"),
+            ("transaction", "transfer") => ColumnSource::Computed("linked transfer"),
+            ("person", "reconnect") => ColumnSource::Computed("reconnect status"),
+            ("person", "birthday") => ColumnSource::Computed("birthday dates"),
+            ("person", "phone" | "email") => ColumnSource::Computed("contact points"),
+            ("event" | "task", "repeating") => ColumnSource::Computed("recurrence rule"),
+            ("budget", "spent") => ColumnSource::Computed("posted spending"),
+            ("budget", "remaining") => ColumnSource::Computed("budget headroom"),
+            ("account", "balance") => ColumnSource::Computed("posted balance"),
+            ("photo", "album_id") => ColumnSource::Computed("album membership"),
+            ("photo", "with_person") => ColumnSource::Computed("depicted people"),
+            ("event", "with_person") => ColumnSource::Computed("event guests"),
+            (_, "about_person") => ColumnSource::Computed("linked people"),
+            (_, "place_id") => ColumnSource::Stored((view.table, "place_id")),
+            (_, "parent_id" | "folder_id" | "notebook_id") => {
+                ColumnSource::Stored(("entity", "parent_id"))
+            }
+            _ if name == view.name_source.1 => ColumnSource::Stored(view.name_source),
+            _ => ColumnSource::Stored(
+                view.date
+                    .filter(|(k, _)| *k == name)
+                    .map(|(_, source)| source)
+                    .or_else(|| {
+                        view.fields
+                            .iter()
+                            .find(|f| f.name == name)
+                            .map(|f| f.source)
+                    })
+                    .expect("Every readable field must declare its source"),
+            ),
+        };
+        let filter = match key {
+            ("event", "day") | ("transaction", "month") | (_, "id") => FilterOps::None,
+            ("person", "birthday" | "reconnect") => FilterOps::Equal,
+            _ if matches!(ty, ColType::LinkRef(_)) => FilterOps::Equal,
+            _ if ty.is_comparable() => FilterOps::Range,
+            _ => FilterOps::Equality,
+        };
+        let null_test = filter != FilterOps::None
+            && matches!(ty, ColType::Date | ColType::LinkRef(_) | ColType::Text);
+        let order = match key {
+            (_, "title") => Some(OrderKey::Title),
+            ("budget", "month")
+            | ("rule", "created_at")
+            | ("measurement", "day")
+            | ("transaction", "posted_on") => Some(OrderKey::Chronological),
+            ("measurement", "value") => Some(OrderKey::Value),
+            ("person", "birthday") => Some(OrderKey::Birthday),
+            ("budget", "remaining" | "spent" | "amount") | ("account", "balance") => {
+                Some(OrderKey::Computed)
+            }
+            ("person", "cadence_days")
+            | ("task", "priority" | "done_at")
+            | ("event", "starts")
+            | ("task", "due")
+            | ("photo", "taken_at")
+            | ("note", "journal_on" | "created_at")
+            | ("document", "expires_on" | "created_at")
+            | (
+                "workout",
+                "starts" | "moving_s" | "distance_m" | "energy_kcal" | "heart_bpm" | "climb_m",
+            )
+            | ("account", "opening" | "opening_on")
+            | ("transaction", "amount") => {
+                let field = view
+                    .date
+                    .map(|(k, _)| k)
+                    .filter(|k| *k == name)
+                    .or_else(|| view.fields.iter().find(|f| f.name == name).map(|f| f.name))
+                    .expect("A field order must resolve to an existing view field");
+                Some(OrderKey::Field(field))
+            }
+            _ => None,
+        };
+        let reductions: &'static [&str] = match key {
+            ("transaction", "amount")
+            | ("account", "opening" | "balance")
+            | ("budget", "amount" | "spent" | "remaining")
+            | ("measurement", "value")
+            | ("event", "duration_min")
+            | ("workout", "moving_s" | "distance_m" | "energy_kcal" | "climb_m") => NUMERIC,
+            ("workout", "heart_bpm") | ("person", "cadence_days") => &["avg", "min", "max"],
+            _ => &[],
+        };
+        let groups: &'static [Group] = match key {
+            ("transaction", "account_id" | "category_id" | "title" | "month") => {
+                &[COUNT, SUM_AMOUNT]
+            }
+            ("event", "day") | ("task", "status") => &[COUNT],
+            _ => &[],
+        };
+        let scalar = matches!(
+            key,
+            ("document", "expires_on" | "created_at")
+                | ("note", "created_at")
+                | ("task", "due")
+                | ("event", "starts")
+                | ("workout", "starts" | "distance_m" | "moving_s")
+                | ("transaction", "amount")
+                | ("measurement", "value")
+        );
+        Self {
+            name,
+            ty,
+            unit,
+            source,
+            filter,
+            null_test,
+            order,
+            reductions,
+            groups,
+            scalar,
+        }
+    }
+
+    fn search(name: &str, ty: ColType) -> Self {
+        Self {
+            name: name.to_owned(),
+            ty,
+            unit: None,
+            source: ColumnSource::Computed("search result"),
+            filter: if name == "kind" {
+                FilterOps::Equal
+            } else {
+                FilterOps::None
+            },
+            null_test: false,
+            order: None,
+            reductions: &[],
+            groups: &[],
+            scalar: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadScope {
+    Records,
+    TransactionRules,
+    Search(Vec<&'static str>),
 }
 
 #[derive(Debug, Clone)]
@@ -56,7 +244,53 @@ pub struct TableDef {
     pub app: &'static str,
     pub primary_date: Option<String>,
     pub searchable: bool,
+    pub scope: ReadScope,
     pub columns: Vec<ColumnDef>,
+}
+
+impl TableDef {
+    #[must_use]
+    pub fn records(&self) -> bool {
+        !matches!(self.scope, ReadScope::Search(_))
+    }
+
+    #[must_use]
+    pub fn supports_ref(&self) -> bool {
+        self.searchable && (!self.records() || self.column("id").is_some())
+    }
+
+    #[must_use]
+    pub fn column(&self, name: &str) -> Option<&ColumnDef> {
+        self.columns.iter().find(|c| c.name == name)
+    }
+
+    #[must_use]
+    pub fn supports(
+        &self,
+        aggregate: Option<&str>,
+        field: Option<&str>,
+        group: Option<&str>,
+        order: Option<&str>,
+    ) -> bool {
+        match (aggregate, field, group) {
+            (None, None, None) => {
+                order.is_none_or(|key| self.column(key).is_some_and(|c| c.order.is_some()))
+            }
+            (Some(op), field, Some(key)) => self.column(key).is_some_and(|c| {
+                c.groups
+                    .iter()
+                    .any(|g| g.op == op && g.field == field && order.is_none_or(|o| g.order() == o))
+            }),
+            (Some("count"), None, None) => self.records() && order.is_none(),
+            (Some(op), Some(field), None) => {
+                order.is_none()
+                    && self
+                        .column(field)
+                        .is_some_and(|c| c.reductions.contains(&op))
+            }
+            _ => false,
+        }
+    }
 }
 
 const VAULT_KIND_VALUES: &[&str] = &[
@@ -80,7 +314,7 @@ pub fn table_from_kind(kind: &View) -> TableDef {
 
     let mut push_col = |name: String, ty: ColType, unit: Option<&'static str>| {
         if seen.insert(name.clone()) {
-            columns.push(ColumnDef { name, ty, unit });
+            columns.push(ColumnDef::for_view(kind, name, ty, unit));
         }
     };
 
@@ -172,6 +406,11 @@ pub fn table_from_kind(kind: &View) -> TableDef {
         app: kind.app,
         primary_date,
         searchable,
+        scope: if kind.id == "rule" {
+            ReadScope::TransactionRules
+        } else {
+            ReadScope::Records
+        },
         columns,
     }
 }
@@ -183,27 +422,18 @@ pub fn vault_search_table() -> TableDef {
         app: "vault",
         primary_date: Some("date".to_owned()),
         searchable: true,
+        scope: ReadScope::Search(
+            VAULT_KIND_VALUES
+                .iter()
+                .copied()
+                .chain(["notebook", "folder", "task_list", "place", "rule"])
+                .collect(),
+        ),
         columns: vec![
-            ColumnDef {
-                name: "kind".to_owned(),
-                ty: ColType::Enum(VAULT_KIND_VALUES),
-                unit: None,
-            },
-            ColumnDef {
-                name: "title".to_owned(),
-                ty: ColType::Text,
-                unit: None,
-            },
-            ColumnDef {
-                name: "date".to_owned(),
-                ty: ColType::Date,
-                unit: None,
-            },
-            ColumnDef {
-                name: "starred".to_owned(),
-                ty: ColType::Bool,
-                unit: None,
-            },
+            ColumnDef::search("kind", ColType::Enum(VAULT_KIND_VALUES)),
+            ColumnDef::search("title", ColType::Text),
+            ColumnDef::search("date", ColType::Date),
+            ColumnDef::search("starred", ColType::Bool),
         ],
     }
 }

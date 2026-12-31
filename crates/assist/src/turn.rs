@@ -725,7 +725,15 @@ impl TurnEngine {
             trace.selected_ir = Some(stmt.to_string());
             trace.guard_status = Some("schema_rejected".to_owned());
             let outcome = TurnOutcome::Answered {
-                text: "I couldn't run that lookup directly. Could you rephrase it?".to_owned(),
+                text: if matches!(&stmt, Statement::Select(SelectStmt::Table(select)) if select.table == "vault")
+                {
+                    VAULT_FILTERS_UNSUPPORTED.to_owned()
+                } else if matches!(&stmt, Statement::Select(SelectStmt::Table(select)) if select.group_by.is_some() || select.order_by.is_some() || select.columns.iter().any(|item| item.aggregate().is_some()))
+                {
+                    "I can’t run that grouping, calculation or sort on these records.".to_owned()
+                } else {
+                    "I couldn't run that lookup directly. Could you rephrase it?".to_owned()
+                },
                 cards: Vec::new(),
                 ran: Ran::Told,
                 chips: Vec::new(),
@@ -2968,20 +2976,19 @@ impl TurnEngine {
             return self.run_vault_digest(&normalized_during, now, door, state, tz, on_event);
         }
         let allowed_slice = kind_filter.as_deref().map(|k| [k]);
-        let allowed: &[&str] = match &allowed_slice {
-            Some(arr) => arr,
-            None => &[],
+        let allowed: &[&str] = match (
+            allowed_slice.as_ref(),
+            self.schema.table(&sel.table).map(|t| &t.scope),
+        ) {
+            (Some(arr), _) => arr,
+            (None, Some(centraid_domain::chat::ReadScope::Search(kinds))) => kinds,
+            _ => &[],
         };
         let hits = door.resolve_mention(&about_term, allowed, state);
         let mut by_kind: BTreeMap<String, Vec<CeixHit>> = BTreeMap::new();
         let mut inside = Vec::new();
         for hit in hits {
-            if hit.kind == "locker_item" {
-                continue;
-            }
-            if let Some(k) = &kind_filter
-                && &hit.kind != k
-            {
+            if hit.kind == "locker_item" || !allowed.contains(&hit.kind.as_str()) {
                 continue;
             }
             if let Some(line) = &hit.line {
@@ -3067,7 +3074,7 @@ impl TurnEngine {
         let events_plan = ReadPlan {
             kind: "event".to_owned(),
             filters: BTreeMap::from([("starts".to_owned(), SlotValue::Text(range.clone()))]),
-            sort: Some("oldest".to_owned()),
+            sort: Some("starts_asc".to_owned()),
             page: Some(3),
             ..Default::default()
         };
@@ -3321,6 +3328,7 @@ impl TurnEngine {
                         && query.filters.get("flow") == Some(&SlotValue::Enum("out".to_owned()))
                     {
                         let mut sum_plan = query.clone();
+                        sum_plan.sort = None;
                         sum_plan.aggregate = Some("sum".to_owned());
                         sum_plan.agg_field = Some("amount".to_owned());
                         sum_plan
@@ -4356,43 +4364,27 @@ fn compile_table_select(
     state: &SessionState,
 ) -> CompiledSelect {
     let mut header_parts: Vec<String> = Vec::new();
-    let mut sort_val_opt = None;
-
-    if let Some(order) = &sel.order_by {
-        let sort_val = match (&order.column[..], order.dir) {
-            ("amount", SortDir::Desc) => "amount_desc",
-            ("amount", SortDir::Asc) => "amount_asc",
-            ("value", SortDir::Desc) => "value_desc",
-            ("value", SortDir::Asc) => "value_asc",
-            ("moving_s", SortDir::Desc) => "moving_s_desc",
-            ("moving_s", SortDir::Asc) => "moving_s_asc",
-            ("distance_m", SortDir::Desc) => "distance_m_desc",
-            ("distance_m", SortDir::Asc) => "distance_m_asc",
-            ("due", SortDir::Asc) => "due_asc",
-            ("priority", _) => "priority",
-            ("due", SortDir::Desc) => "due_desc",
-            ("birthday", _) => "birthday_asc",
-            ("expires_on", SortDir::Asc) => "due_asc",
-            ("expires_on", SortDir::Desc) => "due_desc",
-            ("remaining", SortDir::Asc) => "remaining_asc",
-            ("remaining", SortDir::Desc) => "remaining_desc",
-            ("spent", SortDir::Asc) => "spent_asc",
-            ("spent", SortDir::Desc) => "spent_desc",
-            ("balance", SortDir::Asc) => "balance_asc",
-            ("balance", SortDir::Desc) => "balance_desc",
-            ("journal_on", SortDir::Desc) => "newest",
-            ("journal_on", SortDir::Asc) => "oldest",
-            ("starts" | "taken_at" | "posted_on" | "day", SortDir::Desc) => "newest",
-            ("starts" | "taken_at" | "posted_on" | "day", SortDir::Asc) => "oldest",
-            (_, SortDir::Desc) => "newest",
-            (_, SortDir::Asc) => "oldest",
-        };
-        sort_val_opt = Some(sort_val.to_owned());
+    if crate::parse::validate_operations(sel, table).is_err() {
+        return CompiledSelect::Error(
+            "I can’t run that grouping, calculation or sort on these records.".to_owned(),
+        );
     }
-
+    let sort_val_opt = sel.order_by.as_ref().map(|order| {
+        let direction = match order.dir {
+            SortDir::Asc => "asc",
+            SortDir::Desc => "desc",
+        };
+        format!("{}_{direction}", order.column)
+    });
     let limit = sel.limit;
     let group_by = sel.group_by.clone();
-    let (agg, agg_field) = extract_aggregate(&sel.columns);
+    let (agg, agg_field) = sel
+        .columns
+        .iter()
+        .find_map(SelectItem::aggregate)
+        .map_or((None, None), |(op, field)| {
+            (Some(op.to_owned()), field.map(str::to_owned))
+        });
     let plan = |filters: BTreeMap<String, SlotValue>,
                 exclude_queries: Vec<String>,
                 exclude_ids: Vec<String>| ReadPlan {
@@ -4595,7 +4587,7 @@ fn summary_of_last_read(
         || set.kind != schema.table(&select.table)?.name
         || explicit_kind_in_text(user_text).is_some_and(|kind| kind != set.kind)
         || select.group_by.is_some()
-        || extract_aggregate(&select.columns).0.is_none()
+        || !select.columns.iter().any(|item| item.aggregate().is_some())
         || subject.trim().is_empty()
         || !normalize_spaced_words(user_text).contains(&subject)
         || !normalize_spaced_words(&state.recent_turns.last()?.user).contains(&subject)
@@ -5471,25 +5463,6 @@ fn normalize_money_filter(raw: &str, user_text: &str) -> String {
     } else {
         num
     }
-}
-
-fn extract_aggregate(cols: &[SelectItem]) -> (Option<String>, Option<String>) {
-    for c in cols {
-        match c {
-            SelectItem::CountStar => return (Some("count".to_owned()), None),
-            SelectItem::Agg { func, column } => {
-                let op = match func {
-                    AggFunc::Sum => "sum",
-                    AggFunc::Avg => "avg",
-                    AggFunc::Min => "min",
-                    AggFunc::Max => "max",
-                };
-                return (Some(op.to_owned()), Some(column.clone()));
-            }
-            _ => {}
-        }
-    }
-    (None, None)
 }
 
 fn extract_vault_filters(
@@ -7773,19 +7746,6 @@ fn canonical_plan(query: &ReadPlan) -> ReadPlan {
         out.sort = None;
         out.limit = None;
     }
-    if out.limit.is_none() && out.aggregate.is_none() {
-        let is_default_sort = matches!(
-            (out.kind.as_str(), out.sort.as_deref()),
-            ("event", Some("oldest"))
-                | (
-                    "transaction" | "note" | "photo" | "document" | "workout" | "measurement",
-                    Some("newest"),
-                )
-        );
-        if is_default_sort {
-            out.sort = None;
-        }
-    }
     out
 }
 
@@ -8232,7 +8192,10 @@ fn apply_structural_read_upgrades(
     ground_matches: &[crate::ground::VaultMatch],
     now: &Zoned,
 ) {
-    if (query.kind == "transaction" && user_asks_budget_remaining(user_text))
+    if (query.kind == "transaction"
+        && query.sort.is_none()
+        && query.group_by.is_none()
+        && user_asks_budget_remaining(user_text))
         || query.kind == "budget"
     {
         if query.kind == "transaction" {
@@ -8296,7 +8259,11 @@ fn apply_structural_read_upgrades(
         *header = category.map_or_else(|| "Budgets".into(), |label| format!("{label} budget"));
         return;
     }
-    if query.kind == "event" && user_asks_diary(user_text) {
+    if query.kind == "event"
+        && query.sort.is_none()
+        && query.group_by.is_none()
+        && user_asks_diary(user_text)
+    {
         query.kind = "note".to_owned();
         if let Some(start) = query.filters.remove("starts") {
             query.filters.insert("created_at".to_owned(), start);
@@ -8313,8 +8280,8 @@ fn apply_structural_read_upgrades(
         *header = "Diary".to_owned();
         return;
     }
-    if query.kind == "task" && user_asks_urgent(user_text) {
-        query.sort = Some("priority".to_owned());
+    if query.kind == "task" && user_asks_urgent(user_text) && query.aggregate.is_none() {
+        query.sort.get_or_insert_with(|| "priority_asc".to_owned());
         query
             .filters
             .entry("status".to_owned())
@@ -10513,13 +10480,13 @@ mod tests {
         let q_lim_a = ReadPlan {
             kind: "transaction".to_owned(),
             limit: Some(2),
-            sort: Some("newest".to_owned()),
+            sort: Some("posted_on_desc".to_owned()),
             ..Default::default()
         };
         let q_lim_b = ReadPlan {
             kind: "transaction".to_owned(),
             limit: Some(2),
-            sort: Some("oldest".to_owned()),
+            sort: Some("posted_on_asc".to_owned()),
             ..Default::default()
         };
         assert!(query_results_equivalent(&q_lim_a, &r_12, &q_lim_a, &r_21));
@@ -10597,12 +10564,12 @@ mod tests {
 
         let q_grp_lim_a = ReadPlan {
             limit: Some(2),
-            sort: Some("newest".to_owned()),
+            sort: Some("amount_desc".to_owned()),
             ..q_grp_1.clone()
         };
         let q_grp_lim_b = ReadPlan {
             limit: Some(2),
-            sort: Some("oldest".to_owned()),
+            sort: Some("amount_asc".to_owned()),
             ..q_grp_1
         };
         assert!(!query_results_equivalent(

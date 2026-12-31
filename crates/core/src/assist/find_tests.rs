@@ -286,7 +286,7 @@ fn a_merged_list_pages_forward_and_back_and_keeps_its_ids() {
     let back = page("prev", &state);
     assert_eq!(titles(&back), titles_of(&first.cards));
     let mut latest = read("event", &[("starts", "2026-10-30")]);
-    latest.sort = Some("newest".to_owned());
+    latest.sort = Some("starts_desc".to_owned());
     latest.limit = Some(2);
     assert_eq!(titles(&vault.ask(&latest)), ["Call 16", "Call 15"]);
 }
@@ -657,4 +657,254 @@ fn trashing_a_list_and_what_it_holds_is_one_change_that_undoes_whole() {
         vault.made(&undo.action, json!(input));
     }
     assert_eq!(open(), 2);
+}
+
+#[test]
+fn title_pages_keep_their_order_and_return_across_ties() {
+    let vault = Vaulted::new();
+    for (i, name) in [
+        "Zoe", "eve", "Ana", "Daniel", "Chloe", "Bea", "Eve", "eve", "eve",
+    ]
+    .iter()
+    .enumerate()
+    {
+        vault.made(
+            "person.add",
+            json!({"title": name, "role": format!("Role {i}")}),
+        );
+    }
+    for direction in ["asc", "desc"] {
+        let mut query = read("person", &[("role", "Role")]);
+        query.sort = Some(format!("title_{direction}"));
+        let first = vault.ask(&query);
+        assert!(first.has_more);
+        let mut state = SessionState::default();
+        let set = state.register_working_set(first.working_set.clone());
+        let page = |dir: &str, state: &SessionState| {
+            let mut query = read("page", &[("dir", dir)]);
+            query.within = Some(Handle::Set(set.clone()));
+            vault.run(&query, state)
+        };
+        let second = page("next", &state);
+        assert!(!second.has_more);
+        let all: Vec<_> = first.cards.iter().chain(&second.cards).collect();
+        let mut expected = vec![
+            "ana", "bea", "chloe", "daniel", "eve", "eve", "eve", "eve", "zoe",
+        ];
+        if direction == "desc" {
+            expected.reverse();
+        }
+        assert_eq!(
+            all.iter()
+                .map(|c| c.title.to_ascii_lowercase())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(
+            all.iter().map(|c| &c.id).collect::<BTreeSet<_>>().len(),
+            expected.len()
+        );
+        state.working_sets.last_mut().unwrap().cursor = second.working_set.cursor;
+        assert_eq!(page("prev", &state).cards, first.cards);
+    }
+}
+
+#[test]
+fn task_breakdown_counts_each_status_and_refuses_unknown_operations() {
+    let vault = Vaulted::new();
+    let done = vault.made("task.add", json!({"title":"Bank"}));
+    vault.made("task.add", json!({"title":"Dentist"}));
+    vault.made("task.add", json!({"title":"Repair"}));
+    vault.made("task.complete", json!({"id":done}));
+    let mut query = counted(read("task", &[]), Some("status"));
+    assert_eq!(
+        vault.ask(&query).summary.as_deref(),
+        Some("open: 2\ndone: 1")
+    );
+    query.sort = Some("count_asc".into());
+    query.limit = Some(1);
+    assert_eq!(vault.ask(&query).summary.as_deref(), Some("done: 1"));
+    for bad in [
+        counted(read("task", &[]), Some("title")),
+        ReadPlan {
+            sort: Some("title_bad".into()),
+            ..read("person", &[])
+        },
+        ReadPlan {
+            sort: Some("due_asc".into()),
+            ..read("person", &[])
+        },
+        ReadPlan {
+            group_by: Some("status".into()),
+            ..read("task", &[])
+        },
+        ReadPlan {
+            aggregate: Some("min".into()),
+            agg_field: Some("due".into()),
+            ..read("task", &[])
+        },
+        ReadPlan {
+            aggregate: Some("sum".into()),
+            agg_field: Some("position".into()),
+            ..read("rule", &[])
+        },
+    ] {
+        assert!(
+            vault.core.assist_door().execute_query(&bad, ZONE).is_err(),
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn numeric_order_and_due_dates_keep_missing_values_last_in_both_directions() {
+    let vault = Vaulted::new();
+    for (title, priority, due) in [
+        ("Middle", 5, Some("2026-10-31")),
+        ("Early", 1, Some("2026-10-29")),
+        ("Late", 9, Some("2026-11-02")),
+        ("Missing", 0, None),
+    ] {
+        let mut task = json!({"title":title, "priority":priority});
+        if let Some(date) = due {
+            task["due"] = json!(date);
+        }
+        vault.made("task.add", task);
+    }
+    for field in ["due", "priority"] {
+        let mut query = read("task", &[]);
+        query.sort = Some(format!("{field}_asc"));
+        assert_eq!(
+            titles(&vault.ask(&query)),
+            ["Early", "Middle", "Late", "Missing"]
+        );
+        query.sort = Some(format!("{field}_desc"));
+        assert_eq!(
+            titles(&vault.ask(&query)),
+            ["Late", "Middle", "Early", "Missing"]
+        );
+    }
+}
+
+#[test]
+fn rule_reads_mentions_and_writes_stay_with_money_categories() {
+    let vault = Vaulted::new();
+    let hidden = vault.made(
+        "rule.add",
+        json!({
+            "scope":"note","match_mode":"contains","match_text":"invoice",
+            "action_json":{"star":true}
+        }),
+    );
+    let visible = vault.made(
+        "rule.add",
+        json!({
+            "match_mode":"contains","match_text":"market","category_id":"category:food.groceries",
+            "display_name":"Grocer","enabled":false
+        }),
+    );
+    let found = vault.ask(&read(
+        "rule",
+        &[("match_mode", "contains"), ("enabled", "false")],
+    ));
+    assert_eq!(titles(&found), ["market"]);
+    assert_eq!(found.cards[0].id, visible);
+    assert_eq!(titles(&vault.ask(&read("rule", &[]))), ["market"]);
+    assert!(
+        vault
+            .ask(&read("rule", &[("enabled", "true")]))
+            .cards
+            .is_empty()
+    );
+    let door = vault.core.assist_door();
+    let state = SessionState::default();
+    assert!(
+        door.resolve_mention("invoice", &["rule"], &state)
+            .is_empty()
+    );
+    assert_eq!(door.resolve_mention("market", &["rule"], &state).len(), 1);
+    for id in [hidden, visible.clone()] {
+        let call = ActCall {
+            op: "rule.delete".to_owned(),
+            slots: BTreeMap::from([("id".to_owned(), SlotValue::Text(id.clone()))]),
+        };
+        assert_eq!(
+            door.dry_run_savepoint_detailed(&[call], ZONE).is_ok(),
+            id == visible
+        );
+    }
+}
+
+#[test]
+fn read_back_uses_the_written_mood_location_and_memo() {
+    let vault = Vaulted::new();
+    let note = vault.made(
+        "note.add",
+        json!({"title":"Journal", "body":"Lunch","journal_on":"2026-10-28","mood":"calm"}),
+    );
+    let event = vault.made(
+        "event.add",
+        json!({"title":"Picnic","starts":"2026-10-28","timing":"all-day","location":"Riverside"}),
+    );
+    let bank = vault.made(
+        "account.add",
+        json!({"title":"Bank","type":"checking","currency":"INR"}),
+    );
+    let transaction = vault.made("transaction.add",json!({"title":"Cafe","amount":"3.00","flow":"out","account_id":bank,"posted_on":"2026-10-28","memo":"Sandwich"}));
+    let door = vault.core.assist_door();
+    for (kind, id, key, val) in [
+        ("note", note, "mood", "calm"),
+        ("event", event, "location", "Riverside"),
+        ("transaction", transaction, "memo", "Sandwich"),
+    ] {
+        let found = vault.ask(&read(kind, &[(key, val)]));
+        assert_eq!(found.cards.len(), 1, "{kind}");
+        assert_eq!(found.cards[0].id, id);
+        assert!(vault.ask(&read(kind, &[(key, "Unknown")])).cards.is_empty());
+        assert!(
+            door.full_record_text(kind, &id).unwrap().contains(val),
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn opening_and_current_amounts_have_distinct_totals_and_rankings() {
+    let vault = Vaulted::new();
+    let mut ids = Vec::new();
+    for (title, opening) in [("One", "1000.00"), ("Two", "750.00")] {
+        ids.push(vault.made("account.add",json!({"title":title,"type":"checking","currency":"INR","opening":opening,"opening_on":"2026-10-01"})));
+    }
+    vault.made("transaction.add",json!({"title":"Train","account_id":ids[0],"amount":"500.00","flow":"out","posted_on":"2026-10-28"}));
+    for (field, names, total) in [
+        ("opening", ["One", "Two"], "1,750"),
+        ("balance", ["Two", "One"], "1,250"),
+    ] {
+        let mut q = read("account", &[("type", "checking")]);
+        q.sort = Some(format!("{field}_desc"));
+        assert_eq!(titles(&vault.ask(&q)), names);
+        q.sort = None;
+        q.aggregate = Some("sum".into());
+        q.agg_field = Some(field.into());
+        let summary = vault.ask(&q).summary.unwrap();
+        assert!(summary.contains(total), "{summary}");
+        q.aggregate = Some("max".into());
+        assert_eq!(titles(&vault.ask(&q)), [names[0]]);
+    }
+    let other = vault.made("account.add",json!({"title":"Abroad","type":"checking","currency":"USD","opening":"50.00","opening_on":"2026-10-01"}));
+    vault.made("transaction.add",json!({"title":"Bus","account_id":other,"amount":"2.00","flow":"out","posted_on":"2026-10-28"}));
+    for (kind, field) in [
+        ("transaction", "amount"),
+        ("account", "opening"),
+        ("account", "balance"),
+    ] {
+        let mut q = read(kind, &[]);
+        q.sort = Some(format!("{field}_desc"));
+        let door = vault.core.assist_door();
+        assert!(door.execute_query(&q, ZONE).is_err(), "{q:?}");
+        q.sort = None;
+        q.aggregate = Some("min".into());
+        q.agg_field = Some(field.into());
+        assert!(door.execute_query(&q, ZONE).is_err(), "{q:?}");
+    }
 }

@@ -6,7 +6,7 @@ use centraid_assist::manifest::{FieldType, compiled_manifest};
 use centraid_assist::parse::{parse_statement, validate_statement};
 use centraid_assist::prompt::render_static_prefix;
 use centraid_assist::schema::AssistSchema;
-use centraid_domain::chat::{kinds, writes};
+use centraid_domain::chat::{FilterOps, kinds, writes};
 use centraid_domain::chat_dialect::{select_cols, select_where};
 
 fn accepted(text: &str) -> bool {
@@ -286,15 +286,24 @@ fn every_grammar_branch_respects_its_own_capabilities() {
                 .columns
                 .iter()
                 .filter(|col| match part {
-                    "order" => col.ty.is_sortable(),
-                    "group" => table.name != "measurement" && col.ty.is_groupable(),
+                    "order" => col.order.is_some(),
+                    "group" => !col.groups.is_empty(),
+                    "atom" => col.filter != FilterOps::None,
                     _ => col.name != "id",
                 })
                 .map(|col| col.name.as_str())
                 .collect::<BTreeSet<_>>();
             let key = format!("{part}-{rid}");
             let body = rules.get(key.as_str()).copied().unwrap_or_default();
-            assert_eq!(identifiers(body), expected, "{key}");
+            let names = if part == "group" {
+                body.split("\" GROUP BY \" \"")
+                    .skip(1)
+                    .filter_map(|s| s.split('"').next())
+                    .collect()
+            } else {
+                identifiers(body)
+            };
+            assert_eq!(names, expected, "{key}");
         }
         let id_rule = format!("subq-{rid}");
         assert_eq!(
@@ -332,5 +341,28 @@ fn every_grammar_branch_respects_its_own_capabilities() {
                 "{op}, {step}"
             );
         }
+    }
+}
+
+#[test]
+fn invalid_read_operations_never_reach_the_planner() {
+    for (columns, from) in [
+        ("*", "task GROUP BY status"),
+        ("count(*)", "person GROUP BY role"),
+        ("*", "rule ORDER BY position ASC"),
+        ("sum(position)", "rule"),
+        ("max(due)", "task"),
+        ("avg(starts)", "event"),
+        ("sum(created_at)", "note"),
+        ("min(day)", "measurement"),
+        ("sum(amount), count(*)", "transaction"),
+        ("title, sum(amount)", "transaction GROUP BY category_id"),
+        ("avg(amount)", "transaction GROUP BY account_id"),
+        ("count(*)", "task GROUP BY status ORDER BY priority ASC"),
+        ("count(*)", "vault"),
+        ("*", "note ORDER BY body DESC"),
+    ] {
+        let statement = select_cols(columns, from);
+        assert!(!accepted(&statement), "{statement}");
     }
 }

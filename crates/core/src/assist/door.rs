@@ -1046,24 +1046,36 @@ impl CoreDoor {
                 }
                 ExecutionMode::Commit { .. } => None,
             };
-            let rule_before = matches!(mode, ExecutionMode::Preview { .. })
-                .then(|| {
-                    matches!(command.as_str(), "rule.edit" | "rule.delete")
-                        .then(|| {
-                            let id = input_map.get("id").and_then(Value::as_str)?;
-                            centraid_domain::read::door::run_on(
-                                outer.connection(),
-                                &centraid_domain::apps::money::RULE_BY_ID,
-                                &centraid_domain::read::Args::new().text("id", id),
-                            )
-                            .ok()?
-                            .rows
-                            .into_iter()
-                            .next()
-                        })
-                        .flatten()
-                })
-                .flatten();
+            if matches!(command.as_str(), "rule.add" | "rule.edit")
+                && (input_map.contains_key("scope") || input_map.contains_key("action_json"))
+            {
+                return Ok(Some(CheckError::Other(
+                    "Choose a Money rule with a category.".to_owned(),
+                )));
+            }
+            let rule_before = if matches!(command.as_str(), "rule.edit" | "rule.delete") {
+                let current = input_map.get("id").and_then(Value::as_str).and_then(|id| {
+                    centraid_domain::read::door::run_on(
+                        outer.connection(),
+                        &centraid_domain::apps::money::RULE_BY_ID,
+                        &centraid_domain::read::Args::new().text("id", id),
+                    )
+                    .ok()?
+                    .rows
+                    .into_iter()
+                    .next()
+                });
+                let Some(rule) =
+                    current.filter(|r| r.scope == "transaction" && r.category_title.is_some())
+                else {
+                    return Ok(Some(CheckError::Other(
+                        "Choose a Money rule with a current category.".to_owned(),
+                    )));
+                };
+                Some(rule)
+            } else {
+                None
+            };
             let merge_names = matches!(mode, ExecutionMode::Preview { .. })
                 .then(|| {
                     matches!(

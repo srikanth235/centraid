@@ -1027,7 +1027,7 @@ fn round7_month_parsing_guards_fallbacks_and_write_lowering() {
         let dec_bare = ScriptedModel::stmt(select_where(
             "category_id, sum(amount)",
             "transaction",
-            "during('december')",
+            "during('december') GROUP BY category_id",
         ));
         let _ = engine
             .run_turn(
@@ -3038,6 +3038,28 @@ fn run_stmt(prompt: &str, stmt: String) -> Turn {
     )
 }
 
+#[test]
+fn explicit_read_orders_reach_the_door_in_both_directions() {
+    for table in &AssistSchema::compiled().tables {
+        for column in table.columns.iter().filter(|c| c.order.is_some()) {
+            for dir in ["ASC", "DESC"] {
+                let source = if table.name == "measurement" {
+                    select_where("*", &table.name, "metric = 'steps'")
+                } else {
+                    select_cols("*", &table.name)
+                };
+                let sql = format!("{source} ORDER BY {} {dir}", column.name);
+                let turn = run_stmt(
+                    &format!("show my {} by {} steps", table.name, column.name),
+                    sql.clone(),
+                );
+                let sort = format!("{}_{}", column.name, dir.to_lowercase());
+                assert!(turn.queries.iter().any(|query| query.kind == table.name && query.sort.as_ref() == Some(&sort)), "{sql}: {:?} {}", turn.queries, turn.text);
+            }
+        }
+    }
+}
+
 fn text_filter(query: &ReadPlan, key: &str) -> String {
     match query.filters.get(key) {
         Some(SlotValue::Text(t) | SlotValue::Enum(t)) => t.clone(),
@@ -3612,7 +3634,11 @@ fn a_named_priority_needs_no_typed_number_and_an_unnamed_one_does() {
             "rank my reminders by priority",
             select_cols("*", &format!("task ORDER BY priority {order}")),
         );
-        assert_eq!(turn.queries[0].sort.as_deref(), Some("priority"), "{order}");
+        assert_eq!(
+            turn.queries[0].sort,
+            Some(format!("priority_{}", order.to_ascii_lowercase())),
+            "{order}"
+        );
     }
     let turn = run_stmt("show my open reminders", stmt());
     assert_eq!(turn.status, "number_provenance");
@@ -6634,7 +6660,7 @@ fn wave1_round21_fixes() {
             .unwrap()
             .sort
             .as_deref(),
-        Some("priority")
+        Some("priority_asc")
     );
 
     let twin_door = ChatFollowDoor {

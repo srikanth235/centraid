@@ -70,7 +70,6 @@ fn general_read(app: &str, day: &str) -> Option<StarterRead> {
         "people" => Some(read("person", [])),
         "photos" => Some(StarterRead::Query(Box::new(ReadPlan {
             kind: "photo".to_owned(),
-            sort: Some("newest".to_owned()),
             ..Default::default()
         }))),
         _ => None,

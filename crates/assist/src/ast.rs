@@ -352,6 +352,27 @@ impl fmt::Display for TableSelect {
     }
 }
 
+impl AggFunc {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Sum => "sum",
+            Self::Avg => "avg",
+            Self::Min => "min",
+            Self::Max => "max",
+        }
+    }
+}
+
+impl SelectItem {
+    pub(crate) fn aggregate(&self) -> Option<(&'static str, Option<&str>)> {
+        match self {
+            Self::CountStar => Some(("count", None)),
+            Self::Agg { func, column } => Some((func.name(), Some(column))),
+            _ => None,
+        }
+    }
+}
+
 impl fmt::Display for SelectItem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -359,13 +380,7 @@ impl fmt::Display for SelectItem {
             Self::Column(c) => f.write_str(c),
             Self::CountStar => write!(f, "count(*)"),
             Self::Agg { func, column } => {
-                let fname = match func {
-                    AggFunc::Sum => "sum",
-                    AggFunc::Avg => "avg",
-                    AggFunc::Min => "min",
-                    AggFunc::Max => "max",
-                };
-                write!(f, "{fname}({column})")
+                write!(f, "{}({column})", func.name())
             }
         }
     }

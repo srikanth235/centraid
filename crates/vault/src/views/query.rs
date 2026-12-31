@@ -3,7 +3,7 @@
 //! and reads the rows. Every statement it can build is checked against the query plan in
 //! `tests/chat_query_plans.rs`.
 use super::related::{Covers, related};
-use super::{KINDS, View};
+use super::{KINDS, OrderKey, View, table_from_kind};
 use crate::time::recurrence::shift_temporal;
 use crate::time::zone::{FireZone, add_wall_days, parse_wall_iso};
 
@@ -64,37 +64,38 @@ pub struct Predicate {
     pub except: Vec<Self>,
 }
 
-/// What a kind sorts by: an instant, or the stored text of a day or month.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 pub enum Stamp {
     Int(i64),
     Text(String),
+    Real(f64),
+    Title { text: String, created: i64 },
+    Missing,
 }
 
-/// A keyset position: the sort stamp and key of a row already shown.
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl Stamp {
+    fn bind(&self) -> Result<Bind> {
+        match self {
+            Self::Int(i) => Ok(Bind::Int(*i)),
+            Self::Text(t) => Ok(Bind::Text(t.clone())),
+            Self::Real(x) if x.is_finite() => Ok(Bind::Real(*x)),
+            _ => Err("Invalid saved cursor".into()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct Boundary {
     pub stamp: Stamp,
     pub key: Vec<u8>,
 }
 
-/// Which way a page reads from its boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sort {
     NewestFirst,
     OldestFirst,
-    AmountDesc,
-    AmountAsc,
-    ValueDesc,
-    ValueAsc,
-    DueAsc,
-    DueDesc,
-    PriorityFirst,
-    MovingDesc,
-    MovingAsc,
-    DistanceDesc,
-    DistanceAsc,
+    By { key: OrderKey, descending: bool },
 }
 
 /// A numeric reduction of one field.
@@ -207,7 +208,7 @@ impl Source {
             },
             "measurement" => Self { from:"vault own CROSS JOIN measurement t ON own.id=1 AND t.person_id=own.self_id CROSS JOIN entity owner ON owner.id=t.person_id AND owner.deleted_at IS NULL".into(),key:"CAST(t.day || ':' || t.metric AS BLOB)",stamp:"t.day",tie:"t.metric",title:"t.metric",facts:"t.day || ' · ' || t.value",entity:false,readings:false },
             "budget" => Self { from:"budget t CROSS JOIN entity owner ON owner.id=t.category_id AND owner.deleted_at IS NULL".into(),key:"CAST(hex(t.category_id) || '/' || t.month || '/' || t.currency AS BLOB)",stamp:"t.month",tie:"t.category_id",title:"owner.title",facts:"t.amount_minor || ' minor units ' || t.currency || ' · ' || t.month",entity:false,readings:false },
-            "rule" => Self { from:"rule t CROSS JOIN entity owner ON owner.id=t.category_id AND owner.deleted_at IS NULL".into(),key:"t.id",stamp:"t.created_at",tie:"t.id",title:"t.match_text",facts:"owner.title",entity:false,readings:false },
+            "rule" => Self { from:"rule t INDEXED BY rule_by_created CROSS JOIN entity owner ON owner.id=t.category_id AND owner.deleted_at IS NULL AND t.scope='transaction'".into(),key:"t.id",stamp:"t.created_at",tie:"t.id",title:"t.match_text",facts:"owner.title || ' · ' || t.match_mode || CASE WHEN t.enabled THEN ' · enabled' ELSE ' · paused' END || coalesce(' · ' || t.display_name,'')",entity:false,readings:false },
             _ => Self { from:format!("entity e JOIN {} t ON t.id=e.id", kind.table),key:"e.id",stamp:"e.updated_at",tie:"e.id",title:if kind.id=="note" {"t.sort_title"}else{"e.title"},facts,entity:true,readings:false },
         }
     }
@@ -994,7 +995,10 @@ fn predicate_sql(
         }
         if matches!(
             (kind.id, name.as_str()),
-            ("transaction", "account_id") | ("budget" | "rule", "category_id")
+            ("transaction", "account_id")
+                | ("budget" | "rule", "category_id")
+                | ("rule", "account_id")
+                | ("category", "parent_id")
         ) && let Some(id) = crate::id::parse_uuid_bytes(val).or_else(|| {
             val.strip_prefix("category:")
                 .filter(|s| !s.is_empty() && name == "category_id")
@@ -1591,6 +1595,7 @@ pub struct Matched {
     kind: &'static View,
     source: Source,
     from: String,
+    condition: String,
     binds: Vec<Bind>,
     prefers_oldest_first: bool,
     txn: TransactionFilter,
@@ -1691,6 +1696,7 @@ pub fn matched(predicate: &Predicate) -> Result<Matched> {
         kind,
         source,
         from,
+        condition: clause,
         binds,
         prefers_oldest_first: by_start,
         txn,
@@ -1735,6 +1741,21 @@ impl Matched {
         }
     }
 
+    /// Whether comparing amounts across the matched rows requires a currency conversion.
+    ///
+    /// # Errors
+    /// The kind has no currency.
+    pub fn mixed_currencies(&self) -> Result<Compiled> {
+        let currency = currency_of(self.kind)?;
+        Ok(Compiled {
+            sql: format!(
+                "SELECT min({currency}) IS NOT max({currency}) {}",
+                self.from
+            ),
+            binds: self.binds.clone(),
+        })
+    }
+
     /// The newest `cap` keys, for a working set. Empty for a kind whose rows are not entities.
     #[must_use]
     pub fn ids(&self, cap: usize) -> Option<Compiled> {
@@ -1754,6 +1775,9 @@ impl Matched {
     pub fn page(&self, after: Option<&Boundary>, sort: Sort, limit: usize) -> Result<Compiled> {
         let mut binds = self.binds.clone();
         let src = &self.source;
+        if matches!(sort, Sort::By { .. }) {
+            return self.ordered_page(after, sort, false, limit, None);
+        }
         let back = sort == Sort::OldestFirst;
         let order = if back { "ASC" } else { "DESC" };
         let cmp = if back { ">" } else { "<" };
@@ -1764,13 +1788,7 @@ impl Matched {
         }
         let mut tail = String::new();
         if let Some(at) = after {
-            let stamp = bind(
-                &mut binds,
-                match &at.stamp {
-                    Stamp::Int(i) => Bind::Int(*i),
-                    Stamp::Text(t) => Bind::Text(t.clone()),
-                },
-            );
+            let stamp = bind(&mut binds, at.stamp.bind()?);
             if budget {
                 let key = budget_key(&at.key)?;
                 if !matches!(&at.stamp, Stamp::Text(month) if month == key.month) {
@@ -1799,61 +1817,162 @@ impl Matched {
         })
     }
 
-    /// Top-N ranked rows sorted by amount magnitude, metric value, or task due date.
-    ///
-    /// # Errors
-    /// Returns an error if the kind does not support the requested ranking.
-    pub fn ranked(&self, sort: Sort, limit: usize) -> Result<Compiled> {
-        let src = &self.source;
-        let lim = limit.clamp(1, 50);
-        let txn_order;
-        let order_expr = match (self.kind.id, sort) {
-            ("transaction", Sort::AmountDesc | Sort::AmountAsc) => {
-                let dir = if sort == Sort::AmountAsc {
-                    "ASC"
-                } else {
-                    "DESC"
-                };
-                txn_order = format!(
-                    "ABS({}) {dir}, t.posted_on DESC,t.id DESC",
-                    self.amount_expr()
-                );
-                &txn_order
+    pub fn ordered_page(
+        &self,
+        after: Option<&Boundary>,
+        sort: Sort,
+        back: bool,
+        limit: usize,
+        today_mmdd: Option<&str>,
+    ) -> Result<Compiled> {
+        let (key, descending) = match sort {
+            Sort::NewestFirst => (OrderKey::Chronological, true),
+            Sort::OldestFirst => (OrderKey::Chronological, false),
+            Sort::By { key, descending } => {
+                if !table_from_kind(self.kind)
+                    .columns
+                    .iter()
+                    .any(|c| c.order == Some(key))
+                {
+                    return Err("That order is unavailable for these records.".into());
+                }
+                (key, descending)
             }
-            ("measurement", Sort::ValueDesc | Sort::ValueAsc) => {
-                return self.ranked_measurement(None, sort == Sort::ValueDesc, false, lim);
-            }
-            ("task", Sort::DueAsc) => "(t.due IS NULL) ASC, t.due ASC",
-            ("task", Sort::DueDesc) => "(t.due IS NULL) ASC, t.due DESC",
-            ("document", Sort::DueAsc) => "(t.expires_on IS NULL) ASC, t.expires_on ASC",
-            ("document", Sort::DueDesc) => "(t.expires_on IS NULL) ASC, t.expires_on DESC",
-            ("task", Sort::PriorityFirst) => {
-                "(t.priority=0) ASC, t.priority ASC, (t.due IS NULL) ASC, t.due ASC"
-            }
-            ("workout", Sort::MovingDesc) => "COALESCE(t.moving_s, 0) DESC, t.starts DESC",
-            ("workout", Sort::MovingAsc) => "COALESCE(t.moving_s, 0) ASC, t.starts DESC",
-            ("workout", Sort::DistanceDesc) => "COALESCE(t.distance_m, 0) DESC, t.starts DESC",
-            ("workout", Sort::DistanceAsc) => "COALESCE(t.distance_m, 0) ASC, t.starts DESC",
-            (_, Sort::OldestFirst) => return self.page(None, Sort::OldestFirst, lim),
-            _ => return self.page(None, Sort::NewestFirst, lim),
         };
+        let reversed = descending != back;
+        if key == OrderKey::Chronological {
+            let direction = if reversed {
+                Sort::NewestFirst
+            } else {
+                Sort::OldestFirst
+            };
+            return self.page(after, direction, limit);
+        }
+        let src = &self.source;
+        let mut binds = self.binds.clone();
+        let mut from = self.from.clone();
+        let mut title_tie = false;
+        let expr = match key {
+            OrderKey::Value => return self.ranked_measurement(after, descending, back, limit),
+            OrderKey::Title => {
+                if src.title == "e.title" {
+                    from = self.ordered_from(&format!(
+                        "entity e INDEXED BY entity_by_title_nocase CROSS JOIN {} t ON t.id=e.id",
+                        self.kind.table
+                    ));
+                    title_tie = true;
+                } else if src.title == "t.sort_title" {
+                    from = self.ordered_from(
+                        "note t INDEXED BY note_by_sort_title CROSS JOIN entity e ON e.id=t.id",
+                    );
+                }
+                format!("{} COLLATE NOCASE", src.title)
+            }
+            OrderKey::Birthday => {
+                let today = bind(
+                    &mut binds,
+                    Bind::Text(
+                        today_mmdd
+                            .ok_or("Birthday order needs today's date.")?
+                            .to_owned(),
+                    ),
+                );
+                let expr = format!(
+                    "(SELECT min((substr(pd.date,-5)<{today}) || substr(pd.date,-5)) FROM person_date pd WHERE pd.person_id=e.id AND (lower(pd.kind)='birthday' OR lower(coalesce(pd.label,'')) LIKE '%birthday%'))"
+                );
+                from.push_str(&format!(" AND {expr} IS NOT NULL"));
+                expr
+            }
+            OrderKey::Field(name) => {
+                let value = field(self.kind, name, src)?.expr;
+                match (self.kind.id, name) {
+                    ("transaction", "amount") => format!("ABS({})", self.amount_expr()),
+                    ("task", "priority") => "nullif(t.priority,0)".to_owned(),
+                    (_, "created_at") => {
+                        from = self.ordered_from(&format!(
+                            "entity e INDEXED BY entity_by_created CROSS JOIN {} t ON t.id=e.id",
+                            self.kind.table
+                        ));
+                        value
+                    }
+                    ("event", "starts") => {
+                        from = self.ordered_from(
+                            "event t INDEXED BY event_by_start CROSS JOIN entity e ON e.id=t.id",
+                        );
+                        value
+                    }
+                    ("workout", "starts") => {
+                        from = self.ordered_from("activity t INDEXED BY activity_by_start CROSS JOIN entity e ON e.id=t.id");
+                        from.push_str(" AND t.kind='workout'");
+                        value
+                    }
+                    _ => value,
+                }
+            }
+            OrderKey::Chronological | OrderKey::Computed => {
+                return Err("This order requires a calculated view.".into());
+            }
+        };
+        let dir = if reversed { "DESC" } else { "ASC" };
+        let cmp = if reversed { "<" } else { ">" };
+        let nulls = if back { "FIRST" } else { "LAST" };
+        let id = if matches!(key, OrderKey::Field("starts"))
+            || src.title == "t.sort_title" && key == OrderKey::Title
+        {
+            "t.id"
+        } else {
+            src.key
+        };
+        let mut order = format!("{expr} {dir} NULLS {nulls},{id} {dir}");
+        let mut extra = "";
+        if title_tie {
+            order = format!("{expr} {dir},e.created_at {dir},{id} {dir}");
+            extra = ",e.created_at";
+        }
+        if let Some(at) = after {
+            let tie = bind(&mut binds, tie_of(self.kind, &at.key)?);
+            let condition = match &at.stamp {
+                Stamp::Title { text, created } if title_tie => {
+                    let text = bind(&mut binds, Bind::Text(text.clone()));
+                    let created = bind(&mut binds, Bind::Int(*created));
+                    format!("({expr},e.created_at,{id}) {cmp} ({text},{created},{tie})")
+                }
+                _ if title_tie => return Err("Invalid saved cursor".into()),
+                Stamp::Missing => {
+                    let include = if back {
+                        format!(" OR {expr} IS NOT NULL")
+                    } else {
+                        String::new()
+                    };
+                    format!("({expr} IS NULL AND {id}{cmp}{tie}){include}")
+                }
+                _ => {
+                    let stamp = bind(&mut binds, at.stamp.bind()?);
+                    let include = if back {
+                        String::new()
+                    } else {
+                        format!(" OR {expr} IS NULL")
+                    };
+                    format!("({expr},{id}) {cmp} ({stamp},{tie}){include}")
+                }
+            };
+            from.push_str(&format!(" AND ({condition})"));
+        }
         Ok(Compiled {
             sql: format!(
-                "SELECT {},{},{},{} {} ORDER BY {order_expr} LIMIT {lim}",
+                "SELECT {},{expr},{},{}{extra} {from} ORDER BY {order} LIMIT {limit}",
                 src.key,
-                src.stamp,
                 src.title,
-                self.facts(),
-                self.from
+                self.facts()
             ),
-            binds: self.binds.clone(),
+            binds,
         })
     }
 
-    /// Rank a single metric by value, breaking ties by the observation time and key.
-    ///
-    /// # Errors
-    /// Returns an error for an ambiguous metric or malformed cursor.
+    fn ordered_from(&self, driver: &str) -> String {
+        format!("FROM {driver} WHERE {}", self.condition)
+    }
+
     pub fn ranked_measurement(
         &self,
         after: Option<&Boundary>,
@@ -2023,6 +2142,20 @@ impl Matched {
         parts
     }
 
+    pub fn task_status_counts(&self) -> Result<Compiled> {
+        if self.kind.id != "task" {
+            return Err("Only reminders have this status breakdown.".into());
+        }
+        let from =
+            self.ordered_from("task t INDEXED BY task_by_due CROSS JOIN entity e ON e.id=t.id");
+        Ok(Compiled {
+            sql: format!(
+                "SELECT t.status,count(*) {from} GROUP BY t.status ORDER BY t.status LIMIT 3"
+            ),
+            binds: self.binds.clone(),
+        })
+    }
+
     pub fn grouped_event_count(&self, ascending: bool, limit: usize) -> Result<Compiled> {
         if self.kind.id != "event" {
             return Err("Daily event counts are only supported for events.".into());
@@ -2043,15 +2176,20 @@ impl Matched {
     /// # Errors
     /// The sentence for a field that is unknown or not numeric.
     pub fn aggregate(&self, op: &Aggregate, now: &Window) -> Result<AggregateQuery> {
-        if self.kind.id == "rule" {
-            return Err("Rules have no amount to total or average.".into());
-        }
         let (agg, name, extreme_dir) = match op {
             Aggregate::Sum(name) => ("SUM", name, None),
             Aggregate::Avg(name) => ("AVG", name, None),
             Aggregate::Max(name) => ("MAX", name, Some("DESC")),
             Aggregate::Min(name) => ("MIN", name, Some("ASC")),
         };
+        if !table_from_kind(self.kind).supports(
+            Some(&agg.to_ascii_lowercase()),
+            Some(name),
+            None,
+            None,
+        ) {
+            return Err("That calculation is unavailable for this field.".into());
+        }
         let mut f = field(self.kind, name, &self.source)?;
         if self.kind.id == "measurement" {
             let metric = self
@@ -2176,7 +2314,7 @@ impl Matched {
             return Ok(AggregateQuery {
                 compiled: Compiled {
                     sql: format!(
-                        "SELECT {}, {}, '', {expr} {from} ORDER BY {expr} {dir}{tie} LIMIT 1",
+                        "SELECT {}, {}, '', {expr} {from} AND {expr} IS NOT NULL ORDER BY {expr} {dir}{tie} LIMIT 1",
                         src.key, extreme_title
                     ),
                     binds,
@@ -2708,24 +2846,6 @@ pub fn category_month_net_minor(category_id: Vec<u8>, month: &str, currency: &st
     }
 }
 
-pub fn upcoming_birthdays(today_mmdd: &str, limit: usize) -> Compiled {
-    let lim = limit.clamp(1, 50);
-    Compiled {
-        sql: format!(
-            "SELECT e.id, e.title, pd.date, coalesce(nullif(pd.label, ''), pd.kind) \
-             FROM person_date pd \
-             JOIN entity e ON e.id = pd.person_id \
-             WHERE e.kind = 'person' AND e.deleted_at IS NULL \
-               AND (lower(pd.kind) = 'birthday' OR lower(coalesce(pd.label, '')) LIKE '%birthday%') \
-               AND length(pd.date) >= 7 \
-             ORDER BY CASE WHEN substr(pd.date, -5) >= ?1 THEN 0 ELSE 1 END, \
-                      substr(pd.date, -5) ASC, e.title ASC \
-             LIMIT {lim}"
-        ),
-        binds: vec![Bind::Text(today_mmdd.to_owned())],
-    }
-}
-
 pub fn live_person_profiles(limit: usize) -> Compiled {
     let lim = limit.clamp(1, 500);
     Compiled {
@@ -2771,8 +2891,8 @@ pub fn live_rules(limit: usize) -> Compiled {
         sql: "SELECT r.id, r.match_text, coalesce(r.display_name, ''), coalesce(cat.title, ''), \
                      r.match_mode, r.scope, r.enabled \
               FROM rule r INDEXED BY rule_by_scope \
-              LEFT JOIN entity cat ON cat.id = r.category_id AND cat.deleted_at IS NULL \
-              WHERE r.scope IN ('transaction', 'note', 'document', 'task', 'event', 'photo') \
+              JOIN entity cat ON cat.id = r.category_id AND cat.deleted_at IS NULL \
+              WHERE r.scope = 'transaction' \
               ORDER BY r.scope DESC, r.id DESC LIMIT ?1"
             .to_owned(),
         binds: vec![Bind::Int(i64::try_from(limit.clamp(1, 500)).unwrap_or(200))],
@@ -2784,8 +2904,8 @@ pub fn rule_by_id(rule_id: Vec<u8>) -> Compiled {
         sql: "SELECT r.match_text, coalesce(r.display_name, ''), coalesce(cat.title, ''), \
                      r.match_mode, r.scope, r.enabled \
               FROM rule r \
-              LEFT JOIN entity cat ON cat.id = r.category_id AND cat.deleted_at IS NULL \
-              WHERE r.id = ?1 LIMIT 1"
+              JOIN entity cat ON cat.id = r.category_id AND cat.deleted_at IS NULL \
+              WHERE r.id = ?1 AND r.scope = 'transaction' LIMIT 1"
             .to_owned(),
         binds: vec![Bind::Blob(rule_id)],
     }

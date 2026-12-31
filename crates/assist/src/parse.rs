@@ -1,3 +1,4 @@
+use centraid_domain::chat::FilterOps;
 use centraid_domain::chat_dialect::{EVAL_KW, SELECT_KW};
 use thiserror::Error;
 
@@ -529,7 +530,19 @@ fn validate_eval_program(prog: &EvalProgram, schema: &AssistSchema) -> Result<()
             )));
         }
         match &sel.columns[0] {
-            SelectItem::CountStar | SelectItem::Agg { .. } => {}
+            SelectItem::CountStar => {}
+            SelectItem::Agg { column, .. } => {
+                if !schema
+                    .table(&sel.table)
+                    .and_then(|table| table.column(column))
+                    .is_some_and(|c| c.bind_reduction())
+                {
+                    return Err(ParseError::Schema(format!(
+                        "unsupported aggregate binding on `{}.{column}`",
+                        sel.table
+                    )));
+                }
+            }
             SelectItem::Column(col) => {
                 let table = schema
                     .table(&sel.table)
@@ -541,7 +554,7 @@ fn validate_eval_program(prog: &EvalProgram, schema: &AssistSchema) -> Result<()
                     .ok_or_else(|| {
                         ParseError::Schema(format!("unknown column `{col}` on `{}`", table.name))
                     })?;
-                if !matches!(cdef.ty, ColType::Date | ColType::Money | ColType::Number) {
+                if !cdef.scalar {
                     return Err(ParseError::Schema(format!(
                         "column `{col}` on `{}` is not a scalar quantity or date",
                         table.name
@@ -617,73 +630,54 @@ fn validate_table_select(sel: &TableSelect, schema: &AssistSchema) -> Result<(),
         .table(&sel.table)
         .ok_or_else(|| ParseError::Schema(format!("unknown table `{}`", sel.table)))?;
 
-    for item in &sel.columns {
-        match item {
-            SelectItem::Wildcard | SelectItem::CountStar => {}
-            SelectItem::Column(col) => {
-                if !table.columns.iter().any(|c| c.name == *col) {
-                    return Err(ParseError::Schema(format!(
-                        "unknown column `{col}` on `{}`",
-                        table.name
-                    )));
-                }
-            }
-            SelectItem::Agg { column, .. } => {
-                let cdef = table
-                    .columns
-                    .iter()
-                    .find(|c| c.name == *column)
-                    .ok_or_else(|| {
-                        ParseError::Schema(format!("unknown column `{column}` on `{}`", table.name))
-                    })?;
-                if !cdef.ty.is_aggregatable() && cdef.ty != ColType::Date {
-                    return Err(ParseError::Schema(format!(
-                        "column `{column}` on `{}` cannot be aggregated",
-                        table.name
-                    )));
-                }
-            }
-        }
-    }
-
+    validate_operations(sel, table)?;
     if let Some(cond) = &sel.filter {
         validate_bool_expr(cond, table)?;
     }
     if table.name == "measurement" {
         validate_measurement_select(sel)?;
     }
+    Ok(())
+}
 
-    if let Some(g) = &sel.group_by {
-        let cdef = table.columns.iter().find(|c| c.name == *g).ok_or_else(|| {
-            ParseError::Schema(format!("unknown GROUP BY `{g}` on `{}`", table.name))
-        })?;
-        if !cdef.ty.is_groupable() {
-            return Err(ParseError::Schema(format!(
-                "column `{g}` on `{}` is not groupable",
-                table.name
-            )));
+pub(crate) fn validate_operations(
+    sel: &TableSelect,
+    table: &crate::schema::TableDef,
+) -> Result<(), ParseError> {
+    let mut aggregates = sel.columns.iter().filter_map(SelectItem::aggregate);
+    let (op, field) = aggregates
+        .next()
+        .map_or((None, None), |(op, field)| (Some(op), field));
+    let group = sel.group_by.as_deref();
+    let order = sel.order_by.as_ref().map(|o| o.column.as_str());
+    if aggregates.next().is_some()
+        || !table.supports(op, field, group, order)
+        || sel.limit.is_some_and(|limit| {
+            !(1..=50).contains(&limit) || !table.records() || (op.is_some() && group.is_none())
+        })
+    {
+        return Err(ParseError::Schema(format!(
+            "unsupported grouping, ordering, aggregate or limit on `{}`",
+            table.name
+        )));
+    }
+    for item in &sel.columns {
+        match item {
+            SelectItem::Wildcard if sel.columns.len() != 1 => {
+                return Err(ParseError::Schema("select * on its own".to_owned()));
+            }
+            SelectItem::Column(name)
+                if table.column(name).is_none()
+                    || (op.is_some() && Some(name.as_str()) != group) =>
+            {
+                return Err(ParseError::Schema(format!(
+                    "invalid selected column `{}.{name}`",
+                    table.name
+                )));
+            }
+            _ => {}
         }
     }
-
-    if let Some(o) = &sel.order_by {
-        let cdef = table
-            .columns
-            .iter()
-            .find(|c| c.name == o.column)
-            .ok_or_else(|| {
-                ParseError::Schema(format!(
-                    "unknown ORDER BY `{}` on `{}`",
-                    o.column, table.name
-                ))
-            })?;
-        if !cdef.ty.is_sortable() {
-            return Err(ParseError::Schema(format!(
-                "column `{}` on `{}` is not sortable",
-                o.column, table.name
-            )));
-        }
-    }
-
     Ok(())
 }
 
@@ -769,6 +763,12 @@ fn validate_bool_expr(expr: &BoolExpr, table: &crate::schema::TableDef) -> Resul
             Ok(())
         }
         BoolExpr::Ref(r) => {
+            if !table.supports_ref() {
+                return Err(ParseError::Schema(format!(
+                    "table `{}` has no entity reference",
+                    table.name
+                )));
+            }
             if matches!(r, RefTarget::Step(_)) {
                 return Err(ParseError::Schema(format!(
                     "step ref not valid in {SELECT_KW}"
@@ -807,7 +807,7 @@ fn validate_bool_expr(expr: &BoolExpr, table: &crate::schema::TableDef) -> Resul
                 .ok_or_else(|| {
                     ParseError::Schema(format!("unknown column `{column}` on `{}`", table.name))
                 })?;
-            if matches!(cdef.ty, ColType::Date | ColType::LinkRef(_) | ColType::Text) {
+            if cdef.null_test {
                 Ok(())
             } else {
                 Err(ParseError::Schema(format!(
@@ -824,13 +824,20 @@ fn validate_bool_expr(expr: &BoolExpr, table: &crate::schema::TableDef) -> Resul
                 .ok_or_else(|| {
                     ParseError::Schema(format!("unknown column `{column}` on `{}`", table.name))
                 })?;
+            let allowed = match cdef.filter {
+                FilterOps::None => false,
+                FilterOps::Equal => *op == CmpOp::Eq,
+                FilterOps::Equality => matches!(op, CmpOp::Eq | CmpOp::Ne),
+                FilterOps::Range => true,
+            };
+            if !allowed {
+                return Err(ParseError::Schema(format!(
+                    "unsupported condition on `{}.{column}`",
+                    table.name
+                )));
+            }
             match (cdef.ty, value) {
                 (ColType::Enum(allowed), PredValue::Str(v)) => {
-                    if !matches!(op, CmpOp::Eq | CmpOp::Ne) {
-                        return Err(ParseError::Schema(format!(
-                            "enum `{column}` only supports = or !="
-                        )));
-                    }
                     if !allowed.contains(&v.as_str()) {
                         return Err(ParseError::Schema(format!(
                             "invalid enum value `{v}` for `{}.{column}`",
@@ -839,20 +846,15 @@ fn validate_bool_expr(expr: &BoolExpr, table: &crate::schema::TableDef) -> Resul
                     }
                     Ok(())
                 }
-                (ColType::Bool, PredValue::Bool(_)) => {
-                    if !matches!(op, CmpOp::Eq | CmpOp::Ne) {
-                        return Err(ParseError::Schema("bool only supports = or !=".to_owned()));
-                    }
-                    Ok(())
-                }
+                (ColType::Bool, PredValue::Bool(_)) => Ok(()),
                 (ColType::Date, PredValue::At(t)) => {
                     TemporalSpec::parse(t).map_err(|e| ParseError::Schema(e.to_string()))?;
                     Ok(())
                 }
                 (ColType::Number | ColType::Money, PredValue::Number(_)) => Ok(()),
                 (ColType::Money, PredValue::Str(_)) => Ok(()),
-                (ColType::Text, PredValue::Str(_)) if matches!(op, CmpOp::Eq | CmpOp::Ne) => Ok(()),
-                (ColType::LinkRef(_), PredValue::Ref(_)) if matches!(op, CmpOp::Eq) => Ok(()),
+                (ColType::Text, PredValue::Str(_)) => Ok(()),
+                (ColType::LinkRef(_), PredValue::Ref(_)) => Ok(()),
                 _ => Err(ParseError::Schema(format!(
                     "incompatible predicate value `{value}` for column `{}.{column}`",
                     table.name
