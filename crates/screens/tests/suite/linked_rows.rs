@@ -109,7 +109,7 @@ fn one_of_each(handle: &Handle) -> Vec<(Kind, String, &'static str)> {
             Kind::LockerItem,
             make(
                 "locker.add_item",
-                json!({ "item_id": "018f0000-0000-7000-8000-000000000001", "title": "Router", "type": "login" }),
+                json!({ "id": "018f0000-0000-7000-8000-000000000001", "title": "Router", "type": "login" }),
             ),
             "Router",
         ),

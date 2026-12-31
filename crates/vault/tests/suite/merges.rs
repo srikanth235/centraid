@@ -178,7 +178,7 @@ fn a_category_merged_into_another_files_its_parts_budget_and_rules_under_the_oth
         .to_owned();
     w.ok(
         "txn.split",
-        json!({ "id": &line, "parts": [
+        json!({ "id": &line, "splits": [
             { "category_id": "category:food.groceries", "amount_minor": -500 },
             { "category_id": "category:food.dining", "amount_minor": -300 } ] }),
     );

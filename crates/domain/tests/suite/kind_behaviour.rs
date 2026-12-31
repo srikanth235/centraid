@@ -89,9 +89,9 @@ fn make(world: &World, kind: &str) -> Option<String> {
             "workout.log",
             json!({ "starts": "2026-11-27T07:00:00Z", "title": "Charter walk", "type": "walking", "distance_m": 1200 }),
         ),
-        "medicine" => world.made("medicine.add",json!({"id":world.vault.ids().next(),"name":"Audit tablets","plan":{"starts_on":"2026-01-01","dose":"1 tablet","rule":"FREQ=DAILY","times":["08:00"]}})),
+        "medicine" => world.made("medicine.add",json!({"id":world.vault.ids().next(),"title":"Audit tablets","plan":{"starts_on":"2026-01-01","dose":"1 tablet","rule":"FREQ=DAILY","times":["08:00"]}})),
         "cycle_day" => world.made("cycle_day.add",json!({"id":world.vault.ids().next(),"day":"2026-06-15","bleeding":"light","note":"Audit marker"})),
-        "food_entry" => world.made("food_entry.add",json!({"id":world.vault.ids().next(),"name":"Audit banana","day":"2026-06-15","meal":"snacks"})),
+        "food_entry" => world.made("food_entry.add",json!({"id":world.vault.ids().next(),"title":"Audit banana","day":"2026-06-15","meal":"snacks"})),
         "reading" => world.made(
             "reading.add",
             json!({ "metric": "weight_kg", "at": "2026-11-27T07:00:00Z", "value": 70.5 }),
