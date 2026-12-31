@@ -2256,7 +2256,7 @@ impl Model for Healthy {
         _: &mut dyn FnMut(&str),
     ) -> Result<GenerateOutput, ModelError> {
         Ok(GenerateOutput {
-            text: "SELECT * FROM tasks".to_owned(),
+            text: centraid_domain::chat_dialect::select_cols("*", "tasks"),
             decision_prob: Some(1.0),
             tokens_generated: 1,
         })

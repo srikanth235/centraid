@@ -179,9 +179,8 @@ fn route(typed: &str) -> String {
             .trim()
             .trim_end_matches(['.', '?', '!']);
         let when = date_phrase(when).unwrap_or_else(|| when.to_owned());
-        return format!(
-            "do(task.edit(id=(SELECT id FROM tasks WHERE status = 'open'), due=at('{when}')))"
-        );
+        let open = centraid_domain::chat_dialect::subquery_ids("tasks", Some("status = 'open'"));
+        return format!("do(task.edit(id={open}, due=at('{when}')))");
     }
     let Some((_, cols, table, base_where)) =
         COMMANDS.iter().find(|(held, ..)| asked.contains(held))
@@ -204,6 +203,7 @@ fn route(typed: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use centraid_domain::chat_dialect;
 
     #[test]
     fn the_question_is_the_last_line_of_the_user_block() {
@@ -220,11 +220,11 @@ mod tests {
         assert!(route("when did i last see the plumber?").contains("FROM events"));
         assert_eq!(
             route("what is due this week?"),
-            "SELECT * FROM tasks WHERE status = 'open' AND during('this week')"
+            chat_dialect::select_where("*", "tasks", "status = 'open' AND during('this week')")
         );
         assert_eq!(
             route("what is due?"),
-            "SELECT * FROM tasks WHERE status = 'open'"
+            chat_dialect::select_where("*", "tasks", "status = 'open'")
         );
         assert_eq!(route("hello"), "CHAT()");
     }

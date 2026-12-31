@@ -377,18 +377,11 @@ fn starters_are_what_the_vault_holds_today_then_the_general_questions() {
                 || answer.cards.iter().any(|c| {
                     handle
                         .with_vault(|v| {
-                            let bytes = centraid_vault::id::parse_id_bytes(&c.id)?;
                             Ok(v.read(|conn| {
-                                Ok(conn.query_row(
-                                    "SELECT title FROM entity WHERE id = ?1",
-                                    [bytes],
-                                    |r| r.get::<_, String>(0),
-                                )?)
+                                centraid_vault::history::titles(conn, std::slice::from_ref(&c.id))
                             })?)
                         })
-                        .ok()
-                        .as_deref()
-                        == Some(expected)
+                        .is_ok_and(|found| found == [(c.id.clone(), expected.to_owned())])
                 }),
             "{card:?} {answer:?}"
         );
