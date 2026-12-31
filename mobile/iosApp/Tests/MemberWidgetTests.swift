@@ -161,7 +161,10 @@ final class MemberWidgetTests: XCTestCase {
 
     func testBarsTakeAnyNumberAndADayWithoutData() throws {
         for count in [1, 7, 13, 30] {
-            let bars = (0..<count).map { DayBar(value: $0 == 1 ? nil : Double($0) / 30, label: "\($0)", now: $0 == count - 1) }
+            let bars = (0..<count).map { (day: Int) -> DayBar in
+                let value: Double? = day == 1 ? nil : Double(day) / 30
+                return DayBar(value: value, label: "\(day)", now: day == count - 1)
+            }
             let view = DayBars(bars: bars, paint: WidgetPaint(ground: "night"), labelHeight: 18, average: 0.5)
                 .frame(width: 320, height: 120)
             XCTAssertNotNil(ImageRenderer(content: view).uiImage)
