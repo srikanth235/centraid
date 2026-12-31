@@ -307,25 +307,13 @@ fn today_iso(tz: &str, now_ms: i64) -> Result<String, CheckError> {
 }
 
 fn reading_instant(at: Option<&Value>, tz: &str, now_ms: i64) -> Result<String, CheckError> {
-    use centraid_vault::time::zone::{FireZone, parse_wall_iso};
-
     let Some(at) = at else {
         return Ok(centraid_vault::clock::format_iso_ms(now_ms));
     };
     let raw = at.as_str().ok_or(CheckError::NeedsTime)?;
-    if let Ok(instant) = raw.parse::<jiff::Timestamp>() {
-        return Ok(centraid_vault::clock::format_iso_ms(
-            instant.as_millisecond(),
-        ));
-    }
-    if !raw.contains('T') || raw.parse::<jiff::civil::DateTime>().is_err() {
-        return Err(CheckError::NeedsTime);
-    }
-    let wall = parse_wall_iso(raw).ok_or(CheckError::NeedsTime)?;
-    FireZone::named(tz)
+    centraid_vault::time::zone::FireZone::named(tz)
         .map_err(|e| CheckError::Other(e.to_string()))?
-        .resolve_wall_time(wall)
-        .map(|resolved| resolved.instant)
+        .resolve_datetime(raw)
         .ok_or(CheckError::NeedsTime)
 }
 

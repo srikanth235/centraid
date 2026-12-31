@@ -211,6 +211,19 @@ impl FireZone {
         wall_epoch(self.zoned_parts(millis)) - millis
     }
 
+    #[must_use]
+    pub fn resolve_datetime(&self, value: &str) -> Option<String> {
+        if !value.contains('T') {
+            return None;
+        }
+        if let Ok(instant) = value.parse::<Timestamp>() {
+            return Some(crate::clock::format_iso_ms(instant.as_millisecond()));
+        }
+        value.parse::<jiff::civil::DateTime>().ok()?;
+        self.resolve_wall_time(parse_wall_iso(value)?)
+            .map(|resolved| resolved.instant)
+    }
+
     /// RESOLVE A CIVIL CLOCK VALUE INTO AN INSTANT — the DST policy, in one
     /// function (v0's `resolveWallTime`, `timezone.ts:96`).
     ///
