@@ -2,6 +2,8 @@
 
 Use the [evaluator](src/bin/assist-eval.rs) to compare two runs on the same frozen cases. Keep decoding settings fixed and training worlds separate. Training-data authors must never see validation or test answers.
 
+Scoring commands print aggregates only. Keep each `--out` file private to the evaluator. It retains case IDs, cohort metadata and verdicts for paired comparisons. Never share these files, predictions or per-case errors with training-data authors.
+
 ## Blind prediction and scoring
 
 [Prediction](src/bin/assist-eval.rs) requires the `engine` feature. Each input JSONL row supplies `id`, `prompt`, `grammar` and optionally base64 `image_png`. The reader refuses gold fields. Use feature-only inputs supplied by the independent evaluator. [Datagen](../datagen/README.md) emits labelled splits and its `eval-prep` rows include targets. Neither can be used directly for blind prediction. Keep gold with the independent evaluator.
@@ -24,6 +26,8 @@ For owner-approved validation on Kaggle with an existing manifest and separate c
 ## Execution-scored vault benchmarks
 
 [The vault benchmark runner](src/vault_bench.rs) seeds a deterministic demo vault from [the demo world](../../mobile/scripts/demo-world.json) (anchored at `2026-12-21` in `UTC`, with the same synthetic health/workout series as [demo-vault.sh](../../mobile/scripts/demo-vault.sh)), runs turns through `TurnEngine` and `CoreDoor` without committing writes, and scores executed outcomes, card entities, formatted values, slot proposals, clarification chips, and Locker zero-leak isolation.
+
+A required write must match one proposed call with the expected operation and every required slot. Numeric values compare as decimals. Text values match the complete field. Entity labels count only for a resolved reference on that step. Summary lines cannot establish a match. Forbidden tables are checked against parsed executed statements, including bound aggregates and subqueries. An unreadable trace fails the table check.
 
 One checked-in suite lives under `benchmarks/`:
 

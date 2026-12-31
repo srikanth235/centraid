@@ -1,5 +1,6 @@
+use anyhow::{anyhow, ensure};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use centraid_assist_eval::{
@@ -124,8 +125,34 @@ enum Command {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
-    match cli.cmd {
+    match run(Cli::parse().cmd) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn read_report<T: serde::de::DeserializeOwned>(path: &Path) -> anyhow::Result<T> {
+    serde_json::from_slice(&fs::read(path)?).map_err(|_| anyhow!("invalid comparison report"))
+}
+
+fn report_summary(report: &impl serde::Serialize, out: Option<&Path>) -> anyhow::Result<()> {
+    let mut data = serde_json::to_value(report)?;
+    if let Some(path) = out {
+        fs::write(path, serde_json::to_vec_pretty(&data)?)?;
+    }
+    data.as_object_mut()
+        .and_then(|map| map.remove("outcomes"))
+        .ok_or_else(|| anyhow!("missing report outcomes"))?;
+    println!("{}", serde_json::to_string_pretty(&data)?);
+    Ok(())
+}
+
+fn run(cmd: Command) -> anyhow::Result<bool> {
+    match cmd {
         #[cfg(feature = "engine")]
         Command::Predict {
             inputs,
@@ -134,54 +161,26 @@ fn main() -> ExitCode {
             adapter,
             out,
         } => {
-            if let Err(e) = predict(&inputs, model, mmproj, adapter, &out) {
-                eprintln!("{e:#}");
-                return ExitCode::FAILURE;
-            }
-            ExitCode::SUCCESS
+            predict(&inputs, model, mmproj, adapter, &out)
+                .map_err(|_| anyhow!("blind prediction failed"))?;
         }
         Command::Score { pred, gold, out } => {
-            let gold_cases = match load_eval_cases_jsonl(&gold) {
-                Ok(c) => c,
-                Err(e) => {
-                    eprintln!("error: {e}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            let pred_records = match load_predictions_jsonl(&pred) {
-                Ok(p) => p,
-                Err(e) => {
-                    eprintln!("error: {e}");
-                    return ExitCode::FAILURE;
-                }
-            };
+            let gold_cases =
+                load_eval_cases_jsonl(&gold).map_err(|_| anyhow!("invalid gold cases"))?;
+            let pred_records =
+                load_predictions_jsonl(&pred).map_err(|_| anyhow!("invalid prediction records"))?;
             let ids = gold_cases
                 .iter()
                 .map(|case| case.id.as_str())
                 .collect::<std::collections::BTreeSet<_>>();
-            if let Some(extra) = pred_records
-                .iter()
-                .find(|prediction| !ids.contains(prediction.id.as_str()))
-            {
-                eprintln!("prediction has no matching gold case: {}", extra.id);
-                return ExitCode::FAILURE;
-            }
-            let report = score_predictions(&gold_cases, &pred_records);
-            let json = match serde_json::to_string_pretty(&report) {
-                Ok(j) => j,
-                Err(e) => {
-                    eprintln!("error: serialize report: {e}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            if let Some(out_path) = out
-                && let Err(e) = fs::write(&out_path, &json)
-            {
-                eprintln!("error: write {}: {e}", out_path.display());
-                return ExitCode::FAILURE;
-            }
-            println!("{json}");
-            ExitCode::SUCCESS
+            ensure!(
+                pred_records.iter().all(|p| ids.contains(p.id.as_str())),
+                "prediction has no matching gold case"
+            );
+            report_summary(
+                &score_predictions(&gold_cases, &pred_records),
+                out.as_deref(),
+            )?;
         }
         Command::Compare {
             base,
@@ -189,59 +188,22 @@ fn main() -> ExitCode {
             min_z,
             promotion,
         } => {
-            let base_report: EvalReport = match fs::read_to_string(&base)
-                .map_err(|e| format!("read {}: {e}", base.display()))
-                .and_then(|s| serde_json::from_str(&s).map_err(|e| format!("parse base: {e}")))
-            {
-                Ok(r) => r,
-                Err(e) => {
-                    eprintln!("error: {e}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            let cand_report: EvalReport = match fs::read_to_string(&cand)
-                .map_err(|e| format!("read {}: {e}", cand.display()))
-                .and_then(|s| serde_json::from_str(&s).map_err(|e| format!("parse cand: {e}")))
-            {
-                Ok(r) => r,
-                Err(e) => {
-                    eprintln!("error: {e}");
-                    return ExitCode::FAILURE;
-                }
-            };
+            let base_report: EvalReport = read_report(&base)?;
+            let cand_report: EvalReport = read_report(&cand)?;
             if promotion {
                 for report in [&base_report, &cand_report] {
-                    if let Err(e) =
-                        centraid_assist_eval::compare::require_promotion_coverage(report)
-                    {
-                        eprintln!("{e}");
-                        return ExitCode::FAILURE;
-                    }
+                    centraid_assist_eval::compare::require_promotion_coverage(report)
+                        .map_err(anyhow::Error::msg)?;
                 }
-                if min_z < DEFAULT_MIN_Z {
-                    eprintln!("promotion requires z >= {DEFAULT_MIN_Z}");
-                    return ExitCode::FAILURE;
-                }
+                ensure!(
+                    min_z >= DEFAULT_MIN_Z,
+                    "promotion requires z >= {DEFAULT_MIN_Z}"
+                );
             }
-            let comparison = match compare_reports(&base_report, &cand_report, min_z) {
-                Ok(c) => c,
-                Err(e) => {
-                    eprintln!("error: {e}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            match serde_json::to_string_pretty(&comparison) {
-                Ok(j) => println!("{j}"),
-                Err(e) => {
-                    eprintln!("error: serialize comparison: {e}");
-                    return ExitCode::FAILURE;
-                }
-            }
-            if comparison.passed {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            }
+            let comparison =
+                compare_reports(&base_report, &cand_report, min_z).map_err(anyhow::Error::msg)?;
+            println!("{}", serde_json::to_string_pretty(&comparison)?);
+            return Ok(comparison.passed);
         }
         Command::VaultScore {
             pred,
@@ -251,58 +213,23 @@ fn main() -> ExitCode {
             anchor_iso,
             out,
         } => {
-            let gold_cases = match load_vault_gold_jsonl(&gold) {
-                Ok(c) => c,
-                Err(e) => {
-                    eprintln!("error: {e}");
-                    return ExitCode::FAILURE;
-                }
-            };
+            let gold_cases =
+                load_vault_gold_jsonl(&gold).map_err(|_| anyhow!("invalid vault gold cases"))?;
             if let Some(inputs_path) = inputs {
-                match load_vault_inputs_jsonl(&inputs_path)
+                load_vault_inputs_jsonl(&inputs_path)
                     .and_then(|ins| verify_inputs_match_gold(&ins, &gold_cases))
-                {
-                    Ok(()) => {}
-                    Err(e) => {
-                        eprintln!("error: {e}");
-                        return ExitCode::FAILURE;
-                    }
-                }
+                    .map_err(|_| anyhow!("invalid vault inputs or mismatched gold cases"))?;
             }
-            let pred_records = match load_vault_predictions_jsonl(&pred) {
-                Ok(p) => p,
-                Err(e) => {
-                    eprintln!("error: {e}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            let report = match evaluate_replay_predictions_at(
+            let pred_records = load_vault_predictions_jsonl(&pred)
+                .map_err(|_| anyhow!("invalid vault predictions"))?;
+            let report = evaluate_replay_predictions_at(
                 &gold_cases,
                 &pred_records,
                 tz.as_deref(),
                 anchor_iso.as_deref(),
-            ) {
-                Ok(r) => r,
-                Err(e) => {
-                    eprintln!("error: {e}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            let json = match serde_json::to_string_pretty(&report) {
-                Ok(j) => j,
-                Err(e) => {
-                    eprintln!("error: serialize vault report: {e}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            if let Some(out_path) = out
-                && let Err(e) = fs::write(&out_path, &json)
-            {
-                eprintln!("error: write {}: {e}", out_path.display());
-                return ExitCode::FAILURE;
-            }
-            println!("{json}");
-            ExitCode::SUCCESS
+            )
+            .map_err(|_| anyhow!("vault replay failed"))?;
+            report_summary(&report, out.as_deref())?;
         }
         #[cfg(feature = "engine")]
         Command::VaultRun {
@@ -314,22 +241,18 @@ fn main() -> ExitCode {
             tz,
             anchor_iso,
             out,
-        } => match vault_run(
-            &inputs,
-            &gold,
-            model,
-            mmproj,
-            adapter,
-            tz.as_deref(),
-            anchor_iso.as_deref(),
-            out.as_deref(),
-        ) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("{e:#}");
-                ExitCode::FAILURE
-            }
-        },
+        } => {
+            vault_run(
+                &inputs,
+                &gold,
+                model,
+                mmproj,
+                adapter,
+                tz.as_deref(),
+                anchor_iso.as_deref(),
+                out.as_deref(),
+            )?;
+        }
         #[cfg(feature = "engine")]
         Command::Stability {
             inputs,
@@ -340,64 +263,29 @@ fn main() -> ExitCode {
             tz,
             anchor_iso,
             out,
-        } => match stability(
-            &inputs,
-            model,
-            mmproj,
-            adapter,
-            &anchor_date,
-            &tz,
-            anchor_iso.as_deref(),
-            out.as_deref(),
-        ) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("{e:#}");
-                ExitCode::FAILURE
-            }
-        },
+        } => {
+            stability(
+                &inputs,
+                model,
+                mmproj,
+                adapter,
+                &anchor_date,
+                &tz,
+                anchor_iso.as_deref(),
+                out.as_deref(),
+            )
+            .map_err(|_| anyhow!("stability evaluation failed"))?;
+        }
         Command::VaultCompare { base, cand, min_z } => {
-            let base_report: VaultEvalReport = match fs::read_to_string(&base)
-                .map_err(|e| format!("read {}: {e}", base.display()))
-                .and_then(|s| serde_json::from_str(&s).map_err(|e| format!("parse base: {e}")))
-            {
-                Ok(r) => r,
-                Err(e) => {
-                    eprintln!("error: {e}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            let cand_report: VaultEvalReport = match fs::read_to_string(&cand)
-                .map_err(|e| format!("read {}: {e}", cand.display()))
-                .and_then(|s| serde_json::from_str(&s).map_err(|e| format!("parse cand: {e}")))
-            {
-                Ok(r) => r,
-                Err(e) => {
-                    eprintln!("error: {e}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            let comparison = match compare_vault_reports(&base_report, &cand_report, min_z) {
-                Ok(c) => c,
-                Err(e) => {
-                    eprintln!("error: {e}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            match serde_json::to_string_pretty(&comparison) {
-                Ok(j) => println!("{j}"),
-                Err(e) => {
-                    eprintln!("error: serialize comparison: {e}");
-                    return ExitCode::FAILURE;
-                }
-            }
-            if comparison.passed {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            }
+            let base_report: VaultEvalReport = read_report(&base)?;
+            let cand_report: VaultEvalReport = read_report(&cand)?;
+            let comparison = compare_vault_reports(&base_report, &cand_report, min_z)
+                .map_err(anyhow::Error::msg)?;
+            println!("{}", serde_json::to_string_pretty(&comparison)?);
+            return Ok(comparison.passed);
         }
     }
+    Ok(true)
 }
 
 #[cfg(feature = "engine")]
@@ -513,8 +401,9 @@ fn vault_run(
     use centraid_assist_eval::evaluate_with_model_at;
     use centraid_assist_llama::LlamaLoader;
 
-    let inputs = load_vault_inputs_jsonl(inputs_path).map_err(anyhow::Error::msg)?;
-    let gold = load_vault_gold_jsonl(gold_path).map_err(anyhow::Error::msg)?;
+    let inputs =
+        load_vault_inputs_jsonl(inputs_path).map_err(|_| anyhow!("invalid vault inputs"))?;
+    let gold = load_vault_gold_jsonl(gold_path).map_err(|_| anyhow!("invalid vault gold cases"))?;
     let paths = BundlePaths {
         base_path,
         mmproj_path,
@@ -523,13 +412,8 @@ fn vault_run(
     };
     let model = LlamaLoader::for_evaluation(eval_config()).load(&paths)?;
     let report = evaluate_with_model_at(&inputs, &gold, model.as_ref(), tz, anchor_iso)
-        .map_err(anyhow::Error::msg)?;
-    let json = serde_json::to_string_pretty(&report)?;
-    if let Some(out) = out_path {
-        fs::write(out, &json)?;
-    }
-    println!("{json}");
-    Ok(())
+        .map_err(|_| anyhow!("vault evaluation failed"))?;
+    report_summary(&report, out_path)
 }
 
 #[cfg(feature = "engine")]

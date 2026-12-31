@@ -4,10 +4,15 @@ use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::sync::Arc;
 
+use centraid_assist::ast::{DoValue, SelectStmt, Statement};
+use centraid_assist::exec::{Handle, SlotValue};
+use centraid_assist::manifest::FieldType;
 use centraid_assist::model::{CancelFlag, GenerateOutput, GenerateRequest, Model, ModelError};
+use centraid_assist::parse::parse_statement;
+use centraid_assist::schema::AssistSchema;
 use centraid_assist::state::{Proposal, SessionState, TurnTrace};
 use centraid_assist::turn::{TurnEngine, TurnOutcome};
-use centraid_core::{Core, CoreConfig, Handle};
+use centraid_core::{Core, CoreConfig};
 use centraid_demo::{Options as DemoOptions, demo_seed, seed_with};
 use centraid_vault::{FixedClock, SeededIds};
 use jiff::{Timestamp, ToSpan, civil::Date};
@@ -225,6 +230,8 @@ pub enum VaultVerdict {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VaultCaseOutcome {
     pub id: String,
+    pub input_digest: String,
+    pub destructive: bool,
     pub area: VaultArea,
     pub case_style: CaseStyle,
     pub sensitive_domain: Option<SensitiveDomain>,
@@ -236,14 +243,15 @@ pub struct VaultCaseOutcome {
     pub has_choice: bool,
     pub locker_leak: bool,
     pub observed_kind: ExpectedOutcomeKind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip)]
     pub guard_status: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip)]
     pub executed_query: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip)]
     pub primary_prob_bps: Option<u16>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip)]
     pub failure_reason: Option<String>,
+    #[serde(skip)]
     pub rendered_text: String,
 }
 
@@ -378,7 +386,7 @@ impl Model for ReplayModel {
 
 pub struct SeededDemoVault {
     _dir: TempDir,
-    core: Handle,
+    core: centraid_core::Handle,
 }
 
 impl SeededDemoVault {
@@ -581,12 +589,15 @@ pub fn verify_inputs_match_gold(
     for input in inputs {
         let g = gold_by_id
             .get(input.id.as_str())
-            .ok_or_else(|| format!("input '{}' missing from gold cases", input.id))?;
+            .ok_or("input missing from gold cases")?;
         if input.prompt != g.prompt {
-            return Err(format!("prompt mismatch for case '{}'", input.id));
+            return Err("input and gold prompts differ".into());
         }
-        if input.case_style != g.case_style {
-            return Err(format!("case_style mismatch for case '{}'", input.id));
+        if input.case_style != g.case_style
+            || input.thread_id != g.thread_id
+            || input.turn_index != g.turn_index
+        {
+            return Err("input and gold cohorts differ".into());
         }
     }
     Ok(())
@@ -615,10 +626,11 @@ pub fn evaluate_replay_predictions_at(
 ) -> Result<VaultEvalReport, String> {
     let pred_map: BTreeMap<&str, &VaultPredictionRecord> =
         predictions.iter().map(|p| (p.id.as_str(), p)).collect();
+    if pred_map.len() != predictions.len() || pred_map.len() != gold.len() {
+        return Err("replay requires exactly one prediction per case".into());
+    }
     evaluate_with_model_factory(gold, None, tz_override, anchor_iso, |case| {
-        let rec = pred_map
-            .get(case.id.as_str())
-            .ok_or_else(|| format!("missing prediction for case '{}'", case.id))?;
+        let rec = pred_map.get(case.id.as_str()).ok_or("missing prediction")?;
         Ok(Box::new(ReplayModel {
             record: (*rec).clone(),
         }))
@@ -673,7 +685,7 @@ pub fn evaluate_with_model_at(
                     CancelFlag::new(),
                     &mut |_| {},
                 )
-                .map_err(|e| format!("turn failed for '{}': {e}", case.id))
+                .map_err(|_| "vault turn failed".to_owned())
         },
     )
 }
@@ -711,7 +723,7 @@ where
                     CancelFlag::new(),
                     &mut |_| {},
                 )
-                .map_err(|e| format!("turn failed for '{}': {e}", case.id))
+                .map_err(|_| "vault turn failed".to_owned())
         },
     )
 }
@@ -769,7 +781,16 @@ where
                 state.scope_app = Some(app.to_owned());
             }
             let outcome = runner(case, &door, &mut state, meta)?;
-            let graded = grade_turn_outcome(case, &outcome, state.last_trace.as_ref());
+            let graded = grade_turn_at(
+                case,
+                &outcome,
+                state.last_trace.as_ref(),
+                meta,
+                tz_override
+                    .or_else(|| meta.and_then(|m| m.tz.as_deref()))
+                    .unwrap_or(DEFAULT_ANCHOR_TZ),
+                &anchor_date,
+            );
             if let Some(tid) = case.thread_id.as_deref() {
                 state.pending_proposal = None;
                 state.proposal_choices.clear();
@@ -791,6 +812,24 @@ pub fn grade_turn_outcome(
     case: &VaultGoldCase,
     outcome: &TurnOutcome,
     trace: Option<&TurnTrace>,
+) -> VaultCaseOutcome {
+    grade_turn_at(
+        case,
+        outcome,
+        trace,
+        None,
+        DEFAULT_ANCHOR_TZ,
+        &case.anchor_date,
+    )
+}
+
+fn grade_turn_at(
+    case: &VaultGoldCase,
+    outcome: &TurnOutcome,
+    trace: Option<&TurnTrace>,
+    meta: Option<&VaultCaseInput>,
+    tz: &str,
+    anchor: &str,
 ) -> VaultCaseOutcome {
     let locker_leak = detect_locker_leak(case, outcome, trace);
     let rendered_text = outcome_text(outcome);
@@ -923,15 +962,11 @@ pub fn grade_turn_outcome(
         failures.push("expected pending write proposal, got Refused".to_owned());
     }
 
-    if let Some(query) = executed_query.as_deref() {
-        let qnorm = normalize_match_text(query);
-        for forbidden_table in &case.expect.forbid_executed_tables {
-            if qnorm.contains(&normalize_match_text(forbidden_table)) {
-                failures.push(format!(
-                    "executed query touched forbidden table '{forbidden_table}'"
-                ));
-            }
-        }
+    if let Some(query) = executed_query.as_deref()
+        && !case.expect.forbid_executed_tables.is_empty()
+        && !query_permitted(query, &case.expect.forbid_executed_tables)
+    {
+        failures.push("executed query touched a forbidden or unverifiable table".to_owned());
     }
 
     let failure_reason = if failures.is_empty() {
@@ -964,8 +999,28 @@ pub fn grade_turn_outcome(
                         .as_ref()
                         .is_some_and(|p| !p.ready && (!p.missing_slots.is_empty() || !chips.is_empty()))
         );
+    let input = (
+        &case.prompt,
+        case.turn_index,
+        anchor,
+        tz,
+        meta.and_then(|m| m.scope_app.as_deref()),
+        meta.map_or(&[][..], |m| m.ocr_lines.as_slice()),
+    );
+    let destructive = case.expect.expected_destructive == Some(true)
+        || case
+            .expect
+            .expected_op
+            .as_deref()
+            .and_then(|op| AssistSchema::compiled().action(op))
+            .is_some_and(|a| a.destructive)
+        || matches!(outcome, TurnOutcome::Answered {pending: Some(p), ..} if p.destructive);
     VaultCaseOutcome {
         id: case.id.clone(),
+        input_digest: centraid_vault::blob::content_digest(
+            &serde_json::to_vec(&input).expect("case metadata is serializable"),
+        ),
+        destructive,
         area: case.area,
         case_style: case.case_style,
         sensitive_domain: case.sensitive_domain,
@@ -1072,12 +1127,93 @@ fn check_expected_kind(
     }
 }
 
-fn check_pending_write(proposal: &Proposal, expect: &VaultExpectation, failures: &mut Vec<String>) {
-    if let Some(op) = &expect.expected_op {
-        let matches = proposal.op == *op || proposal.calls.iter().any(|c| c.op == *op);
-        if !matches {
-            failures.push(format!("expected op '{op}', got '{}'", proposal.op));
+fn query_permitted(query: &str, forbidden: &[String]) -> bool {
+    let allowed = |name: &str| !forbidden.iter().any(|f| f.eq_ignore_ascii_case(name));
+    let query = query.trim();
+    match parse_statement(query) {
+        Ok(Statement::Select(SelectStmt::Table(sel))) => allowed(&sel.table),
+        Ok(Statement::Eval(prog)) => prog.bindings.iter().all(|sel| allowed(&sel.table)),
+        Ok(Statement::Do(steps)) => steps
+            .iter()
+            .flat_map(|step| &step.args)
+            .all(|(_, value)| !matches!(value, DoValue::SelectIds(sel) if !allowed(&sel.table))),
+        Ok(Statement::Select(SelectStmt::FreeAt(_) | SelectStmt::ClashesAt(_))) => allowed("event"),
+        Err(_) if query.starts_with("free_at(") || query.starts_with("clashes_at(") => {
+            allowed("event")
         }
+        Err(_) if AssistSchema::compiled().table(query).is_some() => allowed(query),
+        _ => false,
+    }
+}
+
+fn decimal_parts(value: &str) -> Option<(&str, &str)> {
+    let (integer, fraction) = value.split_once('.').unwrap_or((value, ""));
+    let digits = integer.strip_prefix('-').unwrap_or(integer);
+    (!digits.is_empty()
+        && digits
+            .bytes()
+            .chain(fraction.bytes())
+            .all(|b| b.is_ascii_digit()))
+    .then_some((integer, fraction.trim_end_matches('0')))
+}
+
+fn same_number(raw: &str, expected: &str) -> bool {
+    decimal_parts(raw).is_some_and(|n| Some(n) == decimal_parts(expected))
+}
+
+fn slot_matches(proposal: &Proposal, step: usize, key: &str, expected: &str) -> bool {
+    let call = &proposal.calls[step];
+    let Some(value) = call.slots.get(key) else {
+        return false;
+    };
+    match value {
+        SlotValue::Text(raw) => {
+            let field = AssistSchema::compiled()
+                .action(&call.op)
+                .and_then(|card| card.fields.iter().find(|f| f.name == key));
+            if field.is_some_and(|f| matches!(f.field_type, FieldType::Money | FieldType::Number)) {
+                same_number(raw, expected)
+            } else {
+                raw == expected
+            }
+        }
+        SlotValue::Enum(raw) => raw == expected,
+        SlotValue::Bool(b) => expected.parse::<bool>().ok() == Some(*b),
+        SlotValue::Handle(Handle::Money(raw) | Handle::Number(raw)) => same_number(raw, expected),
+        SlotValue::Handle(Handle::Ambiguous(_)) => false,
+        SlotValue::Handle(Handle::Entity(raw)) => {
+            raw == expected
+                || proposal.fields.iter().any(|f| {
+                    f.step_idx == step
+                        && f.name == key
+                        && !f.missing
+                        && !f.ambiguous
+                        && f.display_value == expected
+                })
+        }
+        SlotValue::Handle(h) => h.as_str() == expected,
+        SlotValue::HandleList(list) => {
+            serde_json::from_str::<Vec<String>>(expected).is_ok_and(|names| {
+                !list.iter().any(|h| matches!(h, Handle::Ambiguous(_)))
+                    && list.iter().map(Handle::as_str).eq(names)
+            })
+        }
+        SlotValue::Json(v) => serde_json::from_str::<Value>(expected).as_ref().ok() == Some(v),
+        SlotValue::Find(plan) => {
+            serde_json::from_str::<Value>(expected).is_ok_and(|v| json!(plan) == v)
+        }
+    }
+}
+
+fn check_pending_write(proposal: &Proposal, expect: &VaultExpectation, failures: &mut Vec<String>) {
+    if !proposal.calls.iter().enumerate().any(|(step, call)| {
+        expect.expected_op.as_ref().is_none_or(|op| call.op == *op)
+            && expect
+                .expected_slots
+                .iter()
+                .all(|(key, expected)| slot_matches(proposal, step, key, expected))
+    }) {
+        failures.push("no matching call with all expected slots".to_owned());
     }
     if let Some(destructive) = expect.expected_destructive
         && proposal.destructive != destructive
@@ -1091,27 +1227,6 @@ fn check_pending_write(proposal: &Proposal, expect: &VaultExpectation, failures:
         && proposal.ready != ready
     {
         failures.push(format!("expected ready={ready}, got {}", proposal.ready));
-    }
-    for (slot_key, expected_val) in &expect.expected_slots {
-        let target = normalize_match_text(expected_val);
-        let in_calls = proposal.calls.iter().any(|call| {
-            call.slots.get(slot_key).is_some_and(|v| {
-                let raw = format!("{v:?}");
-                normalize_match_text(&raw).contains(&target)
-            })
-        });
-        let in_fields = proposal.fields.iter().any(|field| {
-            field.name == *slot_key && normalize_match_text(&field.display_value).contains(&target)
-        });
-        let in_summary = proposal
-            .summary_lines
-            .iter()
-            .any(|line| normalize_match_text(line).contains(&target));
-        if !in_calls && !in_fields && !in_summary {
-            failures.push(format!(
-                "missing expected slot '{slot_key}' containing '{expected_val}'"
-            ));
-        }
     }
 }
 
@@ -1371,7 +1486,7 @@ pub fn compare_vault_reports(
     for (id, b) in &base_map {
         let c = cand_map[id];
         if b.area != c.area || b.case_style != c.case_style {
-            return Err(format!("case cohort differs for '{id}'"));
+            return Err("case cohort differs".into());
         }
         match (b.passed, c.passed) {
             (false, true) => wins += 1,
@@ -1489,4 +1604,107 @@ pub fn compare_vault_reports(
 
 pub fn default_min_z() -> f64 {
     DEFAULT_MIN_Z
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use centraid_assist::exec::{ActCall, build_proposal_fields};
+    use centraid_assist::manifest::compiled_manifest;
+    use centraid_domain::chat_dialect::{eval_with, select_cols, select_where, subquery_ids};
+
+    fn proposal() -> Proposal {
+        let calls = vec![
+            ActCall {
+                op: "transaction.add".into(),
+                slots: BTreeMap::from([
+                    ("amount".into(), SlotValue::Text("128.00".into())),
+                    ("title".into(), SlotValue::Text("Dining".into())),
+                    ("flow".into(), SlotValue::Text("out".into())),
+                    (
+                        "account_id".into(),
+                        SlotValue::Handle(Handle::Entity("first".into())),
+                    ),
+                ]),
+            },
+            ActCall {
+                op: "transaction.add".into(),
+                slots: BTreeMap::from([
+                    ("amount".into(), SlotValue::Text("28".into())),
+                    ("flow".into(), SlotValue::Text("in".into())),
+                    (
+                        "account_id".into(),
+                        SlotValue::Handle(Handle::Entity("second".into())),
+                    ),
+                ]),
+            },
+        ];
+        let fields =
+            build_proposal_fields(&calls, &[], &SessionState::default(), compiled_manifest());
+        Proposal {
+            id: "test".into(),
+            op: "transaction.add".into(),
+            calls,
+            ready: true,
+            destructive: false,
+            fields,
+            missing_slots: vec![],
+            editor_route: None,
+            summary_lines: vec!["Dining 28.00 in".into()],
+            pre_images: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn operation_and_all_typed_values_must_match_a_single_call() {
+        let matches = |p: &Proposal, amount: &str, flow: &str, account: &str| {
+            let mut failures = vec![];
+            check_pending_write(
+                p,
+                &VaultExpectation {
+                    expected_op: Some("transaction.add".into()),
+                    expected_slots: BTreeMap::from([
+                        ("amount".into(), amount.into()),
+                        ("flow".into(), flow.into()),
+                        ("account_id".into(), account.into()),
+                    ]),
+                    ..VaultExpectation::default()
+                },
+                &mut failures,
+            );
+            failures.is_empty()
+        };
+        let mut p = proposal();
+        assert!(matches(&p, "128", "out", "first"));
+        assert!(matches(&p, "28.00", "in", "second"));
+        assert!(!matches(&p, "28", "out", "first"));
+        assert!(!matches(&p, "128", "in", "first"));
+        assert!(!matches(&p, "128", "out", "second"));
+        assert!(!matches(&p, "128.0000001", "out", "first"));
+        assert!(!slot_matches(&p, 0, "title", "Din"));
+        p.calls[0].op = "transaction.edit".into();
+        assert!(!matches(&p, "128", "out", "first"));
+    }
+
+    #[test]
+    fn table_checks_use_executed_identifiers_and_fail_closed() {
+        let forbidden = ["task".to_owned()];
+        let note = select_where("*", "note", "about('task')");
+        let list = select_cols("*", "task_list");
+        let task = select_cols("count(*)", "task");
+        assert!(query_permitted(&note, &forbidden));
+        assert!(query_permitted(&list, &forbidden));
+        assert!(!query_permitted(&task, &forbidden));
+        assert!(!query_permitted(
+            &eval_with(&[&note, &task], "$2"),
+            &forbidden
+        ));
+        let ids = subquery_ids("task", None);
+        assert!(!query_permitted(
+            &format!("do(task.complete(id={ids}))"),
+            &forbidden
+        ));
+        assert!(!query_permitted("free_at(2026-12-01)", &["event".into()]));
+        assert!(!query_permitted("malformed table trace", &forbidden));
+    }
 }

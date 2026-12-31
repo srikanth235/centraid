@@ -145,7 +145,7 @@ pub struct CaseOutcome {
     pub slot_f1: f64,
     pub locker_leak: bool,
     pub passed: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip)]
     pub error: Option<String>,
 }
 
