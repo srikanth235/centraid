@@ -19,6 +19,8 @@ python3 experiments/adapter-train/run_tests.py
 
 The [runner](run_tests.py) rejects skips, empty test modules and text-encoding warnings in the trainer. CI also checks for changes to tracked files after the tests. The tests run offline with synthetic inputs. They do not establish GPU, cloud or device parity.
 
+The [tiny CPU model](test_trainer.py) uses FP64 for the absolute gradient comparison between sequential and batched records. Different CPU matrix shapes can change FP32 accumulation order. The shared-prefix gradient and evaluation checks run in FP32 and require the cache to fork. This choice leaves production model precision unchanged.
+
 To validate a local job without loading data or a model, run the following with your own job file.
 
 ```sh

@@ -17,12 +17,12 @@ import test_hf
 VOCAB, LAYERS = 48, 4  # layers 0-2 are linear attention, layer 3 full attention (every fourth)
 
 
-def tiny_model(seed=0):
+def tiny_model(seed: int = 0, *, dtype: torch.dtype = torch.float32) -> Qwen3_5ForCausalLM:
     torch.manual_seed(seed)
     cfg = Qwen3_5TextConfig(vocab_size=VOCAB, hidden_size=32, intermediate_size=64, num_hidden_layers=LAYERS, num_attention_heads=4,
                             num_key_value_heads=2, head_dim=8, linear_num_value_heads=4, linear_num_key_heads=2,
                             linear_key_head_dim=8, linear_value_head_dim=8, tie_word_embeddings=True, initializer_range=0.5)
-    return Qwen3_5ForCausalLM(cfg).float()
+    return Qwen3_5ForCausalLM(cfg).to(dtype=dtype)
 
 
 def records(n, seed=0):
@@ -301,7 +301,7 @@ class RunTest(Base):
             {"input_ids": [5, 6, 7, 8, 9, 19, 20, 21, 22], "labels": [-100] * 6 + [20, 21, 22], "weights": [0.0] * 6 + [2.0, 1.0, 1.0]},
         ]
         mass = sum(sum(r["weights"][1:]) for r in recs)
-        m1, _ = trainer.wrap(tiny_model(), self.job())
+        m1, _ = trainer.wrap(tiny_model(dtype=torch.float64), self.job())
         m1.train()
         m1.zero_grad()
         tot1 = cnt1 = hit1 = 0
@@ -313,7 +313,7 @@ class RunTest(Base):
             hit1 += c
         grads1 = {n: p.grad.clone() for n, p in m1.named_parameters() if p.grad is not None}
 
-        m2, _ = trainer.wrap(tiny_model(), self.job())
+        m2, _ = trainer.wrap(tiny_model(dtype=torch.float64), self.job())
         m2.train()
         m2.zero_grad()
         loss2, cnt2, hit2 = trainer.batch_text_loss(m2, recs, "cpu")
@@ -367,6 +367,7 @@ class RunTest(Base):
         mass = sum(sum(r["weights"][1:]) for r in recs)
 
         m, _ = trainer.wrap(tiny_model(seed=11), self.job(steps=2))
+        self.assertTrue(all(p.dtype == torch.float32 for p in m.parameters() if p.is_floating_point()))
         with torch.no_grad():
             for n, p in m.named_parameters():
                 if "lora_B" in n:
@@ -379,7 +380,9 @@ class RunTest(Base):
         g_ref = {n: p.grad.clone() for n, p in m.named_parameters() if p.requires_grad}
 
         m.zero_grad(set_to_none=True)
-        l_fk, n_fk, h_fk = trainer.batch_text_loss(m, recs, "cpu", label_smoothing=0.05, min_prefix=8)
+        with mock.patch.object(trainer, "_fork_cache", wraps=trainer._fork_cache) as fork:
+            l_fk, n_fk, h_fk = trainer.batch_text_loss(m, recs, "cpu", label_smoothing=0.05, min_prefix=8)
+        fork.assert_called_once()
         (l_fk / mass).backward()
         g_fk = {n: p.grad.clone() for n, p in m.named_parameters() if p.requires_grad}
 
@@ -400,7 +403,9 @@ class RunTest(Base):
             labels = [t if w > 0.0 else datagen.IGNORE for t, w in zip(ids, weights)]
             recs.append({"input_ids": ids, "labels": labels, "weights": weights})
         m, _ = trainer.wrap(tiny_model(seed=17), self.job(steps=2))
-        cached = trainer.evaluate(m, recs, "cpu", batch_size=2, min_prefix=8)
+        with mock.patch.object(trainer, "_fork_cache", wraps=trainer._fork_cache) as fork:
+            cached = trainer.evaluate(m, recs, "cpu", batch_size=2, min_prefix=8)
+        self.assertEqual([call.args[1] for call in fork.call_args_list], [2, 2, 1])
         uncached = trainer.evaluate(m, recs, "cpu", batch_size=2, min_prefix=10**9)
         self.assertEqual(cached["val_records"], uncached["val_records"])
         self.assertAlmostEqual(cached["val_loss"], uncached["val_loss"], places=4)

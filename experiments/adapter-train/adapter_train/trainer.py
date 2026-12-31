@@ -141,14 +141,10 @@ def _make_oop_linear_cls(linear_base):
             if not self.is_conv_states_initialized[state_idx]:
                 if self.device is None:
                     self.dtype, self.device = conv_states.dtype, conv_states.device
-                if state_idx == 0:
-                    self.cumulative_length_linear = self.cumulative_length_linear.to(self.device)
                 self.conv_kernel_size[state_idx] = (
                     conv_states.shape[-1] if conv_kernel_size is None else conv_kernel_size
                 )
                 self.is_conv_states_initialized[state_idx] = True
-            if state_idx == 0:
-                self.cumulative_length_linear = self.cumulative_length_linear + conv_states.shape[-1]
             if not self.has_previous_state[state_idx]:
                 full_conv_states = conv_states
                 self.has_previous_state[state_idx] = True
@@ -228,23 +224,10 @@ def _fork_cache(src, bs: int, oop_cls):
             nl = oop_cls(number_of_states=layer.number_of_states)
             nl.device = layer.device
             nl.dtype = layer.dtype
-            nl.conv_kernel_size = dict(layer.conv_kernel_size) if isinstance(layer.conv_kernel_size, dict) else list(layer.conv_kernel_size)
-            nl.is_conv_states_initialized = (
-                dict(layer.is_conv_states_initialized)
-                if isinstance(layer.is_conv_states_initialized, dict)
-                else list(layer.is_conv_states_initialized)
-            )
-            nl.is_recurrent_states_initialized = (
-                dict(layer.is_recurrent_states_initialized)
-                if isinstance(layer.is_recurrent_states_initialized, dict)
-                else list(layer.is_recurrent_states_initialized)
-            )
-            nl.has_previous_state = (
-                dict(layer.has_previous_state)
-                if isinstance(layer.has_previous_state, dict)
-                else list(layer.has_previous_state)
-            )
-            nl.cumulative_length_linear = layer.cumulative_length_linear.clone()
+            nl.conv_kernel_size = layer.conv_kernel_size.copy()
+            nl.is_conv_states_initialized = layer.is_conv_states_initialized.copy()
+            nl.is_recurrent_states_initialized = layer.is_recurrent_states_initialized.copy()
+            nl.has_previous_state = layer.has_previous_state.copy()
             nl.conv_states = _expand_container(layer.conv_states, bs)
             nl.recurrent_states = _expand_container(layer.recurrent_states, bs)
             dst.layers.append(nl)
@@ -253,6 +236,7 @@ def _fork_cache(src, bs: int, oop_cls):
             nl.is_initialized = layer.is_initialized
             if layer.is_initialized:
                 nl.device = layer.device
+                nl.dtype = layer.dtype
                 nl.keys = layer.keys.expand(bs, *layer.keys.shape[1:])
                 nl.values = layer.values.expand(bs, *layer.values.shape[1:])
             dst.layers.append(nl)
