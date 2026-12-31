@@ -541,4 +541,74 @@ mod tests {
         ]);
         assert!(prepare(schema, &mut target).is_err());
     }
+
+    #[test]
+    fn weight_readings_ground_undated_and_clock_timed_targets() {
+        use centraid_assist::exec::SlotValue;
+        use centraid_assist::model::CancelFlag;
+        use centraid_assist::state::SessionState;
+        use centraid_assist::turn::{TurnEngine, TurnOutcome};
+
+        let schema = AssistSchema::compiled();
+        let world = crate::worlds::seed_world(0).expect("synthetic training vault");
+        let check = |query: &str, ir: String, expect_at: bool| {
+            let parsed = parse_statement(&ir).expect("parse");
+            validate_statement(&parsed, schema).expect("validate");
+            let lexed = LexedTurn::extract(query, &[], None);
+            let grammar = compile_gbnf(schema, &lexed, &[], None, &[]);
+            assert!(gbnf_accepts(&grammar, &ir), "{query}: {ir}");
+            let outcome = TurnEngine::compiled()
+                .run_turn(
+                    &crate::planner::StaticModel { text: ir.clone() },
+                    &world.door,
+                    &mut SessionState::default(),
+                    query,
+                    &[],
+                    None,
+                    "UTC",
+                    CancelFlag::new(),
+                    &mut |_| {},
+                )
+                .expect("route");
+            let TurnOutcome::Answered {
+                pending: Some(proposal),
+                ..
+            } = outcome
+            else {
+                panic!("no preview for {query} ({ir}): {outcome:?}");
+            };
+            assert!(proposal.ready, "{proposal:?}");
+            assert_eq!(proposal.calls[0].op, "reading.add");
+            if expect_at {
+                assert!(
+                    matches!(proposal.calls[0].slots.get("at"), Some(SlotValue::Text(s)) if s.ends_with('Z')),
+                    "{query}: {:?}",
+                    proposal.calls[0].slots.get("at")
+                );
+            }
+        };
+
+        let undated_ir = write(
+            schema,
+            "reading.add",
+            [("metric", "weight_kg".into()), ("value", "71.8".into())],
+        )
+        .expect("undated weight");
+        check("Enter 71.8 kg for today's weigh-in.", undated_ir, false);
+
+        for (when_txt, when_ir) in crate::planner::WEIGHT_TIMES {
+            let query = format!("Record my weight as 72 kg {when_txt}.");
+            let timed_ir = write(
+                schema,
+                "reading.add",
+                [
+                    ("metric", "weight_kg".into()),
+                    ("value", "72".into()),
+                    ("at", format!("at('{when_ir}')")),
+                ],
+            )
+            .expect("timed weight");
+            check(&query, timed_ir, true);
+        }
+    }
 }

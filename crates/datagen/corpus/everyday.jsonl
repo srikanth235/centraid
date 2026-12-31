@@ -82,10 +82,10 @@
 {"family":"multi_task_complete_note_append","group":"A","register":"plain","text":"Complete the reminder {t} and put {item} on the {nt} list."}
 {"family":"multi_task_complete_note_append","group":"A","register":"conversational","text":"Could you mark {t} done and then add {item} to my {nt} checklist?"}
 {"family":"multi_task_complete_note_append","group":"A","register":"indirect","text":"I have finished {t}. Mark that done, and I still need {item} on {nt}."}
-{"family":"measurement_weight","group":"A","register":"terse","text":"weigh in {num} kg {when}"}
-{"family":"measurement_weight","group":"A","register":"plain","text":"Record my weight as {num} kg for {when}."}
-{"family":"measurement_weight","group":"A","register":"conversational","text":"I weighed {num} kilos {when}. Can you log it?"}
-{"family":"measurement_weight","group":"A","register":"indirect","text":"My scale showed {num} kg. Save that as my weight."}
+{"family":"reading_weight_at","group":"A","register":"terse","text":"weigh in {num} kg {when}"}
+{"family":"reading_weight_at","group":"A","register":"plain","text":"Record my weight as {num} kg {when}."}
+{"family":"reading_weight_at","group":"A","register":"conversational","text":"I weighed {num} kilos {when}. Can you log it?"}
+{"family":"reading_weight_at","group":"A","register":"indirect","text":"Could you save my {num} kg weigh-in from {when}?"}
 {"family":"read_category_month","group":"A","register":"terse","text":"{cat} total for {month}"}
 {"family":"read_category_month","group":"A","register":"plain","text":"What did I spend in the {cat} category in {month}?"}
 {"family":"read_category_month","group":"A","register":"conversational","text":"Can you total my {month} payments categorized as {cat}?"}

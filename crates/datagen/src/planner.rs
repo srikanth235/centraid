@@ -328,6 +328,15 @@ const TIMES: &[(&str, &str)] = &[
     ("8pm", "20:00"),
 ];
 
+pub(crate) const WEIGHT_TIMES: &[(&str, &str)] = &[
+    ("today at 7:30 am", "today 07:30"),
+    ("today at 8:00 am", "today 08:00"),
+    ("today at 6:45 pm", "today 18:45"),
+    ("yesterday at 7:30 am", "yesterday 07:30"),
+    ("yesterday at 8:00 am", "yesterday 08:00"),
+    ("yesterday at 9:15 pm", "yesterday 21:15"),
+];
+
 const CATS: &[(&str, &str)] = &[
     ("groceries", "Groceries"),
     ("dining", "Dining"),
@@ -5381,7 +5390,9 @@ pub fn generate_split(
                 ArgSpec::Raw("metric", metric.to_owned()),
                 ArgSpec::Raw("value", val.to_string()),
             ];
-            let date = if tmpl.contains("{when}") {
+            let date = if metric == "weight_kg" {
+                None
+            } else if tmpl.contains("{when}") {
                 Some(when_ir)
             } else if tmpl.contains("yesterday") {
                 Some("yesterday")
@@ -5402,6 +5413,32 @@ pub fn generate_split(
                 text,
                 TargetSpec::Do { op, args },
                 op,
+            );
+        }
+    }
+
+    if is_train {
+        for _ in 0..rc(50, 4) {
+            let wi = pick_w(&mut rng);
+            let val = 58usize + rng.gen_range(28);
+            let (when_txt, when_ir) = *pick(WEIGHT_TIMES, &mut rng);
+            let tmpl = pick_tmpl(bank, "reading_weight_at", Split::Train, &mut rng);
+            let text = fill(tmpl, &[("num", &val.to_string()), ("when", when_txt)]);
+            push_s(
+                &mut candidates,
+                &mut rng,
+                Slice::S4,
+                wi,
+                text,
+                TargetSpec::Do {
+                    op: "reading.add",
+                    args: vec![
+                        ArgSpec::Raw("metric", "weight_kg".to_owned()),
+                        ArgSpec::Raw("value", val.to_string()),
+                        ArgSpec::Raw("at", format!("at('{when_ir}')")),
+                    ],
+                },
+                "reading_weight_at",
             );
         }
     }

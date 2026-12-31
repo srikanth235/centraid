@@ -558,6 +558,12 @@ mod tests {
                             "budget.set" if has("carry") => {
                                 folded.insert("carry alone");
                             }
+                            "reading.add" if has("at") => {
+                                folded.insert("weight timed");
+                            }
+                            "reading.add" => {
+                                folded.insert("weight undated");
+                            }
                             _ => {}
                         }
                         actions.insert(s.op);
@@ -599,7 +605,9 @@ mod tests {
                 "photo place",
                 "photo date",
                 "budget amount",
-                "carry alone"
+                "carry alone",
+                "weight timed",
+                "weight undated"
             ]),
             "smoke train must retain each operation folded into an edit"
         );

@@ -197,6 +197,7 @@ mod tests {
             "multi_pair_star_task",
             "mt_transaction_account",
             "mt_transaction_category",
+            "reading_weight_at",
         ];
         assert_eq!(b.total(), 16_479 + 96);
         assert_eq!(b.families().len(), 372 + training_only.len());
