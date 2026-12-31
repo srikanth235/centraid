@@ -115,11 +115,11 @@ note.asset_reorder,note,asset_reorder,,note.asset_reorder,one,,restore,none,in_a
 note.import,note,import,,note.import,one,,pair:entity.trash,none,in_app,handoff:pick_file
 note.export,note,export,,note.export,one,,none,owner,in_app,handoff:owner_check
 note.restore_version,note,restore_version,,note.restore_version,one,,restore,none,in_app,direct:restore:version
-document.add,document,add,,document.add,one,home member person,pair:entity.trash,none,in_app,handoff:pick_file
-document.create_text,document,create_text,,document.create_text,one,home member person,pair:entity.trash,none,write,direct:create
+document.add,document,add,,document.add,one,home member person,pair:entity.trash,none,write,direct:create
+document.add/file,document,add,file,document.add,one,home member person,pair:entity.trash,none,in_app,handoff:pick_file
 document.edit,document,edit,,document.edit,one,,restore,none,write,direct:edit
 document.edit_pdf,document,edit_pdf,,document.edit_pdf,one,,restore,none,in_app,handoff:open
-document.create_pdf,document,create_pdf,,document.create_pdf,one,,pair:entity.trash,none,in_app,handoff:open
+document.add/pdf,document,add,pdf,document.add,one,,pair:entity.trash,none,in_app,handoff:open
 document.set_signature,document,set_signature,,document.set_signature,one,,pair:document.set_signature,none,in_app,handoff:open
 document.replace,document,replace,,document.replace,one,,restore,none,in_app,handoff:pick_file
 document.restore_version,document,restore_version,,document.restore_version,one,,restore,none,in_app,direct:restore:version
@@ -165,16 +165,14 @@ cycle_day.add,cycle_day,add,,cycle_day.add,one,,pair:entity.trash,none,in_app,ha
 cycle_day.edit,cycle_day,edit,,cycle_day.edit,one,,restore,none,in_app,handoff:open
 food_entry.add,food_entry,add,,food_entry.add,one,,pair:entity.trash,none,in_app,handoff:open
 food_entry.edit,food_entry,edit,,food_entry.edit,one,,restore,none,in_app,handoff:open
-reading.log,reading,log,,reading.log,one,,pair:entity.trash,none,in_app,handoff:open
-reading.remove,reading,remove,,reading.remove,one,,pair:reading.restore,none,in_app,handoff:open
-reading.restore,reading,restore,,reading.restore,one,,pair:reading.remove,none,in_app,handoff:open
-workout.add,workout,add,,workout.add,one,,pair:entity.trash,none,in_app,handoff:open
-workout.save,workout,save,,workout.save,one,,restore,none,in_app,handoff:open
+water.add,water,add,,water.add,one,,pair:entity.trash,none,in_app,handoff:open
+water.remove,water,remove,,water.remove,one,,pair:water.restore,none,in_app,handoff:open
+water.restore,water,restore,,water.restore,one,,pair:water.remove,none,in_app,handoff:open
 health.import,health,import,,health.import,one,,pair:entity.trash,none,in_app,handoff:pick_file
-workout.log,workout,log,,workout.log,one,person day,pair:entity.trash,none,write,direct:create
+workout.add,workout,add,,workout.add,one,person day,pair:entity.trash,none,write,direct:create
 workout.edit,workout,edit,,workout.edit,one,,restore,none,write,direct:edit
 workout_kind.add,workout_kind,add,,workout_kind.add,one,,pair:entity.purge,none,in_app,handoff:open
-reading.add,reading,add,,reading.add,one,day,pair:entity.trash,none,in_app,handoff:open
+reading.add,reading,add,,reading.add,one,day,pair:entity.trash,none,write,direct:create:weight
 reading.edit,reading,edit,,reading.edit,one,,restore,none,in_app,handoff:open
 measurement.add,measurement,add,,measurement.add,one,day,pair:measurement.clear,none,write,direct:create
 measurement.clear,measurement,clear,,measurement.clear,one,,pair:measurement.add,none,write,direct:delete

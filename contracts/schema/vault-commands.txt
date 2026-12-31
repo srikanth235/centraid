@@ -19,8 +19,6 @@ cycle_day.edit
 derivative.drop
 derivative.write
 document.add
-document.create_pdf
-document.create_text
 document.edit
 document.edit_pdf
 document.export_zip
@@ -142,9 +140,6 @@ place.locate
 place.merge
 reading.add
 reading.edit
-reading.log
-reading.remove
-reading.restore
 reminder.add
 reminder.remove
 rule.add
@@ -198,8 +193,9 @@ vault.add_item
 vault.edit_item
 vault.export_all
 vault.rename
+water.add
+water.remove
+water.restore
 workout.add
 workout.edit
-workout.log
-workout.save
 workout_kind.add
