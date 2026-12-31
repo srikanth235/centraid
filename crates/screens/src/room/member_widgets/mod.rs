@@ -293,11 +293,19 @@ impl RoomScreen for Yours {
     }
 }
 
-fn pin(e: &Event<'_>, id: &str, size: Size) -> wire::shell_effect::Kind {
+fn pin(
+    e: &Event<'_>,
+    id: &str,
+    size: Size,
+    card: &wire::MemberWidgetCard,
+) -> wire::shell_effect::Kind {
     wire::shell_effect::Kind::PinWidget(wire::PinMemberWidget {
         owner_vault_id: e.door.vault_id(),
         id: id.to_owned(),
-        size: device::size(size).into(),
+        card: Some(wire::MemberWidgetCard {
+            size: device::size(size).into(),
+            ..card.clone()
+        }),
     })
 }
 

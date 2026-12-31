@@ -151,17 +151,19 @@ internal object MemberWidgets {
     fun canPin(context: Context): Boolean = Build.VERSION.SDK_INT >= 26 &&
         AppWidgetManager.getInstance(context).isRequestPinAppWidgetSupported
 
-    fun pin(context: Context, effect: PinMemberWidget): Boolean {
+    suspend fun pin(context: Context, effect: PinMemberWidget): Boolean {
         if (Build.VERSION.SDK_INT < 26 || !canPin(context) || effect.owner_vault_id.isEmpty() ||
             effect.owner_vault_id != AppSession.current.value?.activeVaultOwnerId || effect.id.isEmpty()
         ) return false
         val rooms = AppSession.current.value?.rooms ?: return false
-        val draft = rooms.tabs.value[rooms.activeTab.value]?.room?.ready?.blocks?.firstNotNullOfOrNull { it.widget_preview }
+        val card = effect.card ?: return false
+        val provider = ComponentName(context, sizes[card.size] ?: return false)
+        val pictures = widgetPictures(context, rooms, listOf(card))
         val options = android.os.Bundle()
-        if (draft != null && draft.size == effect.size) {
-            options.putParcelable(AppWidgetManager.EXTRA_APPWIDGET_PREVIEW, MemberViews.draw(context, draft, emptyMap(), "", 0))
-        }
-        val provider = ComponentName(context, sizes[effect.size] ?: return false)
+        val wide = if (card.size.value == 1) 158f else 338f
+        val heights = if (Build.VERSION.SDK_INT >= 31) List(4) { (if (card.size.value == 3) 354f else 158f) + 20 * it } else emptyList()
+        val shown = MemberViews.draw(context, card, pictures, "", 0, heights.map { SizeF(wide, it) })
+        options.putParcelable(AppWidgetManager.EXTRA_APPWIDGET_PREVIEW, shown)
         val intent = Intent(context, ConfirmWidget::class.java)
             .setAction(UUID.randomUUID().toString())
             .putExtra(OWNER, effect.owner_vault_id).putExtra(RECIPE, effect.id)

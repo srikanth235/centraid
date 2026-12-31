@@ -378,7 +378,9 @@ fn saving_on_android_asks_the_launcher_and_shows_the_steps_where_it_cannot() {
     assert!(response.effects.iter().any(|e| matches!(
         &e.kind,
         Some(wire::shell_effect::Kind::PinWidget(p))
-            if p.id == id && p.owner_vault_id == h.device_vault_id()
+            if p.id == id
+                && p.owner_vault_id == h.device_vault_id()
+                && p.card.as_ref().is_some_and(|card| card.label == "This week" && card.size == 2)
     )));
     send(&h, &last(response), press("status/undo"));
     assert!(active(&h).is_empty());

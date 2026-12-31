@@ -4113,5 +4113,6 @@ message MemberWidgetResult {
 message PinMemberWidget {
   string owner_vault_id = 1;
   string id = 2;
-  MemberWidgetSize size = 3;
+  // The widget as it looks now, for the launcher to show while it asks.
+  MemberWidgetCard card = 3;
 }

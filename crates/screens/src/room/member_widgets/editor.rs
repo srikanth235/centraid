@@ -29,6 +29,7 @@ pub(super) struct Editor {
     draft: Option<Recipe>,
     picking: Option<Picking>,
     error: Option<String>,
+    card: wire::MemberWidgetCard,
 }
 
 fn starter(code: &str) -> Option<Saved> {
@@ -364,6 +365,7 @@ impl Editor {
             draft: None,
             picking: None,
             error: None,
+            card: wire::MemberWidgetCard::default(),
         }
     }
 
@@ -430,7 +432,7 @@ impl Editor {
             .unwrap_or_default();
         let added = Outcome::done(&words::created(EN), done.undo);
         if e.door.platform() == "android" && e.door.can_pin_widget() {
-            let effect = pin(e, id, recipe.size);
+            let effect = pin(e, id, recipe.size, &self.card);
             return Outcome {
                 nav: Nav::Pop,
                 ..added
@@ -610,6 +612,13 @@ impl RoomScreen for Editor {
         }
         let title = self.title(b.ui);
         let body = self.body(b, &title);
+        self.card = body
+            .iter()
+            .find_map(|block| match &block.kind {
+                Some(wire::room_block::Kind::WidgetPreview(card)) => Some(card.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
         let new = self
             .original
             .as_ref()
@@ -688,7 +697,7 @@ impl RoomScreen for Editor {
                     return Outcome::default();
                 };
                 if e.door.platform() == "android" && e.door.can_pin_widget() {
-                    Outcome::effect("pinned", pin(e, &held.id, held.recipe.size))
+                    Outcome::effect("pinned", pin(e, &held.id, held.recipe.size, &self.card))
                 } else {
                     Outcome::push(&format!("{PLACE}/{}", held.id))
                 }
