@@ -263,6 +263,14 @@ fn render_lookups(db: &Connection) -> Result<String> {
         "HEALTH_METRICS",
         &column(db, "SELECT code FROM health_metric ORDER BY rowid")?,
     )?;
+    strings(
+        &mut out,
+        "DAILY_HEALTH_METRICS",
+        &column(
+            db,
+            "SELECT code FROM health_metric WHERE cadence = 'total' ORDER BY rowid",
+        )?,
+    )?;
     codes(
         &mut out,
         "DeviceStore",

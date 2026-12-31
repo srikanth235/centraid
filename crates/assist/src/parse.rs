@@ -832,6 +832,15 @@ fn validate_do_step(
                 card.op
             )));
         };
+        if arg_name == "metric"
+            && let crate::manifest::FieldType::Enum(options) = &field.field_type
+            && !matches!(val, DoValue::Ident(metric) if options.contains(metric))
+        {
+            return Err(ParseError::Schema(format!(
+                "invalid metric on `{}`",
+                card.op
+            )));
+        }
         match val {
             DoValue::At(t) => {
                 TemporalSpec::parse(t).map_err(|e| ParseError::Schema(e.to_string()))?;
@@ -1902,6 +1911,15 @@ mod tests {
             "do(event.edit(id=ref('Call Leo'), ends=interval '2 days'))".to_owned(),
             "do(transaction.add(title='Blue Bottle Coffee', amount=42))".to_owned(),
             "do(reminder.remove(id=ref('dry cleaning')))".to_owned(),
+            "do(measurement.add(value=3))".to_owned(),
+            "do(measurement.add(metric=weight_kg, value=70))".to_owned(),
+            "do(measurement.add(metric='weight_kg', value=70))".to_owned(),
+            "do(measurement.clear(metric=weight_kg))".to_owned(),
+            "do(reading.add(metric=water_ml, value=250))".to_owned(),
+            "do(reading.add(metric='blood_pressure', value=120))".to_owned(),
+            "do(reading.add(metric=weight_kg, value=70, person_id=ref('Alice')))".to_owned(),
+            "do(reading.add(metric=weight_kg, value=70, day=at('today')))".to_owned(),
+            "do(reading.add(metric=weight_kg, value=70, value2=30))".to_owned(),
             "do(reading.add(at=at('06:00')))".to_owned(),
             "do(note.edit(id=ref('lisbon'), body='new body'))".to_owned(),
             dialect::select_where("*", "transaction", "flow = 'expense'"),

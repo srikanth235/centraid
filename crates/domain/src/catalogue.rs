@@ -2674,7 +2674,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .pair("entity.purge")
     .hand(Handoff::Open),
     act(
-        InApp,
+        Write,
         "reading",
         "add",
         "reading.add",
@@ -2692,7 +2692,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .here(&[Scope::Day])
     .pair("entity.trash")
-    .hand(Handoff::Open),
+    .say_q("create", &["measurement"], "weight"),
     act(
         InApp,
         "reading",

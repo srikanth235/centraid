@@ -39,7 +39,7 @@ Model-routed turns run through four stages.
 - **Other searches widen openly too.** A search of two or more words that matches nothing is tried on the words that do match, and the answer names both. Dates stay as asked, and counts and sums never widen.
 - **Repeating events are read on their days.** [`occurrences.rs`](../../domain/src/occurrences.rs) places them for both Today and Chat. A list shows a series once, at its first occurrence in the window; counts take every occurrence. The answer's card names that day; a saved card, which holds no words of the answer, says how the event repeats.
 - **A bare day follows the table.** `day 18` is the latest one for money, workouts, photos and daily figures, and the next one for events and tasks.
-- **Weight is a reading.** `metric = 'weight_kg'` reads the `reading` table, and a `sum` over it returns the latest value.
+- **Weight is a reading.** `metric = 'weight_kg'` reads the `reading` table, and a `sum` over it returns the latest value. The planner uses `reading.add` for the member’s weight and `measurement.add` for daily totals. A weight logged now takes the preview instant. A dated weight needs a time. The preview fixes that instant and each daily total’s day through confirmation.
 
 ## Reading the member's words
 

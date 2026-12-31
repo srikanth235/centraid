@@ -6096,7 +6096,15 @@ fn lower_do_step(
                 {
                     implicit_today_time_fields.push(k.clone());
                 }
-                SlotValue::Text(temporal_start_str(&eval).to_owned())
+                let start = temporal_start_str(&eval);
+                if step.op == "reading.add"
+                    && k == "at"
+                    && !matches!(eval, EvaluatedTemporal::Instant(_))
+                {
+                    SlotValue::Text(start.get(..10).unwrap_or(start).to_owned())
+                } else {
+                    SlotValue::Text(start.to_owned())
+                }
             }
             DoValue::Interval(raw) => SlotValue::Text(raw.clone()),
             DoValue::Str(s) | DoValue::Ident(s) | DoValue::Number(s) => SlotValue::Text(s.clone()),
@@ -6208,7 +6216,7 @@ fn lower_do_step(
         }
     }
 
-    let mut op = step.op.clone();
+    let op = step.op.clone();
     if matches!(op.as_str(), "measurement.add" | "measurement.clear")
         && matches!(slots.get("metric"), Some(SlotValue::Text(metric)) if metric == "sleep_min")
         && step.args.iter().any(|(name, val)| name == "day"
@@ -6216,42 +6224,7 @@ fn lower_do_step(
     {
         slots.insert("day".to_owned(), SlotValue::Text(now.date().to_string()));
     }
-    if op == "measurement.add" {
-        let is_reading = matches!(
-            slots.get("metric"),
-            Some(SlotValue::Text(m)) if centraid_domain::chat_query::READING_METRICS.contains(&m.as_str())
-        );
-        if is_reading {
-            op = "reading.add".to_owned();
-            let raw_day = match slots.remove("day") {
-                Some(SlotValue::Text(d)) => Some(d),
-                _ => None,
-            };
-            let instant = match raw_day {
-                Some(ref raw) => {
-                    if let Ok(dt) = raw.parse::<jiff::civil::DateTime>()
-                        && let Ok(z) = dt.to_zoned(now.time_zone().clone())
-                    {
-                        z.timestamp().to_string()
-                    } else if let Some(d) = raw
-                        .get(..10)
-                        .and_then(|s| s.parse::<jiff::civil::Date>().ok())
-                        && let Ok(z) = d.at(12, 0, 0, 0).to_zoned(now.time_zone().clone())
-                    {
-                        z.timestamp().to_string()
-                    } else {
-                        raw.clone()
-                    }
-                }
-                None => now.timestamp().to_string(),
-            };
-            slots.insert("at".to_owned(), SlotValue::Text(instant));
-        } else if let Some(SlotValue::Text(raw_day)) = slots.get_mut("day")
-            && let Some(short) = raw_day.get(..10)
-        {
-            *raw_day = short.to_owned();
-        }
-    } else if op == "measurement.clear"
+    if matches!(op.as_str(), "measurement.add" | "measurement.clear")
         && let Some(SlotValue::Text(raw_day)) = slots.get_mut("day")
         && let Some(short) = raw_day.get(..10)
     {

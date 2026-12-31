@@ -295,7 +295,21 @@ mod tests {
         assert!(schema.table("vault").is_some());
         assert!(schema.action("note.append").is_some());
         assert!(schema.action("reminder.remove").is_none());
-        assert!(schema.action("reading.add").is_none());
+        let reading = schema.action("reading.add").unwrap();
+        assert_eq!(reading.app, "health");
+        assert_eq!(
+            reading
+                .fields
+                .iter()
+                .map(|f| (f.name.as_str(), f.required))
+                .collect::<Vec<_>>(),
+            [("metric", true), ("value", true), ("at", false)]
+        );
+        assert_eq!(
+            reading.fields[0].field_type,
+            FieldType::Enum(vec!["weight_kg".to_owned()])
+        );
+        assert!(schema.action("reading.edit").is_none());
         let note_edit = schema.action("note.edit").unwrap();
         assert!(!note_edit.fields.iter().any(|f| f.name == "body"));
         let df = schema.table("measurement").unwrap();
@@ -314,6 +328,12 @@ mod tests {
                 .any(|f| f.name == "text" || f.name == "note_id")
         );
         let meas_log = schema.action("measurement.add").unwrap();
+        assert!(
+            meas_log
+                .fields
+                .iter()
+                .any(|f| f.name == "metric" && f.required)
+        );
         assert!(
             !meas_log
                 .fields
@@ -449,7 +469,7 @@ mod tests {
     #[test]
     fn curated_actions_match_phase_2a_contract() {
         let schema = AssistSchema::compiled();
-        assert_eq!(schema.actions.len(), 62);
+        assert_eq!(schema.actions.len(), 63);
         for op in [
             "account.edit",
             "budget.set",

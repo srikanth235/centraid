@@ -99,7 +99,7 @@ fn app_for_kind(kind: &str) -> String {
         "document" | "folder" => "docs",
         "photo" | "album" => "photos",
         "account" | "budget" | "category" | "checkpoint" | "rule" | "transaction" => "money",
-        "workout" | "measurement" => "health",
+        "workout" | "measurement" | "reading" => "health",
         _ => "vault",
     }
     .to_owned()
@@ -134,8 +134,8 @@ fn action_gloss(decl: &ActionDecl, op: &str) -> String {
         "entity.move" => "move item into another folder or parent".to_owned(),
         "transaction.add" => "log money expense, purchase, or income".to_owned(),
         "workout.add" => "log physical exercise or workout session".to_owned(),
-        "reading.add" => "log health vital or body metric reading".to_owned(),
-        "measurement.add" => "log body weight or measurement".to_owned(),
+        "reading.add" => "log body weight".to_owned(),
+        "measurement.add" => "log a daily health figure".to_owned(),
         "note.append" => "add item or line to note or checklist".to_owned(),
         "note.remove_item" => "remove item from note or checklist".to_owned(),
         "note.toggle_item" => "check or uncheck item on checklist".to_owned(),

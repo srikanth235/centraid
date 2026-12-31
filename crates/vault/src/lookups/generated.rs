@@ -173,6 +173,26 @@ pub const HEALTH_METRICS: [&str; 30] = [
     "water_total_ml",
 ];
 
+pub const DAILY_HEALTH_METRICS: [&str; 17] = [
+    "steps",
+    "sleep_min",
+    "sleep_core_min",
+    "sleep_deep_min",
+    "sleep_rem_min",
+    "sleep_awake_min",
+    "sleep_in_bed_min",
+    "active_energy_kcal",
+    "basal_energy_kcal",
+    "exercise_min",
+    "stand_hours",
+    "flights_climbed",
+    "distance_walk_run_m",
+    "resting_hr_bpm",
+    "lowest_hr_bpm",
+    "highest_hr_bpm",
+    "water_total_ml",
+];
+
 codes! { DeviceStore, 6;
     Contacts => "contacts",
     Calendar => "calendar",

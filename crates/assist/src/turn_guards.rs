@@ -1981,7 +1981,7 @@ pub(crate) fn write_is_grounded(steps: &[DoStep], user_text: &str) -> bool {
         && steps.iter().all(|s| {
             matches!(
                 s.op.as_str(),
-                "workout.add" | "measurement.add" | "touch.add" | "transaction.add"
+                "workout.add" | "measurement.add" | "reading.add" | "touch.add" | "transaction.add"
             )
         });
     let did_activity_log = is_past_log_op

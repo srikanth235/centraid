@@ -85,11 +85,11 @@ fn action_fields(decl: &ActionDecl, op: &str) -> Vec<WriteField> {
         .map(|f| {
             let required = match (op, f.name) {
                 ("person.add_note" | "transaction.add", "title")
-                | ("measurement.clear", "metric")
+                | ("measurement.add" | "measurement.clear", "metric")
                 | ("rule.add", "category_id") => true,
-                ("transaction.add", "account_id" | "posted_on") | ("checkpoint.add", "day") => {
-                    false
-                }
+                ("transaction.add", "account_id" | "posted_on")
+                | ("checkpoint.add", "day")
+                | ("reading.add", "at") => false,
                 (_, "id") if has_ids => true,
                 _ => f.required,
             };
@@ -112,6 +112,7 @@ fn exposed(op: &str, key: &str) -> bool {
         "person.add_note" => key != "note_id",
         "event.add_guest" => !matches!(key, "role" | "status" | "organizer"),
         "measurement.add" | "measurement.clear" => !matches!(key, "id" | "person_id"),
+        "reading.add" => matches!(key, "at" | "metric" | "value"),
         "rule.add" | "rule.edit" => {
             !matches!(key, "action_json" | "scope" | "min" | "max")
                 && (op == "rule.edit" || key != "enabled")
@@ -147,6 +148,11 @@ fn write_slot(decl: &ActionDecl, field: &Field, required: bool) -> WriteField {
         ("event.add_guest" | "event.respond", "address") => Email,
         ("workout.add" | "workout.edit", "moving_s" | "distance_m") => Number,
         ("transaction.split", "splits") => Text,
+        ("measurement.add" | "measurement.clear", "metric") => {
+            Enum(&centraid_vault::lookups::DAILY_HEALTH_METRICS)
+        }
+        ("reading.add", "metric") => Enum(&["weight_kg"]),
+        ("reading.add", "at") => SemanticType::DateTime,
         ("note.append" | "note.remove_item" | "note.toggle_item", "items") => SemanticType::SetRef,
         _ => match semantic_type(decl, field) {
             Text if !super::enum_cues_for(decl.kind, input).is_empty() => {

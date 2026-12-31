@@ -4207,7 +4207,7 @@ fn round15_step1_harness_guards_dates_and_clarify_rescue() {
     let _ = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(measurement.add(value=71.8, metric='weight_kg', day=at('today morning')))",
+                "do(reading.add(metric=weight_kg, value=71.8, at=at('today morning')))",
             ),
             &wt_door,
             &mut SessionState::default(),
@@ -4229,7 +4229,7 @@ fn round15_step1_harness_guards_dates_and_clarify_rescue() {
     let _ = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(measurement.add(value=8000, metric='steps', day=at('today morning')))",
+                "do(measurement.add(metric=steps, value=8000, day=at('today morning')))",
             ),
             &st_door,
             &mut SessionState::default(),
@@ -4596,9 +4596,7 @@ fn v2_vault_first_guards_links_and_match_conservation() {
     let mut s_wt = SessionState::default();
     let out_wt = engine
         .run_turn(
-            &ScriptedModel::stmt(
-                "do(measurement.add(value=71.6, metric='weight_kg', day=at('today')))",
-            ),
+            &ScriptedModel::stmt("do(reading.add(metric=weight_kg, value=71.6, at=at('today')))"),
             &MatchesDoor {
                 inner: Round5Door::new(),
                 matches: Vec::new(),
