@@ -842,6 +842,7 @@ private struct MemberTile: View {
                 }
                 words(card.note, 15, soft: true, strong: false, lines: 2).padding(.top, 2 * k)
                     .frame(maxWidth: card.sky == .none ? .infinity : 200 * k, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4 * k)
                 if let ribbon = card.ribbon {
                     DayRibbon(ribbon: ribbon, paint: paint, font: font(12, false), k: k, way: way)
@@ -849,7 +850,7 @@ private struct MemberTile: View {
                 }
                 ForEach(card.rows.indices, id: \.self) { i in
                     if card.rows[i].main {
-                        mainRow(card.rows[i])
+                        mainRow(card.rows[i]).fixedSize(horizontal: false, vertical: true)
                     } else {
                         dayRow(card.rows[i]).padding(.top, (i == 1 ? 12 : 9) * k)
                     }
