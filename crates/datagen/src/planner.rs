@@ -1646,7 +1646,16 @@ fn both_twins_visible(world: &SeededWorld, matches: &[VaultMatch]) -> bool {
     has_a && has_b
 }
 
-fn guard_ok(tag: &str, target_ir: &str, status: Option<&str>, pending_some: bool) -> bool {
+fn guard_ok(
+    is_train: bool,
+    tag: &str,
+    target_ir: &str,
+    status: Option<&str>,
+    pending_some: bool,
+) -> bool {
+    if is_train && tag == "chat_trivia_offline_boundary" {
+        return target_ir == "CHAT()" && status == Some("chat_offline_scope") && !pending_some;
+    }
     if target_ir == "CLARIFY()" {
         return matches!(status, Some("model_clarify"));
     }
@@ -14979,6 +14988,7 @@ pub fn generate_split(
     let mut seen_jaccard: Vec<BTreeSet<String>> = Vec::new();
     let mut seen_inv: std::collections::HashMap<String, Vec<usize>> =
         std::collections::HashMap::new();
+    let mut accepted = BTreeMap::<_, usize>::new();
     let mut rejects: BTreeMap<String, usize> = BTreeMap::new();
     let mut typos_applied = 0usize;
     let mut typo_fallbacks = 0usize;
@@ -15191,6 +15201,7 @@ pub fn generate_split(
                 rec.slice.as_str(),
                 records.len() + 1
             );
+            *accepted.entry(cand.tag).or_default() += 1;
             records.push(rec);
             smoke_seen.insert(k);
         }
@@ -15413,6 +15424,7 @@ pub fn generate_split(
                     rec.slice.as_str(),
                     records.len() + 1
                 );
+                *accepted.entry(candidates[item.cand_idx].tag).or_default() += 1;
                 records.push(rec);
             }
         }
@@ -15435,7 +15447,11 @@ pub fn generate_split(
         rejects.values().sum::<usize>()
     );
     if is_train {
+        eprintln!("Training selections: {accepted:?}");
         eprintln!("Training rejections: {rejects:?}");
+        if !smoke && !accepted.contains_key("chat_trivia_offline_boundary") {
+            return Err("no offline abstention examples survived validation".to_owned());
+        }
     }
     Ok(records)
 }
@@ -15573,7 +15589,7 @@ fn evaluate_candidate(
                 }
                 return Err(format!("{}:refused", cand.tag));
             }
-            if !guard_ok(cand.tag, &ir, status, pending_some) {
+            if !guard_ok(is_train, cand.tag, &ir, status, pending_some) {
                 if log_smoke {
                     eprintln!(
                         "SMOKE_REJECT tag={} status={status:?} p={pending_some} user={user_text:?} ir={ir:?} ans={ans_text:?}",

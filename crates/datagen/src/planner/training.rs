@@ -179,3 +179,20 @@ pub(super) fn extend(
         ));
     }
 }
+
+#[test]
+fn offline_trivia_training_requires_a_verified_abstention() {
+    let offline = "chat_trivia_offline_boundary";
+    let accepts = |tag, status, pending| super::guard_ok(true, tag, "CHAT()", status, pending);
+    assert!(accepts(offline, Some("chat_offline_scope"), false));
+    for status in [
+        None,
+        Some("passed"),
+        Some("chat_live_boundary"),
+        Some("chat_followup"),
+    ] {
+        assert!(!accepts(offline, status, false));
+    }
+    assert!(!accepts(offline, Some("chat_offline_scope"), true));
+    assert!(accepts("chat_compose", Some("passed"), false));
+}
