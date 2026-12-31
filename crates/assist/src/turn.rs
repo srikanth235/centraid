@@ -4049,6 +4049,13 @@ impl TurnEngine {
             });
         }
         state.last_was_compose = compose_turn;
+        if !compose_turn
+            && vision.is_none()
+            && ocr_lines.is_empty()
+            && let Some(query) = summary_of_last_read(user_text, state, &self.schema)
+        {
+            return Ok(self.run_query(&query, door, state, tz, None, on_event));
+        }
 
         let mut context_facts = Vec::new();
         let mut grounded_cards = Vec::new();
@@ -4502,6 +4509,47 @@ fn keep_the_said_date(conjuncts: &mut Vec<&BoolExpr>, user_text: &str) {
     if let [only] = said.as_slice() {
         conjuncts.retain(|e| phrase(e).is_none_or(|t| t == **only));
     }
+}
+
+fn summary_of_last_read(
+    user_text: &str,
+    state: &SessionState,
+    schema: &AssistSchema,
+) -> Option<ReadPlan> {
+    use crate::turn_guards::{asks_to_summarize, normalize_spaced_words};
+
+    fn topic(filter: &BoolExpr) -> Option<&str> {
+        match filter {
+            BoolExpr::About(s) => Some(s),
+            BoolExpr::And(a, b) => topic(a).or_else(|| topic(b)),
+            _ => None,
+        }
+    }
+    if !asks_to_summarize(&normalized_words(user_text)) || user_mentions_explicit_date(user_text) {
+        return None;
+    }
+    let previous = state.last_trace.as_ref()?.executed_query.as_deref()?;
+    let Statement::Select(SelectStmt::Table(select)) = parse_statement(previous).ok()? else {
+        return None;
+    };
+    let set = state.working_sets.last()?;
+    let subject = normalize_spaced_words(topic(select.filter.as_ref()?)?);
+    if set.total_count == 0
+        || set.kind != schema.table(&select.table)?.kind_id
+        || explicit_kind_in_text(user_text).is_some_and(|kind| kind != set.kind)
+        || select.group_by.is_some()
+        || extract_aggregate(&select.columns).0.is_none()
+        || subject.trim().is_empty()
+        || !normalize_spaced_words(user_text).contains(&subject)
+        || !normalize_spaced_words(&state.recent_turns.last()?.user).contains(&subject)
+    {
+        return None;
+    }
+    Some(ReadPlan {
+        kind: set.kind.clone(),
+        within: Some(Handle::Set(set.handle.clone())),
+        ..Default::default()
+    })
 }
 
 fn all_time_window() -> SlotValue {

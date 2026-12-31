@@ -233,6 +233,7 @@ impl ModelHost {
     }
 
     fn check_candidate(candidate: &EngineHandle, paths: &BundlePaths) -> Result<(), ModelError> {
+        let probe = centraid_domain::chat_dialect::select_cols("*", "tasks");
         let mut req = GenerateRequest {
             static_prefix: String::new(),
             dynamic_prompt: format!(
@@ -240,7 +241,7 @@ impl ModelHost {
                 crate::state::ASSISTANT_START
             ),
             prompt_head: 0,
-            gbnf_grammar: Some(r#"root ::= "find(task)" "#.trim_end().to_owned()),
+            gbnf_grammar: Some(format!("root ::= {probe:?}")),
             lora_mode: if candidate.has_adapter() {
                 LoraMode::On
             } else {
@@ -253,7 +254,7 @@ impl ModelHost {
             cancel: CancelFlag::new(),
         };
         let tool = candidate.generate(&req, &mut |_| {})?;
-        let text_ok = tool.text.trim() == "find(task)";
+        let text_ok = tool.text.trim() == probe;
         let mut vision_ok = paths.mmproj_path.is_none();
         if paths.mmproj_path.is_some() && candidate.has_vision() {
             req.gbnf_grammar = Some(r#"root ::= "red" | "blue""#.to_owned());

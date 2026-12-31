@@ -797,6 +797,12 @@ pub(crate) fn is_external_send_request(user_text: &str) -> bool {
         || (lower.contains("text ") && words.iter().any(|w| w == "saying" || w == "that"))
 }
 
+pub(crate) fn asks_to_summarize(words: &[String]) -> bool {
+    words
+        .iter()
+        .any(|w| matches!(w.as_str(), "summarize" | "summarise"))
+}
+
 pub(crate) fn is_compose_request(user_text: &str) -> bool {
     let words = normalized_words(user_text);
     let spaced = normalize_spaced_words(user_text);
@@ -870,9 +876,7 @@ pub(crate) fn is_compose_request(user_text: &str) -> bool {
             ]
             .iter()
             .any(|p| spaced.contains(p)))
-        || (words
-            .iter()
-            .any(|w| matches!(w.as_str(), "summarize" | "summarise"))
+        || (asks_to_summarize(&words)
             && (user_text.contains('\n')
                 || user_text.contains(':')
                 || user_text.len() >= 120

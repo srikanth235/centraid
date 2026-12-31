@@ -340,8 +340,8 @@ pub(super) fn auxiliary_changes(
                     account: account.into(),
                     day: day.into(),
                 },
-                &serde_json::json!({ "balance_minor": v["restore_balance_minor"] }),
-                &serde_json::json!({ "balance_minor": v["expected_balance_minor"] }),
+                &v["restore_balance_minor"],
+                &v["expected_balance_minor"],
             );
         }
     }
@@ -397,14 +397,10 @@ impl Auxiliary {
             Self::Checkpoint { account, .. } => {
                 let currency = currency_of(conn, account);
                 let amount = |state: &Value| {
-                    state
-                        .get("balance_minor")
-                        .unwrap_or(state)
-                        .as_i64()
-                        .map_or_else(
-                            || "empty".to_owned(),
-                            |minor| money_text(minor, currency.as_deref().unwrap_or_default()),
-                        )
+                    state.as_i64().map_or_else(
+                        || "empty".to_owned(),
+                        |minor| money_text(minor, currency.as_deref().unwrap_or_default()),
+                    )
                 };
                 ("Balance".to_owned(), amount(before), amount(after))
             }

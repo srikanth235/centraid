@@ -860,9 +860,13 @@ mod tests {
             if self.has_adapter && self.fail_with_adapter {
                 return Err(ModelError::Engine("bad adapter weights".to_owned()));
             }
+            let probe = centraid_domain::chat_dialect::select_cols("*", "tasks");
             Ok(GenerateOutput {
                 text: match &request.vision {
-                    None => "find(task)",
+                    None => {
+                        assert_eq!(request.gbnf_grammar, Some(format!("root ::= {probe:?}")));
+                        probe.as_str()
+                    }
                     Some(_) if self.blind => "red",
                     Some(v)
                         if v.bytes.as_slice()
