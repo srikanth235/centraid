@@ -377,8 +377,9 @@ private struct MemberTile: View {
             let several = !small && !card.rows.isEmpty
             if several {
                 if !card.note.isEmpty { words(card.note, 14, soft: true, strong: false, lines: 2) }
-                mostRows.frame(maxHeight: .infinity, alignment: .bottomLeading).padding(.vertical, 10 * k)
-                    .padding(.bottom, plainButton == nil ? -10 * k : 0)
+                let foot: CGFloat = plainButton == nil ? 0 : 10 * k
+                mostRows.frame(maxHeight: .infinity, alignment: .bottomLeading)
+                    .padding(.top, 10 * k).padding(.bottom, foot)
             } else {
                 Spacer(minLength: 4 * k)
             }
