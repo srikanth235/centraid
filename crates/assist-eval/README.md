@@ -69,6 +69,10 @@ cargo run --locked -p centraid-assist-eval --features cuda --bin assist-eval -- 
   --out stability-report.json
 ```
 
+The v38 preflight uses two v35 references. Run the pinned release at `c12583a18` with the corrected vault scorer and its original operation names. Then run the same weights on the active schema with the synchronized operation identifiers. Keep the 400 inputs, clock, decoding settings and scorer fixed. Recreate both references on the evaluation backend before comparing a candidate. Keep per-case reports private.
+
+For stability, record the number of turns using a match among several candidates, plus total casing probes. Compare the reversed-order, casing and statement-head flip rates to both references. A lower flip count with fewer applicable probes needs a coverage review. Treat an increased rate or missing coverage as a reason to hold the candidate for review.
+
 ## Offline chat experiments
 
 Run the diagnostics from the repository root with Python 3.11 or newer and the

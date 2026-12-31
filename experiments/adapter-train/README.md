@@ -29,9 +29,20 @@ To validate a local job without loading data or a model, run the following with 
 
 ## Dataset verification
 
-The [publisher](../../scripts/publish_dataset.py) and trainer use the same [manifest checks](adapter_train/dataset.py). Both requirements files pin the BLAKE3 verifier. After [building, verifying and packaging](../../crates/datagen/README.md), run `python3 scripts/publish_dataset.py --in "$payload" --tag v38 --dry-run` on the directory written by `datagen package` from the repository root with the pinned environment above. This validates both directories without contacting Hugging Face.
+The [publisher](../../scripts/publish_dataset.py) and trainer use the same [manifest checks](adapter_train/dataset.py). Both requirements files pin the BLAKE3 verifier. Follow the [local build and packaging steps](../../crates/datagen/README.md) first. Run the publisher from the repository root with the output of `datagen package`. Its dry run checks both directories offline.
 
 Publication requires distinct private repositories. It tags the exact upload commits. The trainer resolves a dataset tag to one commit before downloading the manifest and training or validation files. A missing digest, unavailable verifier or mismatch stops the run.
+
+## v38 preflight
+
+[The job](job-v38.json) pins the compressed training and validation files generated at `cf6baa2da`. The private dataset tag `v38` (target) needs a separately approved publication. The local preflight used 868 distinct exclusions from the fixed blind inputs and the checked-in regression fixtures. The external v20 exclusion file was unavailable. Recheck exclusion coverage before publishing if that file becomes available.
+
+```sh
+python3 scripts/publish_dataset.py --in "$payload" --tag v38 --dry-run
+(cd experiments/adapter-train && python3 -m adapter_train check --config job-v38.json)
+```
+
+The canonical job SHA-256 is `fa102d683d83b90269f717a8ee09755cd32e2157c9e8c216491e4119c96cadb4`. The schedule fixes 2,800 steps from the first update and keeps the last two checkpoints, at 2,400 and 2,800. Use the same job when resuming. A different step count changes the cosine schedule. Compare both checkpoints against both [reference runs](../../crates/assist-eval/README.md#router-stability) before considering a change to the model pin.
 
 ## Training and export
 

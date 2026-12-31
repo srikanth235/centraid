@@ -1,0 +1,32 @@
+{
+  "name": "centraid-v38",
+  "base": {
+    "model": "Qwen/Qwen3.5-0.8B",
+    "revision": "2fc06364715b967f1860aea9cf38778875588b17",
+    "weights": "q4_0_dequantised",
+    "gguf": "Qwen3.5-0.8B-Q4_0-embq4k.gguf"
+  },
+  "lora": {
+    "rank": 16,
+    "alpha": 32,
+    "dropout": 0.05
+  },
+  "data": {
+    "hf": "hf://datasets/srikanth235/centraid-assist-data@v38",
+    "train_sha256": "87acd70ac019870a85cc84d83084427e72b870761c80183266e827e62747bfd6",
+    "val_sha256": "bc585336159d5091c5fe6d2739b109f0db561249547ed13986d7fe3ae5c3aa31"
+  },
+  "checkpoints": "checkpoints/v38",
+  "outputs": "outputs/v38",
+  "train": {
+    "seed": 68,
+    "lr": 0.00018,
+    "bs": 16,
+    "steps": 2800,
+    "warmup": 80,
+    "max_len": 4096,
+    "checkpoint_every": 400,
+    "keep_checkpoints": 2,
+    "eval_every": 400
+  }
+}
