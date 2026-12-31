@@ -40,7 +40,7 @@ pub(in crate::assist) fn plan(
         && let Some(id) = filters.of("category_id")
         && (centraid_vault::id::parse_uuid_bytes(id).is_some() || id.starts_with("category:"))
     {
-        asked.about = crate::assist::query::trusted_card(conn, "category", id)
+        asked.about = crate::assist::query::trusted_card(conn, Some(cx.now_ms), "category", id)
             .ok()
             .flatten()
             .map(|card| card.title);

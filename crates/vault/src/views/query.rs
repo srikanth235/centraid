@@ -56,6 +56,7 @@ pub struct Filter {
 /// A kind, its filters, the rows picked or left out by key, and the predicates subtracted.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Predicate {
+    pub as_of_ms: i64,
     pub kind: String,
     pub fields: Vec<Filter>,
     pub only: Option<Vec<Vec<u8>>>,
@@ -183,7 +184,7 @@ impl Source {
             }
             "photo" => "t.media_type || coalesce(' · ' || t.taken_at,'')",
             "person" => {
-                "ltrim(coalesce(nullif(t.role,''),'') || coalesce(' · ' || coalesce(nullif(t.org,''), (SELECT group_concat(CASE WHEN nullif(po.role,'') IS NOT NULL AND nullif(po.org,'') IS NOT NULL THEN po.role || ' at ' || po.org ELSE coalesce(nullif(po.org,''), nullif(po.role,'')) END, ', ') FROM person_org po WHERE po.person_id=t.id)),'') || coalesce(' · met: ' || nullif(t.met,''),'') || coalesce(' · ' || (SELECT group_concat(CASE WHEN cp.label IS NOT NULL AND cp.label!='' THEN cp.kind || ' (' || cp.label || '): ' || cp.value ELSE cp.kind || ': ' || cp.value END, ', ') FROM contact_point cp WHERE cp.person_id=t.id),'') || coalesce(' · ' || (SELECT group_concat(coalesce(pd.label,pd.kind) || ': ' || pd.date, ', ') FROM person_date pd WHERE pd.person_id=t.id),'') || coalesce(' · last contact: ' || nullif(t.last_touch_at,''),''),' ·')"
+                "ltrim(coalesce(nullif(t.role,''),'') || coalesce(' · ' || coalesce(nullif(t.org,''), (SELECT group_concat(CASE WHEN nullif(po.role,'') IS NOT NULL AND nullif(po.org,'') IS NOT NULL THEN po.role || ' at ' || po.org ELSE coalesce(nullif(po.org,''), nullif(po.role,'')) END, ', ') FROM person_org po WHERE po.person_id=t.id)),'') || coalesce(' · met: ' || nullif(t.met,''),'') || coalesce(' · ' || (SELECT group_concat(CASE WHEN cp.label IS NOT NULL AND cp.label!='' THEN cp.kind || ' (' || cp.label || '): ' || cp.value ELSE cp.kind || ': ' || cp.value END, ', ') FROM contact_point cp WHERE cp.person_id=t.id),'') || coalesce(' · ' || (SELECT group_concat(coalesce(pd.label,pd.kind) || ': ' || pd.date, ', ') FROM person_date pd WHERE pd.person_id=t.id),'') || coalesce(' · last contact: ' || strftime('%Y-%m-%dT%H:%M:%fZ',t.contacted_at/1000.0,'unixepoch'),''),' ·')"
             }
             "workout" => {
                 "t.starts || ' · ' || coalesce(t.moving_s,0) || ' seconds' || CASE WHEN coalesce(t.distance_m,0)>0 THEN ' · ' || round(t.distance_m, 0) || ' m' ELSE '' END || CASE WHEN coalesce(t.energy_kcal,0)>0 THEN ' · ' || round(t.energy_kcal, 0) || ' kcal' ELSE '' END"
@@ -192,6 +193,11 @@ impl Source {
             _ => "''",
         };
         match kind.id {
+            "person" => Self {
+                from:concat!("entity e JOIN (SELECT p.*, ", crate::last_touch_at!("p","?1"),
+                  " AS contacted_at FROM person p) t ON t.id=e.id").into(),
+                key:"e.id", stamp:"e.updated_at", tie:"e.id", title:"e.title",facts,entity:true,readings:false,
+            },
             "measurement" => Self { from:"vault own CROSS JOIN measurement t ON own.id=1 AND t.person_id=own.self_id CROSS JOIN entity owner ON owner.id=t.person_id AND owner.deleted_at IS NULL".into(),key:"CAST(t.day || ':' || t.metric AS BLOB)",stamp:"t.day",tie:"t.metric",title:"t.metric",facts:"t.day || ' · ' || t.value",entity:false,readings:false },
             "budget" => Self { from:"budget t CROSS JOIN entity owner ON owner.id=t.category_id AND owner.deleted_at IS NULL".into(),key:"CAST(hex(t.category_id) || '/' || t.month AS BLOB)",stamp:"t.month",tie:"t.category_id",title:"owner.title",facts:"t.amount_minor || ' minor units ' || (SELECT currency FROM vault WHERE id=1) || ' · ' || t.month",entity:false,readings:false },
             "rule" => Self { from:"rule t CROSS JOIN entity owner ON owner.id=t.category_id AND owner.deleted_at IS NULL".into(),key:"t.id",stamp:"t.created_at",tie:"t.id",title:"t.match_text",facts:"owner.title",entity:false,readings:false },
@@ -371,6 +377,7 @@ fn field(kind: &View, key: &str, source: &Source) -> Result<Field> {
     };
     let expr = match (kind.id, key, table, col) {
         ("event","duration_min",_,_) => "(julianday(t.ends)-julianday(t.starts))*1440".into(),
+        ("person",_,_,"last_touch_at") => "t.contacted_at".into(),
         ("person","org",_,_) => "coalesce(nullif(t.org,''), (SELECT group_concat(po.org, ' ') FROM person_org po WHERE po.person_id=t.id))".into(),
         ("transaction","category_id",_,_) => CATEGORY_WORDS.into(),
         ("transaction","transfer",_,_) => "(EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id=t.id) OR EXISTS (SELECT 1 FROM transfer tr WHERE tr.inflow_id=t.id))".into(),
@@ -1556,6 +1563,9 @@ pub fn matched(predicate: &Predicate) -> Result<Matched> {
         source.tie = "e.id";
     }
     let mut binds = Vec::new();
+    if kind.id == "person" {
+        binds.push(Bind::Int(predicate.as_of_ms));
+    }
     let mut split_category_ids = Vec::new();
     let clause = predicate_sql(
         predicate,
@@ -2068,21 +2078,25 @@ pub fn child_rows(predicate: &Predicate, limit: usize) -> Result<Compiled> {
 ///
 /// # Errors
 /// The sentence for an unknown kind.
-pub fn card(name: &str, key: Vec<u8>) -> Result<(&'static View, Compiled)> {
+pub fn card(name: &str, key: Vec<u8>, as_of_ms: Option<i64>) -> Result<(&'static View, Compiled)> {
     let kind = kind(name)?;
     let src = if kind.id == "measurement" && reading_id(&key).is_some() {
         Source::readings()
     } else {
         Source::of(kind)
     };
-    let mut binds = vec![Bind::Blob(key)];
+    let mut binds = Vec::new();
+    if kind.id == "person" {
+        binds.push(Bind::Int(as_of_ms.ok_or("Missing time for a contact")?));
+    }
+    let key_slot = bind(&mut binds, Bind::Blob(key));
     let mut sql = format!(
-        "SELECT {},{} FROM {} WHERE {}=?1",
+        "SELECT {},{} FROM {} WHERE {}={key_slot}",
         src.title, src.facts, src.from, src.key
     );
     if src.entity {
-        binds.push(Bind::Text(kind.id.into()));
-        sql.push_str(" AND e.kind=?2 AND e.deleted_at IS NULL");
+        let kind_slot = bind(&mut binds, Bind::Text(kind.id.into()));
+        sql.push_str(&format!(" AND e.kind={kind_slot} AND e.deleted_at IS NULL"));
     }
     Ok((kind, Compiled { sql, binds }))
 }

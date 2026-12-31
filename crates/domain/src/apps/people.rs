@@ -60,7 +60,7 @@ pub struct PersonDetail {
     pub arrived_via: Option<String>,
     pub arrived_label: Option<String>,
     pub updated_at: String,
-    pub last_touch: Option<String>,
+    pub last_touch_at: Option<String>,
     pub created_at: String,
 }
 
@@ -87,7 +87,7 @@ impl PersonDetail {
             arrived_via: row.get("arrived_via")?,
             arrived_label: row.get("arrived_label")?,
             updated_at: instant(row, "updated_at")?,
-            last_touch: opt_instant(row, "last_touch")?,
+            last_touch_at: opt_instant(row, "last_touch_at")?,
             created_at: instant(row, "created_at")?,
         })
     }
@@ -280,8 +280,8 @@ pub struct RosterPerson {
     pub created_at: String,
     /// The last contact: the member's logged touch, or, once the screens have folded in
     /// [`DERIVED_CONTACTS`], a newer event, payment or photograph.
-    pub last_touch: Option<String>,
-    /// What `last_touch` came from when it is not a logged touch: `event`, `payment` or `photo`.
+    pub last_touch_at: Option<String>,
+    /// What `last_touch_at` came from when it is not a logged touch: `event`, `payment` or `photo`.
     pub contact_via: Option<&'static str>,
 }
 
@@ -294,7 +294,7 @@ impl RosterPerson {
             starred_at: opt_instant(row, "starred_at")?,
             cadence_days: row.get("cadence_days")?,
             created_at: instant(row, "created_at")?,
-            last_touch: opt_instant(row, "last_touch")?,
+            last_touch_at: opt_instant(row, "last_touch_at")?,
             contact_via: None,
         })
     }
@@ -328,15 +328,19 @@ pub const ROSTER: Read<RosterPerson> = read(
     ReadDecl {
         name: "people.roster",
         shape: Shape::PagedList,
-        sql: "SELECT e.id AS id, e.title AS title, p.role AS role, e.starred_at AS starred_at, \
+        sql: concat!(
+            "SELECT e.id AS id, e.title AS title, p.role AS role, e.starred_at AS starred_at, \
                      p.cadence_days AS cadence_days, e.created_at AS created_at, \
-                     p.last_touch_at AS last_touch \
+                     ",
+            last_touch_at!("p", ":now"),
+            " AS last_touch_at \
               FROM entity e INDEXED BY entity_by_title_nocase JOIN person p ON p.id = e.id \
               WHERE e.kind = 'person' AND e.deleted_at IS NULL \
                 AND (e.title,e.created_at,e.id) > (:a COLLATE NOCASE,:b,:c) \
-              ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT :n",
-        params: &[],
-        reads: &["person"],
+              ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT :n"
+        ),
+        params: &[param("now", ParamTy::Int)],
+        reads: &["person", "edge", "activity"],
         across: &["entity"],
         bound: 200,
         cursor: &[
@@ -377,7 +381,7 @@ impl DerivedContact {
 }
 
 use centraid_vault::alerts::birthdays::Rule;
-use centraid_vault::contact_dates;
+use centraid_vault::{contact_dates, last_touch_at};
 
 pub const DERIVED_CONTACTS: Read<DerivedContact> = read(
     ReadDecl {
@@ -449,7 +453,9 @@ pub const RECONNECT_COUNT: Read<ReconnectCount> = read(
             "SELECT COUNT(*) AS due, \
                     (SELECT MIN(cadence_days) FROM person INDEXED BY person_by_cadence \
                       WHERE cadence_days > :cadence) AS next_cadence \
-             FROM (SELECT e.created_at, p.last_touch_at, ",
+             FROM (SELECT e.created_at, ",
+            last_touch_at!("p", ":now"),
+            " AS last_touch_at, ",
             contact_dates!(),
             " FROM person p INDEXED BY person_by_cadence \
               CROSS JOIN entity e ON e.id = p.id \
@@ -473,7 +479,7 @@ pub const RECONNECT_COUNT: Read<ReconnectCount> = read(
             param("cutoff_day", ParamTy::Day),
             param("cutoff_utc", ParamTy::Text),
         ],
-        reads: &["person", "event_guest", "edge"],
+        reads: &["person", "event_guest", "edge", "activity"],
         across: &["entity", "event", "txn", "photo"],
         bound: 1,
         cursor: &[],
@@ -492,7 +498,9 @@ pub const RECONNECT_PEOPLE: Read<(RosterPerson, DerivedContact)> = read(
         shape: Shape::PagedList,
         sql: concat!(
             "SELECT e.id AS id, e.title AS title, p.role AS role, e.starred_at AS starred_at, \
-                    p.cadence_days AS cadence_days, e.created_at AS created_at, p.last_touch_at AS last_touch, ",
+                    p.cadence_days AS cadence_days, e.created_at AS created_at, ",
+            last_touch_at!("p", ":now"),
+            " AS last_touch_at, ",
             contact_dates!(),
             " FROM entity e INDEXED BY entity_by_title_nocase JOIN person p ON p.id = e.id \
               WHERE e.kind = 'person' AND e.deleted_at IS NULL AND p.cadence_days > 0 \
@@ -505,7 +513,7 @@ pub const RECONNECT_PEOPLE: Read<(RosterPerson, DerivedContact)> = read(
             param("now_text", ParamTy::Text),
             param("today", ParamTy::Day),
         ],
-        reads: &["person", "event_guest", "edge"],
+        reads: &["person", "event_guest", "edge", "activity"],
         across: &["entity", "event", "txn", "photo"],
         bound: 200,
         cursor: &[
@@ -715,19 +723,23 @@ pub const BY_ID: Read<PersonDetail> = read(
     ReadDecl {
         name: "people.by_id",
         shape: Shape::ByKey,
-        sql: "SELECT entity.id AS id, entity.title AS title, person.form AS form, \
+        sql: concat!(
+            "SELECT entity.id AS id, entity.title AS title, person.form AS form, \
                      person.prefix AS prefix, person.given AS given, person.middle AS middle, \
                      person.family AS family, person.suffix AS suffix, person.nickname AS nickname, \
                      person.role AS role, person.department AS department, person.org AS org, \
                      person.met AS met, person.notes AS notes, person.avatar AS avatar, \
                      person.cadence_days AS cadence_days, entity.starred_at AS starred_at, \
                      entity.arrived_via AS arrived_via, entity.arrived_label AS arrived_label, \
-                     entity.updated_at AS updated_at, person.last_touch_at AS last_touch, \
+                     entity.updated_at AS updated_at, ",
+            last_touch_at!("person", ":now"),
+            " AS last_touch_at, \
                      entity.created_at AS created_at \
               FROM entity JOIN person ON person.id = entity.id \
-              WHERE entity.id = :id AND entity.deleted_at IS NULL",
-        params: BY_ID_PARAM,
-        reads: &["person"],
+              WHERE entity.id = :id AND entity.deleted_at IS NULL"
+        ),
+        params: &[param("id", ParamTy::Id), param("now", ParamTy::Int)],
+        reads: &["person", "edge", "activity"],
         across: &["entity"],
         bound: 1,
         cursor: &[],

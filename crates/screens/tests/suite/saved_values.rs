@@ -242,7 +242,7 @@ fn profile_lines_commit_once_and_undo_without_changing_names_or_contact_methods(
     let points = Args::new().text("person", &id);
     let methods = read(&h, &people::CONTACT_POINTS, &points);
     assert_eq!(methods.len(), 1);
-    let before = read(&h, &people::BY_ID, &args).remove(0);
+    let before = read(&h, &people::BY_ID, &args.clone().int("now", 0)).remove(0);
     let mut page = open(&h, &format!("person/{id}"));
     assert_eq!(controls(&page).len(), 4);
     for (key, new) in [
@@ -259,21 +259,33 @@ fn profile_lines_commit_once_and_undo_without_changing_names_or_contact_methods(
         *target = Some(new.to_owned());
         let pending = typed(&h, &page, key, new);
         assert!(edit(&pending, key).autosave_selector_id.is_empty());
-        assert_eq!(read(&h, &people::BY_ID, &args)[0], before);
+        assert_eq!(
+            read(&h, &people::BY_ID, &args.clone().int("now", 0))[0],
+            before
+        );
         let saved = finished(&h, &pending, key);
-        assert_eq!(read(&h, &people::BY_ID, &args)[0], expected);
+        assert_eq!(
+            read(&h, &people::BY_ID, &args.clone().int("now", 0))[0],
+            expected
+        );
         assert_eq!(
             status_of(&saved).expect("updated").action_selector_id,
             "status/undo"
         );
         let undone = last(send(&h, &saved, tap("status/undo")));
-        assert_eq!(read(&h, &people::BY_ID, &args)[0], before);
+        assert_eq!(
+            read(&h, &people::BY_ID, &args.clone().int("now", 0))[0],
+            before
+        );
         let reentered = typed(&h, &undone, key, new);
         let saved = finished(&h, &reentered, key);
         let clear = typed(&h, &saved, key, "  ");
         page = finished(&h, &clear, key);
         assert!(words(&page, key).value.is_empty());
-        assert_eq!(read(&h, &people::BY_ID, &args)[0], before);
+        assert_eq!(
+            read(&h, &people::BY_ID, &args.clone().int("now", 0))[0],
+            before
+        );
         assert_eq!(read(&h, &people::CONTACT_POINTS, &points), methods);
     }
     let note = "Coffee with @Ada\nMay";
@@ -281,10 +293,16 @@ fn profile_lines_commit_once_and_undo_without_changing_names_or_contact_methods(
     let saved = autosave(&h, &draft, "notes");
     let mut expected = before.clone();
     expected.notes = Some(note.to_owned());
-    assert_eq!(read(&h, &people::BY_ID, &args)[0], expected);
+    assert_eq!(
+        read(&h, &people::BY_ID, &args.clone().int("now", 0))[0],
+        expected
+    );
     let clear = typed(&h, &saved, "notes", "");
     finished(&h, &clear, "notes");
-    assert_eq!(read(&h, &people::BY_ID, &args)[0], before);
+    assert_eq!(
+        read(&h, &people::BY_ID, &args.clone().int("now", 0))[0],
+        before
+    );
     assert_eq!(read(&h, &people::CONTACT_POINTS, &points), methods);
 }
 
@@ -322,8 +340,16 @@ fn newer_words_are_never_overwritten_or_reported_as_saved() {
         let stored = match action {
             "transaction.edit" => read(&h, &money::TXN_BY_ID, &args).remove(0).memo,
             "workout.edit" => read(&h, &health::WORKOUT_BY_ID, &args).remove(0).notes,
-            _ if key == "role" => read(&h, &people::BY_ID, &args).remove(0).role,
-            _ => read(&h, &people::BY_ID, &args).remove(0).notes,
+            _ if key == "role" => {
+                read(&h, &people::BY_ID, &args.clone().int("now", 0))
+                    .remove(0)
+                    .role
+            }
+            _ => {
+                read(&h, &people::BY_ID, &args.clone().int("now", 0))
+                    .remove(0)
+                    .notes
+            }
         };
         assert_eq!(stored.as_deref(), Some("Newer"));
     }

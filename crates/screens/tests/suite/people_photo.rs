@@ -29,7 +29,7 @@ fn photo(handle: &Handle, name: &str) -> String {
 
 fn worn(handle: &Handle, person: &str) -> Option<String> {
     let args = Args::new().text("id", person);
-    read(handle, &reads::BY_ID, &args)
+    read(handle, &reads::BY_ID, &args.clone().int("now", 0))
         .remove(0)
         .avatar
         .filter(|hash| !hash.is_empty())

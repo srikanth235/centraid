@@ -72,7 +72,9 @@ pub(super) fn changes(
     cap: usize,
 ) -> Result<Vec<(i64, String, Option<Fire>)>> {
     let mut query = connection.prepare_cached(concat!(
-        "SELECT e.n, r.id, r.cadence_from, p.last_touch_at, p.cadence_days, r.snoozed_until,
+        "SELECT e.n, r.id, r.cadence_from, ",
+        crate::last_touch_at!("p", ":now"),
+        ", p.cadence_days, r.snoozed_until,
                 a.fire_key, v.zone, e.created_at, ",
         contact_dates!(),
         " FROM reminder r INDEXED BY reminder_by_cadence

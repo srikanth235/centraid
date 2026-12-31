@@ -311,7 +311,9 @@ pub(super) const FEED: Read<Fact> = read(
         shape: Shape::Aggregate,
         sql: concat!(
             include_str!("feed.sql"),
-            " UNION ALL SELECT * FROM (SELECT 'touch',e.id,e.title,p.cadence_days,p.last_touch_at,e.created_at,",
+            " UNION ALL SELECT * FROM (SELECT 'touch',e.id,e.title,p.cadence_days,",
+            centraid_vault::last_touch_at!("p", ":now"),
+            ",e.created_at,",
             contact_dates!(),
             " FROM person p INDEXED BY person_by_cadence CROSS JOIN entity e ON e.id=p.id WHERE :touch AND p.cadence_days IS NOT NULL AND e.deleted_at IS NULL AND e.id<>(SELECT self_id FROM vault WHERE id=1) LIMIT 200)",
             tasks!(
@@ -393,6 +395,7 @@ pub(super) const FEED: Read<Fact> = read(
             "document",
             "person",
             "person_date",
+            "activity",
             "edge",
             "reading",
             "measurement",

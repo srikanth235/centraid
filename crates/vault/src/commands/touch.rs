@@ -3,8 +3,8 @@
 //! A touch is its own kind of item: its `type_id` is a `touch_kind` concept (`call`, `message`,
 //! `met-up`, or any word the member adds), `starts` and `ends` are instants, `place_id` is where
 //! it happened and `notes` its words. It is joined `with` each person in it by an `edge`. It
-//! spawns no separate note, and its title is its kind's word. **"Last contacted" is computed at
-//! read** from the touches ([`last_contacted`]) and is stored nowhere; a person's cadence
+//! spawns no separate note, and its title is its kind's word. The latest live touch is cached.
+//! Reads use the preceding touch when the latest starts in the future. A person's cadence
 //! (`person.cadence_days`) says when they are due ([`due`]).
 //!
 //! A touch is trashed, restored and deleted for good with the shared `entity` verbs, and its
@@ -182,6 +182,19 @@ fn log(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         refresh_last_touch(connection, &person)?;
     }
     Ok(json!({ "id": id, "touch_id": id }))
+}
+
+#[macro_export]
+macro_rules! last_touch_at {
+    ($person:literal, $now:literal) => {
+        concat!(
+            "CASE WHEN ",$person,".last_touch_at > ",$now," THEN (SELECT MAX(touch.starts) \
+             FROM edge x INDEXED BY edge_reverse CROSS JOIN activity touch ON touch.id=x.from_id \
+             JOIN entity te ON te.id=touch.id AND te.deleted_at IS NULL \
+             WHERE x.rel='with' AND x.to_id=",$person,".id AND touch.kind='touch' AND touch.starts<=",$now,") \
+             ELSE ",$person,".last_touch_at END"
+        )
+    }
 }
 
 /// Recompute `person.last_touch_at` from live touches linked `'with'` this person.

@@ -105,7 +105,10 @@ pub(super) fn one(reads: &mut impl Reads, cx: &Context, item: &Item) -> Option<T
 
 fn person(reads: &mut impl Reads, cx: &Context, id: &str) -> Option<Told> {
     let known = reads
-        .rows(&people::BY_ID, &Args::new().text("id", id))
+        .rows(
+            &people::BY_ID,
+            &Args::new().text("id", id).int("now", cx.now_ms),
+        )
         .into_iter()
         .next()?;
     let args = Args::new().text("person", id);
@@ -150,7 +153,7 @@ fn person(reads: &mut impl Reads, cx: &Context, id: &str) -> Option<Told> {
             ("when", Piece::text(when)),
         ],
     );
-    if let Some(day) = known.last_touch.as_deref().and_then(|at| cx.wall(at)) {
+    if let Some(day) = known.last_touch_at.as_deref().and_then(|at| cx.wall(at)) {
         lead.push(Piece::text(format!(
             " {}",
             fill(

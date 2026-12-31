@@ -58,7 +58,9 @@ fn my_card_is_separate_from_the_ten_thousand_contact_limit() {
                 .contains("entity_by_title_nocase (kind=? AND (title,created_at,id)>(?,?,?))")
         }));
     }
-    let people = reader.all(&people::ROSTER, &Args::new()).unwrap();
+    let people = reader
+        .all(&people::ROSTER, &Args::new().int("now", 0))
+        .unwrap();
     assert_eq!(people.len(), 10_001);
     assert_eq!(reader.answered(), 51);
     let args = Args::new()

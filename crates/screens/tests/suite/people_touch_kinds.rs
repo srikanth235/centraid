@@ -235,7 +235,11 @@ fn keep_in_touch_switch_requires_a_cadence_and_preserves_the_contact_setting() {
     assert_eq!(held().len(), 1);
     last(send(&handle, &enabled, tap("cadence/notify")));
     assert!(held().is_empty());
-    let detail = read(&handle, &people::BY_ID, &Args::new().text("id", &person));
+    let detail = read(
+        &handle,
+        &people::BY_ID,
+        &Args::new().text("id", &person).int("now", 0),
+    );
     assert_eq!(detail[0].cadence_days, Some(14));
 }
 

@@ -214,7 +214,12 @@ fn found(door: &dyn Door, source: &Source) -> Option<(String, String)> {
 
 impl PersonPhoto {
     fn name(&self, b: &mut Build<'_>) -> Result<String, Refused> {
-        let found = b.run(&reads::BY_ID, &Args::new().text("id", &self.person))?;
+        let found = b.run(
+            &reads::BY_ID,
+            &Args::new()
+                .text("id", &self.person)
+                .int("now", b.door.now_ms()),
+        )?;
         found
             .rows
             .into_iter()

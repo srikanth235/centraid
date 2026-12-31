@@ -587,9 +587,9 @@ fn with_derived_contacts(b: &mut Build<'_>, people: &mut [reads::RosterPerson]) 
             ("note", &found.note),
         ] {
             if let Some(at) = at
-                && person.last_touch.as_ref().is_none_or(|held| at > held)
+                && person.last_touch_at.as_ref().is_none_or(|held| at > held)
             {
-                person.last_touch = Some(at.clone());
+                person.last_touch_at = Some(at.clone());
                 person.contact_via = Some(via);
             }
         }
@@ -639,8 +639,11 @@ impl Circle {
         let people = window
             .into_iter()
             .map(|person| {
-                let touched = person.last_touch.is_some();
-                let at = person.last_touch.as_deref().unwrap_or(&person.created_at);
+                let touched = person.last_touch_at.is_some();
+                let at = person
+                    .last_touch_at
+                    .as_deref()
+                    .unwrap_or(&person.created_at);
                 let local = b.door.wall_time(at).unwrap_or_else(|| at.to_owned());
                 let since = days_between(local.get(..10).unwrap_or(&local), today)
                     .unwrap_or(0)
@@ -994,11 +997,16 @@ impl RoomScreen for TouchPage {
             .title(&words::tab_touch(EN))
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN));
         frame = frame.band(people_band(b, TOUCH));
-        let read =
-            read_roster_pages(b, &reads::ROSTER, Args::new(), |row| &row.id).and_then(|roster| {
-                let recent = b.run(&reads::RECENT_TOUCHES, &Args::new())?;
-                Ok((roster, recent.rows))
-            });
+        let read = read_roster_pages(
+            b,
+            &reads::ROSTER,
+            Args::new().int("now", b.door.now_ms()),
+            |row| &row.id,
+        )
+        .and_then(|roster| {
+            let recent = b.run(&reads::RECENT_TOUCHES, &Args::new())?;
+            Ok((roster, recent.rows))
+        });
         let (mut window, recent) = match read {
             Ok(read) => read,
             Err(refused) => {
@@ -1584,7 +1592,12 @@ impl RoomScreen for PeopleList {
             return frame.ready(results).build();
         }
 
-        let mut window = match read_roster_pages(b, &reads::ROSTER, Args::new(), |row| &row.id) {
+        let mut window = match read_roster_pages(
+            b,
+            &reads::ROSTER,
+            Args::new().int("now", b.door.now_ms()),
+            |row| &row.id,
+        ) {
             Ok(rows) => rows,
             Err(refused) => {
                 return frame
@@ -1871,7 +1884,7 @@ impl RoomScreen for PersonDetail {
             .run(&entity_reads::REVISION_HEAD, &id_arg)
             .ok()
             .and_then(|rows| rows.rows.into_iter().next());
-        let detail = match b.run(&reads::BY_ID, &id_arg) {
+        let detail = match b.run(&reads::BY_ID, &id_arg.clone().int("now", b.door.now_ms())) {
             Ok(answer) => answer.rows.into_iter().next(),
             Err(refused) => {
                 return room(wire::RoomKind::PushedPage, &self.key())
@@ -1971,12 +1984,12 @@ impl RoomScreen for PersonDetail {
             starred_at: None,
             cadence_days: None,
             created_at: person.updated_at.clone(),
-            last_touch: person.last_touch.clone(),
+            last_touch_at: person.last_touch_at.clone(),
             contact_via: None,
         }];
         with_derived_contacts(b, &mut contact);
         let [contact] = contact;
-        let touch = match contact.last_touch.as_deref() {
+        let touch = match contact.last_touch_at.as_deref() {
             Some(at) => {
                 let local = b.door.wall_time(at).unwrap_or_else(|| at.to_owned());
                 days_between(local.get(..10).unwrap_or(&local), &b.door.today()).map(|since| {
@@ -2041,7 +2054,7 @@ impl RoomScreen for PersonDetail {
                 b.door,
                 &person,
                 days,
-                contact.last_touch.as_deref(),
+                contact.last_touch_at.as_deref(),
                 reminder.map(|(_, at)| *at),
             );
             let choice = blocks::row(
@@ -2678,7 +2691,12 @@ impl RoomScreen for TouchKindSheet {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let person = match b.run(&reads::BY_ID, &Args::new().text("id", &self.person_id)) {
+        let person = match b.run(
+            &reads::BY_ID,
+            &Args::new()
+                .text("id", &self.person_id)
+                .int("now", b.door.now_ms()),
+        ) {
             Ok(answer) => answer.rows.into_iter().next(),
             Err(refused) => {
                 return room(wire::RoomKind::Sheet, &self.key())
@@ -2997,7 +3015,10 @@ impl RoomScreen for WithSection {
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let heading = with_heading(&self.source);
         let person_name = b
-            .run(&reads::BY_ID, &Args::new().text("id", &self.id))
+            .run(
+                &reads::BY_ID,
+                &Args::new().text("id", &self.id).int("now", b.door.now_ms()),
+            )
             .ok()
             .and_then(|a| a.rows.into_iter().next())
             .map_or_else(|| words::title(EN), |p| p.title);
@@ -3196,7 +3217,10 @@ impl PersonForm {
             let Some(head) = head else {
                 return;
             };
-            let person = match b.run(&reads::BY_ID, &Args::new().text("id", &id)) {
+            let person = match b.run(
+                &reads::BY_ID,
+                &Args::new().text("id", &id).int("now", b.door.now_ms()),
+            ) {
                 Ok(answer) => answer.rows.into_iter().next(),
                 Err(_) => {
                     self.initialized = false;

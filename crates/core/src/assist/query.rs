@@ -47,11 +47,12 @@ pub(super) fn values(binds: &[Bind]) -> Vec<Value> {
 }
 
 impl Predicate {
-    fn compiled(&self) -> Result<compile::Predicate, String> {
+    fn compiled(&self, as_of_ms: i64) -> Result<compile::Predicate, String> {
         if self.omitted.len() > WORKING_SET_ID_CAP {
             return Err("This search is too complex. Start a new search.".into());
         }
         Ok(compile::Predicate {
+            as_of_ms,
             kind: self.kind.clone(),
             fields: self
                 .fields
@@ -79,7 +80,7 @@ impl Predicate {
             except: self
                 .except
                 .iter()
-                .map(Self::compiled)
+                .map(|item| item.compiled(as_of_ms))
                 .collect::<Result<_, _>>()?,
         })
     }
@@ -551,7 +552,7 @@ fn widen_empty_money_search(
         return Ok(None);
     }
     let retry = |pred: Predicate, note: Option<String>| -> Result<Option<Widened>, String> {
-        let matched = compile::matched(&pred.compiled()?).map_err(|e| e.0)?;
+        let matched = compile::matched(&pred.compiled(0)?).map_err(|e| e.0)?;
         let total = count_of(conn, &matched)?;
         Ok((total > 0).then_some(Widened {
             pred,
@@ -643,9 +644,9 @@ fn resolve_category_filters(conn: &Connection, pred: &mut Predicate) {
     }
 }
 
-fn find(conn: &Connection, mut pred: Predicate, tz: &str) -> Result<Found, String> {
+fn find(conn: &Connection, mut pred: Predicate, tz: &str, now_ms: i64) -> Result<Found, String> {
     resolve_category_filters(conn, &mut pred);
-    let compiled = pred.compiled()?;
+    let compiled = pred.compiled(now_ms)?;
     let matched = compile::matched(&compiled).map_err(|e| e.0)?;
     let listing = match matched.kind().id {
         "event" => listing::events(conn, &compiled, tz)?,
@@ -695,7 +696,12 @@ fn is_date_filter(name: &str) -> bool {
 
 /// A words search that found nothing is tried again on the words that do match something. Dates
 /// stay as asked, and a search emptied by its dates is not widened.
-fn widen_words(conn: &Connection, pred: &Predicate, tz: &str) -> Result<Option<Found>, String> {
+fn widen_words(
+    conn: &Connection,
+    pred: &Predicate,
+    tz: &str,
+    now_ms: i64,
+) -> Result<Option<Found>, String> {
     if matches!(pred.kind.as_str(), "transaction" | "measurement") {
         return Ok(None);
     }
@@ -714,7 +720,7 @@ fn widen_words(conn: &Connection, pred: &Predicate, tz: &str) -> Result<Option<F
     if pred.fields.iter().any(|f| is_date_filter(&f.name)) {
         let mut undated = pred.clone();
         undated.fields.retain(|f| !is_date_filter(&f.name));
-        if find(conn, undated, tz)?.total > 0 {
+        if find(conn, undated, tz, now_ms)?.total > 0 {
             return Ok(None);
         }
     }
@@ -728,7 +734,7 @@ fn widen_words(conn: &Connection, pred: &Predicate, tz: &str) -> Result<Option<F
     let attempt = |term: &str| -> Result<Found, String> {
         let mut wider = pred.clone();
         wider.fields[at].value = term.to_owned();
-        find(conn, wider, tz)
+        find(conn, wider, tz, now_ms)
     };
     let said = |mut found: Found, used: &str| {
         if used.split_whitespace().count() < asked {
@@ -874,7 +880,7 @@ fn event_aggregate(
             let id = centraid_vault::id::format_id_bytes(&row.key).map_err(|e| e.to_string())?;
             (
                 format!("{} ({})", row.title, said_minutes_total(*minutes as f64)),
-                trusted_card(conn, "event", &id)?,
+                trusted_card(conn, None, "event", &id)?,
             )
         }
         None => {
@@ -900,7 +906,7 @@ fn eval_binding_tx(
     let kind = catalog(&pred.kind)?;
     apply_reconnect_filter(conn, kind, &mut pred, tz, now_ms)?;
     apply_default_money_currency(conn, kind, &mut pred);
-    let found = find(conn, pred.clone(), tz)?;
+    let found = find(conn, pred.clone(), tz, now_ms)?;
     let listing = found.listing;
     let mut matched = found.matched;
     let mut note = None;
@@ -1474,7 +1480,7 @@ fn read_totals(
                 String::from_utf8_lossy(&raw_id).into_owned()
             };
             let card = if !id_str.is_empty() && compile::key_is_id(kind) {
-                trusted_card(conn, kind.id, &id_str).ok().flatten()
+                trusted_card(conn, None, kind.id, &id_str).ok().flatten()
             } else {
                 None
             };
@@ -1538,11 +1544,14 @@ fn overdue_reconnect_ids(conn: &Connection, tz: &str, now_ms: i64) -> Result<Vec
                 .into_iter()
                 .flatten()
             {
-                if person.last_touch.as_ref().is_none_or(|held| at > *held) {
-                    person.last_touch = Some(at);
+                if person.last_touch_at.as_ref().is_none_or(|held| at > *held) {
+                    person.last_touch_at = Some(at);
                 }
             }
-            let at = person.last_touch.as_deref().unwrap_or(&person.created_at);
+            let at = person
+                .last_touch_at
+                .as_deref()
+                .unwrap_or(&person.created_at);
             let at_day = at.get(..10).unwrap_or(at);
             let since = days_between_iso(at_day, &today).unwrap_or(0).max(0);
             if person
@@ -1637,14 +1646,14 @@ fn query_rows(
                 zone: tz.to_owned(),
             });
         }
-        let matched = compile::matched(&pred.compiled()?).map_err(|e| e.0)?;
+        let matched = compile::matched(&pred.compiled(now_ms)?).map_err(|e| e.0)?;
         return execute_budget_computed_query(conn, &matched, q, &virtual_budget_filters, &pred);
     }
     if kind.id == "account"
         && (!virtual_account_filters.is_empty()
             || matches!(q.sort.as_deref(), Some("balance_asc" | "balance_desc")))
     {
-        let matched = compile::matched(&pred.compiled()?).map_err(|e| e.0)?;
+        let matched = compile::matched(&pred.compiled(now_ms)?).map_err(|e| e.0)?;
         return execute_account_computed_query(conn, &matched, q, &virtual_account_filters, &pred);
     }
     if kind.id == "event"
@@ -1662,7 +1671,7 @@ fn query_rows(
             zone: tz.to_owned(),
         });
     }
-    let mut found = find(conn, pred.clone(), tz)?;
+    let mut found = find(conn, pred.clone(), tz, now_ms)?;
     let mut total = found.total;
     let mut set = WorkingSet {
         handle: String::new(),
@@ -1690,7 +1699,7 @@ fn query_rows(
             note: wider.note,
         })
     } else if q.aggregate.is_none() && q.kind != "page" {
-        widen_words(conn, &pred, tz)?
+        widen_words(conn, &pred, tz, now_ms)?
     } else {
         None
     };
@@ -2520,7 +2529,7 @@ pub(super) fn full_record_text(
             let Some(p) = one(
                 conn,
                 &centraid_domain::apps::people::BY_ID,
-                &Args::new().text("id", id),
+                &Args::new().text("id", id).int("now", now_ms),
             )?
             else {
                 return Ok(None);
@@ -2569,7 +2578,7 @@ pub(super) fn full_record_text(
                     .unwrap_or_else(|| d.date.clone());
                 lines.push(format!("{label}: {formatted}"));
             }
-            if let Some(last) = p.last_touch.as_deref().filter(|s| !s.trim().is_empty()) {
+            if let Some(last) = p.last_touch_at.as_deref().filter(|s| !s.trim().is_empty()) {
                 let formatted = said
                     .as_ref()
                     .and_then(|s| s.when(last))
@@ -2726,7 +2735,7 @@ fn aggregate_account_balances(
         };
         let balance = account_balance(conn, &acc)?;
         let formatted = format_money_minor(balance, &acc.currency, false);
-        let card = trusted_card(conn, "account", &acc.id)?
+        let card = trusted_card(conn, None, "account", &acc.id)?
             .unwrap_or_else(|| Card::new("money", "account", &acc.id, &acc.title))
             .meta(formatted.clone());
         entries.push((acc, balance, formatted, card));
@@ -3360,7 +3369,7 @@ fn execute_account_computed_query(
         if !keep {
             continue;
         }
-        let mut card = trusted_card(conn, "account", &acc.id)?
+        let mut card = trusted_card(conn, None, "account", &acc.id)?
             .unwrap_or_else(|| Card::new("money", "account", &acc.id, &acc.title));
         card.said = format!(
             "{}, {}",
@@ -3526,11 +3535,12 @@ pub(super) fn trashed_match(
 
 pub(super) fn trusted_card(
     conn: &Connection,
+    as_of_ms: Option<i64>,
     name: &str,
     id: &str,
 ) -> Result<Option<Card>, String> {
     let key = row_key(catalog(name)?, id)?;
-    let (kind, card) = compile::card(name, key).map_err(|e| e.0)?;
+    let (kind, card) = compile::card(name, key, as_of_ms).map_err(|e| e.0)?;
     conn.prepare_cached(&card.sql)
         .map_err(|e| e.to_string())?
         .query_row(params_from_iter(values(&card.binds)), |r| {
@@ -3878,7 +3888,13 @@ pub(super) fn resolve_mentions(
                 line: None,
             });
         }
-        hits.extend(text_hits(conn, candidates, &words, &seen)?);
+        hits.extend(text_hits(
+            vault.clock().now_ms(),
+            conn,
+            candidates,
+            &words,
+            &seen,
+        )?);
     }
 
     if (wants_kind("note") || wants_kind("document")) && !surface_folded.is_empty() {
@@ -5179,7 +5195,8 @@ pub(super) fn ground_matches(
                     .unwrap_or_default();
                 (t.id.clone(), wlabel, String::new(), false)
             } else if matches!(cat.id, "note" | "document") {
-                let full_body = item_text(conn, cat.id, &t.id).unwrap_or_default();
+                let full_body =
+                    item_text(conn, cat.id, &t.id, vault.clock().now_ms()).unwrap_or_default();
                 let unmatched_body: Vec<String> = effective_tokens
                     .iter()
                     .filter(|(eff, _)| !title_words.iter().any(|tw| token_matches_word(eff, tw)))
@@ -5730,7 +5747,7 @@ fn word_of(held: &str, wanted: &str) -> bool {
 }
 
 /// The text a member wrote inside an item.
-fn item_text(conn: &Connection, kind: &str, id: &str) -> Result<String, String> {
+fn item_text(conn: &Connection, kind: &str, id: &str, now_ms: i64) -> Result<String, String> {
     let args = Args::new().text("id", id);
     let lines = |text: Option<String>, place: Option<String>| {
         [text, place]
@@ -5746,7 +5763,12 @@ fn item_text(conn: &Connection, kind: &str, id: &str) -> Result<String, String> 
         "task" => {
             one(conn, &reminders::BY_ID, &args)?.map(|t| lines(t.description, t.location_name))
         }
-        "person" => one(conn, &centraid_domain::apps::people::BY_ID, &args)?.and_then(|p| p.notes),
+        "person" => one(
+            conn,
+            &centraid_domain::apps::people::BY_ID,
+            &args.int("now", now_ms),
+        )?
+        .and_then(|p| p.notes),
         _ => None,
     }
     .unwrap_or_default())
@@ -5755,6 +5777,7 @@ fn item_text(conn: &Connection, kind: &str, id: &str) -> Result<String, String> 
 /// The items that hold every word of a search somewhere in their text, each with the line that
 /// says it, the fullest line first.
 fn text_hits(
+    now_ms: i64,
     conn: &Connection,
     candidates: &[centraid_search::Target],
     words: &[String],
@@ -5777,7 +5800,7 @@ fn text_hits(
         let Some(kind) = stored_kind(&target.entity) else {
             continue;
         };
-        let text = item_text(conn, kind.id, &target.id)?;
+        let text = item_text(conn, kind.id, &target.id, now_ms)?;
         let held = centraid_ontology::text::search_index_words(&format!("{} {text}", target.title));
         if !content.iter().all(|w| held.iter().any(|h| word_of(h, w))) {
             continue;
@@ -5907,7 +5930,7 @@ pub(super) fn grounded_cards(
                 .iter()
                 .find(|e| e.handle == *h && !e.deleted)
                 .ok_or("That item is no longer here.")?;
-            trusted_card(conn, &ent.kind, &ent.entity_id)?
+            trusted_card(conn, Some(now_ms), &ent.kind, &ent.entity_id)?
                 .map(|c| vec![c])
                 .ok_or_else(|| "That item is no longer here.".into())
         }

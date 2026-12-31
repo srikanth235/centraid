@@ -590,6 +590,62 @@ fn spending_says_no_figure_until_amounts_are_on() {
 }
 
 #[test]
+fn future_contact_advances_only_at_its_start_and_tracks_trash() {
+    use centraid_domain::{apps::people, chat_query};
+    use centraid_vault::commands::touch::last_contacted;
+    let w = World::new("contact-at");
+    let id = w.made("person.add", json!({"title":"Ada"}));
+    let log = |starts: &str| {
+        w.made(
+            "touch.add",
+            json!({"people":[id],"kind":"Call","starts":starts}),
+        )
+    };
+    let past = "2026-06-01T10:00:00.000Z";
+    let now = "2026-06-15T10:00:00.000Z";
+    let future = "2026-06-22T10:00:00.000Z";
+    let check = |when: &str, expected: Option<&str>| {
+        let ms = parse_instant_ms(when).unwrap();
+        let args = Args::new().int("now", ms);
+        let roster = w.reader().all(&people::ROSTER, &args).unwrap();
+        let person = roster.iter().find(|p| p.id == id).unwrap();
+        assert_eq!(person.last_touch_at.as_deref(), expected);
+        let detail = w
+            .reader()
+            .run(&people::BY_ID, &args.text("id", &id))
+            .unwrap();
+        assert_eq!(detail.rows[0].last_touch_at.as_deref(), expected);
+        w.vault
+            .read(|conn| {
+                assert_eq!(last_contacted(conn, &id, when)?.as_deref(), expected);
+                let key = centraid_vault::id::parse_id_bytes(&id)?;
+                let (_, read) = chat_query::card("person", key.to_vec(), Some(ms)).unwrap();
+                let facts: String =
+                    conn.query_row(&read.sql, rusqlite::params![ms, key, "person"], |r| {
+                        r.get(1)
+                    })?;
+                assert_eq!(facts.contains("last contact:"), expected.is_some());
+                if let Some(instant) = expected {
+                    assert!(facts.contains(instant), "{facts}");
+                }
+                Ok(())
+            })
+            .unwrap();
+    };
+    let later = log(future);
+    check(now, None);
+    let earlier = log(past);
+    check(now, Some(past));
+    check(future, Some(future));
+    w.ok("entity.trash", json!({"id":earlier}));
+    check(now, None);
+    w.ok("entity.restore", json!({"id":earlier}));
+    check(now, Some(past));
+    w.ok("entity.trash", json!({"id":later}));
+    check(future, Some(past));
+}
+
+#[test]
 fn stay_in_touch_names_the_person_furthest_past_their_gap() {
     let w = World::new("widget-touch");
     let person = |name: &str, cadence: i64, spoken: &str| {
@@ -607,6 +663,10 @@ fn stay_in_touch_names_the_person_furthest_past_their_gap() {
     };
     person("Ana", 30, "2026-06-01T10:00:00.000Z");
     let amma = person("Amma", 14, "2026-05-24T10:00:00.000Z");
+    w.ok(
+        "touch.add",
+        json!({"people":[amma],"starts":"2026-07-01T10:00:00Z","kind":"Call"}),
+    );
     let view = drawn(&w, &utc("10:00"), &one(Source::Touch, None));
     assert_eq!(view.label, "Amma", "{view:?}");
     assert_eq!(view.note, "3 weeks since you last spoke");

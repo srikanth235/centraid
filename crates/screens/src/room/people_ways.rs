@@ -331,7 +331,10 @@ pub(super) fn gift(
     person: &str,
     date: &str,
 ) -> Result<Option<(String, String)>, Refused> {
-    let who = b.run(&reads::BY_ID, &Args::new().text("id", person))?;
+    let who = b.run(
+        &reads::BY_ID,
+        &Args::new().text("id", person).int("now", b.door.now_ms()),
+    )?;
     let Some(who) = who.rows.into_iter().next() else {
         return Ok(None);
     };
