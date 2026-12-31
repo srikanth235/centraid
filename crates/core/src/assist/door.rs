@@ -3102,16 +3102,19 @@ fn resolve_slots(
             out.insert("at".to_owned(), Value::String(at));
         }
         if matches!(command, "measurement.add" | "measurement.clear") {
-            if let Some(day) = out
-                .get("day")
-                .and_then(Value::as_str)
-                .and_then(|s| s.get(..10))
-                .map(str::to_owned)
-            {
-                out.insert("day".to_owned(), Value::String(day));
-            } else if !out.contains_key("id") {
-                out.insert("day".to_owned(), Value::String(today_iso(tz, now_ms)?));
-            }
+            let day = match out.get("day") {
+                None => today_iso(tz, now_ms)?,
+                Some(raw) => raw
+                    .as_str()
+                    .filter(|raw| raw.len() == 10 || raw.as_bytes().get(10) == Some(&b'T'))
+                    .and_then(|raw| raw.get(..10))
+                    .filter(|day| centraid_vault::time::zone::parse_wall_iso(day).is_some())
+                    .ok_or_else(|| CheckError::NeedsDate {
+                        field: "day".into(),
+                    })?
+                    .to_owned(),
+            };
+            out.insert("day".to_owned(), Value::String(day));
         }
         if command == "transaction.categorize"
             && let Some(Value::String(id)) = out.get("ids").cloned()
@@ -3692,11 +3695,60 @@ mod tests {
         steps
             .slots
             .insert("metric".into(), SlotValue::Text("steps".into()));
+        for day in ["", "2026-02-29", "bad"] {
+            let mut invalid = steps.clone();
+            invalid
+                .slots
+                .insert("day".into(), SlotValue::Text(day.into()));
+            assert_eq!(
+                door.dry_run_savepoint(&[invalid], tz).unwrap_err(),
+                CheckError::NeedsDate {
+                    field: "day".into()
+                }
+            );
+        }
         let daily = door.dry_run_savepoint_detailed(&[steps], tz).unwrap();
         assert!(daily.preview.proposal.calls[0].slots.contains_key("day"));
         let row = test_row(&handle, tz, &daily.steps[0]);
         assert_eq!(row.title, "Steps");
         assert!(row.details.join(" ").contains("72 steps"));
+    }
+
+    #[test]
+    fn a_weight_turn_keeps_the_vault_command_and_asks_for_a_missing_time() {
+        use centraid_assist::turn::TurnOutcome;
+
+        let (_dir, handle) = open_test_core();
+        let door = handle.assist_door();
+        let run = |request: &str, at: &str| {
+            run_scripted_turn(
+                &door,
+                &mut SessionState::default(),
+                request,
+                &format!("do(reading.add(metric=weight_kg, value=71.8, at=at('{at}')))"),
+                "Asia/Kolkata",
+            )
+        };
+        let exact = run("log my weight as 71.8 kg today at 04:30", "today 04:30");
+        let TurnOutcome::Answered {
+            pending: Some(p), ..
+        } = exact
+        else {
+            panic!("{exact:?}")
+        };
+        assert!(p.ready);
+        assert_eq!(p.calls[0].op, "reading.add");
+        assert!(
+            matches!(&p.calls[0].slots["at"], SlotValue::Text(when) if when.ends_with("T23:00:00.000Z"))
+        );
+        for when in ["today", "today morning"] {
+            let dated = run(&format!("log my weight as 71.8 kg {when}"), when);
+            assert!(
+                matches!(&dated, TurnOutcome::Answered { text, pending: None, .. }
+                if text == &CheckError::NeedsTime.member_message()),
+                "{dated:?}"
+            );
+        }
     }
 
     #[test]
