@@ -202,6 +202,7 @@ final class FieldTypingTests: XCTestCase {
         XCTAssertEqual(input.selectedRange, NSRange(location: 1, length: 2))
         input.insertText("Z")
         input.resignFirstResponder()
+        _ = try drawn { sent.count >= 2 ? sent.last : nil }
         turn(0.65)
         XCTAssertEqual(letters, ["13 ab", "14 abcd", "15 aZd"])
         XCTAssertEqual(sent, [edit.autosaveSelectorID, edit.finishSelectorID])
@@ -280,7 +281,7 @@ final class FieldTypingTests: XCTestCase {
         edit.field.text.rev += 1
         edit.autosave.phase = .dirty
         controller.rootView = view(edit)
-        turn(0.65)
+        _ = try drawn { sent.first }
         XCTAssertEqual(input.text, edit.field.text.value)
         XCTAssertTrue(input.isFirstResponder)
         XCTAssertEqual(sent, [edit.autosaveSelectorID])
@@ -289,6 +290,7 @@ final class FieldTypingTests: XCTestCase {
         controller.rootView = view(edit)
         turn()
         input.resignFirstResponder()
+        _ = try drawn { sent.count >= 2 ? sent.last : nil }
         turn(0.6)
         XCTAssertEqual(sent, [edit.autosaveSelectorID, edit.finishSelectorID])
     }
