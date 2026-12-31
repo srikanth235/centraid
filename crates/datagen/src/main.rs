@@ -3,7 +3,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use centraid_datagen::{
-    Split, build_dataset, build_single_split, catalog_summary, eval_prep, verify_dataset,
+    BuildConfig, Split, build_dataset, build_single_split, catalog_summary, eval_prep,
+    package_dataset, verify_dataset,
 };
 use clap::{Parser, Subcommand};
 
@@ -29,6 +30,21 @@ enum Command {
         forbidden_file: Option<PathBuf>,
         #[arg(long)]
         only_split: Option<String>,
+    },
+    /// Verify a local build and stage two isolated repositories without uploading.
+    Package {
+        #[arg(long = "in")]
+        input: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        version: String,
+        #[arg(long)]
+        seed: u64,
+        #[arg(long)]
+        git_commit: String,
+        #[arg(long)]
+        forbidden_file: PathBuf,
     },
     /// Compile and validate benchmark inputs (prompt + GBNF) from JSONL specs.
     EvalPrep {
@@ -126,6 +142,35 @@ fn main() -> ExitCode {
                         ExitCode::FAILURE
                     }
                 },
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Command::Package {
+            input,
+            out,
+            version,
+            seed,
+            git_commit,
+            forbidden_file,
+        } => {
+            let config = BuildConfig {
+                version,
+                master_seed: seed,
+                git_commit,
+            };
+            match load_forbidden_set(Some(forbidden_file)).and_then(|forbidden| {
+                package_dataset(&input, &out, &config, &forbidden).map_err(|e| e.to_string())
+            }) {
+                Ok(report) => {
+                    println!(
+                        "{}",
+                        serde_json::json!({"split_counts": report.split_counts, "split_blake3": report.split_blake3})
+                    );
+                    ExitCode::SUCCESS
+                }
                 Err(e) => {
                     eprintln!("error: {e}");
                     ExitCode::FAILURE

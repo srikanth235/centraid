@@ -24,6 +24,17 @@ Use the same exclusion file for `build` and `verify` when preparing a release. E
 
 The output separates `train-repo` (training and validation) from `heldout-repo` (test). Verification checks split directory contents, prompt separation, Locker leaks and whether generated actions parse and satisfy the grammar. Keep worlds disjoint and validation and test answers private. Training-data authors must never open those answers. Use only blind inputs for [prediction](../assist-eval/README.md).
 
+## Prepare a local release
+
+Run `package` on a complete raw build. Supply the full commit used to generate the rows, its training seed and the same nonempty exclusion file. The destination must be new and outside the raw build. Use the [trainer's pinned Python environment](../../experiments/adapter-train/README.md) for the dry run.
+
+```sh
+cargo run --locked -p centraid-datagen --bin datagen -- package --in "$out" --out "$payload" --version "$tag" --seed "$seed" --git-commit "$generation_commit" --forbidden-file "$exclusions"
+python3 scripts/publish_dataset.py --in "$payload" --tag "$tag" --dry-run
+```
+
+Packaging verifies a private copy before making either directory available. Each manifest counts only its own splits and slices and hashes the final compressed files. Training and validation stay in `train-repo`. The separate `heldout-repo` contains only test files and its manifest. The original labelled files stay byte-identical. An independent evaluator uses the extra `val.inputs.jsonl.zst` and `test.inputs.jsonl.zst` files for prediction. The evaluator's [input type](../assist-eval/src/lib.rs) permits only the ID, prompt, grammar and optional PNG. Neither command uploads files.
+
 Review the [model policy](../../.agents/skills/assistant/model.md) before training, evaluation or publication. The [trainer](../../experiments/adapter-train/README.md) preserves lineage when exporting an adapter.
 
 ## Offline tokenizer

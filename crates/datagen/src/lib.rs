@@ -3,6 +3,7 @@
 pub mod corpus;
 pub mod coverage;
 pub mod gbnf;
+mod package;
 mod planner;
 pub mod rng;
 pub mod synth;
@@ -29,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use crate::coverage::TrainingCoverage;
 use crate::gbnf::gbnf_accepts;
 
+pub use package::package_dataset;
 pub use synth::{
     DatasetRecord, EvalCaseInput, EvalReadyRow, Split, build_dataset, build_dataset_scaled,
     build_single_split, eval_prep, generate_split, generate_split_scaled,
@@ -47,7 +49,7 @@ const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 pub struct BuildConfig {
     pub version: String,
     pub master_seed: u64,
-    pub git_commit: Option<String>,
+    pub git_commit: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,15 +109,27 @@ fn check_split_files(repo_dir: &Path, payloads: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-pub fn verify_dataset(
-    input_dir: &Path,
-    forbidden: &BTreeSet<String>,
-) -> Result<VerifyReport, String> {
+fn check_dataset_layout(input_dir: &Path) -> Result<(), String> {
     check_split_files(
         &input_dir.join(TRAIN_REPO_DIR),
         &["train.jsonl.zst", "val.jsonl.zst"],
     )?;
-    check_split_files(&input_dir.join(HELDOUT_REPO_DIR), &["test.jsonl.zst"])?;
+    check_split_files(&input_dir.join(HELDOUT_REPO_DIR), &["test.jsonl.zst"])
+}
+
+pub fn verify_dataset(
+    input_dir: &Path,
+    forbidden: &BTreeSet<String>,
+) -> Result<VerifyReport, String> {
+    verify_rows(input_dir, forbidden, |_, _| Ok(()))
+}
+
+fn verify_rows(
+    input_dir: &Path,
+    forbidden: &BTreeSet<String>,
+    mut observe: impl FnMut(Split, &DatasetRecord) -> Result<(), String>,
+) -> Result<VerifyReport, String> {
+    check_dataset_layout(input_dir)?;
     let schema = AssistSchema::compiled();
     let exclusions = planner::Exclusions::new(forbidden);
     let mut training = TrainingCoverage::new(schema);
@@ -132,12 +146,8 @@ pub fn verify_dataset(
     let mut split_texts: BTreeMap<Split, BTreeSet<String>> = BTreeMap::new();
 
     for split in [Split::Train, Split::Val, Split::Test] {
-        let dir = match split {
-            Split::Train | Split::Val => TRAIN_REPO_DIR,
-            Split::Test => HELDOUT_REPO_DIR,
-        };
         let path = input_dir
-            .join(dir)
+            .join(split.repo_dir())
             .join(format!("{}.jsonl.zst", split.as_str()));
         let file = File::open(&path).map_err(|e| format!("open {}: {e}", path.display()))?;
         let decoder = zstd::stream::read::Decoder::new(file)
@@ -168,6 +178,7 @@ pub fn verify_dataset(
             if rec.split != split {
                 errors.insert(format!("record in incorrect split {split:?}"));
             }
+            observe(split, &rec)?;
             if seen_ids.insert(rec.id, split).is_some() {
                 overlap_count += 1;
                 errors.insert(format!("duplicate id in or across splits at {split:?}"));
@@ -460,6 +471,7 @@ mod tests {
         );
         assert!(report.training.reads["vault"].count > 0);
         assert_eq!(report.training.gaps().count(), 0);
+        package::check_smoke_package(dir.path(), &report).expect("stage verified smoke data");
         for split in Split::ALL {
             let rows =
                 generate_split_scaled(split, AssistSchema::compiled(), 68, &BTreeSet::new(), true)

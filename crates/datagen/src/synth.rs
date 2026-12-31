@@ -28,6 +28,13 @@ impl Split {
     pub const ALL: [Self; 3] = [Self::Train, Self::Val, Self::Test];
 
     #[must_use]
+    pub(crate) const fn repo_dir(self) -> &'static str {
+        match self {
+            Self::Train | Self::Val => crate::TRAIN_REPO_DIR,
+            Self::Test => crate::HELDOUT_REPO_DIR,
+        }
+    }
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Train => "train",
@@ -141,10 +148,7 @@ fn write_split_file(
 ) -> Result<usize, String> {
     let recs = generate_split_scaled(split, schema, seed, forbidden_prompts, smoke)?;
     check_forbidden(&recs, forbidden_prompts)?;
-    let repo_dir = match split {
-        Split::Train | Split::Val => out_dir.join("train-repo"),
-        Split::Test => out_dir.join("heldout-repo"),
-    };
+    let repo_dir = out_dir.join(split.repo_dir());
     fs::create_dir_all(&repo_dir).map_err(|e| e.to_string())?;
     let out_path = repo_dir.join(format!("{}.jsonl.zst", split.as_str()));
     write_records_zst(&out_path, &recs)?;
