@@ -189,6 +189,17 @@ pub fn row(reads: &mut impl Reads, cx: &Context, step: &wire::AssistPendingStep)
             if !account.is_empty() {
                 parts.extend(facts::name_of(reads, account));
             }
+        } else if kind == "reading" {
+            if let (Some(metric), Some(value)) = (
+                current("metric"),
+                current("value").and_then(|v| v.parse().ok()),
+            ) {
+                parts.push(Said::figure(metric, value));
+            }
+            parts.extend(said().and_then(|s| s.when(&step.when)));
+        } else if kind == "measurement" {
+            parts.extend(current(&step.title).map(str::to_owned));
+            parts.extend(said().and_then(|s| s.when(&step.when)));
         } else if kind == "event" {
             parts.extend(said().and_then(|s| s.event_span(&step.when, current("ends"))));
         } else if matches!(kind.as_str(), "task" | "workout") {

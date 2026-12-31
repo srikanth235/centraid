@@ -109,7 +109,7 @@ fn app_for_prefix(prefix: &str) -> &'static str {
         "transaction" | "category" | "rule" | "account" | "budget" | "checkpoint" | "money" => {
             "money"
         }
-        "health" | "workout" | "measurement" | "health_entry" => "health",
+        "health" | "workout" | "measurement" | "reading" | "health_entry" => "health",
         "asset" | "album" | "photo" | "photos" => "photos",
         _ => "",
     }
@@ -304,6 +304,29 @@ fn today_iso(tz: &str, now_ms: i64) -> Result<String, CheckError> {
         .map_err(|e| CheckError::Other(e.to_string()))?;
     let iso = centraid_domain::civil::civil_minute(zone.zoned_parts(now_ms));
     Ok(iso.get(..10).unwrap_or(&iso).to_owned())
+}
+
+fn reading_instant(at: Option<&Value>, tz: &str, now_ms: i64) -> Result<String, CheckError> {
+    use centraid_vault::time::zone::{FireZone, parse_wall_iso};
+
+    let Some(at) = at else {
+        return Ok(centraid_vault::clock::format_iso_ms(now_ms));
+    };
+    let raw = at.as_str().ok_or(CheckError::NeedsTime)?;
+    if let Ok(instant) = raw.parse::<jiff::Timestamp>() {
+        return Ok(centraid_vault::clock::format_iso_ms(
+            instant.as_millisecond(),
+        ));
+    }
+    if !raw.contains('T') || raw.parse::<jiff::civil::DateTime>().is_err() {
+        return Err(CheckError::NeedsTime);
+    }
+    let wall = parse_wall_iso(raw).ok_or(CheckError::NeedsTime)?;
+    FireZone::named(tz)
+        .map_err(|e| CheckError::Other(e.to_string()))?
+        .resolve_wall_time(wall)
+        .map(|resolved| resolved.instant)
+        .ok_or(CheckError::NeedsTime)
 }
 
 fn trash_preview_line(
@@ -844,6 +867,14 @@ impl CoreDoor {
                 Err(err) => return Ok(Some(err)),
             };
 
+            if matches!(mode, ExecutionMode::Commit { .. })
+                && command == "reading.add"
+                && slot_text(&call.slots, "at").as_deref()
+                    != input_map.get("at").and_then(Value::as_str)
+            {
+                return Ok(Some(CheckError::NeedsTime));
+            }
+
             let mut occ_rewrite: Option<(&'static str, String)> = None;
             let mut cancels_whole_series = false;
             if matches!(command.as_str(), "event.cancel" | "event.edit") {
@@ -940,12 +971,22 @@ impl CoreDoor {
                         .insert("expected_rev".to_owned(), SlotValue::Json(rev.clone()));
                     input_map.insert("expected_rev".to_owned(), rev);
                 }
+                if command == "reading.add"
+                    && let Some(at) = input_map.get("at").and_then(Value::as_str)
+                {
+                    resolved_call
+                        .slots
+                        .insert("at".to_owned(), SlotValue::Text(at.to_owned()));
+                }
                 for key in ["account_id", "posted_on", "opening_on", "day"] {
                     let should_keep = match key {
                         "opening_on" => {
                             matches!(command.as_str(), "account.add" | "account.edit")
                         }
-                        "day" => command == "checkpoint.add",
+                        "day" => matches!(
+                            command.as_str(),
+                            "checkpoint.add" | "measurement.add" | "measurement.clear"
+                        ),
                         _ => true,
                     };
                     if should_keep
@@ -1799,6 +1840,10 @@ impl CoreDoor {
                     let raw_when = input_map
                         .get("due")
                         .or_else(|| input_map.get("starts"))
+                        .or_else(|| {
+                            metric
+                                .and_then(|_| input_map.get("at").or_else(|| input_map.get("day")))
+                        })
                         .and_then(Value::as_str)
                         .unwrap_or_default()
                         .to_owned();
@@ -3045,6 +3090,29 @@ fn resolve_slots(
                 );
             }
         }
+        if matches!(action.kind, "reading" | "measurement") {
+            let fields = centraid_domain::chat::write_fields(action_name);
+            let allowed = fields.iter().any(|field| {
+                field.name == "metric"
+                    && matches!(field.ty, centraid_domain::action::SemanticType::Enum(metrics)
+                        if out.get("metric").and_then(Value::as_str).is_some_and(|m| metrics.contains(&m)))
+            });
+            if !allowed
+                || out.keys().any(|key| {
+                    !fields.iter().any(|field| key == field.name)
+                        && !action
+                            .input
+                            .iter()
+                            .any(|field| field.minted && key == field.name)
+                })
+            {
+                return Err(CheckError::OutOfScope);
+            }
+        }
+        if command == "reading.add" {
+            let at = reading_instant(out.get("at"), tz, now_ms)?;
+            out.insert("at".to_owned(), Value::String(at));
+        }
         if matches!(command, "measurement.add" | "measurement.clear") {
             if let Some(day) = out
                 .get("day")
@@ -3512,6 +3580,135 @@ mod tests {
         assert_eq!(after.working_set.total_count, 1);
         assert_eq!(after.cards[0].title, "Buy oat milk");
         drop(dir);
+    }
+
+    #[test]
+    fn weight_is_previewed_in_local_time_then_committed_and_undone_as_one_reading() {
+        let (_dir, handle) = open_test_core();
+        let door = handle.assist_door();
+        let call = ActCall {
+            op: "reading.add".into(),
+            slots: BTreeMap::from([
+                ("metric".into(), SlotValue::Text("weight_kg".into())),
+                ("value".into(), SlotValue::Text("71.8".into())),
+                ("at".into(), SlotValue::Text("2026-12-21T04:30".into())),
+            ]),
+        };
+        let tz = "Asia/Kolkata";
+        let preview = door.dry_run_savepoint_detailed(&[call], tz).unwrap();
+        let step = &preview.steps[0];
+        let row = test_row(&handle, tz, step);
+        assert_eq!(row.title, "Weight");
+        let details = row.details.join(" ");
+        assert!(
+            details.contains("71.8 kg") && details.contains("04:30"),
+            "{details}"
+        );
+        let proposed = &preview.preview.proposal;
+        assert_eq!(proposed.op, "reading.add");
+        assert_eq!(
+            proposed.calls[0].slots["at"],
+            SlotValue::Text("2026-12-20T23:00:00.000Z".into())
+        );
+        let saved = || {
+            handle
+                .with_vault(|vault| {
+                    Ok(vault.read(|conn| {
+                        Ok(centraid_domain::read::door::run_on(
+                            conn,
+                            &centraid_domain::apps::health::READING_BY_ID,
+                            &centraid_domain::read::Args::new().text("id", &step.id),
+                        )
+                        .unwrap()
+                        .rows
+                        .into_iter()
+                        .next())
+                    })?)
+                })
+                .unwrap()
+        };
+        assert!(saved().is_none());
+        let committed = door.commit_pending_detailed(proposed, "UTC").unwrap();
+        assert!(matches!(committed.outcome, CommitOutcome::Applied { .. }));
+        let reading = saved().expect("confirmed weight");
+        assert_eq!(reading.at, "2026-12-20T23:00:00.000Z");
+        assert_eq!(reading.metric, "weight_kg");
+        assert_eq!(reading.value.to_bits(), 71.8_f64.to_bits());
+        assert!(committed.complete_undo);
+        let undo = crate::assist::inverse_calls(&committed.undo);
+        assert_eq!(undo.len(), 1);
+        let preview = door.dry_run_savepoint(&undo, tz).unwrap();
+        assert!(matches!(
+            door.commit_pending(&preview.proposal, tz).unwrap(),
+            CommitOutcome::Applied { .. }
+        ));
+        assert!(saved().is_none());
+    }
+
+    #[test]
+    fn health_write_scope_and_missing_times_are_enforced_on_both_taps() {
+        let (_dir, handle) = open_test_core();
+        let door = handle.assist_door();
+        let call = ActCall {
+            op: "reading.add".into(),
+            slots: BTreeMap::from([
+                ("metric".into(), SlotValue::Text("weight_kg".into())),
+                ("value".into(), SlotValue::Text("72".into())),
+            ]),
+        };
+        let tz = "America/New_York";
+        let preview = door
+            .dry_run_savepoint(std::slice::from_ref(&call), tz)
+            .unwrap();
+        assert!(preview.proposal.calls[0].slots.contains_key("at"));
+        for (key, value) in [
+            ("metric", "blood_pressure"),
+            ("metric", "water_ml"),
+            ("metric", "steps"),
+            ("person_id", "another-person"),
+            ("context", "private"),
+            ("value2", "7"),
+            ("sleep_on", "2026-03-08"),
+            ("offset_min", "600"),
+            ("at", "2026-03-08"),
+            ("at", "2026-03-08T02:30"),
+        ] {
+            let mut invalid = preview.proposal.clone();
+            invalid.calls[0]
+                .slots
+                .insert(key.into(), SlotValue::Text(value.into()));
+            let why = door
+                .dry_run_savepoint(&invalid.calls, tz)
+                .expect_err("invalid preview");
+            assert_eq!(
+                why,
+                if key == "at" {
+                    CheckError::NeedsTime
+                } else {
+                    CheckError::OutOfScope
+                }
+            );
+            assert!(matches!(
+                door.commit_pending(&invalid, tz).unwrap(),
+                CommitOutcome::Refused { .. }
+            ));
+        }
+
+        let mut steps = call;
+        steps.op = "measurement.add".into();
+        assert_eq!(
+            door.dry_run_savepoint(std::slice::from_ref(&steps), tz)
+                .unwrap_err(),
+            CheckError::OutOfScope
+        );
+        steps
+            .slots
+            .insert("metric".into(), SlotValue::Text("steps".into()));
+        let daily = door.dry_run_savepoint_detailed(&[steps], tz).unwrap();
+        assert!(daily.preview.proposal.calls[0].slots.contains_key("day"));
+        let row = test_row(&handle, tz, &daily.steps[0]);
+        assert_eq!(row.title, "Steps");
+        assert!(row.details.join(" ").contains("72 steps"));
     }
 
     #[test]
