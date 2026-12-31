@@ -61,6 +61,51 @@ fn bytes(w: &World, seed: &str) -> String {
     hash
 }
 
+#[test]
+fn document_add_accepts_exactly_one_source_and_keeps_files_out_of_chat() {
+    use centraid_vault::{Command, CommandStatus, Principal};
+    let w = world("document-variants");
+    let hash = bytes(&w, "local");
+    let file = json!({"title":"File","media_type":"text/plain","blob":hash});
+    let new_id = w.vault().ids().next();
+    let source = json!([{"id":new_id,"expected_rev":0}]);
+    let pdf = json!({"title":"Copy","id":new_id,"sources":source});
+    for mixed in [
+        json!({"title":"Text","media_type":"application/pdf"}),
+        json!({"title":"Text","extracted_text":"scan"}),
+        json!({"title":"Text","media_type":"text/plain","body_text":"words","blob":hash}),
+        json!({"title":"Text","media_type":"text/plain","mentions":[],"blob":hash}),
+        json!({"title":"Missing type","blob":hash}),
+        json!({"title":"Missing id","sources":source}),
+        json!({"title":"Copy","id":new_id,"sources":[]}),
+        json!({"title":"Copy","id":new_id,"sources":source,"body_text":"words"}),
+        json!({"title":"Copy","id":new_id,"sources":source,"media_type":"text/plain","blob":hash}),
+    ] {
+        let refusal = w.run("document.add", mixed);
+        assert_eq!(refusal.predicate.as_deref(), Some("schema"));
+        assert!(refusal.tables.is_empty());
+    }
+    let by_chat = |input| {
+        w.vault()
+            .execute(
+                &w.registry,
+                &Principal::owner("phone"),
+                &Command::new("document.add", input).by("assist"),
+            )
+            .unwrap()
+    };
+    for input in [file.clone(), pdf] {
+        let refusal = by_chat(input);
+        assert_eq!(refusal.status, CommandStatus::Failed);
+        assert!(refusal.tables.is_empty());
+    }
+    assert_eq!(
+        by_chat(json!({"title":"Text","body_text":"words"})).status,
+        CommandStatus::Executed
+    );
+    w.ok("document.add", file);
+}
+
 fn document(w: &World, title: &str, seed: &str, folder: Option<&str>) -> String {
     id_of(&w.ok(
         "document.add",
@@ -382,7 +427,7 @@ fn a_new_text_import_is_searchable_through_the_last_word_and_keeps_explicit_extr
 fn text_is_written_through_the_blob_door_and_found_by_its_words() {
     let w = world("dp_text");
     let id = id_of(&w.ok(
-        "document.create_text",
+        "document.add",
         json!({ "title": "Packing", "body_text": "passport and sunscreen" }),
     ));
     assert_eq!(hits(&w, "sunscreen", &id), 1);

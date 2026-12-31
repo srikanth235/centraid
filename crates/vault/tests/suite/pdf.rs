@@ -398,15 +398,15 @@ fn page_copies_and_combinations_are_independent_documents_and_page_changes_are_o
     chosen["pages"] = json!([3, 1]);
     let copy = w.vault().ids().next();
     let make_copy = json!({"id":copy,"title":"Two pages","sources":[chosen]});
-    w.ok("document.create_pdf", make_copy.clone());
-    assert!(!refuse(&w, "document.create_pdf", make_copy).is_empty());
+    w.ok("document.add", make_copy.clone());
+    assert!(!refuse(&w, "document.add", make_copy).is_empty());
     assert_eq!(page_sizes(&w, &copy), [(200, 300, 180), (200, 300, 0)]);
     let extracted = bytes(&w, &copy);
     let raw = String::from_utf8_lossy(&extracted);
     assert!(raw.contains("original-page-3") && raw.contains("original-page-1"));
     assert!(!raw.contains("original-page-2"));
     let merged = w.vault().ids().next();
-    w.ok("document.create_pdf",json!({"id":merged,"title":"Combined","sources":[source(&w,&picture),source(&w,&copy),source(&w,&other)]}));
+    w.ok("document.add",json!({"id":merged,"title":"Combined","sources":[source(&w,&picture),source(&w,&copy),source(&w,&other)]}));
     assert_eq!(
         page_sizes(&w, &merged),
         [(80, 50, 0), (200, 300, 180), (200, 300, 0), (300, 200, 270)]
@@ -544,7 +544,7 @@ fn removing_a_page_removes_its_fields_and_combining_does_not_alias_form_names() 
     let mut one = source(&w, &id);
     one["pages"] = json!([2]);
     w.ok(
-        "document.create_pdf",
+        "document.add",
         json!({"id":copy,"title":"Blank","sources":[one]}),
     );
     assert!(
@@ -566,7 +566,7 @@ fn removing_a_page_removes_its_fields_and_combining_does_not_alias_form_names() 
         2
     );
     let combine = json!({"id":w.vault().ids().next(),"title":"Aliased fields","sources":[source(&w,&id),source(&w,&copy)]});
-    assert!(refuse(&w, "document.create_pdf", combine).contains("conflicting"));
+    assert!(refuse(&w, "document.add", combine).contains("conflicting"));
 }
 
 #[test]
@@ -628,7 +628,7 @@ fn a_failed_change_or_stale_source_leaves_the_file_and_its_history_alone() {
     let count_docs = || w.one::<i64>("SELECT count(*) FROM document", &[]);
     let combine =
         json!({"id":w.vault().ids().next(),"title":"Stale","sources":[source(&w,&id),stale]});
-    assert!(refuse(&w, "document.create_pdf", combine).contains("changed"));
+    assert!(refuse(&w, "document.add", combine).contains("changed"));
     assert_eq!(count_docs(), 1);
     assert_eq!(blobs(), count);
     assert_eq!(
@@ -882,7 +882,7 @@ fn a_locker_file_is_unavailable_as_an_edit_or_copy_source_even_when_only_a_versi
         let input = edit(&w, id, json!([{"op":"turn","page":1,"degrees":90}]));
         assert!(refuse(&w, "document.edit_pdf", input).contains("live PDF"));
         let copy = json!({"id":w.mint(),"title":"Copy","sources":[source(&w,id)]});
-        assert!(refuse(&w, "document.create_pdf", copy).contains("live PDF"));
+        assert!(refuse(&w, "document.add", copy).contains("live PDF"));
     };
     blocked();
     w.ok("locker.remove_field", json!({"id":item,"field_id":field}));
@@ -967,7 +967,7 @@ fn docs_archive_and_import_preserve_a_new_pdf_and_skip_the_saved_signature() {
     let mut subset = source(&w, &id);
     subset["pages"] = json!([1]);
     w.ok(
-        "document.create_pdf",
+        "document.add",
         json!({"id":copy,"title":"Application","sources":[subset]}),
     );
     w.ok(

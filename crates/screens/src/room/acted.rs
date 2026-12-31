@@ -231,9 +231,7 @@ pub(super) fn sentence(
         (_, "complete") => words::acted_completed(EN),
         (_, "reopen") => words::acted_reopened(EN),
         (_, "cancel") => words::acted_canceled(EN),
-        (_, "add" | "create" | "create_text" | "create_pdf" | "log" | "propose") => {
-            words::acted_added(EN)
-        }
+        (_, "add" | "create" | "log" | "propose") => words::acted_added(EN),
         _ => words::acted_saved(EN),
     };
     let when = if decl.command == "alert.snooze" {

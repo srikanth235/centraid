@@ -15,7 +15,7 @@ fn document(handle: &Handle, number: usize) -> String {
     let name = format!("Page {number:03}.txt");
     command(
         handle,
-        "document.create_text",
+        "document.add",
         json!({"title":name,"body_text":"A","media_type":"text/plain"}),
         &name,
     )["id"]
@@ -170,7 +170,7 @@ fn a_new_best_search_result_does_not_replace_an_existing_pick() {
         time.advance_ms(1500);
         command(
             &h,
-            "document.create_text",
+            "document.add",
             json!({"title":title,"body_text":"Maps","media_type":"text/plain"}),
             title,
         )["id"]

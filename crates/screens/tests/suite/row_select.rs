@@ -53,11 +53,11 @@ fn a_row_menus_select_picks_that_row_on_every_list_page() {
         "entry",
     );
     let lease = id_of(
-        "document.create_text",
+        "document.add",
         json!({ "title": "Lease", "folder_id": folder }),
         "lease",
     );
-    let loose = id_of("document.create_text", json!({ "title": "Deed" }), "loose");
+    let loose = id_of("document.add", json!({ "title": "Deed" }), "loose");
     let account = id_of(
         "account.add",
         json!({ "title": "Checking", "type": "checking", "currency": "USD" }),

@@ -29,7 +29,7 @@
 //!
 //! ## Text
 //!
-//! A document whose media type is `text/*` can be written in place: `document.create_text` and
+//! A document whose media type is `text/*` can be written in place: `document.add` and
 //! `document.edit` put the words into the content store through the command's blob door, claim the
 //! blob, and keep the words as the blob's `text` derivative, which is what the search index reads.
 //! Editing uses the note body budget. A text file may be larger and still searchable. The phone
@@ -206,7 +206,47 @@ fn instant_ms(stated: &str) -> Result<i64> {
         })
 }
 
+#[derive(Clone, Copy)]
+enum NewDocument {
+    Text,
+    File,
+    Pdf,
+}
+
+impl NewDocument {
+    fn from_input(input: &Json) -> Self {
+        if input.get("blob").is_some() {
+            Self::File
+        } else if input.get("sources").is_some() {
+            Self::Pdf
+        } else {
+            Self::Text
+        }
+    }
+}
+
 fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    match NewDocument::from_input(&ctx.input) {
+        NewDocument::Text => pre_create_text(ctx),
+        NewDocument::File
+            if matches!(ctx.settling_as().actor, crate::history::Actor::Assistant) =>
+        {
+            Ok(Some("Choose a file in Docs.".to_owned()))
+        }
+        NewDocument::File => pre_file(ctx),
+        NewDocument::Pdf => super::pdf::pre_create(ctx),
+    }
+}
+
+fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
+    match NewDocument::from_input(&ctx.input) {
+        NewDocument::Text => create_text(ctx),
+        NewDocument::File => add_file(ctx),
+        NewDocument::Pdf => super::pdf::create(ctx),
+    }
+}
+
+fn pre_file(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if ctx.required_str("title")?.trim().is_empty() {
         return Ok(Some("Enter a name for the document.".to_owned()));
     }
@@ -462,7 +502,7 @@ struct AddDocumentInput {
     expires_on: Option<String>,
 }
 
-fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
+fn add_file(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: AddDocumentInput = ctx.parse_input()?;
     claim(ctx, "blob", "size")?;
     let media_type = crate::blob::resolve_media_type(ctx.blobs(), &input.blob, &input.media_type);
@@ -1087,12 +1127,8 @@ pub const FILES: SystemMap = SystemMap {
 #[must_use]
 pub fn definitions() -> Vec<CommandDefinition> {
     const ADD: &[CommandCondition] = &[CommandCondition {
-        predicate: "document_has_a_name_arrived_bytes_and_a_folder",
+        predicate: "document_has_a_valid_source_and_folder",
         check: pre_add,
-    }];
-    const CREATE_TEXT: &[CommandCondition] = &[CommandCondition {
-        predicate: "document_has_a_name_words_within_budget_and_a_folder",
-        check: pre_create_text,
     }];
     const EDIT: &[CommandCondition] = &[
         STALE_GUARD[0],
@@ -1117,11 +1153,38 @@ pub fn definitions() -> Vec<CommandDefinition> {
             concat!(
                 r#"{
               "type": "object",
-              "required": ["title", "blob", "media_type"],
+              "required": ["title"],
               "additionalProperties": false,
+              "oneOf": [
+                {
+                  "title":"document.add",
+                  "propertyNames":{"enum":["id","title","folder_id","body_text","media_type","mentions"]},
+                  "properties":{"media_type":{"enum":["text/plain","text/markdown"]}}
+                },
+                {
+                  "title":"document.add/file",
+                  "required":["blob","media_type"],
+                  "propertyNames":{"enum":["id","title","folder_id","blob","media_type","size","home",
+                    "attach_to","extracted_text","original_name","file_created_at","expires_on","arrived_via","arrived_label"]}
+                },
+                {
+                  "title":"document.add/pdf",
+                  "required":["id","sources"],
+                  "propertyNames":{"enum":["id","title","folder_id","sources"]}
+                }
+              ],
               "properties": {
                 "id": { "type": "string", "minLength": 1 },
                 "title": { "type": "string", "maxLength": 1000 },
+                "body_text": { "type": "string" },
+                "sources":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"object",
+                "required":["id","expected_rev"],"additionalProperties":false,"properties":{
+                  "id":{"type":"string","minLength":1},"expected_rev":{"type":"integer","minimum":0},
+                  "pages":{"type":["array","null"],"minItems":1,"maxItems":512,"items":{"type":"integer","minimum":1}}
+                }}},
+                "#,
+                crate::commands::mention::pins_property!(),
+                r#",
                 "blob": { "type": "string", "minLength": 64, "maxLength": 64 },
                 "media_type": { "type": "string", "minLength": 1 },
                 "size": { "type": "integer", "minimum": 0 },
@@ -1143,30 +1206,6 @@ pub fn definitions() -> Vec<CommandDefinition> {
             Idempotency::Once,
             ADD,
             add,
-        ),
-        CommandDefinition::plain(
-            "document.create_text",
-            "document",
-            concat!(
-                r#"{
-              "type": "object",
-              "required": ["title"],
-              "additionalProperties": false,
-              "properties": {
-                "id": { "type": "string", "minLength": 1 },
-                "title": { "type": "string", "maxLength": 1000 },
-                "body_text": { "type": "string" },
-                "media_type": { "type": "string", "enum": ["text/plain", "text/markdown"] },
-                "folder_id": { "type": ["string", "null"] },
-                "#,
-                crate::commands::mention::pins_property!(),
-                r#"
-              }
-            }"#
-            ),
-            Idempotency::Once,
-            CREATE_TEXT,
-            create_text,
         ),
         CommandDefinition::plain(
             "document.edit",

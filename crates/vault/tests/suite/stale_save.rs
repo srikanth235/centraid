@@ -129,7 +129,7 @@ fn app_editor_saves_refuse_stale_revisions_for_documents_accounts_and_filed_line
     let w = World::with_blobs();
 
     let document = w.ok(
-        "document.create_text",
+        "document.add",
         json!({ "title": "Document", "body_text": "first" }),
     )["id"]
         .as_str()

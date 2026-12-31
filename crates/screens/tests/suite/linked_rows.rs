@@ -90,7 +90,7 @@ fn one_of_each(handle: &Handle) -> Vec<(Kind, String, &'static str)> {
         ),
         (
             Kind::Document,
-            make("document.create_text", json!({ "title": "Lease" })),
+            make("document.add", json!({ "title": "Lease" })),
             "Lease",
         ),
         (

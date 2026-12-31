@@ -49,7 +49,7 @@ fn every_app_trash_says_how_long_it_keeps_things() {
             "event.add",
             json!({ "title": "Lunch", "starts": "2026-11-26T12:00", "ends": "2026-11-26T13:00", "timing": "floating" }),
         ),
-        ("docs", "document.create_text", json!({ "title": "Lease" })),
+        ("docs", "document.add", json!({ "title": "Lease" })),
         (
             "health",
             "reading.add",
@@ -327,7 +327,7 @@ fn a_trashed_item_opens_read_only_with_restore_and_delete_forever() {
         ),
         (
             "docs",
-            "document.create_text",
+            "document.add",
             json!({ "title": "Lease", "body_text": "Rent is due on the first." }),
             "Rent is due",
         ),
@@ -423,7 +423,7 @@ fn a_holder_says_what_it_is_and_what_went_with_it() {
         (
             "docs",
             "folder",
-            "document.create_text",
+            "document.add",
             "Its 2 documents",
             "Folder, 2 documents",
         ),
@@ -518,7 +518,7 @@ fn empty_trash_counts_a_contacts_file_with_the_person_and_leaves_it_out_of_docs(
                "size":file.byte_size,"home":person}),
         "attached",
     );
-    let other = seeded(&h, "document.create_text", json!({"title":"Solo"}), "solo");
+    let other = seeded(&h, "document.add", json!({"title":"Solo"}), "solo");
     trashed(&h, &person);
     trashed(&h, &other);
 

@@ -1780,6 +1780,23 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .say_q("restore", &["note"], "version"),
     act(
+        Write,
+        "document",
+        "add",
+        "document.add",
+        &[
+            opt("body_text", Ty::Text),
+            opt("folder_id", Ty::NullableText),
+            mint("id"),
+            opt("media_type", Ty::OneOf(&["text/plain", "text/markdown"])),
+            req("title", Ty::Text),
+        ],
+    )
+    .here(&[Scope::Home, Scope::Member, Scope::Person])
+    .with(&["edge.add"])
+    .pair("entity.trash")
+    .say("create", &["document"]),
+    act(
         InApp,
         "document",
         "add",
@@ -1801,27 +1818,11 @@ pub const ACTIONS: &[ActionDecl] = &[
             req("title", Ty::Text),
         ],
     )
+    .q("file")
     .here(&[Scope::Home, Scope::Member, Scope::Person])
     .with(&["edge.add"])
     .pair("entity.trash")
     .hand(Handoff::PickFile),
-    act(
-        Write,
-        "document",
-        "create_text",
-        "document.create_text",
-        &[
-            opt("body_text", Ty::Text),
-            opt("folder_id", Ty::NullableText),
-            mint("id"),
-            opt("media_type", Ty::OneOf(&["text/plain", "text/markdown"])),
-            req("title", Ty::Text),
-        ],
-    )
-    .here(&[Scope::Home, Scope::Member, Scope::Person])
-    .with(&["edge.add"])
-    .pair("entity.trash")
-    .say("create", &["document"]),
     act(
         Write,
         "document",
@@ -1851,8 +1852,8 @@ pub const ACTIONS: &[ActionDecl] = &[
     act(
         InApp,
         "document",
-        "create_pdf",
-        "document.create_pdf",
+        "add",
+        "document.add",
         &[
             opt("folder_id", Ty::NullableText),
             mint_req("id"),
@@ -1860,6 +1861,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             req("title", Ty::Text),
         ],
     )
+    .q("pdf")
     .pair("entity.trash")
     .hand(Handoff::Open),
     act(

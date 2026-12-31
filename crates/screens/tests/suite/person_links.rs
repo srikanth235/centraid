@@ -49,7 +49,7 @@ fn the_person_picker_searches_and_done_puts_a_person_on_and_takes_them_off() {
         .expect("the byte store opens");
     command(
         &handle,
-        "document.create_text",
+        "document.add",
         json!({ "id": DOC, "title": "Lease", "body_text": "Terms.", "media_type": "text/plain" }),
         "create-doc",
     );
@@ -268,7 +268,7 @@ fn what_is_about_a_person_is_listed_from_a_folder_too_and_opens() {
         .expect("the byte store opens");
     command(
         &handle,
-        "document.create_text",
+        "document.add",
         json!({ "id": DOC, "title": "Lease", "body_text": "Terms.", "media_type": "text/plain" }),
         "create-doc",
     );
@@ -310,7 +310,7 @@ fn a_documents_tag_is_drawn_once() {
         .expect("the byte store opens");
     command(
         &handle,
-        "document.create_text",
+        "document.add",
         json!({ "id": DOC, "title": "Lease", "body_text": "Terms.", "media_type": "text/plain" }),
         "create-doc",
     );
@@ -378,7 +378,7 @@ fn a_document_and_a_person_show_every_person_beyond_the_first_fifty() {
         .expect("the byte store opens");
     command(
         &handle,
-        "document.create_text",
+        "document.add",
         json!({
             "id":DOC,"title":"Roster","body_text":"Club","media_type":"text/plain"
         }),
@@ -420,7 +420,7 @@ fn a_document_can_pick_one_of_two_notes_with_the_same_name_by_its_words() {
         .expect("open store");
     command(
         &handle,
-        "document.create_text",
+        "document.add",
         json!({"id": DOC, "title":"Ruby Document","body_text":"DeepQuartz", "media_type":"text/plain"}),
         "doc",
     );

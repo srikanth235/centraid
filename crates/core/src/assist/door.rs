@@ -745,7 +745,11 @@ impl CoreDoor {
                 )));
             }
             let (app, mut action_name, mut command) = resolve_op(&call.op);
-            if action_name.is_empty() && command != "history.restore_many" {
+            if command != "history.restore_many"
+                && !centraid_domain::chat::writes()
+                    .iter()
+                    .any(|action| action.op == call.op)
+            {
                 return Ok(Some(CheckError::Other(
                     "Choose an available action.".to_owned(),
                 )));
@@ -3430,6 +3434,26 @@ mod tests {
     }
 
     #[test]
+    fn in_app_routes_cannot_be_proposed_as_assistant_commands() {
+        let (_dir, handle) = open_test_core();
+        let door = handle.assist_door();
+        for op in [
+            "document.add/file",
+            "document.add/pdf",
+            "water.add",
+            "document.edit_pdf",
+        ] {
+            let call = ActCall {
+                op: op.into(),
+                slots: BTreeMap::new(),
+            };
+            assert!(
+                matches!(door.dry_run_savepoint_detailed(&[call], "UTC"),Err(CheckError::Other(why)) if why == "Choose an available action.")
+            );
+        }
+    }
+
+    #[test]
     fn savepoint_dry_run_writes_zero_rows_and_surfaces_real_domain_refusal() {
         let (dir, handle) = open_test_core();
         let door = handle.assist_door();
@@ -5304,7 +5328,7 @@ mod tests {
         }
         let doc_res = handle
             .command(
-                "document.create_text",
+                "document.add",
                 &serde_json::json!({
                     "title": "Cafe Lume menu",
                     "body_text": "Pesto chicken sandwich — ₹420"
@@ -5454,7 +5478,7 @@ mod tests {
             .unwrap();
         let lunch_doc = handle
             .command(
-                "document.create_text",
+                "document.add",
                 &serde_json::json!({
                     "title": "Lunch menu",
                     "body_text": "Small plates — Turkish eggs"

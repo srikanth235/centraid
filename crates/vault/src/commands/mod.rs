@@ -706,8 +706,6 @@ const CALLER_MINTED_ID_COMMANDS: &[&str] = &[
     "container.add",
     "cycle_day.add",
     "document.add",
-    "document.create_text",
-    "document.create_pdf",
     "event.add",
     "goal.add",
     "vault.add_item",

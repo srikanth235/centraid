@@ -334,7 +334,7 @@ fn docs_journey_typed_words_autosave_survive_leaving_and_a_stale_save_is_refused
     let id = "01900000-0000-7000-8000-000000000402";
     command(
         &handle,
-        "document.create_text",
+        "document.add",
         json!({ "id": id, "title": "Trip plan", "body_text": "Lisbon, 12 December.", "media_type": "text/plain" }),
         "create-doc",
     );
@@ -883,7 +883,7 @@ fn a_tap_on_the_words_opens_the_editor_at_that_place() {
     let body = "# Trip\n\n- [ ] Pack **the** 👋 charger\nLast words";
     command(
         &handle,
-        "document.create_text",
+        "document.add",
         json!({ "id": id, "title": "Trip.md", "body_text": body, "media_type": "text/markdown" }),
         "doc-trip",
     );
@@ -1051,7 +1051,7 @@ fn a_long_text_document_shows_a_short_card_that_opens_its_editor() {
     let id = "01900000-0000-7000-8000-000000000403";
     command(
         &handle,
-        "document.create_text",
+        "document.add",
         json!({ "id": id, "title": "Long.txt", "body_text": long_line, "media_type": "text/plain" }),
         "doc-long",
     );
@@ -1072,7 +1072,7 @@ fn a_long_text_document_shows_a_short_card_that_opens_its_editor() {
     let items = format!("- {}\n- Milk and eggs\n- Bread", "word ".repeat(95).trim());
     command(
         &handle,
-        "document.create_text",
+        "document.add",
         json!({ "id": listed, "title": "Shopping", "body_text": items, "media_type": "text/plain" }),
         "doc-listed",
     );
@@ -1086,7 +1086,7 @@ fn a_long_text_document_shows_a_short_card_that_opens_its_editor() {
     let short = "01900000-0000-7000-8000-000000000404";
     command(
         &handle,
-        "document.create_text",
+        "document.add",
         json!({ "id": short, "title": "Short.txt", "body_text": "Passport\nCharger", "media_type": "text/plain" }),
         "doc-short",
     );

@@ -1422,7 +1422,7 @@ fn a_reopened_document_can_be_edited_and_retried_with_the_same_reference() {
     let doc = "01900000-0000-7000-8000-000000000402";
     command(
         &phone.handle,
-        "document.create_text",
+        "document.add",
         json!({"id":doc,"title":"Trip plan","body_text":"Kochi","media_type":"text/plain"}),
         "trip",
     );

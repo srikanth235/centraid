@@ -424,7 +424,7 @@ fn a_document_is_written_with_the_same_keys_and_no_insert() {
     ] {
         let made = command(
             &handle,
-            "document.create_text",
+            "document.add",
             json!({ "title": title, "body_text": "| a | b |\n| - | - |\nand", "media_type": kind }),
             title,
         );
@@ -499,7 +499,7 @@ fn delayed_input_cannot_replace_newer_words_in_a_document() {
     let handle = phone(dir.path(), "late-doc");
     let made = command(
         &handle,
-        "document.create_text",
+        "document.add",
         json!({ "title": "Trip.md", "body_text": "First", "media_type": "text/markdown" }),
         "doc",
     );

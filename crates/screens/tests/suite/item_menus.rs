@@ -101,7 +101,7 @@ fn a_thing_has_one_menu_on_its_row_and_on_its_page() {
         "note.add",
         json!({ "title": "Packing", "body": "Boots" }),
     );
-    let doc = made(&handle, "document.create_text", json!({ "title": "Lease" }));
+    let doc = made(&handle, "document.add", json!({ "title": "Lease" }));
     let person = made(&handle, "person.add", json!({ "title": "Ana Diaz" }));
     let list = made(
         &handle,

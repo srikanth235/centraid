@@ -216,7 +216,7 @@ fn a_thing_without_a_moment_of_its_own_never_counts_by_the_day_it_was_made() {
         "note.add",
         json!({ "title": "Groceries", "body": "milk" }),
     );
-    made(&handle, "document.create_text", json!({ "title": "Lease" }));
+    made(&handle, "document.add", json!({ "title": "Lease" }));
     made(&handle, "task.add", json!({ "title": "Someday" }));
     let here = event(&handle, "Here", "10:00", "10:30");
     let shown = page(&handle, &here);

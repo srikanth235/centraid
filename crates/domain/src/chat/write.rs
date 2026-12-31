@@ -243,7 +243,6 @@ fn is_chat_reachable_action(decl: &ActionDecl, op: &str) -> bool {
     !matches!(
         op,
         "photo.add"
-            | "document.add"
             | "document.replace"
             | "person.save"
             | "event.add/ics"

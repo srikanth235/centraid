@@ -475,7 +475,7 @@ fn every_prose_field_of_an_item_takes_a_pin_in_its_own_slot() {
 
     let doc = id_of(
         &w.ok(
-            "document.create_text",
+            "document.add",
             json!({ "title": "Packing", "body_text": "Ask [[Lia]]", "mentions": pin }),
         ),
         "id",

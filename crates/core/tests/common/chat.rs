@@ -87,7 +87,7 @@ pub fn seed_scenario(handle: &Handle) {
     }
     let ran = handle
         .command(
-            "document.create_text",
+            "document.add",
             &serde_json::json!({ "title": "Trip notes", "body_text": "We are going to Tahoe in June." }),
             "seed-doc",
         )

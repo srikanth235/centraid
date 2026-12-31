@@ -191,7 +191,8 @@ mod tests {
         for excluded in [
             "goal.add",
             "medicine.add",
-            "document.create_pdf",
+            "document.add/pdf",
+            "document.add/file",
             "transaction.restore_repeat/add",
             "vault.add_item/widget",
         ] {

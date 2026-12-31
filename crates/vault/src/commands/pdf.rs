@@ -133,7 +133,10 @@ fn private(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     )
 }
 
-fn pre_create(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+pub(super) fn pre_create(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    if let Some(reason) = private(ctx)? {
+        return Ok(Some(reason));
+    }
     if ctx.required_str("title")?.trim().is_empty() {
         return Ok(Some("Enter a name for the document.".to_owned()));
     }
@@ -151,7 +154,7 @@ struct Create {
     sources: Vec<Source>,
 }
 
-fn create(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
+pub(super) fn create(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     let input = ctx.parse_input::<Create>().map_err(|_| Error::Invalid)?;
     let mut files = Inputs::new(
         ctx.connection(),
@@ -262,29 +265,6 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 edit,
             )
         },
-        CommandDefinition::plain(
-            "document.create_pdf",
-            "document",
-            r#"{
-            "type":"object","required":["id","title","sources"],"additionalProperties":false,
-            "properties":{"id":{"type":"string","minLength":1},
-              "title":{"type":"string","maxLength":1000},"folder_id":{"type":["string","null"]},
-              "sources":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"object",
-                "required":["id","expected_rev"],"additionalProperties":false,"properties":{
-                  "id":{"type":"string","minLength":1},"expected_rev":{"type":"integer","minimum":0},
-                  "pages":{"type":["array","null"],"minItems":1,"maxItems":512,"items":{"type":"integer","minimum":1}}
-                }}}}
-        }"#,
-            Idempotency::Once,
-            &[
-                MEMBER,
-                CommandCondition {
-                    predicate: "pdf_new_document",
-                    check: pre_create,
-                },
-            ],
-            create,
-        ),
         CommandDefinition {
             sealed_input: &["sealed"],
             ..CommandDefinition::plain(

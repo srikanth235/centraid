@@ -201,7 +201,7 @@ impl Combine {
             })
             .collect();
         let act = Act::new(
-            "document.create_pdf",
+            "document.add",
             json!({ "id": id, "title": name, "folder_id": self.folder, "sources": sources }),
         );
         match e.door.act(&act) {

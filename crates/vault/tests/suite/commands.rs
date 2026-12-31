@@ -88,8 +88,6 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
         "task.reopen",
         "task.cancel",
         "document.add",
-        "document.create_pdf",
-        "document.create_text",
         "document.edit",
         "document.edit_pdf",
         "document.set_signature",

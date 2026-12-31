@@ -159,7 +159,7 @@ fn a_doc_written_here_shares_the_exact_text_as_a_plain_text_file() {
     let text = "Café\n\n£20.00\n";
     let doc = command(
         &handle,
-        "document.create_text",
+        "document.add",
         json!({"title": "Budget", "body_text": text}),
         "written",
     );

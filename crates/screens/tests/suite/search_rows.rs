@@ -309,7 +309,7 @@ fn select_all_in_search_only_selects_rows_with_a_selection_control() {
         (
             "docs",
             "folder",
-            "document.create_text",
+            "document.add",
             json!({ "title": "Harbour map.txt", "body_text": "Bayside", "media_type": "text/plain" }),
         ),
     ] {
@@ -511,7 +511,7 @@ fn searching_an_app_sets_aside_list_filters_and_restores_them_on_close() {
     for (app, create) in [
         ("people", "person.add"),
         ("notes", "note.add"),
-        ("docs", "document.create_text"),
+        ("docs", "document.add"),
     ] {
         let dir = tempfile::tempdir().expect("tempdir");
         let handle = phone(dir.path(), "search-filters");

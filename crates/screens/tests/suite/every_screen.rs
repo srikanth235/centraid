@@ -1105,7 +1105,7 @@ fn trashed(phone: &Phone, account: &str) {
             "event.add",
             json!({ "title": "Binned", "starts": "2026-11-27T12:00", "ends": "2026-11-27T13:00", "timing": "floating" }),
         ),
-        ("document.create_text", json!({ "title": "Binned" })),
+        ("document.add", json!({ "title": "Binned" })),
         (
             "reading.add",
             json!({ "metric": "weight_kg", "at": "2026-11-26T08:00:00.000Z", "value": 61.0 }),
@@ -1158,11 +1158,7 @@ fn odd_content(phone: &Phone) -> Vec<String> {
     );
     make("person/", "person.add", json!({ "title": title }));
     make("reminders/task/", "task.add", json!({ "title": title }));
-    make(
-        "docs/doc/",
-        "document.create_text",
-        json!({ "title": title }),
-    );
+    make("docs/doc/", "document.add", json!({ "title": title }));
     make(
         "calendar/event/",
         "event.add",

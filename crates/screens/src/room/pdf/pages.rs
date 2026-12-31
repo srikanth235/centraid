@@ -363,7 +363,7 @@ impl Pages {
             ),
         };
         let act = Act::new(
-            "document.create_pdf",
+            "document.add",
             json!({
                 "id": super::super::mint_uuid_v7(e.door.now_ms()),
                 "title": title,

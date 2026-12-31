@@ -639,7 +639,6 @@ mod tests {
             }
         }
         for op in [
-            "document.create_text",
             "workout.log",
             "budget.set",
             "entity.trash",

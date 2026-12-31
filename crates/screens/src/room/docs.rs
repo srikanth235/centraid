@@ -1935,7 +1935,7 @@ impl RoomScreen for TextDocForm {
             if let Some(folder) = &self.folder_id {
                 input["folder_id"] = json!(folder);
             }
-            return match e.door.act(&Act::new("document.create_text", input)) {
+            return match e.door.act(&Act::new("document.add", input)) {
                 Ok(done) => {
                     if let Some(key) = draft_key(e.door, "document") {
                         let _ = e.door.device_delete(&key);

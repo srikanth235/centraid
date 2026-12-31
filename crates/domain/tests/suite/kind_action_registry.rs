@@ -422,7 +422,7 @@ fn the_action_verbs_and_the_system_verbs_are_the_vaults_verbs() {
     let vault: BTreeSet<&str> = world.registry.names().into_iter().map(verb_of).collect();
     let actions: BTreeSet<&str> = ACTION_VERBS.into_iter().collect();
     let system: BTreeSet<&str> = SYSTEM_VERBS.into_iter().collect();
-    assert_eq!(actions.len(), 106);
+    assert_eq!(actions.len(), 104);
     assert_eq!(system.len(), 24);
     assert!(
         actions.is_disjoint(&system),
@@ -446,7 +446,7 @@ fn every_command_with_an_action_verb_is_an_action_and_no_system_command_is() {
         .filter(|command| verbs.contains(verb_of(command)) && !SYSTEM_COMMANDS.contains(command))
         .collect();
     let wrapped: BTreeSet<&str> = ACTIONS.iter().map(|action| action.command).collect();
-    assert_eq!(wanted.len(), 180);
+    assert_eq!(wanted.len(), 178);
     assert_eq!(wrapped, wanted);
     for action in ACTIONS {
         assert_eq!(
@@ -512,22 +512,78 @@ fn ty_of(schema: &Value, _required: bool) -> Ty {
     }
 }
 
+fn action_input(schema: &Value, action: &ActionDecl) -> Value {
+    let Some(variants) = schema["oneOf"].as_array() else {
+        return schema.clone();
+    };
+    let variants_by_name: BTreeSet<_> = variants
+        .iter()
+        .map(|v| v["title"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(variants_by_name.len(), variants.len());
+    assert_eq!(
+        variants_by_name,
+        ACTIONS
+            .iter()
+            .filter(|a| a.command == action.command)
+            .map(ActionDecl::name)
+            .collect::<BTreeSet<_>>()
+    );
+    let variant = variants
+        .iter()
+        .find(|v| v["title"] == action.name())
+        .unwrap();
+    let mut input = schema.clone();
+    let names = variant["propertyNames"]["enum"].as_array().unwrap();
+    let properties = input["properties"].as_object_mut().unwrap();
+    properties.retain(|k, _| names.iter().any(|n| n == k));
+    assert_eq!(names.len(), properties.len());
+    if let Some(restrictions) = variant["properties"].as_object() {
+        for (name, extra) in restrictions {
+            properties
+                .get_mut(name)
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+        }
+    }
+    if let Some(required) = variant["required"].as_array() {
+        input["required"]
+            .as_array_mut()
+            .unwrap()
+            .extend_from_slice(required);
+    }
+    input
+}
+
 #[test]
 fn pdf_actions_require_docs_and_never_offer_chat_the_document_payload() {
     let world = World::new("pdf-catalogue");
+    let text: BTreeSet<_> = chat::write_fields("document.add")
+        .iter()
+        .map(|f| f.name)
+        .collect();
+    assert_eq!(
+        text,
+        BTreeSet::from(["title", "body_text", "media_type", "folder_id"])
+    );
+    for name in ["document.add/file", "document.add/pdf"] {
+        assert!(chat::write_fields(name).is_empty());
+    }
     let schemas = schemas(&world);
     for (command, private) in [
         ("document.edit_pdf", "changes"),
-        ("document.create_pdf", "sources"),
+        ("document.add/pdf", "sources"),
         ("document.set_signature", "sealed"),
     ] {
         let action = ACTIONS
             .iter()
-            .find(|entry| entry.command == command)
+            .find(|entry| entry.name() == command)
             .unwrap();
         assert_eq!(action.handoff(), Some(Handoff::Open));
         assert!(action.says().is_none());
-        let schema = &schemas[command];
+        let schema = action_input(&schemas[action.command], action);
         let properties = schema["properties"].as_object().unwrap();
         let required = schema["required"].as_array().unwrap();
         assert_eq!(properties.len(), action.input.len());
@@ -562,9 +618,9 @@ fn commands_keep_identity_and_content_fields_distinct() {
                 action.name()
             );
         }
-        let text = match action.command {
-            "document.add" | "document.replace" => "extracted_text",
-            "document.create_text" | "document.edit" => "body_text",
+        let text = match action.name().as_str() {
+            "document.add/file" | "document.replace" => "extracted_text",
+            "document.add" | "document.edit" => "body_text",
             "person.add_note" => "body",
             _ => continue,
         };
@@ -585,7 +641,7 @@ fn every_actions_input_is_its_commands_own_input_type() {
     let schemas = schemas(&world);
     let mut type_mismatches = Vec::new();
     for action in ACTIONS {
-        let schema = &schemas[action.command];
+        let schema = action_input(&schemas[action.command], action);
         let properties = schema["properties"]
             .as_object()
             .cloned()
@@ -887,7 +943,7 @@ fn the_confirm_classes_and_the_chat_surfaces_are_the_catalogues_rules() {
     assert_eq!(
         handoff(Handoff::PickFile),
         named(&[
-            "document.add",
+            "document.add/file",
             "document.replace",
             "photo.add",
             "locker.import",

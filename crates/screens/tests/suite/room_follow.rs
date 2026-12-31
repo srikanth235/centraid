@@ -2024,7 +2024,7 @@ fn settings_and_browse_manage_the_same_active_folder_and_keep_nested_documents()
         "child",
     )["id"]
         .clone();
-    let nested_doc = command(&handle, "document.create_text",
+    let nested_doc = command(&handle, "document.add",
         json!({"folder_id":nested,"title":"Old invoice","body_text":"Earlier", "media_type":"text/plain"}), "older")["id"].clone();
     shell.open("settings/apps");
     assert!(shell.rendered().contains("1 folder"));
