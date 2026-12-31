@@ -572,6 +572,26 @@ mod tests {
     }
 
     #[test]
+    fn an_explicit_offset_resolves_a_fold_and_an_incomplete_datetime_never_picks_a_time() {
+        let zone = FireZone::named("America/New_York").unwrap();
+        for (value, utc) in [
+            ("2026-11-01T01:30", "2026-11-01T05:30:00.000Z"),
+            ("2026-11-01T01:30:00-05:00", "2026-11-01T06:30:00.000Z"),
+            ("2026-11-01T06:30:00.123Z", "2026-11-01T06:30:00.123Z"),
+        ] {
+            assert_eq!(zone.resolve_datetime(value).as_deref(), Some(utc));
+        }
+        for value in [
+            "2026-11-01",
+            "2026-03-08T02:30",
+            "2026-02-29T12:00",
+            "2026-11-01T02:30oops",
+        ] {
+            assert_eq!(zone.resolve_datetime(value), None);
+        }
+    }
+
+    #[test]
     fn an_ordinary_wall_time_resolves_unambiguously() {
         let zone = FireZone::named("Asia/Kolkata").expect("a real zone");
         let wall = parse_wall_iso("2026-06-01T09:00:00").expect("a wall clock");
