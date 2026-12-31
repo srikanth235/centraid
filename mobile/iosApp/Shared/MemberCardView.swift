@@ -374,16 +374,18 @@ private struct MemberTile: View {
             } else if !card.answer.isEmpty {
                 words(card.answer, small ? 21 : 24, tight: -0.3, lines: 4)
             }
-            if !small, !card.rows.isEmpty {
+            let several = !small && !card.rows.isEmpty
+            if several {
                 if !card.note.isEmpty { words(card.note, 14, soft: true, strong: false, lines: 2) }
-                mostRows.frame(maxHeight: .infinity, alignment: .bottomLeading).padding(.top, 8 * k)
+                mostRows.frame(maxHeight: .infinity, alignment: .bottomLeading).padding(.vertical, 10 * k)
+                    .padding(.bottom, plainButton == nil ? -10 * k : 0)
             } else {
                 Spacer(minLength: 4 * k)
             }
-            if !small, !card.rows.isEmpty {
-                EmptyView()
-            } else if let action = card.button, action.icon != "Plus" || card.drawing == .level {
+            if let action = plainButton {
                 button(action, height: 44)
+            } else if several {
+                EmptyView()
             } else if let first = card.rows.first(where: \.main) ?? card.rows.first {
                 words(first.text, 15, lines: 2)
             } else if !card.note.isEmpty {
@@ -394,13 +396,31 @@ private struct MemberTile: View {
 
     /// As many whole rows as there is room for.
     private var mostRows: some View {
-        ViewThatFits(in: .vertical) {
-            ForEach(Array((1...card.rows.count).reversed()), id: \.self) { count in
-                VStack(alignment: .leading, spacing: 10 * k) {
-                    ForEach(0..<count, id: \.self) { bigRow(card.rows[$0]) }
-                }
+        let counts: [Int] = (1...card.rows.count).reversed()
+        return ViewThatFits(in: .vertical) {
+            ForEach(counts, id: \.self) { (count: Int) in
+                firstRows(count)
             }
-            words(card.rows[0].text, 15, lines: 2)
+            if plainButton == nil {
+                words(card.rows[0].text, 15, lines: 2)
+            } else {
+                Color.clear.frame(height: 1)
+            }
+        }
+    }
+
+    private var plainButton: MemberCard.Action? {
+        guard let action = card.button else { return nil }
+        return action.icon != "Plus" || card.drawing == .level ? action : nil
+    }
+
+    private var large: Bool { card.size == 3 }
+
+    private func firstRows(_ count: Int) -> some View {
+        VStack(alignment: .leading, spacing: (large ? 16 : 10) * k) {
+            ForEach(0..<count, id: \.self) { (i: Int) in
+                bigRow(card.rows[i])
+            }
         }
     }
 
@@ -416,8 +436,8 @@ private struct MemberTile: View {
                 }
                 opens(row) {
                     VStack(alignment: .leading, spacing: k) {
-                        words(row.text, 15, lines: 2)
-                        if !row.detail.isEmpty { words(row.detail, 13, soft: true, strong: false) }
+                        words(row.text, large ? 18 : 15, lines: 2)
+                        if !row.detail.isEmpty { words(row.detail, large ? 15 : 13, soft: true, strong: false) }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }

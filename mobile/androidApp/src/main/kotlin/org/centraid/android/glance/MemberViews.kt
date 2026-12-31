@@ -419,6 +419,7 @@ private class MemberTile(
             at(x, y, room)
             setChronometer(R.id.member_words, SystemClock.elapsedRealtime() + left, "$text%s", true)
             setChronometerCountDown(R.id.member_words, true)
+            setInt(R.id.member_words, "setLayoutDirection", if (rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR)
             setTextViewTextSize(R.id.member_words, TypedValue.COMPLEX_UNIT_PX, fit.size * u)
             paint(R.id.member_words, color)
         })
@@ -505,12 +506,17 @@ private class MemberTile(
         } else {
             y = words(card.answer, 14f, y, room, if (small) 21f else 24f, lines = 4)
         }
-        if (!small && card.rows.isNotEmpty()) return mostRows(words(card.note, 14f, y, room, 14f, Ink.Soft, false, 2) + 8)
         val action = card.button?.takeIf { it.icon != "Plus" || card.drawing == MemberWidgetDrawing.MEMBER_WIDGET_DRAWING_LEVEL }
         val first = card.rows.firstOrNull { it.main } ?: card.rows.firstOrNull()
         if (action != null) button(action, 14f, h - 13 - 44, room, 44f)
-        else if (first != null) above(first.text, 14f, h - 13, room, 15f, lines = 2)
-        else if (y < h - 40) above(card.note, 14f, h - 13, room, 14f, Ink.Soft, false, 2)
+        if (!small && first != null) {
+            y = words(card.note, 14f, y, room, 14f, Ink.Soft, false, 2) + 10
+            mostRows(y, h - 13 - if (action == null) 0 else 54, action == null)
+        } else if (action == null && first != null) {
+            above(first.text, 14f, h - 13, room, 15f, lines = 2)
+        } else if (action == null && y < h - 40) {
+            above(card.note, 14f, h - 13, room, 14f, Ink.Soft, false, 2)
+        }
     }
 
     private class Big(val row: MemberWidgetRow, val tick: Boolean, val text: Fit, val under: Fit?, val high: Float)
@@ -518,20 +524,21 @@ private class MemberTile(
     private fun big(row: MemberWidgetRow, whole: Boolean): Big {
         val tick = !row.main && row.button?.icon == "Check"
         val room = w - 28 - if (tick) 36 else 0
-        val text = fit(row.text, room, 15f, lines = 2)
-        val under = if (whole && row.detail.isNotEmpty()) fit(row.detail, room, 13f, false) else null
+        val text = fit(row.text, room, if (large) 18f else 15f, lines = 2)
+        val under = if (whole && row.detail.isNotEmpty()) fit(row.detail, room, if (large) 15f else 13f, false) else null
         val high = text.high + (under?.let { it.high + 1 } ?: 0f) + if (row.main && row.button != null) 52 else 0
         return Big(row, tick, text, under, if (tick) max(high, 26f) else high)
     }
 
-    /** As many whole rows as there is room for under [top]. */
-    private fun mostRows(top: Float) {
-        var left = h - 13 - top
+    /** As many whole rows as there is room for between [top] and [foot]. One stays even where there is none, if it [must]. */
+    private fun mostRows(top: Float, foot: Float, must: Boolean) {
+        val gap = if (large) 16 else 10
+        var left = foot - top
         val rows = card.rows.map { big(it, true) }.takeWhile { row ->
             left -= row.high
-            (left >= 0).also { left -= 10 }
-        }.ifEmpty { listOf(big(card.rows[0], false)) }
-        var y = h - 13 - rows.sumOf { it.high.toDouble() }.toFloat() - 10 * (rows.size - 1)
+            (left >= 0).also { left -= gap }
+        }.ifEmpty { if (must) listOf(big(card.rows[0], false)) else return }
+        var y = foot - rows.sumOf { it.high.toDouble() }.toFloat() - gap * (rows.size - 1)
         for (shown in rows) {
             val row = shown.row
             val x = if (shown.tick) 50f else 14f
@@ -546,7 +553,7 @@ private class MemberTile(
                     button(it, 14f, y + shown.high - 44, w - 28, 44f, row.open_token)
                 }
             }
-            y += shown.high + 10
+            y += shown.high + gap
         }
     }
 
@@ -747,10 +754,10 @@ private class MemberTile(
         val left = w - 188
         val y = label(room = left)
         if (card.answer.isEmpty()) {
-            words(card.note, 16f, y + 3, left - 8, 22f, lines = 3)
+            words(card.note, 16f, y + 3, left - 16, 22f, lines = 3)
         } else {
-            words(card.answer, 16f, y, left, 32f)
-            above(card.note, 16f, h - 16, left - 8, 14f, Ink.Soft, false, 2)
+            words(card.answer, 16f, y, left - 8, 32f)
+            above(card.note, 16f, h - 16, left - 20, 14f, Ink.Soft, false, 2)
         }
         var middles = emptyList<Float>()
         shape { middles = dayBars(RectF(w - 180, h - 132, w - 16, h - 32), bars, it) }
@@ -848,15 +855,16 @@ private class MemberTile(
         val clear = card.sky == MemberWidgetSky.MEMBER_WIDGET_SKY_NONE
         words(card.note, 16f, y + 2, if (clear) w - 32 else 200f, 15f, Ink.Soft, false, 2)
         y = h - 16
+        val spare = (h - 354).coerceIn(0f, 140f)
         for ((index, row) in card.rows.withIndex().reversed()) {
             if (row.main) {
                 y = mainRow(row, y)
             } else {
                 dayRow(row, y - 38, 38f)
-                y -= 38 + if (index == 1) 12 else 9
+                y -= 38 + spare * 0.12f + if (index == 1) 12 else 9
             }
         }
-        card.ribbon?.let { ribbon(y - 48) }
+        card.ribbon?.let { ribbon(y - 48 - spare * 0.25f) }
     }
 
     private fun mainRow(row: MemberWidgetRow, bottom: Float): Float {
