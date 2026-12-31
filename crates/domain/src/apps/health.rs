@@ -790,8 +790,8 @@ pub const STATED_SOURCE: Read<StatedSource> = read(
     ReadDecl {
         name: "health.stated_source",
         shape: Shape::ByKey,
-        sql: "SELECT coalesce((SELECT label FROM origin WHERE id = measurement.origin_id), \
-                              'the health store') AS label \
+        sql: "SELECT coalesce((SELECT nullif(label, ref) FROM origin WHERE id = measurement.origin_id), \
+                              'Health') AS label \
               FROM measurement \
               WHERE person_id = :person AND day = :day AND metric = :metric \
                 AND stated_value IS NOT NULL",

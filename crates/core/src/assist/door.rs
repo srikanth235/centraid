@@ -897,7 +897,11 @@ impl CoreDoor {
                 }
             }
 
-            super::changes::protect_measurement(outer.connection(), &command, &input_map)?;
+            if let Some(reason) =
+                super::changes::measurement_refusal(outer.connection(), &command, &input_map)?
+            {
+                return Ok(Some(CheckError::Other(reason)));
+            }
 
             if let ExecutionMode::Preview { pre_images, .. } = mode
                 && let Some(target_id) = input_map.get("id").and_then(Value::as_str)
@@ -3497,6 +3501,50 @@ mod tests {
         assert_eq!(after.working_set.total_count, 1);
         assert_eq!(after.cards[0].title, "Buy oat milk");
         drop(dir);
+    }
+
+    #[test]
+    fn synced_figures_explain_why_chat_cannot_change_them() {
+        let (_dir, handle) = open_test_core();
+        let door = handle.assist_door();
+        let mut call = ActCall {
+            op: "measurement.add".into(),
+            slots: BTreeMap::from([
+                ("metric".into(), SlotValue::Text("steps".into())),
+                ("day".into(), SlotValue::Text("2026-12-21".into())),
+                ("value".into(), SlotValue::Text("6400".into())),
+            ]),
+        };
+        let pending = door
+            .dry_run_savepoint(std::slice::from_ref(&call), "UTC")
+            .expect("manual day");
+        assert!(pending.proposal.ready);
+        let stored = handle.command(
+            "measurement.record",
+            &serde_json::json!({
+                "origin":{"system":"health","ref":"health:primary","device_id":"phone","cursor":"first"},
+                "days":[{"day":"2026-12-21","metric":"steps","value":300}]
+            }),
+            "synced-steps",
+        ).expect("sync");
+        assert_eq!(stored.status, crate::CommandStatus::Executed, "{stored:?}");
+        assert!(!matches!(
+            door.commit_pending(&pending.proposal, "UTC").unwrap(),
+            CommitOutcome::Applied { .. }
+        ));
+        let refusal = |call: &ActCall| {
+            let error = door
+                .dry_run_savepoint(std::slice::from_ref(call), "UTC")
+                .expect_err("store value protected");
+            assert_eq!(
+                error.member_message(),
+                "This figure comes from Health. Change it in Health."
+            );
+        };
+        refusal(&call);
+        call.op = "measurement.clear".into();
+        call.slots.remove("value");
+        refusal(&call);
     }
 
     #[test]

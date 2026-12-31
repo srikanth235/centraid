@@ -225,16 +225,15 @@ impl Auxiliary {
     }
 }
 
-pub(super) fn protect_measurement(
+pub(super) fn measurement_refusal(
     conn: &Connection,
     command: &str,
     input: &serde_json::Map<String, Value>,
-) -> centraid_vault::Result<()> {
-    let reject = |detail: String| VaultError::InvalidInput {
-        name: "assist.health".into(),
-        detail,
-    };
-    let check = |person: Option<&str>, day: &str, metric: &str| -> centraid_vault::Result<()> {
+) -> centraid_vault::Result<Option<String>> {
+    let check = |person: Option<&str>,
+                 day: &str,
+                 metric: &str|
+     -> centraid_vault::Result<Option<String>> {
         let person = match person {
             Some(person) => person.to_owned(),
             None => one(conn, &entity::VAULT_INFO, &Args::new())?
@@ -250,16 +249,11 @@ pub(super) fn protect_measurement(
                 .text("metric", metric),
         )?
         .map(|row| row.label);
-        if let Some(store) = source {
-            return Err(reject(format!(
-                "This figure comes from {store}. Change it in {store}."
-            )));
-        }
-        Ok(())
+        Ok(source.map(|store| format!("This figure comes from {store}. Change it in {store}.")))
     };
     if command.starts_with("measurement.") {
         if !matches!(command, "measurement.add" | "measurement.clear") {
-            return Err(reject(
+            return Ok(Some(
                 "Only manually logged figures can be changed here.".into(),
             ));
         }
@@ -270,21 +264,23 @@ pub(super) fn protect_measurement(
         if let Some((day, metric)) =
             named.or_else(|| Some((input.get("day")?.as_str()?, input.get("metric")?.as_str()?)))
         {
-            check(input.get("person_id").and_then(Value::as_str), day, metric)?;
+            return check(input.get("person_id").and_then(Value::as_str), day, metric);
         }
     }
     if command == "history.restore_many"
         && let Some(items) = input.get("measurements").and_then(Value::as_array)
     {
         for item in items {
-            check(
+            if let Some(reason) = check(
                 item["person_id"].as_str(),
                 item["day"].as_str().unwrap_or_default(),
                 item["metric"].as_str().unwrap_or_default(),
-            )?;
+            )? {
+                return Ok(Some(reason));
+            }
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 pub(super) fn auxiliary_changes(
