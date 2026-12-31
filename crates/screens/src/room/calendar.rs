@@ -2946,11 +2946,7 @@ impl RoomScreen for NewCalendarForm {
                     };
                     act
                 } else {
-                    Act::new(
-                        "container.add",
-                        json!({"kind":"calendar","title":title,"color":self.color,
-                        "icon":(!self.mark.is_empty()).then_some(&self.mark)}),
-                    )
+                    super::naming::ContainerEdit::add("calendar", &title, &self.color, &self.mark)
                 };
                 match e.door.act(&act) {
                     Ok(done) => {

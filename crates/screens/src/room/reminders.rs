@@ -2848,11 +2848,7 @@ impl RoomScreen for ListStyleForm {
                     };
                     act
                 } else {
-                    Act::new(
-                        "container.add",
-                        json!({"kind":"task_list","title":title,"color":self.color,
-                        "icon":(!self.mark.is_empty()).then_some(&self.mark)}),
-                    )
+                    super::naming::ContainerEdit::add("task_list", &title, &self.color, &self.mark)
                 };
                 let done = match e.door.act(&act) {
                     Ok(done) => done,

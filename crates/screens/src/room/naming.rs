@@ -37,21 +37,39 @@ impl ContainerEdit {
         self.title != title || self.color != color || self.icon != icon
     }
 
-    pub(super) fn edit(&self, id: &str, title: &str, color: &str, icon: &str) -> Option<Act> {
-        if !self.changed(title, color, icon) {
+    fn fields(
+        saved: Option<&Self>,
+        title: &str,
+        color: &str,
+        mark: &str,
+    ) -> serde_json::Map<String, serde_json::Value> {
+        let mut map = serde_json::Map::new();
+        if saved.is_none_or(|old| old.title != title) {
+            map.insert("title".into(), json!(title));
+        }
+        if saved.is_none_or(|old| old.color != color) {
+            map.insert("color".into(), json!(color));
+        }
+        if saved.is_none_or(|old| old.icon != mark) {
+            map.insert("icon".into(), json!((!mark.is_empty()).then_some(mark)));
+        }
+        map
+    }
+
+    pub(super) fn add(kind: &str, title: &str, color: &str, mark: &str) -> Act {
+        let mut map = Self::fields(None, title, color, mark);
+        map.insert("kind".into(), json!(kind));
+        Act::new("container.add", map.into())
+    }
+
+    pub(super) fn edit(&self, id: &str, title: &str, color: &str, mark: &str) -> Option<Act> {
+        let mut map = Self::fields(Some(self), title, color, mark);
+        if map.is_empty() {
             return None;
         }
-        let mut input = json!({"id":id,"expected_rev":self.revision});
-        if self.title != title {
-            input["title"] = json!(title);
-        }
-        if self.color != color {
-            input["color"] = json!(color);
-        }
-        if self.icon != icon {
-            input["icon"] = json!((!icon.is_empty()).then_some(icon));
-        }
-        Some(Act::new("container.edit", input))
+        map.insert("id".into(), json!(id));
+        map.insert("expected_rev".into(), json!(self.revision));
+        Some(Act::new("container.edit", map.into()))
     }
 }
 
