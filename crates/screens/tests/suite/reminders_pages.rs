@@ -1480,3 +1480,66 @@ fn the_first_timed_due_shows_the_default_lead_and_going_back_to_a_day_stays_sile
         );
     }
 }
+
+#[test]
+fn lists_and_calendars_save_and_undo_the_name_and_style_in_one_step() {
+    use centraid_domain::apps::{calendar::CALENDAR_BY_ID, reminders::LIST_BY_ID};
+    use wire::room_change::Value::Option as Pick;
+    for (root, kind) in [("reminders", "task_list"), ("calendar", "calendar")] {
+        let dir = tempfile::tempdir().expect("dir");
+        let h = phone(dir.path(), "container-save");
+        let id = command(
+            &h,
+            "container.add",
+            json!({"kind":kind,"title":"Family","color":"petrol","icon":"Home"}),
+            "container",
+        )["id"]
+            .as_str()
+            .expect("an id")
+            .to_owned();
+        let values = || {
+            let args = Args::new().text("id", &id);
+            if kind == "task_list" {
+                let row = read(&h, &LIST_BY_ID, &args).remove(0);
+                (row.title, row.color, row.icon)
+            } else {
+                let row = read(&h, &CALENDAR_BY_ID, &args).remove(0);
+                (row.title, row.color, row.icon)
+            }
+        };
+        let editor = if kind == "task_list" {
+            format!("reminders/list/{id}/style")
+        } else {
+            format!("calendar/calendar/{id}/edit")
+        };
+        let before = values();
+        open(&h, root);
+        let form = push(&h, &editor);
+        let form = last(send(&h, &form, text_change("field/title", 1, "Trips")));
+        let form = edit_choice(&h, &form, "field/color/choice", 2, Pick("blue".into()));
+        let form = edit_choice(&h, &form, "field/glyph/choice", 3, Pick("Star".into()));
+        let saved = last(send(&h, &form, tap("form/save")));
+        assert_eq!(status(&saved).action_selector_id, "status/undo");
+        assert_eq!(
+            values(),
+            ("Trips".into(), Some("blue".into()), Some("Star".into()))
+        );
+        let undone = last(send(&h, &saved, tap("status/undo")));
+        assert!(!status(&undone).refused);
+        assert_eq!(values(), before);
+        let form = push(&h, &editor);
+        let form = last(send(&h, &form, text_change("field/title", 1, "Stale")));
+        command(
+            &h,
+            "container.edit",
+            json!({"id":id,"color":"indigo"}),
+            "concurrent",
+        );
+        let refused = last(send(&h, &form, tap("form/save")));
+        assert!(status(&refused).refused);
+        assert_eq!(
+            values(),
+            ("Family".into(), Some("indigo".into()), Some("Home".into()))
+        );
+    }
+}
