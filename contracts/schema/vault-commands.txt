@@ -12,8 +12,7 @@ category.delete
 checkpoint.add
 concept.merge
 container.add
-container.move
-container.style
+container.edit
 cycle_day.add
 cycle_day.edit
 derivative.drop

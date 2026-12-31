@@ -124,6 +124,7 @@ impl TaskDetail {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskListRow {
     pub id: String,
+    pub revision: i64,
     pub title: String,
     pub color: Option<String>,
     pub icon: Option<String>,
@@ -265,6 +266,7 @@ impl TaskListRow {
             title: row.get("title")?,
             color: row.get("color")?,
             icon: row.get("icon")?,
+            revision: row.get("edit_version")?,
         })
     }
 }
@@ -724,7 +726,7 @@ pub const LISTS: Read<TaskListRow> = read(
     ReadDecl {
         name: "reminders.lists",
         shape: Shape::PagedList,
-        sql: "SELECT c.id, e.title, c.color, c.icon \
+        sql: "SELECT c.id, e.title, e.edit_version, c.color, c.icon \
               FROM grouping c INDEXED BY grouping_by_kind JOIN entity e ON e.id = c.id \
               WHERE c.kind = 'task_list' AND e.deleted_at IS NULL AND c.id > :a \
               ORDER BY c.id ASC LIMIT :n",
@@ -748,7 +750,7 @@ pub const LISTS_OPEN: Read<TaskListOpen> = read(
     ReadDecl {
         name: "reminders.lists_open",
         shape: Shape::PagedList,
-        sql: "SELECT c.id, e.title, c.color, c.icon, \
+        sql: "SELECT c.id, e.title, e.edit_version, c.color, c.icon, \
                 (SELECT count(*) FROM entity h INDEXED BY entity_by_home \
                    CROSS JOIN task t ON t.id = h.id \
                   WHERE h.parent_id = c.id AND h.kind = 'task' AND h.deleted_at IS NULL \
@@ -781,7 +783,7 @@ pub const LIST_BY_ID: Read<TaskListRow> = read(
         name: "reminders.list_by_id",
         shape: Shape::ByKey,
         sql: "SELECT entity.id AS id, entity.title AS title, grouping.color AS color, \
-                grouping.icon AS icon \
+                grouping.icon AS icon, entity.edit_version \
               FROM entity CROSS JOIN grouping INDEXED BY sqlite_autoindex_grouping_1 \
                 ON grouping.id = entity.id \
               WHERE entity.id = :id AND entity.kind = 'task_list' AND entity.deleted_at IS NULL",

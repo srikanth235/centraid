@@ -2612,7 +2612,7 @@ struct ListStyleForm {
     editing: Option<String>,
     color: String,
     mark: String,
-    saved: Option<(String, String, String)>,
+    saved: Option<super::naming::ContainerEdit>,
     error: Option<String>,
     loaded: bool,
     drafted: bool,
@@ -2657,9 +2657,7 @@ impl ListStyleForm {
     fn dirty(&self, fields: &super::field::Fields) -> bool {
         let typed = fields.value("title").unwrap_or("").trim().to_owned();
         match &self.saved {
-            Some((title, color, icon)) => {
-                typed != *title || self.color != *color || self.mark != *icon
-            }
+            Some(saved) => saved.changed(&typed, &self.color, &self.mark),
             None => self.drafted || !typed.is_empty(),
         }
     }
@@ -2677,7 +2675,12 @@ impl ListStyleForm {
             self.color =
                 centraid_design::list_color_key(&list.id, list.color.as_deref()).to_owned();
             self.mark = list.icon.unwrap_or_default();
-            self.saved = Some((list.title, self.color.clone(), self.mark.clone()));
+            self.saved = Some(super::naming::ContainerEdit::new(
+                list.title,
+                &self.color,
+                &self.mark,
+                list.revision,
+            ));
         } else if let Some(key) = list_draft_key(b.door)
             && let Some(raw) = b.door.device_get(&key)
             && let Ok(parsed) = serde_json::from_str::<Value>(&raw)
@@ -2836,49 +2839,26 @@ impl RoomScreen for ListStyleForm {
                     return Outcome::default();
                 }
                 self.error = None;
-                let icon = (!self.mark.is_empty()).then(|| self.mark.clone());
-                let acts = match (&self.editing, &self.saved) {
-                    (Some(id), Some((was_title, was_color, was_mark))) => {
-                        let mut acts = Vec::new();
-                        if title != *was_title {
-                            acts.push(Act::new(
-                                "entity.retitle",
-                                json!({ "id": id, "title": title }),
-                            ));
-                        }
-                        if self.color != *was_color || self.mark != *was_mark {
-                            let mut map = Map::new();
-                            map.insert("id".to_owned(), json!(id));
-                            map.insert("color".to_owned(), json!(self.color));
-                            map.insert("icon".to_owned(), json!(icon));
-                            acts.push(Act::new("container.style", Value::Object(map)));
-                        }
-                        acts
-                    }
-                    _ => {
-                        let mut map = Map::new();
-                        map.insert("kind".to_owned(), json!("task_list"));
-                        map.insert("title".to_owned(), json!(title));
-                        map.insert("color".to_owned(), json!(self.color));
-                        map.insert("icon".to_owned(), json!(icon));
-                        vec![Act::new("container.add", Value::Object(map))]
-                    }
+                let act = if let Some(id) = &self.editing {
+                    let Some(saved) = &self.saved else {
+                        return Outcome::refuse(&shared::read_failed(EN));
+                    };
+                    let Some(act) = saved.edit(id, &title, &self.color, &self.mark) else {
+                        return Outcome::pop();
+                    };
+                    act
+                } else {
+                    Act::new(
+                        "container.add",
+                        json!({"kind":"task_list","title":title,"color":self.color,
+                        "icon":(!self.mark.is_empty()).then_some(&self.mark)}),
+                    )
                 };
-                let mut last = None;
-                let mut sentence = None;
-                for act in &acts {
-                    match e.door.act(act) {
-                        Ok(done) => {
-                            sentence.get_or_insert_with(|| done.sentence.clone());
-                            last = Some(done);
-                        }
-                        Err(refused) => return Outcome::refuse(&refused.0),
-                    }
-                }
+                let done = match e.door.act(&act) {
+                    Ok(done) => done,
+                    Err(refused) => return Outcome::refuse(&refused.0),
+                };
                 self.clear_draft(e.door);
-                let Some(done) = last else {
-                    return Outcome::pop();
-                };
                 if self.choosing
                     && let Some(id) = done
                         .output
@@ -2890,7 +2870,7 @@ impl RoomScreen for ListStyleForm {
                 Outcome {
                     nav: super::screen::Nav::Pop,
                     status: Some(super::screen::Status {
-                        sentence: sentence.unwrap_or(done.sentence),
+                        sentence: done.sentence,
                         undo: done.undo,
                         refused: false,
                         seq: 0,

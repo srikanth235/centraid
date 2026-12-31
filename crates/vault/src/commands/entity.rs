@@ -1142,7 +1142,7 @@ const fn is_told_by_name(kind: Kind) -> bool {
 }
 
 /// The refusal when another live item of `kind` in the same home is called `title`, whatever its
-/// case. `own` is the item being renamed; `parent` the home of one being made.
+/// case. Omit the parent to check the existing home. An explicit null checks the root.
 ///
 /// # Errors
 /// SQLite's refusal.
@@ -1151,21 +1151,21 @@ pub(crate) fn name_refusal(
     kind: Kind,
     title: &str,
     own: Option<&str>,
-    parent: Option<&str>,
+    parent: Option<Option<&str>>,
 ) -> Result<Option<String>> {
     if !is_told_by_name(kind) {
         return Ok(None);
     }
     let own = crate::id::parse_opt_id_bytes(own)?;
-    let parent = crate::id::parse_opt_id_bytes(parent)?;
+    let destination = crate::id::parse_opt_id_bytes(parent.flatten())?;
     let other: Option<String> = connection
         .query_row(
             "SELECT title FROM entity INDEXED BY entity_by_title_nocase
               WHERE kind = ?1 AND title = ?2 COLLATE NOCASE AND deleted_at IS NULL
                 AND id IS NOT ?3
-                AND parent_id IS COALESCE((SELECT parent_id FROM entity WHERE id = ?3), ?4)
+                AND parent_id IS CASE WHEN ?4 THEN ?5 ELSE (SELECT parent_id FROM entity WHERE id = ?3) END
               LIMIT 1",
-            rusqlite::params![kind.as_str(), title.trim(), own, parent],
+            rusqlite::params![kind.as_str(), title.trim(), own, parent.is_some(), destination],
             |row| row.get(0),
         )
         .optional()?;

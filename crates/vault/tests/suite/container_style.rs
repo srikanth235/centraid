@@ -64,7 +64,7 @@ fn a_list_is_made_renamed_and_styled() {
         "House"
     );
     w.ok(
-        "container.style",
+        "container.edit",
         json!({ "id": list, "color": "orchid", "icon": "Heart" }),
     );
     assert_eq!(
@@ -72,12 +72,12 @@ fn a_list_is_made_renamed_and_styled() {
         (Some("orchid".to_owned()), Some("Heart".to_owned()))
     );
     // A key that is absent is left alone; null clears.
-    w.ok("container.style", json!({ "id": list, "color": "blue" }));
+    w.ok("container.edit", json!({ "id": list, "color": "blue" }));
     assert_eq!(
         style_of(&w, &list),
         (Some("blue".to_owned()), Some("Heart".to_owned()))
     );
-    w.ok("container.style", json!({ "id": list, "icon": null }));
+    w.ok("container.edit", json!({ "id": list, "icon": null }));
     assert_eq!(style_of(&w, &list), (Some("blue".to_owned()), None));
     // The plain `list` kind wears the same.
     let plain = id(
@@ -106,7 +106,7 @@ fn a_calendar_is_made_renamed_and_styled() {
         "Household"
     );
     w.ok(
-        "container.style",
+        "container.edit",
         json!({ "id": cal, "color": "indigo", "icon": "Calendar" }),
     );
     assert_eq!(
@@ -145,27 +145,24 @@ fn a_colour_an_icon_or_a_kind_that_is_not_the_palettes_is_refused_with_a_sentenc
     );
     for target in [&list, &cal] {
         let sentence = w.refused(
-            "container.style",
+            "container.edit",
             json!({ "id": target, "color": "#FF0000" }),
         );
         assert!(
             sentence.contains("not one of the list colours"),
             "{sentence}"
         );
-        let sentence = w.refused("container.style", json!({ "id": target, "icon": "Trash" }));
+        let sentence = w.refused("container.edit", json!({ "id": target, "icon": "Trash" }));
         assert!(
             sentence.contains("not an icon a list can wear"),
             "{sentence}"
         );
         assert!(
-            w.refused("container.style", json!({ "id": target }))
+            w.refused("container.edit", json!({ "id": target }))
                 .contains("say a colour or an icon")
         );
     }
-    let sentence = w.refused(
-        "container.style",
-        json!({ "id": notebook, "color": "blue" }),
-    );
+    let sentence = w.refused("container.edit", json!({ "id": notebook, "color": "blue" }));
     assert!(
         sentence.contains("notebook wears no colour or icon"),
         "{sentence}"
@@ -193,11 +190,114 @@ fn a_colour_an_icon_or_a_kind_that_is_not_the_palettes_is_refused_with_a_sentenc
     assert!(sentence.contains("does not wear an icon"), "{sentence}");
     assert!(
         !w.refused(
-            "container.style",
+            "container.edit",
             json!({ "id": "missing", "color": "blue" })
         )
         .is_empty()
     );
     // Nothing the refusals touched changed.
     assert_eq!(style_of(&w, &list), (None, None));
+}
+
+#[test]
+fn title_style_and_position_save_together_and_undo_in_one_step() {
+    let w = World::new("container-edit");
+    let list = id(
+        &w,
+        "container.add",
+        json!({"kind":"task_list","title":"Home","color":"petrol","icon":"Home","position":9}),
+    );
+    let held = || {
+        w.one::<String>("SELECT json_array(e.title,g.color,g.icon,g.position) FROM entity e JOIN grouping g ON g.id=e.id WHERE e.id=?1",&[&list])
+    };
+    let revision = || w.one::<i64>("SELECT edit_version FROM entity WHERE id=?1", &[&list]);
+    let before = held();
+    let rev = revision();
+    w.refused(
+        "container.edit",
+        json!({"id":list,"title":"New","color":"bad","expected_rev":rev}),
+    );
+    assert_eq!(held(), before);
+    let done=w.ok("container.edit",json!({"id":list,"title":"New","icon":null,"color":"blue","position":3.5,"expected_rev":rev}));
+    assert_eq!(done["rev"], revision());
+    assert_eq!(held(), r#"["New","blue",null,3.5]"#);
+    w.refused(
+        "container.edit",
+        json!({"id":list,"color":"indigo","expected_rev":rev}),
+    );
+    assert_eq!(held(), r#"["New","blue",null,3.5]"#);
+    w.ok("history.undo", json!({"id":list}));
+    assert_eq!(held(), before);
+    w.ok("entity.trash", json!({"id":list}));
+    w.refused("container.edit", json!({"id":list,"color":"blue"}));
+}
+
+#[test]
+fn container_edits_validate_the_final_name_and_home_and_preserve_omitted_fields() {
+    let w = World::new("container-homes");
+    let make = |title: &str, parent: Option<&str>, position: f64| {
+        id(
+            &w,
+            "container.add",
+            json!({"kind":"notebook","title":title,"parent_id":parent,"position":position}),
+        )
+    };
+    let a = make("A", None, 1.);
+    let b = make("B", None, 2.);
+    let inner = make("Trip", Some(&a), 3.);
+    make("Trip", Some(&b), 10.);
+    make("Other", Some(&a), 5.);
+    let home = || {
+        w.one::<bool>(
+            "SELECT parent_id IS ?2 FROM entity WHERE id=?1",
+            &[&inner, &a],
+        )
+    };
+    let pos = || w.one::<f64>("SELECT position FROM grouping WHERE id=?1", &[&inner]);
+    w.ok("container.edit", json!({"id":inner,"position":2.5}));
+    assert!(home());
+    assert_eq!(pos(), 2.5);
+    w.ok("container.edit", json!({"id":inner,"parent_id":a}));
+    assert_eq!(pos(), 2.5);
+    w.refused("container.edit", json!({"id":inner,"parent_id":b}));
+    w.refused("container.edit", json!({"id":inner,"title":"other"}));
+    w.refused(
+        "container.edit",
+        json!({"id":inner,"parent_id":null,"title":"a"}),
+    );
+    w.refused(
+        "container.edit",
+        json!({"id":inner,"title":"Renamed","parent_id":b,"icon":null}),
+    );
+    w.refused(
+        "container.edit",
+        json!({"id":a,"parent_id":inner,"title":"Cycle"}),
+    );
+    assert!(home());
+    assert_eq!(pos(), 2.5);
+    w.ok(
+        "container.edit",
+        json!({"id":inner,"title":"Other","parent_id":b}),
+    );
+    assert_eq!(pos(), 11.);
+    assert!(w.one::<bool>(
+        "SELECT parent_id IS ?2 FROM entity WHERE id=?1",
+        &[&inner, &b]
+    ));
+    w.ok("history.undo", json!({"id":inner}));
+    assert!(home());
+    assert_eq!(pos(), 2.5);
+    assert_eq!(
+        w.one::<String>("SELECT title FROM entity WHERE id=?1", &[&inner]),
+        "Trip"
+    );
+    w.ok("container.edit", json!({"id":inner,"position":null}));
+    assert_eq!(pos(), 6.);
+    assert!(home());
+    w.ok("container.edit", json!({"id":inner,"parent_id":null}));
+    assert!(w.one::<bool>(
+        "SELECT parent_id IS NULL FROM entity WHERE id=?1",
+        &[&inner]
+    ));
+    assert_eq!(pos(), 3.);
 }

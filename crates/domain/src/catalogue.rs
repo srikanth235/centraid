@@ -622,35 +622,19 @@ pub const ACTIONS: &[ActionDecl] = &[
     act(
         InApp,
         "container",
-        "move",
-        "container.move",
+        "edit",
+        "container.edit",
         &[
+            opt("color", Ty::NullableText),
+            opt("expected_rev", Ty::Int),
+            opt("icon", Ty::NullableText),
             req("id", Ty::Text),
             opt("parent_id", Ty::NullableText),
             opt("position", Ty::Num),
+            opt("title", Ty::Text),
         ],
     )
-    .say_q(
-        "edit",
-        &["folder", "notebook", "album", "task_list"],
-        "position",
-    ),
-    act(
-        InApp,
-        "container",
-        "style",
-        "container.style",
-        &[
-            opt("color", Ty::NullableText),
-            opt("icon", Ty::NullableText),
-            req("id", Ty::Text),
-        ],
-    )
-    .say_q(
-        "edit",
-        &["folder", "notebook", "album", "task_list"],
-        "color",
-    ),
+    .say("edit", &["folder", "notebook", "album", "task_list"]),
     act(
         Write,
         "album",

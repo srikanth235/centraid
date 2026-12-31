@@ -16,6 +16,45 @@ use crate::strings::{Locale::En as EN, fill, naming as words, shared};
 const MAX_NAME_CHARS: usize = 200;
 const NAME: &str = "name";
 
+pub(super) struct ContainerEdit {
+    title: String,
+    color: String,
+    icon: String,
+    revision: i64,
+}
+
+impl ContainerEdit {
+    pub(super) fn new(title: String, color: &str, icon: &str, revision: i64) -> Self {
+        Self {
+            title,
+            color: color.to_owned(),
+            icon: icon.to_owned(),
+            revision,
+        }
+    }
+
+    pub(super) fn changed(&self, title: &str, color: &str, icon: &str) -> bool {
+        self.title != title || self.color != color || self.icon != icon
+    }
+
+    pub(super) fn edit(&self, id: &str, title: &str, color: &str, icon: &str) -> Option<Act> {
+        if !self.changed(title, color, icon) {
+            return None;
+        }
+        let mut input = json!({"id":id,"expected_rev":self.revision});
+        if self.title != title {
+            input["title"] = json!(title);
+        }
+        if self.color != color {
+            input["color"] = json!(color);
+        }
+        if self.icon != icon {
+            input["icon"] = json!((!icon.is_empty()).then_some(icon));
+        }
+        Some(Act::new("container.edit", input))
+    }
+}
+
 /// The live item of `kind` called `typed` where `own` sits (or at the top, for a new one).
 pub fn taken(
     b: &mut Build<'_>,

@@ -492,6 +492,7 @@ mod tests {
             "budget.set_carry",
             "photo.set_place",
             "entity.retitle",
+            "container.edit",
             "container.move",
             "container.style",
             "alert.snooze",

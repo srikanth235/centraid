@@ -2688,7 +2688,7 @@ struct NewCalendarForm {
     editing: Option<String>,
     /// The phone's calendar this one reads, which only stopping that follow can remove.
     followed: bool,
-    saved: Option<(String, String, String)>,
+    saved: Option<super::naming::ContainerEdit>,
 }
 
 fn calendar_draft_key(door: &dyn Door) -> Option<String> {
@@ -2788,7 +2788,12 @@ impl RoomScreen for NewCalendarForm {
             self.color = calendar_hue_key(&calendar.id, calendar.color.as_deref());
             self.mark = calendar.icon.unwrap_or_default();
             self.followed = followed;
-            self.saved = Some((calendar.title, self.color.clone(), self.mark.clone()));
+            self.saved = Some(super::naming::ContainerEdit::new(
+                calendar.title,
+                &self.color,
+                &self.mark,
+                calendar.revision,
+            ));
             self.loaded_draft = true;
         }
         if !self.loaded_draft {
@@ -2855,9 +2860,7 @@ impl RoomScreen for NewCalendarForm {
         );
         let typed = b.ui.fields.value("title").unwrap_or("").trim().to_owned();
         let dirty = match &self.saved {
-            Some((title, color, mark)) => {
-                typed != *title || self.color != *color || self.mark != *mark
-            }
+            Some(saved) => saved.changed(&typed, &self.color, &self.mark),
             None => !typed.is_empty(),
         };
         let save_label = shared::kit_save(EN);
@@ -2934,16 +2937,21 @@ impl RoomScreen for NewCalendarForm {
                     return Outcome::default();
                 }
                 self.error = None;
-                let icon = (!self.mark.is_empty()).then(|| self.mark.clone());
-                if let (Some(id), Some(saved)) = (&self.editing, &self.saved) {
-                    return save_calendar(e, id, (&title, &self.color, &self.mark), saved);
-                }
-                let mut map = Map::new();
-                map.insert("kind".to_owned(), json!("calendar"));
-                map.insert("title".to_owned(), json!(title));
-                map.insert("color".to_owned(), json!(self.color));
-                map.insert("icon".to_owned(), json!(icon));
-                let act = Act::new("container.add", Value::Object(map));
+                let act = if let Some(id) = &self.editing {
+                    let Some(saved) = &self.saved else {
+                        return Outcome::refuse(&shared::read_failed(EN));
+                    };
+                    let Some(act) = saved.edit(id, &title, &self.color, &self.mark) else {
+                        return Outcome::pop();
+                    };
+                    act
+                } else {
+                    Act::new(
+                        "container.add",
+                        json!({"kind":"calendar","title":title,"color":self.color,
+                        "icon":(!self.mark.is_empty()).then_some(&self.mark)}),
+                    )
+                };
                 match e.door.act(&act) {
                     Ok(done) => {
                         self.clear_draft(e.door);
@@ -2964,48 +2972,6 @@ impl RoomScreen for NewCalendarForm {
             }
             _ => Outcome::default(),
         }
-    }
-}
-
-fn save_calendar(
-    e: &mut Event<'_>,
-    id: &str,
-    (title, color, mark): (&str, &str, &str),
-    (was_title, was_color, was_mark): &(String, String, String),
-) -> Outcome {
-    let mut acts = Vec::new();
-    if title != was_title {
-        acts.push(Act::new(
-            "entity.retitle",
-            json!({ "id": id, "title": title }),
-        ));
-    }
-    if color != was_color || mark != was_mark {
-        let mut map = Map::new();
-        map.insert("id".to_owned(), json!(id));
-        map.insert("color".to_owned(), json!(color));
-        map.insert("icon".to_owned(), json!((!mark.is_empty()).then_some(mark)));
-        acts.push(Act::new("container.style", Value::Object(map)));
-    }
-    let mut last = None;
-    for act in &acts {
-        match e.door.act(act) {
-            Ok(done) => last = Some(done),
-            Err(refused) => return Outcome::refuse(&refused.0),
-        }
-    }
-    match last {
-        Some(done) => Outcome {
-            nav: super::screen::Nav::Pop,
-            status: Some(super::screen::Status {
-                sentence: done.sentence,
-                undo: done.undo,
-                refused: false,
-                seq: 0,
-            }),
-            ..Outcome::default()
-        },
-        None => Outcome::pop(),
     }
 }
 

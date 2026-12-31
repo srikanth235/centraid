@@ -1,4 +1,4 @@
-//! `container.add`, `container.style` and `container.move`: notebooks, folders, albums, lists,
+//! `container.add` and `container.edit`: notebooks, folders, albums, lists,
 //! task lists and calendars.
 //!
 //! One table hosts all six and the item's own noun is its kind. A container's home is the one
@@ -7,11 +7,11 @@
 //! ([`home_refusal`]); the database refuses the same rows.
 //!
 //! A list (a task list, or a list) and a calendar wear a colour of the eight-colour list palette and
-//! an icon of a short curated set, both by key; `container.style` sets or clears them and
+//! an icon of a short curated set, both by key; `container.edit` sets or clears them and
 //! `container.add` takes them at birth. A followed calendar's colour is a key of the palette
 //! too (the party wheel) and is read, never refused, wherever it was stored.
 
-use crate::commands::entity::{home_refusal, lookup_live, move_home, name_refusal};
+use crate::commands::entity::{self, home_refusal, lookup_live, move_home, name_refusal};
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency};
 use crate::error::{Result, VaultError};
 use crate::model::Kind;
@@ -116,7 +116,7 @@ fn pre_create(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         kind,
         ctx.required_str("title")?,
         None,
-        ctx.optional_str("parent_id"),
+        Some(ctx.optional_str("parent_id")),
     )? {
         return Ok(Some(sentence));
     }
@@ -165,56 +165,7 @@ fn create(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     Ok(serde_json::json!({ "id": id }))
 }
 
-fn pre_style(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
-    let found = match lookup_live(ctx.connection(), ctx.required_str("id")?)? {
-        Ok(found) => found,
-        Err(sentence) => return Ok(Some(sentence)),
-    };
-    if !is_styled(found.kind) {
-        return Ok(Some(format!(
-            "a {} wears no colour or icon of its own",
-            found.kind.noun()
-        )));
-    }
-    if ctx.input.get("color").is_none() && ctx.input.get("icon").is_none() {
-        return Ok(Some(
-            "say a colour or an icon to set, or null to clear".to_owned(),
-        ));
-    }
-    Ok(style_refusal(&ctx.input, found.kind))
-}
-
-#[derive(serde::Deserialize)]
-struct StyleContainerInput {
-    id: String,
-    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
-    color: Option<Option<String>>,
-    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
-    icon: Option<Option<String>>,
-}
-
-/// `container.style`: a list's or a calendar's colour and icon. A key that is present is set
-/// (`null` clears it) and one that is absent is left alone.
-fn style(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
-    let input: StyleContainerInput = ctx.parse_input()?;
-    let id_bytes = crate::id::parse_id_bytes(&input.id)?;
-    if let Some(color) = input.color {
-        ctx.connection().execute(
-            "UPDATE grouping SET color = ?2 WHERE id = ?1",
-            rusqlite::params![id_bytes, color],
-        )?;
-    }
-    if let Some(icon) = input.icon {
-        ctx.connection().execute(
-            "UPDATE grouping SET icon = ?2 WHERE id = ?1",
-            rusqlite::params![id_bytes, icon],
-        )?;
-    }
-    ctx.touch(&input.id)?;
-    Ok(serde_json::json!({ "id": input.id }))
-}
-
-fn pre_move(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let found = match lookup_live(ctx.connection(), ctx.required_str("id")?)? {
         Ok(found) => found,
         Err(sentence) => return Ok(Some(sentence)),
@@ -222,32 +173,98 @@ fn pre_move(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if !found.kind.is_container() {
         return Ok(Some(format!("a {} is not a container", found.kind.noun())));
     }
-    parent_refusal(ctx, found.kind, Some(&found.id))
+    let style = ctx.input.get("color").is_some() || ctx.input.get("icon").is_some();
+    let title = ctx.optional_str("title").map(str::trim);
+    let parent = ctx.input.get("parent_id").map(serde_json::Value::as_str);
+    if !style && title.is_none() && parent.is_none() && ctx.input.get("position").is_none() {
+        return Ok(Some(
+            "Choose a name or a position, or say a colour or an icon to set, or null to clear."
+                .into(),
+        ));
+    }
+    if style {
+        if !is_styled(found.kind) {
+            return Ok(Some(format!(
+                "a {} wears no colour or icon of its own",
+                found.kind.noun()
+            )));
+        }
+        if let Some(sentence) = style_refusal(&ctx.input, found.kind) {
+            return Ok(Some(sentence));
+        }
+    }
+    if title == Some("") {
+        return Ok(Some(format!("Enter a name for the {}.", found.kind.noun())));
+    }
+    if let Some(home) = parent
+        && let Some(sentence) = home_refusal(ctx.connection(), found.kind, Some(&found.id), home)?
+    {
+        return Ok(Some(sentence));
+    }
+    if title.is_some() || parent.is_some() {
+        return name_refusal(
+            ctx.connection(),
+            found.kind,
+            title.unwrap_or(&found.title),
+            Some(&found.id),
+            parent,
+        );
+    }
+    Ok(None)
 }
 
 #[derive(serde::Deserialize)]
-struct MoveContainerInput {
+struct EditContainerInput {
     id: String,
-    parent_id: Option<String>,
-    position: Option<f64>,
+    title: Option<String>,
+    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
+    parent_id: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
+    position: Option<Option<f64>>,
+    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
+    color: Option<Option<String>>,
+    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
+    icon: Option<Option<String>>,
 }
 
-fn move_container(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
-    let input: MoveContainerInput = ctx.parse_input()?;
-    // The home is the one path every row moves by; a container also has its place among its
-    // siblings.
-    move_home(ctx, &input.id, input.parent_id.as_deref())?;
-    let id_bytes = crate::id::parse_id_bytes(&input.id)?;
-    let parent_bytes = crate::id::parse_opt_id_bytes(input.parent_id.as_deref())?;
-    ctx.connection().execute(
-        "UPDATE grouping SET position = COALESCE(?2,
+fn edit(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
+    let input: EditContainerInput = ctx.parse_input()?;
+    let id = crate::id::parse_id_bytes(&input.id)?;
+    let moved = if let Some(parent) = input.parent_id {
+        move_home(ctx, &input.id, parent.as_deref())?
+    } else {
+        false
+    };
+    if let Some(title) = &input.title {
+        entity::rename(ctx, &input.id, title.trim())?;
+    }
+    if moved || input.position.is_some() || input.color.is_some() || input.icon.is_some() {
+        ctx.connection().execute(
+            "UPDATE grouping SET
+              color = CASE WHEN ?2 THEN ?3 ELSE color END,
+              icon = CASE WHEN ?4 THEN ?5 ELSE icon END,
+              position = CASE WHEN ?6 THEN COALESCE(?7,
                   (SELECT COALESCE(MAX(c.position), 0) + 1 FROM grouping c
                      JOIN entity e ON e.id = c.id
-                    WHERE c.kind = grouping.kind AND e.parent_id IS ?3 AND c.id <> ?1))
-          WHERE id = ?1",
-        rusqlite::params![id_bytes, input.position, parent_bytes],
-    )?;
-    Ok(serde_json::json!({ "id": input.id }))
+                    WHERE c.kind = grouping.kind AND c.id <> ?1
+                      AND e.parent_id IS (SELECT parent_id FROM entity WHERE id = ?1)))
+                ELSE position END
+              WHERE id = ?1",
+            rusqlite::params![
+                id,
+                input.color.is_some(),
+                input.color.flatten(),
+                input.icon.is_some(),
+                input.icon.flatten(),
+                moved || input.position.is_some(),
+                input.position.flatten()
+            ],
+        )?;
+        if !moved {
+            ctx.touch(&input.id)?;
+        }
+    }
+    entity::with_rev(ctx, &input.id, serde_json::json!({ "id": input.id }))
 }
 
 #[must_use]
@@ -283,7 +300,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
             create,
         ),
         CommandDefinition::plain(
-            "container.style",
+            "container.edit",
             "container",
             r#"{
               "type": "object",
@@ -291,36 +308,24 @@ pub fn definitions() -> Vec<CommandDefinition> {
               "additionalProperties": false,
               "properties": {
                 "id": { "type": "string", "minLength": 1 },
+                "expected_rev": { "type": "integer", "minimum": 0 },
+                "title": { "type": "string", "maxLength": 1000 },
                 "color": { "type": ["string", "null"] },
-                "icon": { "type": ["string", "null"] }
-              }
-            }"#,
-            Idempotency::Idempotent,
-            &[CommandCondition {
-                predicate: "container_wears_a_colour_and_the_style_is_the_palettes",
-                check: pre_style,
-            }],
-            style,
-        ),
-        CommandDefinition::plain(
-            "container.move",
-            "container",
-            r#"{
-              "type": "object",
-              "required": ["id"],
-              "additionalProperties": false,
-              "properties": {
-                "id": { "type": "string", "minLength": 1 },
+                "icon": { "type": ["string", "null"] },
                 "parent_id": { "type": ["string", "null"] },
                 "position": { "type": ["number", "null"] }
               }
             }"#,
             Idempotency::Idempotent,
-            &[CommandCondition {
-                predicate: "container_can_go_there",
-                check: pre_move,
-            }],
-            move_container,
+            &[
+                entity::STALE_GUARD[0],
+                entity::STALE_GUARD[1],
+                CommandCondition {
+                    predicate: "container_accepts_the_name_home_and_style",
+                    check: pre_edit,
+                },
+            ],
+            edit,
         ),
     ]
 }

@@ -299,6 +299,7 @@ pub fn person_date_counts_for_year(rows: Vec<PersonDateCount>, year: i32) -> Vec
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CalendarRow {
     pub id: String,
+    pub revision: i64,
     pub title: String,
     pub color: Option<String>,
     pub icon: Option<String>,
@@ -311,6 +312,7 @@ impl CalendarRow {
             title: row.get("title")?,
             color: row.get("color")?,
             icon: row.get("icon")?,
+            revision: row.get("edit_version")?,
         })
     }
 }
@@ -760,7 +762,7 @@ pub const CALENDARS: Read<CalendarRow> = read(
     ReadDecl {
         name: "calendar.calendars",
         shape: Shape::PagedList,
-        sql: "SELECT c.id, e.title, c.color, c.icon \
+        sql: "SELECT c.id, e.title, e.edit_version, c.color, c.icon \
               FROM grouping c INDEXED BY grouping_by_kind JOIN entity e ON e.id = c.id \
               WHERE c.kind = 'calendar' AND e.deleted_at IS NULL AND c.id > :after_id \
               ORDER BY c.id ASC LIMIT :n",
@@ -778,7 +780,7 @@ pub const CALENDAR_BY_ID: Read<CalendarRow> = read(
         name: "calendar.calendar_by_id",
         shape: Shape::ByKey,
         sql: "SELECT entity.id AS id, entity.title AS title, grouping.color AS color, \
-                grouping.icon AS icon \
+                grouping.icon AS icon, entity.edit_version \
               FROM entity CROSS JOIN grouping INDEXED BY sqlite_autoindex_grouping_1 \
                 ON grouping.id = entity.id \
               WHERE entity.id = :id AND entity.kind = 'calendar' AND entity.deleted_at IS NULL",

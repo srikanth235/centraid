@@ -46,8 +46,7 @@ transaction.reconsider_match,transaction,reconsider_match,,transaction.reconside
 transaction.export_csv,transaction,export_csv,,transaction.export_csv,one,,none,owner,in_app,handoff:owner_check
 transaction.export_json,transaction,export_json,,transaction.export_json,one,,none,owner,in_app,handoff:owner_check
 container.add,container,add,,container.add,one,home,pair:entity.trash,none,write,direct:create
-container.move,container,move,,container.move,one,,restore,none,in_app,direct:edit:position
-container.style,container,style,,container.style,one,,restore,none,in_app,direct:edit:color
+container.edit,container,edit,,container.edit,one,,restore,none,in_app,direct:edit
 album.set_cover,album,set_cover,,album.set_cover,one,,restore,none,write,direct:edit:cover
 entity.trash,entity,trash,,entity.trash,set,,pair:entity.restore,none,write,direct:delete
 entity.restore,entity,restore,,entity.restore,set,,pair:entity.trash,none,write,direct:restore

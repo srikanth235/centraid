@@ -52,8 +52,7 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
         "link.add_mention",
         "link.remove_mention",
         "container.add",
-        "container.style",
-        "container.move",
+        "container.edit",
         "blob.stage",
         "blob.collect",
         "derivative.write",
@@ -138,6 +137,8 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
         assert!(names.contains(&expected), "`{expected}` is not registered");
     }
     for retired in [
+        "container.style",
+        "container.move",
         "account.set_opening",
         "photo.set_place",
         "budget.set_carry",

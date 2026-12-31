@@ -410,7 +410,7 @@ fn moving_a_note_a_container_a_task_and_a_concept_is_one_command_and_one_path() 
     // A container is moved by its own command, which is the same path and also places it.
     let inner = w.container("notebook", "Inner", Some(&a));
     w.ok(
-        "container.move",
+        "container.edit",
         json!({"id": &inner, "parent_id": &b, "position": 7.5}),
     );
     assert_eq!(w.home(&inner), Some(b.clone()));
@@ -463,7 +463,7 @@ fn a_home_of_the_wrong_kind_a_loop_and_a_missing_home_are_refused_in_a_sentence(
             .contains("“Inner” can’t go inside itself.")
     );
     assert!(
-        w.refused("container.move", json!({"id": &book, "parent_id": &book}))
+        w.refused("container.edit", json!({"id": &book, "parent_id": &book}))
             .contains("“Book” can’t go inside itself.")
     );
     // A kind that may not sit at the top needs a home: an event a calendar.
