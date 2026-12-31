@@ -167,7 +167,7 @@ impl Seeder {
         if !matches!(name, "locker.add_item" | "locker.edit_item") {
             return Ok(input);
         }
-        let item_id = input["item_id"].as_str().unwrap_or_default().to_owned();
+        let item_id = input["id"].as_str().unwrap_or_default().to_owned();
         let item_type = input["type"].as_str().unwrap_or("login").to_owned();
         let Some(fields) = input.get_mut("fields").and_then(Value::as_array_mut) else {
             return Ok(input);

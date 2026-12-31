@@ -188,7 +188,7 @@ fn a_category_merged_into_another_files_its_parts_budget_and_rules_under_the_oth
     );
     w.ok(
         "rule.add",
-        json!({ "match": "contains", "text": "grocer", "category_id": "category:food.groceries" }),
+        json!({ "match_mode": "contains", "match_text": "grocer", "category_id": "category:food.groceries" }),
     );
     w.ok(
         "concept.merge",

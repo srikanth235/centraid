@@ -307,12 +307,12 @@ fn a_locker_items_earlier_plain_text_is_found_as_an_earlier_version() {
     let lk = common::reg_uuid("locker_item", "lk");
     world.run(
         "locker.add_item",
-        json!({"item_id": lk, "type": "login", "title": "Bank",
+        json!({"id": lk, "type": "login", "title": "Bank",
                "fields": [{"field_key": "username", "value": "quokkaold"}]}),
     );
     world.run(
         "locker.set_field",
-        json!({"item_id": lk, "field_key": "username", "value": "quokkanew"}),
+        json!({"id": lk, "field_key": "username", "value": "quokkanew"}),
     );
     assert_eq!(
         flags(&world.ask(&["locker_item"], "quokkaold")),

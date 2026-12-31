@@ -342,7 +342,7 @@ pub fn keep_login(core: &Handle, title: &str) {
         .expect("sealed");
     core.command(
         "locker.add_item",
-        &serde_json::json!({ "item_id": id, "type": "login", "title": title, "fields": [
+        &serde_json::json!({ "id": id, "type": "login", "title": title, "fields": [
             { "field_key": "url", "value": "https://harbour-rail.example" },
             { "field_key": "username", "value": "alex" },
             { "field_key": "password", "value": value, "key_id": key_id },

@@ -58,7 +58,7 @@ fn every_app_trash_says_how_long_it_keeps_things() {
         (
             "locker",
             "locker.add_item",
-            json!({ "item_id": "018f0000-0000-7000-8000-000000000001", "title": "Router", "type": "login" }),
+            json!({ "id": "018f0000-0000-7000-8000-000000000001", "title": "Router", "type": "login" }),
         ),
         (
             "money",

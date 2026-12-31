@@ -97,7 +97,7 @@ impl Phone {
         common::command(
             &self.handle,
             "locker.add_item",
-            &json!({ "item_id": id, "type": "login", "title": title, "fields": fields }),
+            &json!({ "id": id, "type": "login", "title": title, "fields": fields }),
             &format!("add:{id}"),
         );
     }

@@ -249,10 +249,10 @@ fn every_locker_table_stamps_the_injected_clock() {
     let passkey = w.mint();
     w.ok(
         "locker.set_passkey",
-        json!({ "item_id": item, "passkey_id": passkey, "rp_id": "bank.example",
+        json!({ "id": item, "passkey_id": passkey, "rp_id": "bank.example",
                 "private_key": common::locker::seal(&w, &passkey, "k"), "key_id": key_id(&w) }),
     );
-    w.ok("locker.mark_used", json!({ "item_id": item }));
+    w.ok("locker.mark_used", json!({ "id": item }));
     w.ok("locker.mark_unlock_failed", json!({}));
     let day = w.vault().clock().now_text()[..10].to_owned();
     let iso =

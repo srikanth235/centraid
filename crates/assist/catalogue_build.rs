@@ -177,8 +177,15 @@ fn format_enum_with_cues(kind: &str, field_name: &str, values: &[String]) -> Opt
     Some(parts.join("|"))
 }
 
-fn infer_action_field(decl: &ActionDecl, field: &centraid_domain::action::Field) -> FieldCard {
-    let name = field.name;
+fn infer_action_field(
+    op: &str,
+    decl: &ActionDecl,
+    field: &centraid_domain::action::Field,
+) -> FieldCard {
+    let name = crate::manifest::v35_fields(op)
+        .iter()
+        .find_map(|&(spoken, input)| (input == field.name).then_some(spoken))
+        .unwrap_or(field.name);
     if decl.kind == "account" && name == "type" {
         let values = CHAT_KINDS
             .iter()
@@ -332,7 +339,7 @@ fn action_card_from_decl(decl: &ActionDecl, op: String) -> ActionCard {
                 && (f.required || !is_chat_hidden_field(f.name, has_id_slot))
         })
         .map(|f| {
-            let mut card = infer_action_field(decl, f);
+            let mut card = infer_action_field(&op, decl, f);
             if has_id_slot && has_ids_slot && card.name == "id" {
                 card.required = true;
             }

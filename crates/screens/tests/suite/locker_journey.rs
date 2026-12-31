@@ -557,7 +557,7 @@ fn a_card_expiry_is_worded_as_the_card_shows_it_and_can_be_reminded() {
         &handle,
         "locker.add_item",
         json!({
-            "item_id": ITEM,
+            "id": ITEM,
             "type": "card",
             "title": "Travel card",
             "fields": [{ "field_key": "expiry", "value": "2027-08" }]
@@ -619,7 +619,7 @@ fn expiry_alerts_name_what_is_due_soonest_first_and_a_tap_opens_it() {
         command(
             &handle,
             "locker.add_item",
-            json!({ "item_id": id, "type": "card", "title": title,
+            json!({ "id": id, "type": "card", "title": title,
                     "fields": [{ "field_key": "expiry", "value": expiry }] }),
             title,
         );
@@ -685,7 +685,7 @@ fn a_locker_search_that_finds_nothing_says_so() {
     command(
         &handle,
         "locker.add_item",
-        json!({ "item_id": ITEM, "type": "login", "title": "GitHub" }),
+        json!({ "id": ITEM, "type": "login", "title": "GitHub" }),
         "github",
     );
     let found = super::search_rows::searched(&handle, "locker", "gi");

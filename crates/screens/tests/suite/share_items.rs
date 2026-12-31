@@ -101,7 +101,7 @@ fn sharing_a_doc_after_cancel_sends_the_original_file_instead_of_the_indexed_tex
             "media_type": "application/pdf",
             "size": staged.byte_size,
             "blob": staged.content_hash,
-            "text": "Private OCR text"
+            "extracted_text": "Private OCR text"
         }),
         "doc",
     );

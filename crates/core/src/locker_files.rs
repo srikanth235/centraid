@@ -104,7 +104,7 @@ pub(crate) fn sealed(
         return Err(locked());
     }
     Ok(serde_json::json!({
-        "item_id": item_id,
+        "id": item_id,
         "field_id": field_id,
         "kind": "file",
         "label": crate::words::file_label(),
@@ -139,7 +139,7 @@ pub(crate) fn renamed(
         ..read_note(state, item_id, field_id, false)?
     };
     Ok(serde_json::json!({
-        "item_id": item_id,
+        "id": item_id,
         "field_id": field_id,
         "value": note_cell(state, field_id, &note)?,
         "key_id": key_id,

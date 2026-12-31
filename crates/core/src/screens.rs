@@ -1548,7 +1548,7 @@ impl crate::rooms::RoomCtx for HandleState {
         let outcome = HandleState::command(
             self,
             "locker.mark_used",
-            &serde_json::json!({ "item_id": item_id }),
+            &serde_json::json!({ "id": item_id }),
             &invoke_key,
         )?;
         if outcome.status != centraid_vault::CommandStatus::Executed {
@@ -2103,7 +2103,7 @@ impl HandleState {
             let outcome = HandleState::command(
                 self,
                 "locker.mark_used",
-                &serde_json::json!({ "item_id": item_id }),
+                &serde_json::json!({ "id": item_id }),
                 &invoke_key,
             )?;
             if outcome.status != centraid_vault::CommandStatus::Executed {

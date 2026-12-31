@@ -20,11 +20,7 @@ const DAY: &str = "2026-11-26";
 fn made(handle: &Handle, name: &str, input: Value) -> String {
     let key = format!("{name}-{input}");
     let made = command(handle, name, input, &key);
-    ["id", "item_id"]
-        .iter()
-        .find_map(|name| made[name].as_str())
-        .expect("an id")
-        .to_owned()
+    made["id"].as_str().expect("an id").to_owned()
 }
 
 /// One item of every kind a link may end at, all dated on one day where the kind has a date.

@@ -438,9 +438,7 @@ fn curate_actions(base: &[ActionCard]) -> Vec<ActionCard> {
                 .retain(|f| !matches!(f.name.as_str(), "role" | "status" | "organizer"));
         }
         if cloned.op == "person.add_note" {
-            cloned
-                .fields
-                .retain(|f| !matches!(f.name.as_str(), "note_id" | "text"));
+            cloned.fields.retain(|f| f.name != "note_id");
             for f in &mut cloned.fields {
                 if f.name == "title" {
                     f.required = true;

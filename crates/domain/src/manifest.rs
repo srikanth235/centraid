@@ -143,7 +143,7 @@ pub struct ActionEntry {
 
 impl ActionEntry {
     /// The input property that names the row the action acts on: the one marked
-    /// `x-target`, else `id`, else `item_id`.
+    /// `x-target`, else `id`.
     #[must_use]
     pub fn id_property(&self) -> Option<&str> {
         let properties = self.input.get("properties")?.as_object()?;
@@ -151,11 +151,7 @@ impl ActionEntry {
             .iter()
             .find(|(_, schema)| schema.get("x-target") == Some(&Value::Bool(true)))
             .map(|(name, _)| name.as_str())
-            .or_else(|| {
-                ["id", "item_id"]
-                    .into_iter()
-                    .find(|name| properties.contains_key(*name))
-            })
+            .or_else(|| properties.contains_key("id").then_some("id"))
     }
 
     /// The names chat says an input property under: its `aliases`.

@@ -82,7 +82,7 @@ fn earlier_sealed_value_requires_unlock_and_restore_keeps_ciphertext_fidelity() 
         &sample.handle,
         "locker.add_item",
         &serde_json::json!({
-            "item_id": ITEM,
+            "id": ITEM,
             "type": "login",
             "title": "History mailbox",
             "fields": [
@@ -131,7 +131,7 @@ fn earlier_sealed_value_requires_unlock_and_restore_keeps_ciphertext_fidelity() 
         &sample.handle,
         "locker.set_field",
         &serde_json::json!({
-            "item_id": ITEM,
+            "id": ITEM,
             "field_id": FIELD,
             "field_key": "password",
             "label": "Password",
@@ -153,7 +153,7 @@ fn earlier_sealed_value_requires_unlock_and_restore_keeps_ciphertext_fidelity() 
         &sample.handle,
         "locker.set_field",
         &serde_json::json!({
-            "item_id": ITEM,
+            "id": ITEM,
             "field_id": OTP_FIELD,
             "field_key": "otp_seed",
             "label": "Authenticator",
@@ -341,7 +341,7 @@ fn historical_reveal_cannot_address_a_passkey_private_key_but_custom_fields_work
     common::command(
         &sample.handle,
         "locker.add_item",
-        &serde_json::json!({ "item_id": ITEM, "type": "login", "title": "Passkey" }),
+        &serde_json::json!({ "id": ITEM, "type": "login", "title": "Passkey" }),
         "history-add-passkey-item",
     );
     let (private_ciphertext, key_id) = sample
@@ -352,7 +352,7 @@ fn historical_reveal_cannot_address_a_passkey_private_key_but_custom_fields_work
         &sample.handle,
         "locker.set_passkey",
         &serde_json::json!({
-            "item_id": ITEM,
+            "id": ITEM,
             "passkey_id": PASSKEY,
             "rp_id": "example.test",
             "display_name": "Member",
@@ -371,7 +371,7 @@ fn historical_reveal_cannot_address_a_passkey_private_key_but_custom_fields_work
         &sample.handle,
         "locker.set_field",
         &serde_json::json!({
-            "item_id": ITEM,
+            "id": ITEM,
             "field_id": CUSTOM,
             "label": "Recovery value",
             "kind": "sealed",
@@ -383,7 +383,7 @@ fn historical_reveal_cannot_address_a_passkey_private_key_but_custom_fields_work
     common::command(
         &sample.handle,
         "locker.edit_item",
-        &serde_json::json!({ "item_id": ITEM, "title": "Passkey updated" }),
+        &serde_json::json!({ "id": ITEM, "title": "Passkey updated" }),
         "history-touch-passkey-item",
     );
 
@@ -428,7 +428,7 @@ fn an_earlier_version_says_a_field_that_was_emptied_is_gone() {
         &sample.handle,
         "locker.add_item",
         &serde_json::json!({
-            "item_id": ITEM, "type": "login", "title": "Made up",
+            "id": ITEM, "type": "login", "title": "Made up",
             "fields": [
                 { "field_id": PLAIN_FIELD, "kind": "text", "label": "Branch", "value": "North" },
                 { "field_key": "username", "value": "alex" }
@@ -440,7 +440,7 @@ fn an_earlier_version_says_a_field_that_was_emptied_is_gone() {
         &sample.handle,
         "locker.edit_item",
         &serde_json::json!({
-            "item_id": ITEM,
+            "id": ITEM,
             "fields": [{ "field_id": PLAIN_FIELD, "value": "" }]
         }),
         "emptied-edit",
@@ -468,7 +468,7 @@ fn no_export_carries_a_passkeys_private_key() {
     common::command(
         &sample.handle,
         "locker.add_item",
-        &serde_json::json!({ "item_id": ITEM, "type": "login", "title": "Harbour Rail" }),
+        &serde_json::json!({ "id": ITEM, "type": "login", "title": "Harbour Rail" }),
         "export-add-item",
     );
     let (sealed, key_id) = sample
@@ -479,7 +479,7 @@ fn no_export_carries_a_passkeys_private_key() {
         &sample.handle,
         "locker.set_passkey",
         &serde_json::json!({
-            "item_id": ITEM, "passkey_id": PASSKEY, "rp_id": "harbour-rail.example",
+            "id": ITEM, "passkey_id": PASSKEY, "rp_id": "harbour-rail.example",
             "private_key": sealed, "key_id": key_id
         }),
         "export-set-passkey",

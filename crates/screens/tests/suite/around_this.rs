@@ -290,7 +290,7 @@ fn a_person_a_place_and_locker_have_no_around_and_locker_is_in_no_one_elses() {
     command(
         &handle,
         "locker.add_item",
-        json!({ "item_id": item, "title": "Here", "type": "login" }),
+        json!({ "id": item, "title": "Here", "type": "login" }),
         "item",
     );
     command(

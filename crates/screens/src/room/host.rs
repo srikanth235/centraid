@@ -184,7 +184,7 @@ fn target_ids(input: &serde_json::Value, output: &serde_json::Value) -> Vec<Stri
         }
     };
     for source in [input, output] {
-        for field in ["id", "entity_id", "item_id"] {
+        for field in ["id", "entity_id"] {
             if let Some(id) = source.get(field).and_then(serde_json::Value::as_str) {
                 push(id);
             }

@@ -1899,8 +1899,8 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
         let out = run(
             "rule.add",
             json!({
-                "match": "contains",
-                "text": pattern,
+                "match_mode": "contains",
+                "match_text": pattern,
                 "category_id": cat_id,
                 "display_name": pattern,
                 "position": (rule_idx + 1) as f64,

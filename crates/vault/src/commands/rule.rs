@@ -5,7 +5,7 @@
 //! `is`, `contains` or `matches` (a wildcard: `*` any run, `?` one character,
 //! everything else literal; no regex) — and optionally by an amount range on the
 //! **magnitude** and by account. The pattern is one JSON value on the row:
-//! `{"match", "text", "min", "max", "account"}`, the keys a rule does not use
+//! `{"match_mode", "match_text", "min_minor", "max_minor", "account"}`, the keys a rule does not use
 //! left out.
 //!
 //! All matching rules apply in reverse [`Rule::by_priority`] order; the last one
@@ -267,10 +267,10 @@ fn draft(ctx: &CommandCtx<'_, '_>, base: Option<&Rule>, held_text: Option<&str>)
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "txn".to_owned()),
         enabled,
-        kind: text("match", base.map(|rule| rule.kind.clone())).unwrap_or_default(),
-        text: text("text", held_text.map(str::to_owned)).unwrap_or_default(),
-        min: int("min", base.and_then(|rule| rule.min)),
-        max: int("max", base.and_then(|rule| rule.max)),
+        kind: text("match_mode", base.map(|rule| rule.kind.clone())).unwrap_or_default(),
+        text: text("match_text", held_text.map(str::to_owned)).unwrap_or_default(),
+        min: int("min_minor", base.and_then(|rule| rule.min)),
+        max: int("max_minor", base.and_then(|rule| rule.max)),
         account: text("account_id", base.and_then(|rule| rule.account.clone())),
         category: text("category_id", base.and_then(|rule| rule.category.clone())),
         display_name: text(
@@ -381,11 +381,10 @@ struct AddRuleInput {
     id: Option<String>,
     scope: Option<String>,
     enabled: Option<bool>,
-    #[serde(rename = "match")]
-    kind: String,
-    text: String,
-    min: Option<i64>,
-    max: Option<i64>,
+    match_mode: String,
+    match_text: String,
+    min_minor: Option<i64>,
+    max_minor: Option<i64>,
     account_id: Option<String>,
     category_id: Option<String>,
     display_name: Option<String>,
@@ -406,10 +405,10 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let draft = Draft {
         scope: scope.clone(),
         enabled,
-        kind: input.kind.trim().to_owned(),
-        text: input.text.trim().to_owned(),
-        min: input.min,
-        max: input.max,
+        kind: input.match_mode.trim().to_owned(),
+        text: input.match_text.trim().to_owned(),
+        min: input.min_minor,
+        max: input.max_minor,
         account: input.account_id.map(|s| s.trim().to_owned()),
         category: input.category_id.map(|s| s.trim().to_owned()),
         display_name: input.display_name.map(|s| s.trim().to_owned()),
@@ -524,18 +523,14 @@ struct EditRuleInput {
     id: String,
     scope: Option<String>,
     enabled: Option<bool>,
-    #[serde(
-        rename = "match",
-        default,
-        deserialize_with = "crate::commands::deserialize_patch"
-    )]
-    kind: Option<Option<String>>,
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
-    text: Option<Option<String>>,
+    match_mode: Option<Option<String>>,
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
-    min: Option<Option<i64>>,
+    match_text: Option<Option<String>>,
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
-    max: Option<Option<i64>>,
+    min_minor: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
+    max_minor: Option<Option<i64>>,
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
     account_id: Option<Option<String>>,
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
@@ -563,19 +558,19 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             .to_owned(),
         enabled: input.enabled.unwrap_or(rule.enabled),
         kind: input
-            .kind
+            .match_mode
             .as_ref()
             .map(|v| trim_opt(v.clone()))
             .unwrap_or_else(|| Some(rule.kind.clone()))
             .unwrap_or_default(),
         text: input
-            .text
+            .match_text
             .as_ref()
             .map(|v| trim_opt(v.clone()))
             .unwrap_or_else(|| Some(held_text.clone()))
             .unwrap_or_default(),
-        min: input.min.unwrap_or(rule.min),
-        max: input.max.unwrap_or(rule.max),
+        min: input.min_minor.unwrap_or(rule.min),
+        max: input.max_minor.unwrap_or(rule.max),
         account: input
             .account_id
             .as_ref()
@@ -635,17 +630,17 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         if input.enabled.is_some() {
             map.insert("enabled".to_owned(), json!(rule.enabled));
         }
-        if input.kind.is_some() {
-            map.insert("match".to_owned(), json!(rule.kind));
+        if input.match_mode.is_some() {
+            map.insert("match_mode".to_owned(), json!(rule.kind));
         }
-        if input.text.is_some() {
-            map.insert("text".to_owned(), json!(held_text));
+        if input.match_text.is_some() {
+            map.insert("match_text".to_owned(), json!(held_text));
         }
-        if input.min.is_some() {
-            map.insert("min".to_owned(), json!(rule.min));
+        if input.min_minor.is_some() {
+            map.insert("min_minor".to_owned(), json!(rule.min));
         }
-        if input.max.is_some() {
-            map.insert("max".to_owned(), json!(rule.max));
+        if input.max_minor.is_some() {
+            map.insert("max_minor".to_owned(), json!(rule.max));
         }
         if input.account_id.is_some() {
             map.insert("account_id".to_owned(), json!(rule.account));
@@ -702,10 +697,10 @@ fn delete(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             "id": rule.id,
             "scope": rule.scope,
             "enabled": rule.enabled,
-            "match": rule.kind,
-            "text": rule.text,
-            "min": rule.min,
-            "max": rule.max,
+            "match_mode": rule.kind,
+            "match_text": rule.text,
+            "min_minor": rule.min,
+            "max_minor": rule.max,
             "account_id": rule.account,
             "category_id": rule.category,
             "display_name": rule.display_name,
@@ -1045,12 +1040,12 @@ macro_rules! rule_properties {
             $crate::lookups::vocab_json!(rule_scope),
             r#" },
         "enabled": { "type": "boolean" },
-        "match": { "enum": "#,
+        "match_mode": { "enum": "#,
             $crate::lookups::vocab_json!(rule_match_mode),
             r#" },
-        "text": { "type": "string", "minLength": 1, "maxLength": 200 },
-        "min": { "type": ["integer", "null"], "minimum": 0 },
-        "max": { "type": ["integer", "null"], "minimum": 0 },
+        "match_text": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "min_minor": { "type": ["integer", "null"], "minimum": 0 },
+        "max_minor": { "type": ["integer", "null"], "minimum": 0 },
         "account_id": { "type": ["string", "null"], "minLength": 1 },
         "category_id": { "type": ["string", "null"], "minLength": 1 },
         "display_name": { "type": ["string", "null"], "maxLength": 80 },
@@ -1061,7 +1056,7 @@ macro_rules! rule_properties {
 }
 
 const ADD_SCHEMA: &str = concat!(
-    r#"{ "type": "object", "required": ["match", "text"],
+    r#"{ "type": "object", "required": ["match_mode", "match_text"],
         "additionalProperties": false,
         "properties": { "id": { "type": "string", "minLength": 1 }, "#,
     rule_properties!(),

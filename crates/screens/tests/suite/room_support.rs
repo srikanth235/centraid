@@ -361,7 +361,7 @@ pub fn add_login(handle: &Handle, item: &str, title: &str, field: &str, secret: 
         handle,
         "locker.add_item",
         json!({
-            "item_id": item,
+            "id": item,
             "type": "login",
             "title": title,
             "fields": [{

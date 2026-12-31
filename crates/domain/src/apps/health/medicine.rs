@@ -32,7 +32,7 @@ pub struct Dose {
 pub struct Medicine {
     pub id: String,
     pub rev: i64,
-    pub name: String,
+    pub title: String,
     pub plan: Plan,
     pub day: String,
     pub supply: Option<i64>,
@@ -47,7 +47,7 @@ impl Medicine {
         Ok(Self {
             id: id(row, "id")?,
             rev: row.get("edit_version")?,
-            name: row.get("title")?,
+            title: row.get("title")?,
             plan: plan_of(row)?,
             day: row.get("day")?,
             supply: row.get("remaining")?,

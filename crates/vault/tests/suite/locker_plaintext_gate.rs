@@ -140,7 +140,7 @@ fn plant(w: &common::world::World) -> Planted {
     ] {
         w.ok(
             "locker.set_field",
-            json!({ "item_id": item, "field_id": id, "label": label, "kind": kind,
+            json!({ "id": item, "field_id": id, "label": label, "kind": kind,
                     "value": seal(w, id, plaintext), "key_id": live }),
         );
         planted
@@ -149,7 +149,7 @@ fn plant(w: &common::world::World) -> Planted {
     }
     w.ok(
         "locker.set_passkey",
-        json!({ "item_id": item, "passkey_id": passkey_id, "rp_id": "bank.example",
+        json!({ "id": item, "passkey_id": passkey_id, "rp_id": "bank.example",
                 "private_key": seal(w, &passkey_id, &key_plain), "key_id": live }),
     );
     planted
@@ -165,7 +165,7 @@ fn plant(w: &common::world::World) -> Planted {
     let meta = format!("{{\"name\":\"{name_plain}\",\"media_type\":\"application/pdf\"}}");
     w.ok(
         "locker.set_field",
-        json!({ "item_id": item, "field_id": file_id, "label": "Scan", "kind": "file",
+        json!({ "id": item, "field_id": file_id, "label": "Scan", "kind": "file",
                 "value": seal(w, &file_id, &meta), "blob": hash, "key_id": live }),
     );
     planted.cells.push(("locker_item_field", file_id, meta));
@@ -176,7 +176,7 @@ fn plant(w: &common::world::World) -> Planted {
     // A reminder on a dated field, for the notification.
     w.ok(
         "locker.edit_item",
-        json!({ "item_id": planted.items[8], "fields": [plain("expires", "2031-05-04")] }),
+        json!({ "id": planted.items[8], "fields": [plain("expires", "2031-05-04")] }),
     );
     planted
 }
@@ -300,15 +300,15 @@ fn nothing_the_vault_serves_indexes_notifies_or_backs_up_carries_locker_plaintex
             json!({ "confirm": true, "device_passcode": true, "include_trashed": true }),
         ),
         w.ok("locker.counts", json!({})),
-        w.ok("locker.mark_used", json!({ "item_id": item })),
-        w.ok("locker.totp_code", json!({ "item_id": item })),
+        w.ok("locker.mark_used", json!({ "id": item })),
+        w.ok("locker.totp_code", json!({ "id": item })),
         w.ok(
             "locker.edit_item",
-            json!({ "item_id": item, "title": "Renamed" }),
+            json!({ "id": item, "title": "Renamed" }),
         ),
         w.ok(
             "locker.duplicate_item",
-            json!({ "item_id": item, "new_item_id": w.mint() }),
+            json!({ "id": item, "new_item_id": w.mint() }),
         ),
     ];
     for answer in &answers {
@@ -317,7 +317,7 @@ fn nothing_the_vault_serves_indexes_notifies_or_backs_up_carries_locker_plaintex
     // The refusals of plaintext say nothing of it either.
     let refusal = w.refused(
         "locker.set_field",
-        json!({ "item_id": item, "field_key": "password", "value": "PLANTED-REFUSED-ab1cd2", "key_id": key_id(&w) }),
+        json!({ "id": item, "field_key": "password", "value": "PLANTED-REFUSED-ab1cd2", "key_id": key_id(&w) }),
     );
     assert!(!refusal.contains("ab1cd2"), "{refusal}");
     let views: String = planted
@@ -516,7 +516,7 @@ fn the_command_plane_cannot_be_talked_into_storing_a_plaintext_secret() {
             let item = item_id(&w);
             let sentence = w.refused(
                 "locker.add_item",
-                json!({ "item_id": item, "type": item_type, "title": "x", "fields": [
+                json!({ "id": item, "type": item_type, "title": "x", "fields": [
                     { "field_key": key, "value": "PLANTED-PLAINTEXT-mq3rv9", "key_id": live }] }),
             );
             assert!(!sentence.contains("mq3rv9"), "{sentence}");
@@ -531,7 +531,7 @@ fn the_command_plane_cannot_be_talked_into_storing_a_plaintext_secret() {
     assert!(
         w.refused(
             "locker.set_passkey",
-            json!({ "item_id": item, "passkey_id": w.mint(), "rp_id": "x.example", "private_key": "mq3rv9", "key_id": live }),
+            json!({ "id": item, "passkey_id": w.mint(), "rp_id": "x.example", "private_key": "mq3rv9", "key_id": live }),
         )
         .contains("sealed")
     );

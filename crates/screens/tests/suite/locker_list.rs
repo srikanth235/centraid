@@ -18,7 +18,7 @@ fn add(handle: &Handle, n: u8, item_type: &str, title: &str) {
     command(
         handle,
         "locker.add_item",
-        json!({ "item_id": id(n), "type": item_type, "title": title, "fields": [] }),
+        json!({ "id": id(n), "type": item_type, "title": title, "fields": [] }),
         &format!("add-{n}"),
     );
 }
@@ -140,7 +140,7 @@ fn codes_lists_only_the_items_that_keep_one() {
         &handle,
         "locker.add_item",
         json!({
-            "item_id": id(2), "type": "login", "title": "Forge",
+            "id": id(2), "type": "login", "title": "Forge",
             "fields": [{ "field_id": field_id_of(&id(2), "otp_seed"), "field_key": "otp_seed",
                          "value": sealed, "key_id": key_id }],
         }),
@@ -163,7 +163,7 @@ fn shared_passwords_page_past_the_first_five_hundred_locker_items() {
             &handle,
             "locker.add_item",
             json!({
-                "item_id": format!("019a1111-1111-7111-8111-{n:012}"),
+                "id": format!("019a1111-1111-7111-8111-{n:012}"),
                 "type": "note",
                 "title": format!("A {n:03}"),
                 "fields": []

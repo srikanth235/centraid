@@ -253,7 +253,7 @@ fn entity_table_rebuild_preserves_all_children_edges_revisions_and_schema_digest
     );
     sv.ok(
         "locker.add_item",
-        json!({ "item_id": sv.vault.ids().next(), "type": "note", "title": "Secret", "fields": [] }),
+        json!({ "id": sv.vault.ids().next(), "type": "note", "title": "Secret", "fields": [] }),
     );
 
     let origin_id = sv.vault.ids().next();

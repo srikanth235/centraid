@@ -446,7 +446,7 @@ fn sealed_item(state: &HandleState, item: &ImportedItem) -> Result<serde_json::V
         fields.push(sent);
     }
     let mut sent = serde_json::json!({
-        "item_id": id,
+        "id": id,
         "type": item.item_type,
         "title": item.title,
         "reprompt": item.reprompt,

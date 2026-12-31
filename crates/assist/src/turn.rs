@@ -6037,7 +6037,7 @@ fn lower_do_step(
             DoValue::Bool(b) => SlotValue::Bool(*b),
             DoValue::StrList(list) => SlotValue::Text(list.join("\n")),
         };
-        slots.insert(k.clone(), val);
+        slots.insert(crate::manifest::input_name(&step.op, k).to_owned(), val);
     }
 
     let money_spec = match step.op.as_str() {
@@ -6215,7 +6215,7 @@ fn lower_do_step(
     if let Some(card) = AssistSchema::compiled().action(&step.op) {
         for f in &card.fields {
             let slot_key = format!("{step_idx}:{}", f.name);
-            let satisfied = slots.contains_key(&f.name)
+            let satisfied = slots.contains_key(crate::manifest::input_name(&step.op, &f.name))
                 || (f.name == "amount"
                     && (slots.contains_key("amount_minor")
                         || slots.contains_key("opening_minor")

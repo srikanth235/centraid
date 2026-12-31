@@ -51,7 +51,7 @@ fn every_caller_minted_create_id_refuses_as_a_sentence() {
         ("touch.log", "id", json!({"id": "x"})),
         ("txn.add", "id", json!({"id": "x"})),
         ("workout.log", "id", json!({"id": "x"})),
-        ("locker.add_item", "item_id", json!({"item_id": "x"})),
+        ("locker.add_item", "id", json!({"id": "x"})),
     ];
 
     for (command, field, input) in cases {

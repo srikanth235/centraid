@@ -226,7 +226,7 @@ fn every_small_edit_form_asks_once_before_it_throws_words_away() {
     let category = id("category.add", json!({ "title": "Books" }));
     let rule = id(
         "rule.add",
-        json!({ "match": "contains", "text": "BOOK", "category_id": category }),
+        json!({ "match_mode": "contains", "match_text": "BOOK", "category_id": category }),
     );
     let thread = command(
         &handle,

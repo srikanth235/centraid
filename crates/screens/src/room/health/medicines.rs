@@ -153,7 +153,7 @@ impl Due<'_> {
 
     fn row(&self, b: &mut Build<'_>, meta: &str) -> blocks::Row {
         let id = format!("dose/{}/{}", self.medicine.id, self.dose.slot);
-        blocks::still_row(&mut b.sel, &id, &self.medicine.name)
+        blocks::still_row(&mut b.sel, &id, &self.medicine.title)
             .meta(meta)
             .mark(blocks::tinted_glyph_mark("Pill", "app.health"))
     }
@@ -258,7 +258,7 @@ fn medicine_row(b: &mut Build<'_>, medicine: &reads::Medicine) -> wire::RoomBloc
     } else {
         wire::RoomTone::Neutral
     };
-    blocks::row(&mut b.sel, &row, &medicine.name, edit)
+    blocks::row(&mut b.sel, &row, &medicine.title, edit)
         .meta(&often(&medicine.plan))
         .trailing(&left, tone)
         .chevron()
@@ -382,7 +382,7 @@ impl RoomScreen for MedicinesRoom {
                 reader.run(&reads::MEDICINE, &args).ok()
             })
             .and_then(|found| found.rows.into_iter().next())
-            .map(|medicine| medicine.name)
+            .map(|medicine| medicine.title)
             .unwrap_or_default();
         match e.door.act(&act) {
             Ok(done) => {
@@ -457,7 +457,7 @@ impl MedicineForm {
             .ok_or_else(gone)?;
         let number = |value: Option<i64>| value.map(|value| value.to_string()).unwrap_or_default();
         let shown = [
-            held.name.clone(),
+            held.title.clone(),
             held.plan.dose.clone(),
             held.plan.note.clone().unwrap_or_default(),
             number(held.supply),
@@ -653,7 +653,7 @@ impl MedicineForm {
             return Err(Some(words::medicine_day_needed(EN)));
         }
         Ok(Typed {
-            name,
+            title: name,
             dose,
             note: (!note.is_empty()).then_some(note),
             times,
@@ -691,8 +691,8 @@ impl MedicineForm {
                 plan["starts_on"] = json!(starts.max(old.starts_on.clone()));
                 input["plan"] = plan;
             }
-            if held.name != typed.name {
-                input["name"] = json!(typed.name);
+            if held.title != typed.title {
+                input["title"] = json!(typed.title);
             }
             if held.supply != typed.have {
                 input["supply"] = json!(typed.have);
@@ -708,7 +708,7 @@ impl MedicineForm {
             }
             let mut input = json!({
                 "id": super::super::mint_uuid_v7(e.door.now_ms()),
-                "name": typed.name,
+                "title": typed.title,
                 "alert": self.alert,
                 "zone": zone(e.door).name(),
                 "plan": plan,
@@ -725,7 +725,7 @@ impl MedicineForm {
                 }
                 Outcome {
                     nav: Nav::Pop,
-                    ..Outcome::done(&fill(&said, &[("medicine", &typed.name)]), done.undo)
+                    ..Outcome::done(&fill(&said, &[("medicine", &typed.title)]), done.undo)
                 }
             }
             Err(refused) => Outcome::refuse(&refused.0),
@@ -734,7 +734,7 @@ impl MedicineForm {
 }
 
 struct Typed {
-    name: String,
+    title: String,
     dose: String,
     note: Option<String>,
     times: Vec<String>,

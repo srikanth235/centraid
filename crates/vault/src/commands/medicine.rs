@@ -140,7 +140,7 @@ fn put_dose(db: &Connection, id: [u8; 16], dose: &Dose, at: i64) -> Result<()> {
 #[serde(deny_unknown_fields)]
 pub(super) struct Record {
     pub id: String,
-    pub name: String,
+    pub title: String,
     pub low_at: Option<i64>,
     #[serde(default = "alerting")]
     pub alert: bool,
@@ -210,7 +210,7 @@ fn set_alerts(ctx: &CommandCtx<'_, '_>, id: &str, alert: bool, today: &str) -> R
 
 impl Record {
     pub fn create(mut self, ctx: &CommandCtx<'_, '_>) -> Result<Value> {
-        valid_name(&self.name)?;
+        valid_name(&self.title)?;
         if self.plans.is_empty()
             || self
                 .plans
@@ -242,7 +242,7 @@ impl Record {
         }
         health_log::new_id(ctx, &self.id)?;
         let id = parse_id_bytes(&self.id)?;
-        ctx.insert_entity_as(&self.id, Kind::Medicine, self.name.trim())?;
+        ctx.insert_entity_as(&self.id, Kind::Medicine, self.title.trim())?;
         ctx.connection().execute(
             "INSERT INTO medicine(id,low_at) VALUES (?1,?2)",
             params![id, self.low_at],
@@ -261,7 +261,7 @@ impl Record {
 fn add(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     Record {
         id: ctx.required_str("id")?.into(),
-        name: ctx.required_str("name")?.into(),
+        title: ctx.required_str("title")?.into(),
         low_at: ctx.input["low_at"].as_i64(),
         alert: ctx.input["alert"].as_bool().unwrap_or(true),
         plans: vec![health_log::parse(&ctx.input["plan"])?],
@@ -314,7 +314,7 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     let id = ctx.required_str("id")?;
     let key = health_log::live(ctx, id, Kind::Medicine)?;
     let today = today(ctx)?;
-    if let Some(name) = ctx.optional_str("name") {
+    if let Some(name) = ctx.optional_str("title") {
         entity::rename(ctx, id, valid_name(name)?)?;
     }
     if ctx.input.get("plan").is_some() {
@@ -404,8 +404,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
         CommandDefinition::plain(
             "medicine.add",
             "medicine",
-            r#"{"type":"object","required":["id","name","plan"],"additionalProperties":false,"properties":{
-          "id":{"type":"string"},"name":{"type":"string"},"low_at":{"type":"integer","minimum":0,"maximum":1000000},"plan":{"type":"object"},
+            r#"{"type":"object","required":["id","title","plan"],"additionalProperties":false,"properties":{
+          "id":{"type":"string"},"title":{"type":"string"},"low_at":{"type":"integer","minimum":0,"maximum":1000000},"plan":{"type":"object"},
           "alert":{"type":"boolean","description":"Alert at each dose time. On when it is left out."},"zone":{"type":"string"}
         }}"#,
             Idempotency::Once,
@@ -417,7 +417,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
             "medicine",
             r#"{"type":"object","required":["id","expected_rev"],"additionalProperties":false,"properties":{
           "id":{"type":"string"},"expected_rev":{"type":"integer","minimum":0},"zone":{"type":"string"},"plan":{"type":"object"},
-          "name":{"type":"string"},"alert":{"type":"boolean","description":"Alert at each dose time."},
+          "title":{"type":"string"},"alert":{"type":"boolean","description":"Alert at each dose time."},
           "supply":{"type":["integer","null"],"minimum":0,"maximum":1000000,"description":"How many are left now. Null stops counting."},
           "low_at":{"type":["integer","null"],"minimum":0,"maximum":1000000,"description":"Say once when this many are left. Null says nothing."}
         }}"#,

@@ -45,7 +45,7 @@ fn split(h: &Handle, id: &str) {
     command(
         h,
         "txn.split",
-        json!({"id":id, "parts":[
+        json!({"id":id, "splits":[
             {"category_id":"category:food.groceries","amount_minor":-6000,"memo":"Food"},
             {"category_id":"category:health.care","amount_minor":-2450,"memo":"Supplies"}
         ]}),

@@ -531,7 +531,7 @@ fn lossless_export_all_preserves_money_ledger_photo_companions_people_events_and
     );
     w.ok(
         "rule.add",
-        json!({ "match": "contains", "text": "market", "category_id": "category:food.groceries" }),
+        json!({ "match_mode": "contains", "match_text": "market", "category_id": "category:food.groceries" }),
     );
     w.ok(
         "txn.add",

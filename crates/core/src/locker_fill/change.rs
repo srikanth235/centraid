@@ -192,7 +192,7 @@ pub(super) fn write(state: &HandleState, id: &str, change: &Change) -> Answer<()
         } => {
             let seal = Seal::of(state)?;
             let input = json!({
-                "item_id": item_id,
+                "id": item_id,
                 "expected_rev": rev,
                 "fields": [{
                     "field_key": "password",
@@ -220,7 +220,7 @@ pub(super) fn write(state: &HandleState, id: &str, change: &Change) -> Answer<()
                     &format!("fill:{id}"),
                     "locker.set_passkey",
                     &json!({
-                        "item_id": item_id,
+                        "id": item_id,
                         "passkey_id": passkey.passkey_id,
                         "rp_id": passkey.site,
                         "rp_name": passkey.site_name,
@@ -251,7 +251,7 @@ pub(super) fn write(state: &HandleState, id: &str, change: &Change) -> Answer<()
             passkey_id,
             at,
         } => {
-            let mut input = json!({ "item_id": item_id, "used_at": at });
+            let mut input = json!({ "id": item_id, "used_at": at });
             if let Some(passkey_id) = passkey_id {
                 input["passkey_id"] = json!(passkey_id);
             }
@@ -274,7 +274,7 @@ fn add(state: &HandleState, id: &str, item: &NewItem) -> Answer<()> {
         }));
     }
     let input = json!({
-        "item_id": item.item_id,
+        "id": item.item_id,
         "type": "login",
         "title": item.title,
         "fields": fields,

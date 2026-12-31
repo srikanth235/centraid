@@ -367,12 +367,12 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("display_name", Ty::NullableText),
             opt("enabled", Ty::Bool),
             mint("id"),
-            req("match", Ty::OneOf(&lookups::RuleMatchMode::CODES)),
-            opt("max", Ty::Int),
-            opt("min", Ty::Int),
+            req("match_mode", Ty::OneOf(&lookups::RuleMatchMode::CODES)),
+            opt("max_minor", Ty::Int),
+            opt("min_minor", Ty::Int),
             opt("position", Ty::Num),
             opt("scope", Ty::OneOf(&lookups::RULE_SCOPE)),
-            req("text", Ty::Text),
+            req("match_text", Ty::Text),
         ],
     )
     .here(&[Scope::Account])
@@ -380,8 +380,8 @@ pub const ACTIONS: &[ActionDecl] = &[
     .say("create", &["rule"])
     .names(&[
         ("category_id", &["category"]),
-        ("match", &["match"]),
-        ("text", &["name"]),
+        ("match_mode", &["match"]),
+        ("match_text", &["name"]),
     ]),
     act(
         "rule",
@@ -395,12 +395,12 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("enabled", Ty::Bool),
             opt("expected_current", Ty::Object),
             req("id", Ty::Text),
-            opt("match", Ty::OneOf(&lookups::RuleMatchMode::CODES)),
-            opt("max", Ty::Int),
-            opt("min", Ty::Int),
+            opt("match_mode", Ty::OneOf(&lookups::RuleMatchMode::CODES)),
+            opt("max_minor", Ty::Int),
+            opt("min_minor", Ty::Int),
             opt("position", Ty::Num),
             opt("scope", Ty::OneOf(&lookups::RULE_SCOPE)),
-            opt("text", Ty::Text),
+            opt("match_text", Ty::Text),
         ],
     )
     .pair("rule.edit")
@@ -408,7 +408,7 @@ pub const ACTIONS: &[ActionDecl] = &[
     .names(&[
         ("category_id", &["category"]),
         ("position", &["position"]),
-        ("text", &["name"]),
+        ("match_text", &["name"]),
     ]),
     act("rule", "delete", "rule.delete", &[req("id", Ty::Text)])
         .pair("rule.add")
@@ -521,7 +521,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         &[
             opt("expected_rev", Ty::Int),
             req("id", Ty::Text),
-            req("parts", Ty::List),
+            req("splits", Ty::List),
         ],
     )
     .say_q("edit", &["transaction"], "split"),
@@ -1743,7 +1743,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             req("media_type", Ty::Text),
             opt("original_name", Ty::NullableText),
             opt("size", Ty::Int),
-            opt("text", Ty::Text),
+            opt("extracted_text", Ty::Text),
             req("title", Ty::Text),
         ],
     )
@@ -1831,7 +1831,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             req("id", Ty::Text),
             opt("media_type", Ty::Text),
             opt("size", Ty::Int),
-            opt("text", Ty::Text),
+            opt("extracted_text", Ty::Text),
             opt("title", Ty::Text),
         ],
     )
@@ -2142,7 +2142,6 @@ pub const ACTIONS: &[ActionDecl] = &[
         &[
             req("id", Ty::Text),
             opt("note_id", Ty::Text),
-            opt("text", Ty::Text),
             opt("title", Ty::Text),
             opt("body", Ty::Text),
         ],
@@ -2385,7 +2384,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "medicine.add",
         &[
             mint_req("id"),
-            req("name", Ty::Text),
+            req("title", Ty::Text),
             opt("low_at", Ty::Int),
             opt("alert", Ty::Bool),
             opt("zone", Ty::Text),
@@ -2403,7 +2402,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             req("expected_rev", Ty::Int),
             opt("zone", Ty::Text),
             opt("plan", Ty::Object),
-            opt("name", Ty::Text),
+            opt("title", Ty::Text),
             opt("alert", Ty::Bool),
             opt("supply", Ty::Int),
             opt("low_at", Ty::Int),
@@ -2460,7 +2459,7 @@ pub const ACTIONS: &[ActionDecl] = &[
                 "meal",
                 Ty::OneOf(&["breakfast", "lunch", "dinner", "snacks"]),
             ),
-            req("name", Ty::Text),
+            req("title", Ty::Text),
             opt("amount", Ty::NullableText),
             opt("kcal", Ty::Num),
             opt("protein_g", Ty::Num),
@@ -2482,7 +2481,7 @@ pub const ACTIONS: &[ActionDecl] = &[
                 "meal",
                 Ty::OneOf(&["breakfast", "lunch", "dinner", "snacks"]),
             ),
-            req("name", Ty::Text),
+            req("title", Ty::Text),
             opt("amount", Ty::NullableText),
             opt("kcal", Ty::Num),
             opt("protein_g", Ty::Num),
@@ -2750,7 +2749,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("arrived_via", Ty::OneOf(&lookups::ARRIVAL_VIA)),
             opt("compromised", Ty::Bool),
             opt("fields", Ty::List),
-            mint_req("item_id"),
+            mint_req("id"),
             opt("password_history", Ty::List),
             opt("reprompt", Ty::Bool),
             req("title", Ty::Text),
@@ -2780,7 +2779,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("compromised", Ty::Bool),
             opt("expected_rev", Ty::Int),
             opt("fields", Ty::List),
-            req("item_id", Ty::Text),
+            req("id", Ty::Text),
             opt("remove", Ty::List),
             opt("reprompt", Ty::Bool),
             opt("title", Ty::Text),
@@ -2796,7 +2795,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "locker.duplicate_item",
         &[
             opt("fields", Ty::List),
-            req("item_id", Ty::Text),
+            req("id", Ty::Text),
             mint_req("new_item_id"),
         ],
     )
@@ -2811,7 +2810,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("changed", Ty::Bool),
             opt("field_id", Ty::Text),
             opt("field_key", Ty::Text),
-            req("item_id", Ty::Text),
+            req("id", Ty::Text),
             opt("key_id", Ty::Text),
             opt(
                 "kind",
@@ -2833,7 +2832,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "locker",
         "remove_field",
         "locker.remove_field",
-        &[req("field_id", Ty::Text), req("item_id", Ty::Text)],
+        &[req("field_id", Ty::Text), req("id", Ty::Text)],
     )
     .say_q("delete", &["locker_item"], "field"),
     act(
@@ -2844,7 +2843,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("algorithm", Ty::Text),
             opt("credential_id", Ty::Text),
             opt("display_name", Ty::Text),
-            req("item_id", Ty::Text),
+            req("id", Ty::Text),
             opt("key_id", Ty::Text),
             opt("passkey_id", Ty::Text),
             opt("private_key", Ty::Text),
@@ -2860,14 +2859,14 @@ pub const ACTIONS: &[ActionDecl] = &[
         "locker",
         "remove_passkey",
         "locker.remove_passkey",
-        &[req("item_id", Ty::Text), req("passkey_id", Ty::Text)],
+        &[req("id", Ty::Text), req("passkey_id", Ty::Text)],
     )
     .hand(Handoff::Open),
     act(
         "locker",
         "totp_code",
         "locker.totp_code",
-        &[opt("field_id", Ty::Text), req("item_id", Ty::Text)],
+        &[opt("field_id", Ty::Text), req("id", Ty::Text)],
     )
     .irreversible()
     .owner()

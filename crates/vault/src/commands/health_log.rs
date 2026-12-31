@@ -135,7 +135,7 @@ pub(crate) fn export(connection: &Connection) -> Result<Vec<u8>> {
     while let Some(row) = rows.next()? {
         let record = super::medicine::Record {
             id: crate::id::get_id(row, 0)?,
-            name: row.get(1)?,
+            title: row.get(1)?,
             low_at: row.get(2)?,
             alert: row.get("alert")?,
             plans: column(row, "plans")?,

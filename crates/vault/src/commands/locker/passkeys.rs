@@ -20,7 +20,7 @@ use super::{count, definition};
 
 #[derive(serde::Deserialize)]
 struct SetPasskeyInput {
-    item_id: String,
+    id: String,
     passkey_id: Option<String>,
     rp_id: String,
     rp_name: Option<String>,
@@ -74,7 +74,7 @@ fn refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         Some(id) => count(
             ctx,
             "SELECT COUNT(*) FROM locker_item_passkey WHERE id = ?1 AND item_id = ?2",
-            &[id, &input.item_id],
+            &[id, &input.id],
         )?,
         None => 0,
     };
@@ -128,10 +128,10 @@ pub(super) fn set_passkey() -> CommandDefinition {
         "locker.set_passkey",
         r#"{
           "type": "object",
-          "required": ["item_id", "rp_id"],
+          "required": ["id", "rp_id"],
           "additionalProperties": false,
           "properties": {
-            "item_id": { "type": "string", "minLength": 1 },
+            "id": { "type": "string", "minLength": 1 },
             "passkey_id": { "type": "string", "minLength": 1, "maxLength": 96 },
             "rp_id": { "type": "string", "minLength": 1 },
             "rp_name": { "type": "string" },
@@ -151,7 +151,7 @@ pub(super) fn set_passkey() -> CommandDefinition {
             let input: SetPasskeyInput = ctx.parse_input()?;
             let id = input.passkey_id.clone().unwrap_or_else(|| ctx.next_id());
             let id_bytes = crate::id::parse_id_bytes(&id)?;
-            let item_id_bytes = crate::id::parse_id_bytes(&input.item_id)?;
+            let item_id_bytes = crate::id::parse_id_bytes(&input.id)?;
             let site = passkey_site(&input.rp_id).unwrap_or_default();
             let existing: Option<ExistingPasskey> = ctx
                 .connection()
@@ -235,8 +235,8 @@ pub(super) fn set_passkey() -> CommandDefinition {
                     ctx.now_ms
                 ],
             )?;
-            ctx.touch(&input.item_id)?;
-            Ok(serde_json::json!({ "item_id": input.item_id, "passkey_id": id }))
+            ctx.touch(&input.id)?;
+            Ok(serde_json::json!({ "id": input.id, "passkey_id": id }))
         },
     );
     definition.sealed_input = &["private_key"];
@@ -245,7 +245,7 @@ pub(super) fn set_passkey() -> CommandDefinition {
 
 #[derive(serde::Deserialize)]
 struct RemovePasskeyInput {
-    item_id: String,
+    id: String,
     passkey_id: String,
 }
 
@@ -258,10 +258,7 @@ pub(super) fn remove_passkey() -> CommandDefinition {
                 let found = count(
                     ctx,
                     "SELECT COUNT(*) FROM locker_item_passkey WHERE id = ?1 AND item_id = ?2",
-                    &[
-                        ctx.required_str("passkey_id")?,
-                        ctx.required_str("item_id")?,
-                    ],
+                    &[ctx.required_str("passkey_id")?, ctx.required_str("id")?],
                 )?;
                 Ok((found != 1).then(|| "that is not one of this item's passkeys".to_owned()))
             },
@@ -271,10 +268,10 @@ pub(super) fn remove_passkey() -> CommandDefinition {
         "locker.remove_passkey",
         r#"{
           "type": "object",
-          "required": ["item_id", "passkey_id"],
+          "required": ["id", "passkey_id"],
           "additionalProperties": false,
           "properties": {
-            "item_id": { "type": "string", "minLength": 1 },
+            "id": { "type": "string", "minLength": 1 },
             "passkey_id": { "type": "string", "minLength": 1 }
           }
         }"#,
@@ -284,13 +281,13 @@ pub(super) fn remove_passkey() -> CommandDefinition {
         |ctx| {
             let input: RemovePasskeyInput = ctx.parse_input()?;
             let passkey_id_bytes = crate::id::parse_id_bytes(&input.passkey_id)?;
-            let item_id_bytes = crate::id::parse_id_bytes(&input.item_id)?;
+            let item_id_bytes = crate::id::parse_id_bytes(&input.id)?;
             ctx.connection().execute(
                 "DELETE FROM locker_item_passkey WHERE id = ?1 AND item_id = ?2",
                 [passkey_id_bytes.as_slice(), item_id_bytes.as_slice()],
             )?;
-            ctx.touch(&input.item_id)?;
-            Ok(serde_json::json!({ "item_id": input.item_id, "passkey_id": input.passkey_id }))
+            ctx.touch(&input.id)?;
+            Ok(serde_json::json!({ "id": input.id, "passkey_id": input.passkey_id }))
         },
     )
 }

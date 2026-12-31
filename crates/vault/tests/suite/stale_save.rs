@@ -223,19 +223,19 @@ fn app_editor_saves_refuse_stale_revisions_for_locker_and_event() {
     let locker_item = w.scratch.vault.ids().next();
     w.ok(
         "locker.add_item",
-        json!({ "item_id": locker_item, "type": "login", "title": "Vault key" }),
+        json!({ "id": locker_item, "type": "login", "title": "Vault key" }),
     );
     // The first editor saves against the zero head created by `locker.add_item`; the competing
     // editor must then observe that new head rather than silently overwrite it.
     let first = w.ok(
         "locker.edit_item",
-        json!({ "item_id": locker_item, "title": "Concurrent edit", "expected_rev": 0 }),
+        json!({ "id": locker_item, "title": "Concurrent edit", "expected_rev": 0 }),
     );
     assert_eq!(first["rev"], 1);
     assert_eq!(w.versions(&locker_item), 1);
     let stale = w.run(
         "locker.edit_item",
-        json!({ "item_id": locker_item, "title": "Stale edit", "expected_rev": 0 }),
+        json!({ "id": locker_item, "title": "Stale edit", "expected_rev": 0 }),
     );
     assert_eq!(stale.status, CommandStatus::Failed);
     assert_eq!(stale.predicate.as_deref(), Some("stale_revision"));
@@ -243,14 +243,14 @@ fn app_editor_saves_refuse_stale_revisions_for_locker_and_event() {
     assert_eq!(w.versions(&locker_item), 1);
     let fresh = w.ok(
         "locker.edit_item",
-        json!({ "item_id": locker_item, "title": "Current edit", "expected_rev": 1 }),
+        json!({ "id": locker_item, "title": "Current edit", "expected_rev": 1 }),
     );
     assert_eq!(fresh["rev"], 2);
     assert_eq!(w.versions(&locker_item), 2);
     w.ok("entity.trash", json!({ "id": locker_item }));
     let trashed = w.run(
         "locker.edit_item",
-        json!({ "item_id": locker_item, "title": "Late edit", "expected_rev": 2 }),
+        json!({ "id": locker_item, "title": "Late edit", "expected_rev": 2 }),
     );
     assert_eq!(trashed.status, CommandStatus::Failed);
     assert_eq!(trashed.predicate.as_deref(), Some("stale_trashed"));
@@ -284,7 +284,7 @@ fn locker_edit_refuses_a_head_advanced_by_the_shared_retitle_surface() {
     let item = w.scratch.vault.ids().next();
     w.ok(
         "locker.add_item",
-        json!({ "item_id": item, "type": "login", "title": "Vault key" }),
+        json!({ "id": item, "type": "login", "title": "Vault key" }),
     );
 
     let retitled = w.ok(
@@ -296,7 +296,7 @@ fn locker_edit_refuses_a_head_advanced_by_the_shared_retitle_surface() {
 
     let stale = w.run(
         "locker.edit_item",
-        json!({ "item_id": item, "title": "Stale locker draft", "expected_rev": 0 }),
+        json!({ "id": item, "title": "Stale locker draft", "expected_rev": 0 }),
     );
     assert_eq!(stale.status, CommandStatus::Failed);
     assert_eq!(stale.predicate.as_deref(), Some("stale_revision"));
@@ -305,7 +305,7 @@ fn locker_edit_refuses_a_head_advanced_by_the_shared_retitle_surface() {
 
     let fresh = w.ok(
         "locker.edit_item",
-        json!({ "item_id": item, "title": "Current locker edit", "expected_rev": 1 }),
+        json!({ "id": item, "title": "Current locker edit", "expected_rev": 1 }),
     );
     assert_eq!(fresh["rev"], 2);
     assert_eq!(w.versions(&item), 2);

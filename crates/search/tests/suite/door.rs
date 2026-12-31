@@ -1004,7 +1004,7 @@ impl World {
         let id = common::reg_uuid("locker_item", id);
         self.run(
             "locker.add_item",
-            serde_json::json!({"item_id": id, "type": "login", "title": title, "fields": [{"field_key": "username", "value": username}]}),
+            serde_json::json!({"id": id, "type": "login", "title": title, "fields": [{"field_key": "username", "value": username}]}),
         );
     }
 }

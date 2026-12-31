@@ -336,7 +336,7 @@ fn starters_are_what_the_vault_holds_today_then_the_general_questions() {
     );
     run(
         "locker.add_item",
-        serde_json::json!({"item_id":"01900000-0000-7000-8000-0000000000a1","type":"passport","title":"Passport","fields":[{"label":"Number","kind":"text","value":"X123"}]}),
+        serde_json::json!({"id":"01900000-0000-7000-8000-0000000000a1","type":"passport","title":"Passport","fields":[{"label":"Number","kind":"text","value":"X123"}]}),
     );
     let opened = starters(&handle);
     let said: Vec<_> = opened

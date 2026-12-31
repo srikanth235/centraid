@@ -543,7 +543,7 @@ fn a_press_on_a_dose_records_that_dose_however_late_it_runs() {
     let medicine = id(63);
     world.run(
         "medicine.add",
-        json!({ "id": medicine, "name": "Metformin", "low_at": 1, "plan": {
+        json!({ "id": medicine, "title": "Metformin", "low_at": 1, "plan": {
             "starts_on": "2026-11-26", "dose": "1 tablet", "rule": "FREQ=DAILY",
             "times": ["23:30"], "supply": 2 } }),
     );
@@ -850,7 +850,7 @@ fn a_locker_expiry_says_only_that_something_expires_and_names_nothing() {
     let added = world.run(
         "locker.add_item",
         json!({
-            "item_id": item, "type": "passport", "title": "Passport",
+            "id": item, "type": "passport", "title": "Passport",
             "fields": [{ "label": "Expiry", "kind": "date", "value": "2026-12-10" }]
         }),
     );
@@ -2201,7 +2201,7 @@ fn asking_again_for_placed_widgets_changes_nothing_and_wakes_nobody() {
     world.event(76, "2026-11-26T15:00:00.000Z");
     world.run(
         "medicine.add",
-        json!({"id": id(77), "name": "Vitamin D", "plan": {
+        json!({"id": id(77), "title": "Vitamin D", "plan": {
             "starts_on": "2026-01-01", "dose": "1 tablet", "rule": "FREQ=DAILY", "times": ["08:00", "21:00"]}}),
     );
     for ahead in [false, true] {

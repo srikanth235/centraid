@@ -871,7 +871,7 @@ fn a_locker_file_is_unavailable_as_an_edit_or_copy_source_even_when_only_a_versi
         &field,
         &json!({"name":"scan.pdf","media_type":"application/pdf"}).to_string(),
     );
-    w.ok("locker.set_field",json!({"item_id":item,"field_id":field,"label":"Scan","kind":"file","value":cell,"blob":hash,"key_id":key}));
+    w.ok("locker.set_field",json!({"id":item,"field_id":field,"label":"Scan","kind":"file","value":cell,"blob":hash,"key_id":key}));
     let doc = w.ok(
         "document.add",
         json!({"blob":hash,"media_type":"application/pdf","title":"Test"}),
@@ -885,10 +885,7 @@ fn a_locker_file_is_unavailable_as_an_edit_or_copy_source_even_when_only_a_versi
         assert!(refuse(&w, "document.create_pdf", copy).contains("live PDF"));
     };
     blocked();
-    w.ok(
-        "locker.remove_field",
-        json!({"item_id":item,"field_id":field}),
-    );
+    w.ok("locker.remove_field", json!({"id":item,"field_id":field}));
     blocked();
 }
 

@@ -479,7 +479,7 @@ fn the_replacement_warning_keeps_other_kinds_in_order_and_cycle_private() {
     command(
         &core,
         "medicine.add",
-        json!({"id": ids.next(), "name": "Example", "zone": "UTC", "plan": {
+        json!({"id": ids.next(), "title": "Example", "zone": "UTC", "plan": {
             "starts_on": "2026-01-01", "dose": "1 tablet", "rule": "FREQ=DAILY", "times": ["08:00"]
         }}),
         "medicine",

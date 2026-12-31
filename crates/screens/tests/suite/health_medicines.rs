@@ -17,7 +17,7 @@ const NEW: &str = "health/medicines/new";
 
 fn add(handle: &Handle, name: &str, more: Value) -> String {
     let id = SeededIds::new(name).next();
-    let mut input = json!({ "id": id, "name": name, "zone": "UTC", "plan": {
+    let mut input = json!({ "id": id, "title": name, "zone": "UTC", "plan": {
         "starts_on": "2026-01-01", "dose": "1 tablet", "note": "With food",
         "rule": "FREQ=DAILY", "times": ["08:00"] } });
     for (field, value) in more.as_object().expect("fields") {

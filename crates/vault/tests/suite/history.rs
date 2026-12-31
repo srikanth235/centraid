@@ -1115,7 +1115,7 @@ fn changed_locker_secrets_do_not_fold_and_earlier_ciphertext_can_be_restored() {
     w.ok(
         "locker.add_item",
         json!({
-            "item_id": item_id,
+            "id": item_id,
             "type": "login",
             "title": "Bank",
             "fields": [{ "field_key": "password", "value": first, "key_id": key_id }]
@@ -1129,7 +1129,7 @@ fn changed_locker_secrets_do_not_fold_and_earlier_ciphertext_can_be_restored() {
             &Command::new(
                 "locker.edit_item",
                 json!({
-                    "item_id": item_id,
+                    "id": item_id,
                     "fields": [{
                         "field_key": "password",
                         "value": secret,
@@ -1808,7 +1808,7 @@ fn a_locker_use_moves_no_edit_version_and_a_real_edit_still_does() {
         ))
     };
     let before = version();
-    w.ok("locker.mark_used", json!({ "item_id": item }));
+    w.ok("locker.mark_used", json!({ "id": item }));
     w.ok("flag.set", json!({"id": item, "flag": "starred"}));
     assert_eq!(version(), before, "a use and a star are not edits");
     w.ok("entity.retitle", json!({"id": item, "title": "Renamed"}));

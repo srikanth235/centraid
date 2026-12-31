@@ -119,7 +119,7 @@ fn make(world: &World, kind: &str) -> Option<String> {
             world.ok(
                 "locker.add_item",
                 json!({
-                    "item_id": item, "type": "login", "title": "Charter login",
+                    "id": item, "type": "login", "title": "Charter login",
                     "fields": [{"field_key": "username", "value": "ada"}]
                 }),
             );

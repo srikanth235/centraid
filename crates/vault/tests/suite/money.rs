@@ -330,7 +330,7 @@ fn changing_an_accounts_currency_rescales_every_figure_kept_in_it_and_refuses_a_
     let id = account_in(&w, "Wallet", "checking", "JPY");
     w.ok(
         "rule.add",
-        json!({"match":"contains", "text":"dinner","min":200, "max":400,
+        json!({"match_mode":"contains", "match_text":"dinner","min_minor":200, "max_minor":400,
         "account_id":id, "category_id":"category:food.dining"}),
     );
     w.ok(
@@ -341,7 +341,7 @@ fn changing_an_accounts_currency_rescales_every_figure_kept_in_it_and_refuses_a_
     let rent = hand(&w, &id, "2026-03-02", -80_000, "Rent");
     w.ok(
         "txn.split",
-        json!({ "id": rent, "parts": [
+        json!({ "id": rent, "splits": [
             { "category_id": "category:food.groceries", "amount_minor": -50_000 },
             { "category_id": "category:health.care", "amount_minor": -30_000 } ] }),
     );
@@ -415,7 +415,7 @@ fn changing_an_accounts_currency_rescales_every_figure_kept_in_it_and_refuses_a_
     w.ok("account.edit", json!({ "id": id, "currency": "USD" }));
     w.ok(
         "txn.split",
-        json!({ "id": rent, "parts": [
+        json!({ "id": rent, "splits": [
             { "category_id": "category:food.groceries", "amount_minor": -7_999_950 },
             { "category_id": "category:health.care", "amount_minor": -50 } ] }),
     );
@@ -972,7 +972,7 @@ fn a_rule_names_and_files_a_line_when_it_is_added_and_a_correction_survives_a_re
     let id = account(&w, "Everyday");
     w.ok(
         "rule.add",
-        json!({ "match": "contains", "text": "blue coffee", "category_id": "category:food.dining",
+        json!({ "match_mode": "contains", "match_text": "blue coffee", "category_id": "category:food.dining",
                 "display_name": "Blue Coffee" }),
     );
     import(&w, &id, &[COFFEE]);
@@ -1247,7 +1247,7 @@ fn a_line_in_a_transfer_or_a_split_that_would_change_amount_is_not_confirmed_sil
     let split = hand(&w, &id, "2026-03-01", -1_000, "Mixed");
     w.ok(
         "txn.split",
-        json!({ "id": split, "parts": [
+        json!({ "id": split, "splits": [
             { "category_id": "category:food.groceries", "amount_minor": -600 },
             { "category_id": "category:shopping.general", "amount_minor": -400 } ] }),
     );
@@ -1302,7 +1302,7 @@ fn a_line_has_one_part_several_or_none_and_the_parts_add_up_to_the_amount() {
         parts(&w, &line),
         [("category:food.groceries".to_owned(), -1_000)]
     );
-    let three = json!({ "id": line, "parts": [
+    let three = json!({ "id": line, "splits": [
         { "category_id": "category:food.groceries", "amount_minor": -600, "memo": "food" },
         { "category_id": "category:shopping.general", "amount_minor": -300 },
         { "category_id": "category:health.care", "amount_minor": -100 } ] });
@@ -1314,7 +1314,7 @@ fn a_line_has_one_part_several_or_none_and_the_parts_add_up_to_the_amount() {
     assert!(
         w.refused(
             "txn.split",
-            json!({ "id": line, "parts": [
+            json!({ "id": line, "splits": [
                 { "category_id": "category:food.groceries", "amount_minor": -600 },
                 { "category_id": "category:health.care", "amount_minor": -100 } ] })
         )
@@ -1323,7 +1323,7 @@ fn a_line_has_one_part_several_or_none_and_the_parts_add_up_to_the_amount() {
     assert!(
         w.refused(
             "txn.split",
-            json!({ "id": line, "parts": [
+            json!({ "id": line, "splits": [
                 { "category_id": "category:nope", "amount_minor": -1_000 } ] })
         )
         .contains("That category is no longer here.")
@@ -1377,7 +1377,7 @@ fn every_path_that_writes_a_line_or_its_parts_is_held_to_the_sum_by_the_commit_g
     let line = hand(&w, &id, "2026-03-01", -1_000, "Costco");
     w.ok(
         "txn.split",
-        json!({ "id": line, "parts": [
+        json!({ "id": line, "splits": [
             { "category_id": "category:food.groceries", "amount_minor": -600 },
             { "category_id": "category:shopping.general", "amount_minor": -400 } ] }),
     );
@@ -1463,7 +1463,7 @@ fn a_purged_category_refiles_its_parts_under_its_group_and_the_line_keeps_summin
     let split = hand(&w, &id, "2026-03-01", -1_000, "Mixed");
     w.ok(
         "txn.split",
-        json!({ "id": split, "parts": [
+        json!({ "id": split, "splits": [
             { "category_id": beans, "amount_minor": -600 },
             { "category_id": "category:health.care", "amount_minor": -400 } ] }),
     );
@@ -1476,7 +1476,7 @@ fn a_purged_category_refiles_its_parts_under_its_group_and_the_line_keeps_summin
     let twice = hand(&w, &id, "2026-03-03", -500, "Twice");
     w.ok(
         "txn.split",
-        json!({ "id": twice, "parts": [
+        json!({ "id": twice, "splits": [
             { "category_id": beans, "amount_minor": -200, "memo": "first" },
             { "category_id": "category:food", "amount_minor": -300, "memo": "second" } ] }),
     );
@@ -1973,7 +1973,7 @@ fn a_budget_is_a_month_a_carry_and_an_amount_in_the_vaults_currency_and_writes_n
     );
     w.ok(
         "rule.add",
-        json!({ "match": "contains", "text": "grocer", "category_id": "category:food" }),
+        json!({ "match_mode": "contains", "match_text": "grocer", "category_id": "category:food" }),
     );
     // A budget and a rule are outside their category's snapshot: no version of it was written.
     assert_eq!(revisions("category:food"), before);
@@ -2159,7 +2159,7 @@ fn of_two_equally_specific_rules_the_earlier_one_decides() {
     let rule = |words: &str, category: &str, name: &str| {
         w.ok(
             "rule.add",
-            json!({ "match": "contains", "text": words, "category_id": category,
+            json!({ "match_mode": "contains", "match_text": words, "category_id": category,
                     "display_name": name }),
         )["id"]
             .as_str()
@@ -2220,11 +2220,11 @@ fn a_rule_files_history_by_the_banks_words_the_most_specific_decides_and_a_split
     );
     w.ok(
         "rule.add",
-        json!({ "match": "contains", "text": "coffee", "category_id": "category:food.dining" }),
+        json!({ "match_mode": "contains", "match_text": "coffee", "category_id": "category:food.dining" }),
     );
     w.ok(
         "rule.add",
-        json!({ "match": "contains", "text": "coffee", "min": 5000,
+        json!({ "match_mode": "contains", "match_text": "coffee", "min_minor": 5000,
                 "category_id": "category:shopping.general", "display_name": "Roasters" }),
     );
     // The pattern is a JSON object the vault defines, with its version; the order is its position.
@@ -2288,7 +2288,7 @@ fn a_rule_files_history_by_the_banks_words_the_most_specific_decides_and_a_split
     let coffee = stated(&w, COFFEE.0);
     w.ok(
         "txn.split",
-        json!({ "id": coffee, "parts": [
+        json!({ "id": coffee, "splits": [
             { "category_id": "category:fees", "amount_minor": -150 },
             { "category_id": "category:fun.entertainment", "amount_minor": -300 } ] }),
     );
@@ -2311,7 +2311,7 @@ fn a_rule_files_history_by_the_banks_words_the_most_specific_decides_and_a_split
     let first = w.strings("SELECT id FROM rule ORDER BY position", &[])[0].clone();
     w.ok(
         "rule.edit",
-        json!({ "id": first, "text": "espresso", "position": 9 }),
+        json!({ "id": first, "match_text": "espresso", "position": 9 }),
     );
     assert_eq!(
         w.one::<String>("SELECT match_text FROM rule WHERE id = ?1", &[&first]),
@@ -2324,7 +2324,7 @@ fn a_rule_files_history_by_the_banks_words_the_most_specific_decides_and_a_split
     assert!(
         w.refused(
             "rule.add",
-            json!({ "match": "is", "text": "x", "category_id": "category:fees" })
+            json!({ "match_mode": "is", "match_text": "x", "category_id": "category:fees" })
         )
         .contains("archived")
     );
@@ -2372,7 +2372,7 @@ fn spending_by_category_and_month_reads_the_one_table_and_leaves_out_what_is_not
     let split = lines(&usd, "2026-03-15", -1_000, None);
     w.ok(
         "txn.split",
-        json!({ "id": split, "parts": [
+        json!({ "id": split, "splits": [
             { "category_id": "category:food.groceries", "amount_minor": -700 },
             { "category_id": "category:shopping.general", "amount_minor": -300 } ] }),
     );
@@ -2643,7 +2643,7 @@ fn a_hand_line_keeps_earlier_versions_and_a_confirmed_one_cannot_go_back_to_the_
     w.ok("txn.edit", json!({ "id": line, "memo": "member memo" }));
     w.ok(
         "txn.split",
-        json!({ "id": line, "parts": [
+        json!({ "id": line, "splits": [
             { "category_id": "category:food.groceries", "amount_minor": -2_500 },
             { "category_id": "category:shopping.general", "amount_minor": -2_000 }
         ] }),
@@ -2844,10 +2844,10 @@ fn rule_edit_checks_the_exact_opened_state_and_omitted_snapshots_remain_compatib
     let id = w.ok(
         "rule.add",
         json!({
-            "match": "contains",
-            "text": "COFFEE",
-            "min": 100,
-            "max": 1000,
+            "match_mode": "contains",
+            "match_text": "COFFEE",
+            "min_minor": 100,
+            "max_minor": 1000,
             "account_id": account_id,
             "category_id": category_id,
             "display_name": "Cafe"
@@ -2862,7 +2862,7 @@ fn rule_edit_checks_the_exact_opened_state_and_omitted_snapshots_remain_compatib
         "rule.edit",
         json!({
             "id": id,
-            "text": "COFFEE SHOP",
+            "match_text": "COFFEE SHOP",
             "expected_current": opened,
         }),
     );
@@ -2939,7 +2939,10 @@ fn rule_edit_checks_the_exact_opened_state_and_omitted_snapshots_remain_compatib
         }),
     );
     assert!(rule_current(&w, &id)["display_name"].is_null());
-    w.ok("rule.edit", json!({ "id": id, "text": "COFFEE HOUSE" }));
+    w.ok(
+        "rule.edit",
+        json!({ "id": id, "match_text": "COFFEE HOUSE" }),
+    );
     assert!(
         rule_current(&w, &id)["display_name"].is_null(),
         "an omitted nullable field stays cleared"
@@ -2948,7 +2951,7 @@ fn rule_edit_checks_the_exact_opened_state_and_omitted_snapshots_remain_compatib
     let before_undo = rule_current(&w, &id);
     let forward = w.ok(
         "rule.edit",
-        json!({ "id": id, "text": "Undo probe", "expected_current": before_undo }),
+        json!({ "id": id, "match_text": "Undo probe", "expected_current": before_undo }),
     );
     let after_forward = rule_current(&w, &id);
     assert_eq!(
@@ -2987,8 +2990,8 @@ fn d15_cross_app_rules_target_non_txn_entities_and_respect_enabled_flag() {
         "rule.add",
         json!({
             "scope": "note",
-            "match": "contains",
-            "text": "invoice",
+            "match_mode": "contains",
+            "match_text": "invoice",
             "action_json": { "star": true, "tag": "taxes" }
         }),
     )["id"]
@@ -3000,8 +3003,8 @@ fn d15_cross_app_rules_target_non_txn_entities_and_respect_enabled_flag() {
         json!({
             "scope": "note",
             "enabled": false,
-            "match": "contains",
-            "text": "grocery",
+            "match_mode": "contains",
+            "match_text": "grocery",
             "action_json": { "star": true }
         }),
     )["id"]
@@ -3040,9 +3043,9 @@ fn d15_cross_app_rules_target_non_txn_entities_and_respect_enabled_flag() {
             "rule.add",
             json!({
                 "scope": "note",
-                "match": "is",
-                "text": "x",
-                "min": 100,
+                "match_mode": "is",
+                "match_text": "x",
+                "min_minor": 100,
                 "action_json": { "star": true }
             })
         )
@@ -3255,8 +3258,8 @@ fn bounded_rules_keep_their_currency_and_batch_changes_share_an_operation() {
     let c = hand(&w, &eur, "2026-03-02", -450, "Coffee");
     w.ok(
         "rule.add",
-        json!({"match":"contains","text":"coffee","min":400,
-        "max":500,"category_id":"category:food.dining"}),
+        json!({"match_mode":"contains","match_text":"coffee","min_minor":400,
+        "max_minor":500,"category_id":"category:food.dining"}),
     );
     assert_eq!(w.ok("rule.apply", json!({}))["recategorised"], 2);
     assert_eq!(parts(&w, &a)[0].0, "category:food.dining");
@@ -3299,7 +3302,7 @@ fn deleting_a_category_leaves_its_transactions_whole_and_takes_its_budgets_and_r
     );
     w.ok(
         "rule.add",
-        json!({ "match": "contains", "text": "books", "category_id": books }),
+        json!({ "match_mode": "contains", "match_text": "books", "category_id": books }),
     );
 
     let done = w.ok("category.delete", json!({ "id": books }));

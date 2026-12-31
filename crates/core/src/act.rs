@@ -171,7 +171,7 @@ pub(crate) fn act(ctx: &Ctx<'_>, request: &wire::ActRequest) -> Result<wire::Act
     // rows, so validate its id only on its create branch.
     if command != "person.save" || input.get("create").and_then(Value::as_bool) == Some(true) {
         for property in &entry.minted {
-            if matches!(property.as_str(), "id" | "item_id")
+            if property == "id"
                 && let Some(id) = input.get(property).and_then(Value::as_str)
                 && !centraid_vault::model::is_minted_id(id)
             {

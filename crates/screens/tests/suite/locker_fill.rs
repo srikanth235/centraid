@@ -52,7 +52,7 @@ impl Phone {
         command(
             &self.handle,
             "locker.add_item",
-            json!({ "item_id": id, "type": "login", "title": title, "fields": [
+            json!({ "id": id, "type": "login", "title": title, "fields": [
                 { "field_key": "url", "value": address },
                 { "field_key": "username", "value": account },
                 { "field_key": "password", "value": value, "key_id": key_id },

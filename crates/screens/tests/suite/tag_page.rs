@@ -81,7 +81,7 @@ fn world() -> World {
     command(
         &handle,
         "locker.add_item",
-        json!({ "item_id": secret, "title": "Hotel login", "type": "login" }),
+        json!({ "id": secret, "title": "Hotel login", "type": "login" }),
         "locker",
     );
     let mut worn: Vec<&str> = photos.iter().map(String::as_str).collect();

@@ -223,10 +223,10 @@ fn seed_scoped_page_boundaries(
 fn seed_health_rows(world: &World) {
     world.ok("workout.add",json!({"id":world.vault.ids().next(),"starts":"2026-06-10T11:00:00Z","ends":"2026-06-10T12:00:00Z","exercises":[{"name":"Audit press","muscle":"Chest","rest_s":90,"sets":[{"reps":8,"done":true}]}]}));
     world.ok("workout.add",json!({"id":world.vault.ids().next(),"starts":"2026-06-15T11:00:00Z","exercises":[{"name":"Audit press","muscle":"Chest","rest_s":90,"sets":[{"done":false}]}]}));
-    world.ok("medicine.add",json!({"id":world.vault.ids().next(),"name":"Audit tablets","plan":{"starts_on":"2026-01-01","dose":"1 tablet","rule":"FREQ=DAILY","times":["08:00"]}}));
+    world.ok("medicine.add",json!({"id":world.vault.ids().next(),"title":"Audit tablets","plan":{"starts_on":"2026-01-01","dose":"1 tablet","rule":"FREQ=DAILY","times":["08:00"]}}));
     world.ok("cycle_day.add",json!({"id":world.vault.ids().next(),"day":"2026-06-15","bleeding":"light","note":"Audit marker"}));
     for day in ["2026-06-14", "2026-06-15"] {
-        world.ok("food_entry.add", json!({"id":world.vault.ids().next(),"day":day,"meal":"lunch","name":"Audit rice","amount":"1 bowl","kcal":200}));
+        world.ok("food_entry.add", json!({"id":world.vault.ids().next(),"day":day,"meal":"lunch","title":"Audit rice","amount":"1 bowl","kcal":200}));
     }
     world.ok("reading.log", json!({"id":world.vault.ids().next(),"at":"2026-06-15T11:00:00Z","offset_min":0,"size":"glass"}));
 }
@@ -724,7 +724,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     );
     world.ok("flag.set", json!({ "id": photo, "flag": "archived" }));
     world.ok("flag.set", json!({ "id": locker_item, "flag": "starred" }));
-    world.ok("locker.mark_used", json!({ "item_id": locker_item }));
+    world.ok("locker.mark_used", json!({ "id": locker_item }));
     world.ok(
         "edge.add",
         json!({ "from": album, "rel": "contains", "to": photo }),
@@ -831,7 +831,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     );
     world.ok(
         "txn.split",
-        json!({ "id": txn, "parts": [{ "category_id": category, "amount_minor": -500 }] }),
+        json!({ "id": txn, "splits": [{ "category_id": category, "amount_minor": -500 }] }),
     );
     world.ok(
         "edge.add",

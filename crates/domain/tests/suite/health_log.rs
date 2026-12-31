@@ -136,11 +136,11 @@ fn medicine_changes_only_the_future_and_supply_counts_only_taken_doses() {
     refused(
         &world,
         "medicine.add",
-        json!({"id":id,"name":"Vitamin D","plan":bad}),
+        json!({"id":id,"title":"Vitamin D","plan":bad}),
     );
     let saved = world.ok(
         "medicine.add",
-        json!({"id":id,"name":"Vitamin D","low_at":10,"plan":plan}),
+        json!({"id":id,"title":"Vitamin D","low_at":10,"plan":plan}),
     );
     let reader = world.reader();
     let read = |day: &str| {
@@ -195,7 +195,7 @@ fn medicine_times_travel_and_use_the_vault_gap_and_fold_rules() {
     use centraid_domain::apps::health::medicine::DAY;
     use centraid_vault::time::zone::FireZone;
     let world = World::new("travel-medicine");
-    world.ok("medicine.add",json!({"id":world.vault.ids().next(),"name":"Daily","plan":{"starts_on":"2026-01-01","dose":"one","times":["01:30","02:30"],"rule":"FREQ=DAILY"}}));
+    world.ok("medicine.add",json!({"id":world.vault.ids().next(),"title":"Daily","plan":{"starts_on":"2026-01-01","dose":"one","times":["01:30","02:30"],"rule":"FREQ=DAILY"}}));
     let reader = world.reader();
     let doses = |day: &str, zone: &str| {
         reader
@@ -373,11 +373,11 @@ fn food_totals_count_omissions_and_keep_reported_zero() {
     let meals = || reader.run(&MEALS, &day).unwrap().rows;
     assert!(food::total(&meals()).is_none());
     for item in [
-        json!({"meal":"snacks","name":"Samosa"}),
-        json!({"meal":"breakfast","name":"Tea","kcal":0}),
-        json!({"meal":"dinner","name":"Dal","kcal":420,"protein_g":20}),
-        json!({"meal":"lunch","name":"Rice","kcal":100.5,"fat_g":0}),
-        json!({"meal":"lunch","name":"Curd","protein_g":5}),
+        json!({"meal":"snacks","title":"Samosa"}),
+        json!({"meal":"breakfast","title":"Tea","kcal":0}),
+        json!({"meal":"dinner","title":"Dal","kcal":420,"protein_g":20}),
+        json!({"meal":"lunch","title":"Rice","kcal":100.5,"fat_g":0}),
+        json!({"meal":"lunch","title":"Curd","protein_g":5}),
     ] {
         let mut input = item;
         input["day"] = json!("2026-06-14");
@@ -404,8 +404,8 @@ fn food_totals_count_omissions_and_keep_reported_zero() {
         .unwrap()
         .rows;
     assert_eq!(yesterday.len(), 5);
-    assert_eq!(yesterday[0].entry.name, "Tea");
-    assert_eq!(yesterday[4].entry.name, "Samosa");
+    assert_eq!(yesterday[0].entry.title, "Tea");
+    assert_eq!(yesterday[4].entry.title, "Samosa");
 }
 
 #[test]
@@ -414,9 +414,9 @@ fn food_search_and_frequent_choices_follow_undo_and_trash() {
     let world = World::new("food-often");
     let reader = world.reader();
     let id = world.vault.ids().next();
-    let initial = json!({"id":id,"meal":"snacks","day":"2026-06-15","name":" Curd ","amount":"one small bowl","kcal":90});
+    let initial = json!({"id":id,"meal":"snacks","day":"2026-06-15","title":" Curd ","amount":"one small bowl","kcal":90});
     for (field, bad) in [
-        ("name", json!(" ")),
+        ("title", json!(" ")),
         ("kcal", json!(-1)),
         ("day", json!("2026-06-31")),
     ] {
@@ -426,7 +426,7 @@ fn food_search_and_frequent_choices_follow_undo_and_trash() {
     }
     world.ok(
         "food_entry.add",
-        json!({"id":world.vault.ids().next(),"name":"curd","day":"2026-06-14","meal":"lunch"}),
+        json!({"id":world.vault.ids().next(),"title":"curd","day":"2026-06-14","meal":"lunch"}),
     );
     let current = world.ok("food_entry.add", initial.clone());
     refused(&world, "food_entry.add", initial);
@@ -443,7 +443,7 @@ fn food_search_and_frequent_choices_follow_undo_and_trash() {
             .rows
     };
     assert_eq!(search().len(), 2);
-    let edit = json!({"id":id,"expected_rev":current["rev"],"meal":"lunch","day":"2026-06-15","name":"Soup"});
+    let edit = json!({"id":id,"expected_rev":current["rev"],"meal":"lunch","day":"2026-06-15","title":"Soup"});
     world.ok("food_entry.edit", edit.clone());
     refused(&world, "food_entry.edit", edit);
     assert_eq!(search().len(), 1);

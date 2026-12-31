@@ -40,7 +40,7 @@ impl World {
 
     fn add(&self, more: Value) -> String {
         let id = self.scratch.vault.ids().next();
-        let mut input = json!({"id": id, "name": "Metformin", "plan": {
+        let mut input = json!({"id": id, "title": "Metformin", "plan": {
             "starts_on": "2026-01-01", "dose": "1 tablet", "note": "With food",
             "rule": "FREQ=DAILY", "times": ["08:00", "20:00"]}});
         for (key, value) in more.as_object().expect("fields") {
@@ -217,7 +217,7 @@ fn one_save_changes_the_medicine_and_one_undo_brings_it_back() {
     let id = w.add(json!({}));
     w.record(&id, "2026-01-01", "08:00", "taken", "2026-01-01T08:00:00Z");
     let before = w.keys();
-    let edit = json!({"name": "Metformin XR", "alert": true, "supply": 30, "low_at": 5,
+    let edit = json!({"title": "Metformin XR", "alert": true, "supply": 30, "low_at": 5,
         "plan": {"starts_on": "2026-01-02", "dose": "2 tablets", "rule": "FREQ=DAILY", "times": ["09:15"]}});
     let mut today = edit.clone();
     today["plan"]["starts_on"] = json!("2026-01-01");

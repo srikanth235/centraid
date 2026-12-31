@@ -8127,8 +8127,8 @@ impl RoomScreen for RulesRoom {
                 let id = mint_uuid_v7(e.door.now_ms());
                 let mut input = json!({
                     "id": id,
-                    "match": self.match_kind,
-                    "text": text,
+                    "match_mode": self.match_kind,
+                    "match_text": text,
                     "category_id": self.category_id,
                 });
                 if !display.is_empty()
@@ -8847,8 +8847,8 @@ impl RoomScreen for RuleEditForm {
                     .to_owned();
                 let input = json!({
                     "id": self.id,
-                    "match": self.match_kind,
-                    "text": text,
+                    "match_mode": self.match_kind,
+                    "match_text": text,
                     "category_id": self.category_id,
                     "display_name": if display.is_empty() { Value::Null } else { json!(display) },
                     "position": self.position,

@@ -41,7 +41,7 @@ fn named_ids(command: &str, input: &Value) -> Vec<String> {
         }
         "edge.add" | "edge.remove" => &["to"],
         "concept.merge" | "person.merge" | "place.merge" => &["into"],
-        _ => &["id", "item_id", "entity_id"],
+        _ => &["id", "entity_id"],
     };
     fields
         .iter()

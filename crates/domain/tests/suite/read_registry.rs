@@ -400,7 +400,7 @@ fn money_activity_filters_apply_before_the_posted_date_page() {
         "txn.split",
         serde_json::json!({
             "id": pending_categorized,
-            "parts": [{ "category_id": category, "amount_minor": -300 }],
+            "splits": [{ "category_id": category, "amount_minor": -300 }],
         }),
     );
     let pending_uncategorized = world.ok(
@@ -1893,7 +1893,7 @@ fn locker_child_metadata_is_not_readable_after_its_item_is_trashed() {
     world.ok(
         "locker.add_item",
         serde_json::json!({
-            "item_id": item_id,
+            "id": item_id,
             "type": "login",
             "title": "Mailbox",
             "fields": [{"field_key": "username", "value": "reader"}]

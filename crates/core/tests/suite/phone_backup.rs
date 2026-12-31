@@ -86,7 +86,7 @@ fn two_vaults_restore_in_reverse_order_and_revoking_one_leaves_the_other_writabl
         );
         make(
             "medicine.add",
-            json!({"id":mint(),"name":"Sample","plan":{
+            json!({"id":mint(),"title":"Sample","plan":{
                 "dose":"one","starts_on":"2026-01-01","times":["08:00"],"rule":"FREQ=DAILY"
             }}),
         );
@@ -122,7 +122,7 @@ fn two_vaults_restore_in_reverse_order_and_revoking_one_leaves_the_other_writabl
         command(
             &h,
             "locker.add_item",
-            &json!({"item_id":login,"type":"login","title":"Sample",
+            &json!({"id":login,"type":"login","title":"Sample",
                 "fields":[{"field_key":"password","value":value,"key_id":key_id}]
             }),
             "saved",

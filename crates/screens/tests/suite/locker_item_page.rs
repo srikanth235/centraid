@@ -24,7 +24,7 @@ fn add(handle: &Handle, item_type: &str, fields: Vec<Value>) {
     command(
         handle,
         "locker.add_item",
-        json!({ "item_id": ITEM, "type": item_type, "title": "Made up", "fields": fields }),
+        json!({ "id": ITEM, "type": item_type, "title": "Made up", "fields": fields }),
         "add",
     );
 }
@@ -79,7 +79,7 @@ fn an_address_opens_without_the_name_and_password_typed_into_it() {
         command(
             &handle,
             "locker.add_item",
-            json!({ "item_id": item, "type": "login", "title": "Made up",
+            json!({ "id": item, "type": "login", "title": "Made up",
                     "fields": [{ "field_key": "url", "value": typed }] }),
             &format!("add-{at}"),
         );

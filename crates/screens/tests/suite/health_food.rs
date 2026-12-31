@@ -15,7 +15,7 @@ const FOOD: &str = "health/food";
 
 fn ate(handle: &Handle, day: &str, meal: &str, name: &str, more: Value) -> String {
     let id = SeededIds::new(format!("{day}{meal}{name}")).next();
-    let mut input = json!({ "id": id, "day": day, "meal": meal, "name": name });
+    let mut input = json!({ "id": id, "day": day, "meal": meal, "title": name });
     for (field, value) in more.as_object().expect("fields") {
         input[field] = value.clone();
     }
@@ -29,7 +29,7 @@ fn eaten(handle: &Handle) -> Vec<(String, String, Option<f64>)> {
         .expect("today's food")
         .rows
         .into_iter()
-        .map(|food| (food.entry.meal, food.entry.name, food.entry.kcal))
+        .map(|food| (food.entry.meal, food.entry.title, food.entry.kcal))
         .collect()
 }
 

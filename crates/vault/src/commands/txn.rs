@@ -731,7 +731,7 @@ fn categorize(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 #[derive(serde::Deserialize)]
 struct SplitInput {
     id: String,
-    parts: Vec<Part>,
+    splits: Vec<Part>,
 }
 
 fn pre_split(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -739,7 +739,7 @@ fn pre_split(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let Some(found) = line(ctx.connection(), &input.id)? else {
         return Ok(Some("That transaction is no longer here.".to_owned()));
     };
-    parts_sentence(ctx.connection(), found.amount_minor, &input.parts)
+    parts_sentence(ctx.connection(), found.amount_minor, &input.splits)
 }
 
 /// `txn.split`: say the line's categories whole: one part, several, or none (uncategorised). The
@@ -749,17 +749,17 @@ fn split(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: SplitInput = ctx.parse_input()?;
     let connection = ctx.connection();
     let before = parts_of(connection, &input.id)?;
-    if before == input.parts {
+    if before == input.splits {
         return with_rev(
             ctx,
             &input.id,
             json!({ "changed": false, "replaced": null }),
         );
     }
-    write_parts(connection, &input.id, &input.parts)?;
+    write_parts(connection, &input.id, &input.splits)?;
     ctx.touch(&input.id)?;
     let replaced = json!({
-        "parts": before.iter().map(|part| json!({
+        "splits": before.iter().map(|part| json!({
             "category_id": part.category_id,
             "amount_minor": part.amount_minor,
             "memo": part.memo,
@@ -1417,11 +1417,11 @@ fn edit_schema() -> &'static str {
 const SPLIT_SCHEMA: &str = concat!(
     r#"{
       "type": "object",
-      "required": ["id", "parts"],
+      "required": ["id", "splits"],
       "additionalProperties": false,
       "properties": {
         "id": { "type": "string", "minLength": 1 },
-        "parts": { "type": "array", "maxItems": 50, "items": "#,
+        "splits": { "type": "array", "maxItems": 50, "items": "#,
     part_schema!(),
     r#" },
         "expected_rev": { "type": "integer", "minimum": 0 }

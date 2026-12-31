@@ -180,7 +180,7 @@ pub fn often(reader: &Reader, day: &str) -> Result<Vec<Frequent>, ReadError> {
     let recent = reader.run(&HISTORY, &Args::new().day("day", day).text("query", ""))?;
     let mut foods = BTreeMap::new();
     for food in recent.rows {
-        let name = fold_label(&food.entry.name);
+        let name = fold_label(&food.entry.title);
         foods
             .entry(name)
             .or_insert(Frequent {

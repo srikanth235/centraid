@@ -1356,7 +1356,7 @@ impl RoomScreen for ThreadDetailRoom {
                     return Outcome::default();
                 };
                 if e.door
-                    .command_result("locker.mark_used", &json!({ "item_id": item_id }))
+                    .command_result("locker.mark_used", &json!({ "id": item_id }))
                     .is_err()
                 {
                     return Outcome::refuse(&crate::strings::locker::item_copy_failed(EN));

@@ -217,7 +217,7 @@ fn food_row(b: &mut Build<'_>, entry: &Entry) -> wire::RoomBlock {
         .trash(trash.clone())
         .build();
     let figure = entry.kcal.map_or_else(|| words::food_none(EN), kcal);
-    blocks::row(&mut b.sel, &row, &entry.name, edit)
+    blocks::row(&mut b.sel, &row, &entry.title, edit)
         .meta(entry.amount.as_deref().unwrap_or_default())
         .trailing(&figure, wire::RoomTone::Neutral)
         .menu(menu)
@@ -250,7 +250,7 @@ fn typed_entry(
         id,
         day,
         meal: meal.to_owned(),
-        name,
+        title: name,
         amount: (!amount.is_empty()).then_some(amount),
         kcal,
         protein_g,
@@ -261,7 +261,7 @@ fn typed_entry(
 
 fn act(command: &str, entry: &Entry, rev: Option<i64>) -> Act {
     let mut input =
-        json!({ "id": entry.id, "day": entry.day, "meal": entry.meal, "name": entry.name });
+        json!({ "id": entry.id, "day": entry.day, "meal": entry.meal, "title": entry.title });
     if let Some(amount) = &entry.amount {
         input["amount"] = json!(amount);
     }
@@ -282,7 +282,7 @@ fn unusual(entry: &Entry) -> Option<values::Odd> {
         .kcal
         .filter(|kcal| values::odd("energy_kcal", *kcal, None))?;
     Some(values::Odd {
-        name: entry.name.clone(),
+        name: entry.title.clone(),
         value: kcal(amount),
         why: values::Why::Unusual,
     })
@@ -388,7 +388,7 @@ impl FoodAdd {
             .rows
             .into_iter()
             .map(|food| food.entry)
-            .filter(|food| seen.insert(fold_label(&food.name)))
+            .filter(|food| seen.insert(fold_label(&food.title)))
             .collect();
         let yesterday = match reads::yesterday(&today) {
             Some(day) => b.reload(&reads::DAY, &day, RECENT)?.rows,
@@ -436,7 +436,7 @@ impl FoodAdd {
         match e.door.act(&act("food_entry.add", &entry, None)) {
             Ok(done) => Outcome {
                 nav: super::super::screen::Nav::Pop,
-                ..self.added(e.door, &entry.name, done.undo)
+                ..self.added(e.door, &entry.title, done.undo)
             },
             Err(refused) => Outcome::refuse(&refused.0),
         }
@@ -506,14 +506,14 @@ impl RoomScreen for FoodAdd {
             let found = known
                 .recent
                 .iter()
-                .filter(|food| fold_label(&food.name).contains(&term))
+                .filter(|food| fold_label(&food.title).contains(&term))
                 .take(FOUND)
                 .collect();
             (words::food_yours(EN), found)
         };
         let mut rows: Vec<_> = foods
             .into_iter()
-            .map(|food| add_row(b, &format!("add/{}", food.id), &food.name, &about(food)))
+            .map(|food| add_row(b, &format!("add/{}", food.id), &food.title, &about(food)))
             .collect();
         let same: Vec<_> = known
             .yesterday
@@ -603,7 +603,7 @@ impl RoomScreen for FoodAdd {
                         if !self.named {
                             e.ui.fields.reset("name", "");
                         }
-                        self.added(e.door, &entry.name, done.undo)
+                        self.added(e.door, &entry.title, done.undo)
                     }
                     Err(refused) => Outcome::refuse(&refused.0),
                 };
@@ -643,7 +643,7 @@ impl RoomScreen for FoodEdit {
                 }
             };
             let entry = food.entry;
-            b.ui.fields.get_or("name", &entry.name);
+            b.ui.fields.get_or("name", &entry.title);
             b.ui.fields
                 .get_or("amount", entry.amount.as_deref().unwrap_or_default());
             let figures = [entry.kcal, entry.protein_g, entry.carbs_g, entry.fat_g];

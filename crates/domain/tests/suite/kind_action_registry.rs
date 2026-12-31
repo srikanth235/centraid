@@ -540,6 +540,49 @@ fn pdf_actions_require_docs_and_never_offer_chat_the_document_payload() {
 }
 
 #[test]
+fn commands_keep_identity_and_content_fields_distinct() {
+    for action in ACTIONS {
+        let has = |name: &str| action.input.iter().any(|f| f.name == name);
+        let standard = matches!(
+            action.verb,
+            "add" | "create" | "edit" | "log" | "save" | "propose"
+        );
+        assert!(
+            !(standard && has("name")),
+            "{}: record names use title",
+            action.name()
+        );
+        assert!(!has("item_id"), "{}: the target uses id", action.name());
+        if has("splits")
+            || (action.verb == "split"
+                && ACTIONS.iter().any(|peer| {
+                    peer.kind == action.kind && peer.input.iter().any(|f| f.name == "splits")
+                }))
+        {
+            assert!(
+                has("splits") && !has("parts"),
+                "{}: use splits consistently",
+                action.name()
+            );
+        }
+        let text = match action.command {
+            "document.add" | "document.replace" => "extracted_text",
+            "document.create_text" | "document.edit" => "body_text",
+            "person.add_note" => "body",
+            _ => continue,
+        };
+        for key in ["text", "body", "body_text", "extracted_text"] {
+            assert_eq!(
+                has(key),
+                key == text,
+                "{}: expected {text} only",
+                action.name()
+            );
+        }
+    }
+}
+
+#[test]
 fn every_actions_input_is_its_commands_own_input_type() {
     let world = World::new("registry-inputs");
     let schemas = schemas(&world);
@@ -555,6 +598,25 @@ fn every_actions_input_is_its_commands_own_input_type() {
             .map(|names| names.iter().filter_map(Value::as_str).collect())
             .unwrap_or_default();
         let declared: BTreeSet<&str> = action.input.iter().map(|field| field.name).collect();
+        assert_eq!(
+            declared.len(),
+            action.input.len(),
+            "{} repeats a field",
+            action.name()
+        );
+        if action.verb == "edit"
+            && let Some(expected) = properties
+                .get("expected_current")
+                .and_then(|guard| guard["properties"].as_object())
+        {
+            for key in expected.keys() {
+                assert!(
+                    declared.contains(key.as_str()),
+                    "{}: the stale-write guard uses a different key for {key}",
+                    action.name()
+                );
+            }
+        }
         assert_eq!(
             declared,
             properties
@@ -578,7 +640,7 @@ fn every_actions_input_is_its_commands_own_input_type() {
             }
             if field.minted {
                 assert!(
-                    matches!(field.name, "id" | "item_id" | "new_item_id"),
+                    matches!(field.name, "id" | "new_item_id"),
                     "{}.{}: only an id is minted",
                     action.name(),
                     field.name

@@ -41,7 +41,7 @@ impl Phone {
         command(
             &handle,
             "locker.add_item",
-            json!({ "item_id": ITEM, "type": "passport", "title": "Passport", "reprompt": reprompt }),
+            json!({ "id": ITEM, "type": "passport", "title": "Passport", "reprompt": reprompt }),
             "item",
         );
         Self {

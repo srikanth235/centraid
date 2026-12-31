@@ -451,3 +451,23 @@ mod tests {
         assert!(delta.contains("habit.check_in(habit:text)"));
     }
 }
+
+pub(crate) fn input_name<'a>(op: &str, name: &'a str) -> &'a str {
+    v35_fields(op)
+        .iter()
+        .find_map(|&(spoken, input)| (spoken == name).then_some(input))
+        .unwrap_or(name)
+}
+
+pub(crate) fn v35_fields(op: &str) -> &'static [(&'static str, &'static str)] {
+    match op {
+        "rule.add" | "rule.edit" => &[
+            ("match", "match_mode"),
+            ("text", "match_text"),
+            ("min", "min_minor"),
+            ("max", "max_minor"),
+        ],
+        "transaction.split" => &[("parts", "splits")],
+        _ => &[],
+    }
+}

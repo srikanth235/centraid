@@ -1052,11 +1052,11 @@ fn unseeded(phone: &Phone, routes: &[String]) -> Vec<String> {
         ("tag.add", json!({ "ids": [note["id"]], "label": "work" })),
         (
             "locker.add_item",
-            json!({ "item_id": item, "title": "Modem", "type": "login" }),
+            json!({ "id": item, "title": "Modem", "type": "login" }),
         ),
         (
             "locker.edit_item",
-            json!({ "item_id": item, "title": "Modem upstairs" }),
+            json!({ "id": item, "title": "Modem upstairs" }),
         ),
     ]
     .into_iter()
@@ -1112,7 +1112,7 @@ fn trashed(phone: &Phone, account: &str) {
         ),
         (
             "locker.add_item",
-            json!({ "item_id": "018f0000-0000-7000-8000-000000000001", "title": "Binned", "type": "login" }),
+            json!({ "id": "018f0000-0000-7000-8000-000000000001", "title": "Binned", "type": "login" }),
         ),
         (
             "txn.add",

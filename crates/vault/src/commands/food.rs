@@ -11,7 +11,7 @@ pub struct Entry {
     pub id: String,
     pub day: String,
     pub meal: String,
-    pub name: String,
+    pub title: String,
     pub amount: Option<String>,
     pub kcal: Option<f64>,
     pub protein_g: Option<f64>,
@@ -23,7 +23,7 @@ impl Entry {
     pub fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             id: crate::id::get_id(row, row.as_ref().column_index("id")?)?,
-            name: row.get("title")?,
+            title: row.get("title")?,
             day: row.get("day")?,
             meal: row.get("meal")?,
             amount: row.get("amount")?,
@@ -40,7 +40,7 @@ fn save(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     if !health_log::day(&entry.day) {
         return Err(health_log::refuse("Choose a real day for this meal."));
     }
-    let title = entry.name.trim();
+    let title = entry.title.trim();
     if title.is_empty() {
         return Err(health_log::refuse("Enter a name for this food."));
     }
@@ -76,7 +76,7 @@ macro_rules! schema {
             r#"
             "id":{"type":"string"},"day":{"type":"string"},
             "meal":{"enum":["breakfast","lunch","dinner","snacks"]},
-            "name":{"type":"string","minLength":1,"maxLength":200},
+            "title":{"type":"string","minLength":1,"maxLength":200},
             "amount":{"type":["string","null"],"maxLength":200},
             "kcal":{"type":"number","minimum":0,"maximum":1000000},
             "protein_g":{"type":"number","minimum":0,"maximum":1000000},
@@ -88,10 +88,10 @@ macro_rules! schema {
 }
 
 const ADD: &str = schema!(
-    r#"{"type":"object","required":["id","day","meal","name"],"additionalProperties":false,"properties":{"#
+    r#"{"type":"object","required":["id","day","meal","title"],"additionalProperties":false,"properties":{"#
 );
 const EDIT: &str = schema!(
-    r#"{"type":"object","required":["id","day","meal","name","expected_rev"],"additionalProperties":false,"properties":{
+    r#"{"type":"object","required":["id","day","meal","title","expected_rev"],"additionalProperties":false,"properties":{
         "expected_rev":{"type":"integer","minimum":0},"#
 );
 

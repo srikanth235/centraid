@@ -8072,7 +8072,7 @@ mod tests {
             .command(
                 "locker.add_item",
                 &serde_json::json!({
-                    "item_id": locker_id,
+                    "id": locker_id,
                     "title": "Secret Wifi",
                     "type": "login"
                 }),
@@ -8839,7 +8839,7 @@ mod tests {
                 "txn.split",
                 &serde_json::json!({
                     "id": txn_id,
-                    "parts": [
+                    "splits": [
                         { "category_id": shop_id, "amount_minor": -200_000 },
                         { "category_id": health_id, "amount_minor": -89_900 }
                     ]

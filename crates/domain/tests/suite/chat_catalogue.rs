@@ -162,6 +162,36 @@ fn every_chat_kind_is_an_entity_kind_or_a_table_with_no_kind_of_its_own() {
 }
 
 #[test]
+fn record_writes_use_the_catalogued_name_and_primary_key() {
+    for kind in CHAT_KINDS {
+        for action in ACTIONS.iter().filter(|action| {
+            (action.kind == kind.id || action.kind == kind.entity)
+                && matches!(action.verb, "add" | "create" | "propose" | "log" | "edit")
+        }) {
+            let has = |field: &str| action.input.iter().any(|f| f.name == field);
+            if kind.pk == "id" {
+                assert!(has(kind.pk), "{}: missing {}", action.name(), kind.pk);
+            }
+            if kind.name_source.0 == kind.table && kind.name_source.1 != kind.pk {
+                assert!(
+                    has(kind.name_source.1),
+                    "{}: missing {}",
+                    action.name(),
+                    kind.name_source.1
+                );
+            }
+            if kind.name_source == ("entity", "title") {
+                assert!(
+                    !has("name"),
+                    "{}: the entity title must be called title",
+                    action.name()
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn every_name_the_model_says_belongs_to_a_field_of_the_input() {
     for action in ACTIONS {
         let Some(say) = action.says() else {

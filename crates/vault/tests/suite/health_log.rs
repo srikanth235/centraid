@@ -68,7 +68,7 @@ fn health_entries_survive_export_import_backup_and_purge() {
     let medicine = vault.ids().next();
     let initial = write(
         "medicine.add",
-        json!({"id":medicine,"name":"A tablet","low_at":5,
+        json!({"id":medicine,"title":"A tablet","low_at":5,
         "plan":{"starts_on":"2026-01-01","dose":"1 tablet","note":"After lunch","rule":"FREQ=DAILY","times":["14:00"],"supply":10}}),
     );
     let change = write(
@@ -89,7 +89,7 @@ fn health_entries_survive_export_import_backup_and_purge() {
     let food = vault.ids().next();
     write(
         "food_entry.add",
-        json!({"id":food,"day":"2026-02-03","meal":"snacks","name":"Tea","amount":"one mug","kcal":0}),
+        json!({"id":food,"day":"2026-02-03","meal":"snacks","title":"Tea","amount":"one mug","kcal":0}),
     );
     let water = vault.ids().next();
     write(

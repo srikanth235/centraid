@@ -413,7 +413,7 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
         &handle,
         "locker.add_item",
         json!({
-            "item_id": item_id,
+            "id": item_id,
             "type": "login",
             "title": "VaultHost",
             "fields": [

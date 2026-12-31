@@ -104,7 +104,7 @@ fn a_driven_run_writes_no_vault_content_to_the_log() {
     for (name, input) in [
         (
             "locker.add_item",
-            json!({ "item_id": "lk-x", "type": "login", "title": TITLE, "username": LABEL,
+            json!({ "id": "lk-x", "type": "login", "title": TITLE, "username": LABEL,
                     "password": PASSWORD, "body": BODY }),
         ),
         (

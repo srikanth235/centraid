@@ -178,7 +178,7 @@ fn taken_marks_one_named_dose_and_a_forged_or_stale_token_cannot_act() {
         command(
             &h,
             "medicine.add",
-            json!({"id":med,"name":name,"plan":{"dose":"one","starts_on":"2025-01-01","times":["00:00"],"rule":"FREQ=DAILY"}}),
+            json!({"id":med,"title":name,"plan":{"dose":"one","starts_on":"2025-01-01","times":["00:00"],"rule":"FREQ=DAILY"}}),
             name,
         );
     }
@@ -233,7 +233,7 @@ fn the_ready_widgets_act_once_and_open_the_right_rooms_with_nothing_chosen() {
     command(
         &h,
         "medicine.add",
-        json!({"id":med,"name":"Vitamin D","plan":{"dose":"one","starts_on":"2025-01-01","times":["00:00"],"rule":"FREQ=DAILY"}}),
+        json!({"id":med,"title":"Vitamin D","plan":{"dose":"one","starts_on":"2025-01-01","times":["00:00"],"rule":"FREQ=DAILY"}}),
         "medicine",
     );
     let cards = place(&h, &ids);

@@ -57,7 +57,7 @@ pub(super) fn section(
             &words::file_remove(EN),
             Handler::Act(Act::new(
                 "locker.remove_field",
-                json!({ "item_id": item_id, "field_id": id }),
+                json!({ "id": item_id, "field_id": id }),
             )),
         );
         remove.destructive = true;

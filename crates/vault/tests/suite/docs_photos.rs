@@ -319,12 +319,12 @@ fn the_words_a_phone_read_out_of_a_file_are_what_it_is_found_by() {
     let id = id_of(&w.ok(
         "document.add",
         json!({ "title": "Scan 0041", "blob": bytes(&w, "scanned lease"),
-                 "media_type": "application/pdf", "text": "monthly rent is due on the first" }),
+                 "media_type": "application/pdf", "extracted_text": "monthly rent is due on the first" }),
     ));
     assert_eq!(hits(&w, "rent", &id), 1);
     w.ok(
         "document.replace",
-        json!({ "id": id, "blob": bytes(&w, "rescanned lease"), "text": "deposit refunded" }),
+        json!({ "id": id, "blob": bytes(&w, "rescanned lease"), "extracted_text": "deposit refunded" }),
     );
     assert_eq!(hits(&w, "rent", &id), 0);
     assert_eq!(hits(&w, "deposit", &id), 1);
@@ -347,7 +347,7 @@ fn a_new_text_import_is_searchable_through_the_last_word_and_keeps_explicit_extr
         let hash = store.put(bytes).expect("stored");
         let mut input = json!({"title":title,"blob":hash,"size":bytes.len(),"media_type":kind});
         if let Some(text) = text {
-            input["text"] = json!(text);
+            input["extracted_text"] = json!(text);
         }
         id_of(&w.ok("document.add", input))
     };
@@ -1496,7 +1496,7 @@ fn document_text_skips_unrelated_and_stale_files_and_never_overwrites_supplied_w
     let replacement = bytes(&w, "%PDF-new");
     w.ok(
         "document.replace",
-        json!({"id":id,"blob":replacement,"media_type":"application/pdf","text":"corrected"}),
+        json!({"id":id,"blob":replacement,"media_type":"application/pdf","extracted_text":"corrected"}),
     );
     for hash in [&scan, &replacement, &clip] {
         w.vault().accept_document_text(hash, "stale").unwrap();
@@ -1557,7 +1557,7 @@ fn document_changes_preserve_untouched_ocr_parts_and_their_vocabulary() {
         w.one::<i64>("SELECT p.rowid FROM search_part p JOIN search_entry e ON e.rowid=p.entity_n WHERE e.id=?1 AND p.ordinal=1",&[&id])
     };
     let second_row = second();
-    w.ok("document.add",json!({"title":"Receipt","blob":bytes(&w,"another scan"),"media_type":"application/pdf","text":"total"}));
+    w.ok("document.add",json!({"title":"Receipt","blob":bytes(&w,"another scan"),"media_type":"application/pdf","extracted_text":"total"}));
     w.ok("flag.set", json!({"id":id,"flag":"starred"}));
     assert_eq!(second(), second_row);
     write("forest shared\u{c}coast shared");
@@ -1795,7 +1795,7 @@ fn document_sniffs_media_type_tracks_original_name_and_updates_v2_text() {
             "blob": pdf_blob,
             "media_type": "application/octet-stream",
             "size": pdf_bytes.len(),
-            "text": "First version OCR words"
+            "extracted_text": "First version OCR words"
         }),
     )["id"]
         .as_str()
@@ -1843,7 +1843,7 @@ fn document_sniffs_media_type_tracks_original_name_and_updates_v2_text() {
             "blob": txt_v2_blob,
             "media_type": "text/plain",
             "size": txt_v2_bytes.len(),
-            "text": ""
+            "extracted_text": ""
         }),
     );
     assert_eq!(

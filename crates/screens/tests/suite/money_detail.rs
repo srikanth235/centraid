@@ -147,7 +147,7 @@ fn rules_are_listed_with_the_deciding_rule_first_and_counted_from_one() {
         command(
             &handle,
             "rule.add",
-            json!({ "match": mode, "text": words, "category_id": category }),
+            json!({ "match_mode": mode, "match_text": words, "category_id": category }),
             words,
         )["id"]
             .as_str()

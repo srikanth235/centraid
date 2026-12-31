@@ -714,6 +714,7 @@ const CALLER_MINTED_ID_COMMANDS: &[&str] = &[
     "food_entry.add",
     "workout.add",
     "medicine.add",
+    "locker.add_item",
     "note.create",
     "person.add",
     "photo.add",
@@ -730,19 +731,14 @@ const CALLER_MINTED_ID_COMMANDS: &[&str] = &[
 ];
 
 fn caller_minted_id_refusal(command: &str, input: &serde_json::Value) -> Option<String> {
-    let field = if command == "locker.add_item" {
-        Some("item_id")
-    } else if (command == "person.save"
-        && input.get("create") == Some(&serde_json::Value::Bool(true)))
-        || CALLER_MINTED_ID_COMMANDS.contains(&command)
+    if !CALLER_MINTED_ID_COMMANDS.contains(&command)
+        && !(command == "person.save" && input.get("create")?.as_bool()?)
     {
-        Some("id")
-    } else {
-        None
-    }?;
-    let id = input.get(field)?.as_str()?;
+        return None;
+    }
+    let id = input.get("id")?.as_str()?;
     (!crate::model::is_minted_id(id))
-        .then(|| format!("`{field}` must be a lowercase UUIDv7 minted by this phone."))
+        .then(|| "`id` must be a lowercase UUIDv7 minted by this phone.".to_owned())
 }
 
 impl Command {

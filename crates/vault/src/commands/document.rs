@@ -456,7 +456,7 @@ struct AddDocumentInput {
     folder_id: Option<String>,
     home: Option<String>,
     attach_to: Option<String>,
-    text: Option<String>,
+    extracted_text: Option<String>,
     original_name: Option<String>,
     file_created_at: Option<String>,
     expires_on: Option<String>,
@@ -466,7 +466,12 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let input: AddDocumentInput = ctx.parse_input()?;
     claim(ctx, "blob", "size")?;
     let media_type = crate::blob::resolve_media_type(ctx.blobs(), &input.blob, &input.media_type);
-    sync_extracted_text(ctx, &input.blob, &media_type, input.text.as_deref())?;
+    sync_extracted_text(
+        ctx,
+        &input.blob,
+        &media_type,
+        input.extracted_text.as_deref(),
+    )?;
     let original_name = input.original_name.as_deref();
     let file_created_at = input
         .file_created_at
@@ -560,7 +565,7 @@ struct ReplaceDocumentInput {
     blob: String,
     media_type: Option<String>,
     title: Option<String>,
-    text: Option<String>,
+    extracted_text: Option<String>,
     expires_on: Option<String>,
 }
 
@@ -572,7 +577,12 @@ fn replace(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     };
     claim(ctx, "blob", "size")?;
     let media_type = crate::blob::resolve_media_type(ctx.blobs(), &input.blob, &declared);
-    sync_extracted_text(ctx, &input.blob, &media_type, input.text.as_deref())?;
+    sync_extracted_text(
+        ctx,
+        &input.blob,
+        &media_type,
+        input.extracted_text.as_deref(),
+    )?;
     let mut replaced = set_content(ctx, &input.id, &input.blob, &media_type)?;
     if let Some(expires_on) = input.expires_on.as_deref() {
         let id_bytes = crate::id::parse_id_bytes(&input.id)?;
@@ -1120,7 +1130,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                   "description": "The item a capture is filed inside (a payment, an event, a workout, a note, a task, a person): it stays out of the top level and goes with the item." },
                 "attach_to": { "type": ["string", "null"],
                   "description": "The item it is attached to while it stays in Docs." },
-                "text": { "type": "string", "maxLength": 200000 },
+                "extracted_text": { "type": "string", "maxLength": 200000 },
                 "original_name": { "type": ["string", "null"], "maxLength": 1000 },
                 "file_created_at": { "type": ["string", "null"] },
                 "expires_on": { "type": ["string", "null"] },
@@ -1195,7 +1205,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "size": { "type": "integer", "minimum": 0 },
                 "media_type": { "type": "string", "minLength": 1 },
                 "title": { "type": "string", "maxLength": 1000 },
-                "text": { "type": "string", "maxLength": 200000 },
+                "extracted_text": { "type": "string", "maxLength": 200000 },
                 "expires_on": { "type": ["string", "null"] }
               }
             }"#,

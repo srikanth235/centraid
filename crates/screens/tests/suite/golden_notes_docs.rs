@@ -635,7 +635,7 @@ fn imported_text_opens_with_its_words_and_an_unavailable_body_cannot_replace_the
         let blob = stage_bytes(&handle, "text/plain", &bytes);
         let mut input = json!({"title":key,"blob":blob.content_hash,"size":blob.byte_size,"media_type":"text/plain"});
         if key == "legacy" {
-            input["text"] = json!("");
+            input["extracted_text"] = json!("");
         }
         let added = command(&handle, "document.add", input, key);
         let id = added["id"].as_str().expect("document");

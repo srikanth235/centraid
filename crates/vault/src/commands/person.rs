@@ -3072,7 +3072,6 @@ const ADD_NOTE: &str = r#"{
   "properties": {
     "id": { "type": "string", "minLength": 1 },
     "note_id": { "type": "string", "minLength": 1 },
-    "text": { "type": "string", "minLength": 1 },
     "title": { "type": "string", "minLength": 1 },
     "body": { "type": "string" }
   }

@@ -347,7 +347,7 @@ fn any_item_links_to_any_other_from_its_page_or_menu_and_locker_is_not_offered()
     command(
         &handle,
         "locker.add_item",
-        json!({ "item_id": ITEM, "title": "Menu login", "type": "login" }),
+        json!({ "id": ITEM, "title": "Menu login", "type": "login" }),
         "locker",
     );
     let page = open(&handle, &format!("calendar/event/{dinner}"), false);

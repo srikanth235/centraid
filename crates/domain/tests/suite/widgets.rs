@@ -77,7 +77,7 @@ fn my_day_changes_with_the_day_and_never_shows_a_figure_that_is_off() {
     let w = World::new("my-day");
     w.ok("event.propose", json!({"title":"Lunch with Ana","timing":"floating","starts":"2026-06-15T11:15","ends":"2026-06-15T12:30","location":"Café Mondegar","travel_min":20}));
     w.ok("event.propose", json!({"title":"Standup","timing":"floating","starts":"2026-06-16T09:30","ends":"2026-06-16T10:00"}));
-    w.ok("medicine.add", json!({"id":new_id(&w),"name":"Vitamin D","plan":{"starts_on":"2026-01-01","dose":"one","times":["08:00","21:00"],"rule":"FREQ=DAILY"}}));
+    w.ok("medicine.add", json!({"id":new_id(&w),"title":"Vitamin D","plan":{"starts_on":"2026-01-01","dose":"one","times":["08:00","21:00"],"rule":"FREQ=DAILY"}}));
     let account = w.made(
         "account.add",
         json!({"title":"Savings","type":"checking","currency":"USD"}),
@@ -400,7 +400,7 @@ fn next_up_names_only_what_the_event_is_linked_to() {
 fn medicines_show_each_dose_and_offer_taken_only_when_one_is_due() {
     let w = World::new("widget-doses");
     let id = new_id(&w);
-    w.ok("medicine.add", json!({"id":id,"name":"Vitamin D","plan":{"starts_on":"2026-01-01","dose":"one","times":["08:00","14:00","21:00"],"rule":"FREQ=DAILY"}}));
+    w.ok("medicine.add", json!({"id":id,"title":"Vitamin D","plan":{"starts_on":"2026-01-01","dose":"one","times":["08:00","14:00","21:00"],"rule":"FREQ=DAILY"}}));
     let saved = one(Source::Medicines, None);
     let rev = || {
         w.vault
@@ -843,7 +843,7 @@ fn health_shows_a_medicine_due_now_then_water_then_sleep() {
     assert!(nothing.button.is_none());
 
     let id = new_id(&w);
-    w.ok("medicine.add", json!({"id":id,"name":"Vitamin D","plan":{"starts_on":"2026-01-01","dose":"one","times":["08:00","21:00"],"rule":"FREQ=DAILY"}}));
+    w.ok("medicine.add", json!({"id":id,"title":"Vitamin D","plan":{"starts_on":"2026-01-01","dose":"one","times":["08:00","21:00"],"rule":"FREQ=DAILY"}}));
     assert_eq!(health("07:00").0, "Next at 08:00");
     w.ok(
         "measurement.log",

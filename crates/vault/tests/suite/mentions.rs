@@ -510,7 +510,7 @@ fn every_prose_field_of_an_item_takes_a_pin_in_its_own_slot() {
     assert!(
         !w.refused(
             "locker.add_item",
-            json!({ "item_id": &item, "type": "note", "title": "Spare key",
+            json!({ "id": &item, "type": "note", "title": "Spare key",
                     "fields": [{ "field_key": "notes", "value": "Left with [[Lia]]" }] }),
         )
         .is_empty()

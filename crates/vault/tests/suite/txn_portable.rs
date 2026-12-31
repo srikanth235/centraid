@@ -460,10 +460,10 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
         json!({
             "scope": "txn",
             "enabled": true,
-            "match": "contains",
-            "text": "COFFEE",
-            "min": 100,
-            "max": 5_000,
+            "match_mode": "contains",
+            "match_text": "COFFEE",
+            "min_minor": 100,
+            "max_minor": 5_000,
             "account_id": checking,
             "category_id": "category:food.dining",
             "display_name": "Coffee Shop",
@@ -475,8 +475,8 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
         "rule.add",
         json!({
             "scope": "note",
-            "match": "contains",
-            "text": "DRAFT",
+            "match_mode": "contains",
+            "match_text": "DRAFT",
             "action_json": { "tag": "wip" }
         }),
     );
@@ -715,15 +715,15 @@ fn export_json_filters_by_account_includes_trashed_and_falls_back_to_base64() {
 
     let global_rule = w.id(
         "rule.add",
-        json!({ "match": "contains", "text": "GLOBAL", "category_id": "category:food.dining" }),
+        json!({ "match_mode": "contains", "match_text": "GLOBAL", "category_id": "category:food.dining" }),
     );
     let one_rule = w.id(
         "rule.add",
-        json!({ "match": "contains", "text": "ONE", "account_id": one, "category_id": "category:food.dining" }),
+        json!({ "match_mode": "contains", "match_text": "ONE", "account_id": one, "category_id": "category:food.dining" }),
     );
     let two_rule = w.id(
         "rule.add",
-        json!({ "match": "contains", "text": "TWO", "account_id": two, "category_id": "category:food.dining" }),
+        json!({ "match_mode": "contains", "match_text": "TWO", "account_id": two, "category_id": "category:food.dining" }),
     );
 
     let keep_one = w.line(&one, "k1", "2026-04-02", -500, "KEEP ONE");

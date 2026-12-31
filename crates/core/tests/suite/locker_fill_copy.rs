@@ -185,7 +185,7 @@ fn every_change_to_locker_is_in_the_copy_once_it_is_kept() {
     both.command(
         "locker.edit_item",
         &json!({
-            "item_id": rail, "title": "Harbour Rail and Sea", "expected_rev": version(),
+            "id": rail, "title": "Harbour Rail and Sea", "expected_rev": version(),
             "fields": [
                 changed,
                 { "field_key": "username", "value": "alexandra" },
@@ -199,7 +199,7 @@ fn every_change_to_locker_is_in_the_copy_once_it_is_kept() {
     both.command(
         "locker.set_passkey",
         &json!({
-            "item_id": rail, "passkey_id": item(9), "rp_id": SITE, "credential_id": "AAAA",
+            "id": rail, "passkey_id": item(9), "rp_id": SITE, "credential_id": "AAAA",
             "user_name": "alex", "algorithm": "ES256",
             "private_key": app.sealed_for(&item(9), "not a key").0,
             "key_id": app.sealed_for(&item(9), "not a key").1,
@@ -207,7 +207,7 @@ fn every_change_to_locker_is_in_the_copy_once_it_is_kept() {
     );
     both.command(
         "locker.remove_passkey",
-        &json!({ "item_id": rail, "passkey_id": item(9) }),
+        &json!({ "id": rail, "passkey_id": item(9) }),
     );
     let coded = item(2);
     app.add(
@@ -257,7 +257,7 @@ fn a_kill_at_any_point_of_a_change_leaves_no_copy_and_never_an_old_password() {
         let mut changed = both.app.sealed(&rail, "password", password);
         changed["changed"] = json!(true);
         let version = edit_version(&both.app.vault(), &rail);
-        json!({ "item_id": rail, "expected_rev": version, "fields": [changed] })
+        json!({ "id": rail, "expected_rev": version, "fields": [changed] })
     };
     let changed = edit(OTHER);
     let seen = seen_while(&both, || both.run("locker.edit_item", &changed));
@@ -411,7 +411,7 @@ fn an_open_fill_cannot_outlive_a_vault_switch_or_password_change() {
             both.run(
                 "locker.edit_item",
                 &json!({
-                    "item_id":rail, "expected_rev":edit_version(&both.app.vault(), &rail),
+                    "id":rail, "expected_rev":edit_version(&both.app.vault(), &rail),
                     "fields":[changed],
                 }),
             );
@@ -695,7 +695,7 @@ fn the_copy_says_nothing_without_its_key_and_holds_nothing_filling_does_not_need
         &app.handle,
         "locker.add_item",
         &json!({
-            "item_id": card, "type": "card", "title": "PRIVATE-card",
+            "id": card, "type": "card", "title": "PRIVATE-card",
             "fields": [
                 { "field_key": "cardholder", "value": "PRIVATE-holder" },
                 app.sealed(&card, "card_number", "4000056655665556"),
@@ -709,7 +709,7 @@ fn the_copy_says_nothing_without_its_key_and_holds_nothing_filling_does_not_need
     both.run(
         "locker.edit_item",
         &json!({
-            "item_id": rail, "expected_rev": edit_version(&app.vault(), &rail), "fields": [changed],
+            "id": rail, "expected_rev": edit_version(&app.vault(), &rail), "fields": [changed],
         }),
     );
     let filler = both.filler();
@@ -845,7 +845,7 @@ fn what_was_left_for_an_item_that_changed_or_went_is_a_login_of_its_own() {
     both.run(
         "locker.edit_item",
         &json!({
-            "item_id": rail, "expected_rev": edit_version(&app.vault(), &rail), "fields": [changed],
+            "id": rail, "expected_rev": edit_version(&app.vault(), &rail), "fields": [changed],
         }),
     );
     both.run("entity.trash", &json!({ "id": club }));

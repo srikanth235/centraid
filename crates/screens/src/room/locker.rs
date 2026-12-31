@@ -1214,7 +1214,7 @@ impl LockerDetailRoom {
     fn perform_copy(&self, e: &mut Event<'_>, id: &str) -> Outcome {
         if let Some(value) = self.plain_values.get(id) {
             if e.door
-                .command_result("locker.mark_used", &json!({ "item_id": self.id }))
+                .command_result("locker.mark_used", &json!({ "id": self.id }))
                 .is_err()
             {
                 return Outcome::refuse(&words::item_copy_failed(EN));
@@ -1223,7 +1223,7 @@ impl LockerDetailRoom {
         }
         if self.otp_fields.contains(id) {
             if e.door
-                .command_result("locker.mark_used", &json!({ "item_id": self.id }))
+                .command_result("locker.mark_used", &json!({ "id": self.id }))
                 .is_err()
             {
                 return Outcome::refuse(&words::item_copy_failed(EN));
@@ -1508,7 +1508,7 @@ impl RoomScreen for LockerDetailRoom {
                     &words::item_passkey_remove(EN),
                     Handler::Act(Act::new(
                         "locker.remove_passkey",
-                        json!({ "item_id": self.id, "passkey_id": pk.id }),
+                        json!({ "id": self.id, "passkey_id": pk.id }),
                     )),
                 );
                 remove.destructive = true;
@@ -1987,7 +1987,7 @@ impl RoomScreen for PasskeyRenameForm {
         match e.door.act(&Act::new(
             "locker.set_passkey",
             json!({
-                "item_id": self.item_id,
+                "id": self.item_id,
                 "passkey_id": self.passkey_id,
                 "rp_id": passkey.rp_id,
                 "display_name": display_name,
@@ -2728,7 +2728,7 @@ impl LockerItemForm {
         };
         let act = if self.id.is_some() {
             let mut obj = Map::new();
-            obj.insert("item_id".to_owned(), Value::String(item_id.clone()));
+            obj.insert("id".to_owned(), Value::String(item_id.clone()));
             obj.insert("title".to_owned(), Value::String(title));
             if self.compromised != self.was_compromised {
                 obj.insert("compromised".to_owned(), Value::Bool(self.compromised));
@@ -2750,7 +2750,7 @@ impl LockerItemForm {
             Act::new(
                 "locker.add_item",
                 json!({
-                    "item_id": item_id,
+                    "id": item_id,
                     "type": self.item_type,
                     "title": title,
                     "compromised": self.compromised,
@@ -3075,7 +3075,7 @@ impl RoomScreen for LockerTypeSheet {
         }
         match e.door.act(&Act::new(
             "locker.edit_item",
-            json!({ "item_id": id, "type": code }),
+            json!({ "id": id, "type": code }),
         )) {
             Ok(done) => committed_pop(done),
             Err(refused) => Outcome::refuse(&refused.0),

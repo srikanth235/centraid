@@ -660,7 +660,7 @@ pub(super) fn write_all(
 
 #[derive(serde::Deserialize)]
 struct SetFieldInput {
-    item_id: String,
+    id: String,
     #[serde(flatten)]
     field: FieldIn,
 }
@@ -676,10 +676,10 @@ pub(super) fn set_field() -> CommandDefinition {
             predicate: "field_is_well_formed_and_sealed_when_secret",
             check: |ctx| {
                 let input: SetFieldInput = ctx.parse_input()?;
-                let item_type = type_of(ctx, &input.item_id)?;
+                let item_type = type_of(ctx, &input.id)?;
                 refusal_of(
                     ctx,
-                    &input.item_id,
+                    &input.id,
                     &item_type,
                     std::slice::from_ref(&input.field),
                 )
@@ -691,10 +691,10 @@ pub(super) fn set_field() -> CommandDefinition {
         concat!(
             r#"{
           "type": "object",
-          "required": ["item_id"],
+          "required": ["id"],
           "additionalProperties": false,
           "properties": {
-            "item_id": { "type": "string", "minLength": 1 },
+            "id": { "type": "string", "minLength": 1 },
             "#,
             super::schema::field_choices!(field_properties),
             r#"
@@ -706,10 +706,10 @@ pub(super) fn set_field() -> CommandDefinition {
         NONE,
         |ctx| {
             let input: SetFieldInput = ctx.parse_input()?;
-            let item_type = type_of(ctx, &input.item_id)?;
-            let ids = write_all(ctx, &input.item_id, &item_type, &[input.field])?;
-            ctx.touch(&input.item_id)?;
-            Ok(serde_json::json!({ "item_id": input.item_id, "field_id": ids[0] }))
+            let item_type = type_of(ctx, &input.id)?;
+            let ids = write_all(ctx, &input.id, &item_type, &[input.field])?;
+            ctx.touch(&input.id)?;
+            Ok(serde_json::json!({ "id": input.id, "field_id": ids[0] }))
         },
     );
     definition.sealed_input = &["value"];
@@ -718,7 +718,7 @@ pub(super) fn set_field() -> CommandDefinition {
 
 #[derive(serde::Deserialize)]
 struct RemoveFieldInput {
-    item_id: String,
+    id: String,
     field_id: String,
 }
 
@@ -731,7 +731,7 @@ pub(super) fn remove_field() -> CommandDefinition {
                 let found = count(
                     ctx,
                     "SELECT COUNT(*) FROM locker_item_field WHERE id = ?1 AND item_id = ?2",
-                    &[ctx.required_str("field_id")?, ctx.required_str("item_id")?],
+                    &[ctx.required_str("field_id")?, ctx.required_str("id")?],
                 )?;
                 Ok((found != 1).then(|| "that is not one of this item's fields".to_owned()))
             },
@@ -741,10 +741,10 @@ pub(super) fn remove_field() -> CommandDefinition {
         "locker.remove_field",
         r#"{
           "type": "object",
-          "required": ["item_id", "field_id"],
+          "required": ["id", "field_id"],
           "additionalProperties": false,
           "properties": {
-            "item_id": { "type": "string", "minLength": 1 },
+            "id": { "type": "string", "minLength": 1 },
             "field_id": { "type": "string", "minLength": 1 }
           }
         }"#,
@@ -754,13 +754,13 @@ pub(super) fn remove_field() -> CommandDefinition {
         |ctx| {
             let input: RemoveFieldInput = ctx.parse_input()?;
             let field_id_bytes = crate::id::parse_id_bytes(&input.field_id)?;
-            let item_id_bytes = crate::id::parse_id_bytes(&input.item_id)?;
+            let item_id_bytes = crate::id::parse_id_bytes(&input.id)?;
             ctx.connection().execute(
                 "DELETE FROM locker_item_field WHERE id = ?1 AND item_id = ?2",
                 [field_id_bytes.as_slice(), item_id_bytes.as_slice()],
             )?;
-            ctx.touch(&input.item_id)?;
-            Ok(serde_json::json!({ "field_id": input.field_id, "item_id": input.item_id }))
+            ctx.touch(&input.id)?;
+            Ok(serde_json::json!({ "field_id": input.field_id, "id": input.id }))
         },
     )
 }

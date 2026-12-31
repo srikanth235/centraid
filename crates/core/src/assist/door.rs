@@ -1298,11 +1298,11 @@ impl CoreDoor {
                         match command.as_str() {
                             "rule.add" => {
                                 let mode = input_map
-                                    .get("match")
+                                    .get("match_mode")
                                     .and_then(Value::as_str)
                                     .unwrap_or("contains");
                                 let text = input_map
-                                    .get("text")
+                                    .get("match_text")
                                     .and_then(Value::as_str)
                                     .unwrap_or_default()
                                     .trim();
@@ -1331,7 +1331,7 @@ impl CoreDoor {
                             "rule.edit" => {
                                 if let Some(before) = &rule_before {
                                     if let Some(after_m) = input_map
-                                        .get("match")
+                                        .get("match_mode")
                                         .and_then(Value::as_str)
                                         .map(str::trim)
                                         .filter(|s| !s.is_empty() && *s != before.match_mode)
@@ -1342,7 +1342,7 @@ impl CoreDoor {
                                         ));
                                     }
                                     if let Some(after_t) = input_map
-                                        .get("text")
+                                        .get("match_text")
                                         .and_then(Value::as_str)
                                         .map(str::trim)
                                         .filter(|s| !s.is_empty() && *s != before.match_text)
@@ -1542,13 +1542,13 @@ impl CoreDoor {
                         })
                         .or_else(|| match command.as_str() {
                             "rule.add" => input_map
-                                .get("text")
+                                .get("match_text")
                                 .and_then(Value::as_str)
                                 .map(str::trim)
                                 .filter(|s| !s.is_empty())
                                 .map(str::to_owned),
                             "rule.edit" => input_map
-                                .get("text")
+                                .get("match_text")
                                 .and_then(Value::as_str)
                                 .map(str::trim)
                                 .filter(|s| !s.is_empty())
@@ -3176,7 +3176,7 @@ fn resolve_slots(
             }
         }
         if command == "txn.split"
-            && let Some(Value::String(raw_parts)) = out.get("parts").cloned()
+            && let Some(Value::String(raw_parts)) = out.get("splits").cloned()
         {
             let txn_id = out
                 .get("id")
@@ -3216,7 +3216,7 @@ fn resolve_slots(
             .map(|row| row.currency)
             .unwrap_or_default();
             let parsed = parse_txn_split_parts(conn, &raw_parts, existing_minor, &currency)?;
-            out.insert("parts".to_owned(), Value::Array(parsed));
+            out.insert("splits".to_owned(), Value::Array(parsed));
         }
         let txn_edit_explicit_plus = command == "txn.edit"
             && out
@@ -6495,7 +6495,7 @@ mod tests {
             .command(
                 "locker.add_item",
                 &serde_json::json!({
-                    "item_id": locker_id,
+                    "id": locker_id,
                     "title": "Secret Card",
                     "type": "login"
                 }),
@@ -7903,8 +7903,14 @@ mod tests {
                 &[ActCall {
                     op: "rule.add".to_owned(),
                     slots: BTreeMap::from([
-                        ("match".to_owned(), SlotValue::Text("contains".to_owned())),
-                        ("text".to_owned(), SlotValue::Text("SWIGGY".to_owned())),
+                        (
+                            "match_mode".to_owned(),
+                            SlotValue::Text("contains".to_owned()),
+                        ),
+                        (
+                            "match_text".to_owned(),
+                            SlotValue::Text("SWIGGY".to_owned()),
+                        ),
                         ("category_id".to_owned(), SlotValue::Text(cat_id)),
                         (
                             "display_name".to_owned(),

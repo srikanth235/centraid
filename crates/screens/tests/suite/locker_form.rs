@@ -353,7 +353,7 @@ fn a_saved_item_changes_kind_in_the_same_sheet() {
     command(
         &handle,
         "locker.add_item",
-        json!({ "item_id": ITEM, "type": "login", "title": "Made up",
+        json!({ "id": ITEM, "type": "login", "title": "Made up",
                 "fields": [{ "field_key": "username", "value": "ada" }] }),
         "add",
     );

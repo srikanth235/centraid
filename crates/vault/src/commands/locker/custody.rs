@@ -125,7 +125,7 @@ pub(super) const ITEM_LIVE_SQL: &str =
 pub(super) const ITEM_LIVE_CHECK: CommandCondition = CommandCondition {
     predicate: "item_live",
     check: |ctx| {
-        let item_id = ctx.required_str("item_id")?;
+        let item_id = ctx.required_str("id")?;
         let found = count(ctx, ITEM_LIVE_SQL, &[item_id])?;
         Ok((found != 1).then(|| "that item is not in your locker".to_owned()))
     },
@@ -161,14 +161,14 @@ pub(super) fn stamp_use(ctx: &CommandCtx<'_, '_>, item_id: &str, at: i64) -> Res
 
 #[derive(serde::Deserialize)]
 struct ItemIdInput {
-    item_id: String,
+    id: String,
 }
 
 pub(super) fn totp_code() -> CommandDefinition {
     static PRE: &[CommandCondition] = &[CommandCondition {
         predicate: "item_has_seed",
         check: |ctx| {
-            let item_id = ctx.required_str("item_id")?;
+            let item_id = ctx.required_str("id")?;
             // The item's one seed, or the one-time-code field the caller names. `kind = 'otp'`
             // reads a column without reading a value, which is the line the trust premise draws:
             // the command plane serves ciphertext and knows it is there.
@@ -194,10 +194,10 @@ pub(super) fn totp_code() -> CommandDefinition {
         "locker.totp_code",
         r#"{
           "type": "object",
-          "required": ["item_id"],
+          "required": ["id"],
           "additionalProperties": false,
           "properties": {
-            "item_id": { "type": "string", "minLength": 1 },
+            "id": { "type": "string", "minLength": 1 },
             "field_id": { "type": "string", "minLength": 1 }
           }
         }"#,
@@ -209,15 +209,15 @@ pub(super) fn totp_code() -> CommandDefinition {
             // The command plane cannot unseal, so what it does is the half that is still its own:
             // it STAMPS the item as used. The digits are the core's, computed after this stamp
             // lands, over a seed only a core holding `K` can open.
-            stamp_use(ctx, &input.item_id, ctx.now_ms)?;
-            Ok(serde_json::json!({ "item_id": input.item_id, "period": 30 }))
+            stamp_use(ctx, &input.id, ctx.now_ms)?;
+            Ok(serde_json::json!({ "id": input.id, "period": 30 }))
         },
     )
 }
 
 #[derive(serde::Deserialize)]
 struct MarkUsedInput {
-    item_id: String,
+    id: String,
     passkey_id: Option<String>,
     used_at: Option<String>,
 }
@@ -238,7 +238,7 @@ pub(super) fn mark_used() -> CommandDefinition {
                 let found = count(
                     ctx,
                     "SELECT COUNT(*) FROM locker_item_passkey WHERE id = ?1 AND item_id = ?2",
-                    &[passkey_id, ctx.required_str("item_id")?],
+                    &[passkey_id, ctx.required_str("id")?],
                 )?;
                 Ok((found != 1).then(|| "that is not one of this item's passkeys".to_owned()))
             },
@@ -257,10 +257,10 @@ pub(super) fn mark_used() -> CommandDefinition {
         "locker.mark_used",
         r#"{
           "type": "object",
-          "required": ["item_id"],
+          "required": ["id"],
           "additionalProperties": false,
           "properties": {
-            "item_id": { "type": "string", "minLength": 1 },
+            "id": { "type": "string", "minLength": 1 },
             "passkey_id": { "type": "string", "minLength": 1 },
             "used_at": { "type": "string", "minLength": 1 }
           }
@@ -275,7 +275,7 @@ pub(super) fn mark_used() -> CommandDefinition {
                 .as_deref()
                 .and_then(crate::clock::parse_iso_ms)
                 .map_or(ctx.now_ms, |at| at.min(ctx.now_ms));
-            stamp_use(ctx, &input.item_id, at)?;
+            stamp_use(ctx, &input.id, at)?;
             if let Some(passkey_id) = &input.passkey_id {
                 ctx.connection().execute(
                     "UPDATE locker_item_passkey
@@ -287,7 +287,7 @@ pub(super) fn mark_used() -> CommandDefinition {
                     ],
                 )?;
             }
-            Ok(serde_json::json!({ "item_id": input.item_id }))
+            Ok(serde_json::json!({ "id": input.id }))
         },
     )
 }
