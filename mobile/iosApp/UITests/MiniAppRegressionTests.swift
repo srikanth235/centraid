@@ -786,6 +786,18 @@ final class MiniAppRegressionTests: XCTestCase {
         capture("reminders-section-removed")
     }
 
+    @MainActor func testAReadyWidgetOpensItsFormByTouch() {
+        launch()
+        app.buttons["Settings"].firstMatch.tap()
+        let widgets = app.buttons["Widgets"].firstMatch
+        XCTAssertTrue(widgets.waitForExistence(timeout: 10))
+        widgets.tap()
+        let ready = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'ready/'")).firstMatch
+        XCTAssertTrue(ready.waitForExistence(timeout: 10))
+        ready.tap()
+        XCTAssertTrue(app.buttons["Save and place"].firstMatch.waitForExistence(timeout: 10))
+    }
+
     @MainActor func testCalendarScopeAndHealthDetailChrome() {
         launch(); open("calendar")
         app.el("band/search").tap()

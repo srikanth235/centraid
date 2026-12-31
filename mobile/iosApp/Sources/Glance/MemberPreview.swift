@@ -196,10 +196,9 @@ struct MemberGallery: View {
                         ForEach(row, id: \.selectorID) { tile in
                             if let card = MemberCard(tile.card, owner: "") {
                                 Button { onTap(tile.selectorID) } label: {
-                                    StillWidget(card: card, pictures: pictures)
+                                    StillWidget(card: card, pictures: pictures).contentShape(.rect(cornerRadius: 24))
                                 }
                                 .buttonStyle(.plain)
-                                .contentShape(.rect(cornerRadius: 24))
                                 .accessibilityIdentifier(tile.selectorID)
                             }
                         }
