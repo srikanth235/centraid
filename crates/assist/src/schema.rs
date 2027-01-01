@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use centraid_domain::chat::{ArgumentRule, KindSchema, argument_rule, field_priority_rank, kinds};
+use centraid_domain::chat::{
+    ArgumentRule, KindSchema, ReadScope, argument_rule, field_priority_rank, kinds,
+};
 pub use centraid_domain::chat::{ColType, ColumnDef, TableDef};
 
 use crate::manifest::{ActionCard, CatalogManifest, FieldType, GuideCard};
@@ -208,6 +210,13 @@ fn render_kind(kind: &KindSchema, add: bool, edit: bool) -> String {
     }
     if kind.id == "measurement" {
         line.push_str(" (weight_kg takes at, daily figures take day. Use ORDER BY day DESC LIMIT 1 for latest. No sum for kg or bpm.)");
+    }
+    match kind.table.as_ref().map(|t| &t.scope) {
+        Some(ReadScope::Search(_)) => line.push_str(
+            " (Search by about('text') or ref('name'), optionally AND kind = 'note'. Use during(t) alone for a summary.)",
+        ),
+        Some(ReadScope::TxnRules) => line.push_str(" (Money rules with a category only.)"),
+        _ => {}
     }
     if add
         && let Some(action) = kind.add
@@ -692,6 +701,8 @@ mod tests {
         let prefix = schema.render_static_prefix();
         assert!(prefix.contains("do(<kind>.add("));
         assert!(prefix.contains("do(<kind>.edit(id="));
+        assert!(prefix.contains("Use during(t) alone for a summary."));
+        assert!(prefix.contains("Money rules with a category only."));
         for kind in kinds() {
             let signature = render_kind(kind, kind.add.is_some(), kind.edit.is_some());
             assert_eq!(

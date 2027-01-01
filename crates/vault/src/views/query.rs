@@ -712,6 +712,18 @@ pub fn normalize_query_text(kind: &View, raw: &str) -> String {
     }
 }
 
+fn linked_people(kind: &View, column: &str) -> Option<String> {
+    let link = kind.links.iter().find(|link| {
+        link.column == Some(column)
+            && link.kind == "person"
+            && matches!(link.via, "about" | "with" | "depicts")
+    })?;
+    Some(format!(
+        "SELECT 1 FROM edge px JOIN entity pe ON pe.id=px.to_id AND pe.kind='person' AND pe.deleted_at IS NULL WHERE px.from_id=e.id AND px.rel='{}'",
+        link.via
+    ))
+}
+
 fn predicate_sql(
     pred: &Predicate,
     kind: &View,
@@ -788,16 +800,14 @@ fn predicate_sql(
             }
             continue;
         }
-        if name == "about_person" && matches!(kind.id, "task" | "note") {
+        if let Some(people) = linked_people(kind, name) {
             if let Some(id) = crate::id::parse_uuid_bytes(val) {
                 let p = bind(values, Bind::Blob(id.to_vec()));
-                clauses.push(format!(
-                    "EXISTS (SELECT 1 FROM edge px JOIN entity pe ON pe.id=px.to_id AND pe.kind='person' AND pe.deleted_at IS NULL WHERE px.from_id=e.id AND px.rel='about' AND px.to_id={p})"
-                ));
+                clauses.push(format!("EXISTS ({people} AND px.to_id={p})"));
             } else {
                 let p = bind(values, Bind::Text(val.clone()));
                 clauses.push(format!(
-                    "EXISTS (SELECT 1 FROM edge px JOIN entity pe ON pe.id=px.to_id AND pe.kind='person' AND pe.deleted_at IS NULL WHERE px.from_id=e.id AND px.rel='about' AND instr(lower(replace(replace(pe.title,'’',''''),'‘','''')),lower(replace(replace({p},'’',''''),'‘','''')))>0)"
+                    "EXISTS ({people} AND instr(lower(replace(replace(pe.title,'’',''''),'‘','''')),lower(replace(replace({p},'’',''''),'‘','''')))>0)"
                 ));
             }
             continue;
@@ -812,20 +822,6 @@ fn predicate_sql(
                 let p = bind(values, Bind::Text(val.clone()));
                 clauses.push(format!(
                     "EXISTS (SELECT 1 FROM event_guest g WHERE g.event_id=e.id AND (instr(lower(replace(replace(coalesce(g.name,''),'’',''''),'‘','''')),lower(replace(replace({p},'’',''''),'‘','''')))>0 OR EXISTS (SELECT 1 FROM entity pe WHERE pe.id=g.person_id AND pe.deleted_at IS NULL AND instr(lower(replace(replace(pe.title,'’',''''),'‘','''')),lower(replace(replace({p},'’',''''),'‘','''')))>0)))"
-                ));
-            }
-            continue;
-        }
-        if name == "with_person" && kind.id == "photo" {
-            if let Some(id) = crate::id::parse_uuid_bytes(val) {
-                let p = bind(values, Bind::Blob(id.to_vec()));
-                clauses.push(format!(
-                    "EXISTS (SELECT 1 FROM edge dx WHERE dx.from_id=e.id AND dx.rel='depicts' AND dx.to_id={p})"
-                ));
-            } else {
-                let p = bind(values, Bind::Text(val.clone()));
-                clauses.push(format!(
-                    "EXISTS (SELECT 1 FROM edge dx JOIN entity de ON de.id=dx.to_id AND de.deleted_at IS NULL WHERE dx.from_id=e.id AND dx.rel='depicts' AND instr(lower(replace(replace(de.title,'’',''''),'‘','''')),lower(replace(replace({p},'’',''''),'‘','''')))>0)"
                 ));
             }
             continue;
@@ -857,6 +853,10 @@ fn predicate_sql(
             };
             let not = if is_null { "NOT " } else { "" };
             let is_kw = if is_null { "IS NULL" } else { "IS NOT NULL" };
+            if let Some(people) = linked_people(kind, stem) {
+                clauses.push(format!("{not}EXISTS ({people})"));
+                continue;
+            }
             let clause = match (kind.id, stem) {
                 ("task", "due") => format!("t.due {is_kw}"),
                 ("task", "done_at") => format!("t.done_at {is_kw}"),
@@ -868,15 +868,9 @@ fn predicate_sql(
                 ("photo", "album_id") => format!(
                     "{not}EXISTS (SELECT 1 FROM edge ax INDEXED BY edge_reverse WHERE ax.to_id=e.id AND ax.rel='contains')"
                 ),
-                ("photo", "with_person") => format!(
-                    "{not}EXISTS (SELECT 1 FROM edge dx WHERE dx.from_id=e.id AND dx.rel='depicts')"
-                ),
                 ("event", "with_person") => {
                     format!("{not}EXISTS (SELECT 1 FROM event_guest g WHERE g.event_id=e.id)")
                 }
-                ("task" | "note", "about_person") => format!(
-                    "{not}EXISTS (SELECT 1 FROM edge px WHERE px.from_id=e.id AND px.rel='about')"
-                ),
                 ("txn", "category_id") => {
                     format!("{not}EXISTS (SELECT 1 FROM txn_split s WHERE s.txn_id=t.id)")
                 }
@@ -2624,14 +2618,14 @@ pub fn recent_touches(limit: usize) -> Compiled {
     }
 }
 
-pub fn touch_people_named(touch_id: Vec<u8>) -> Compiled {
+pub fn activity_people_named(activity_id: Vec<u8>) -> Compiled {
     Compiled {
         sql: "SELECT coalesce(group_concat(pe.title, ', '), '') \
               FROM edge w \
-              JOIN entity pe ON pe.id = w.to_id AND pe.deleted_at IS NULL \
+              JOIN entity pe ON pe.id = w.to_id AND pe.kind = 'person' AND pe.deleted_at IS NULL \
               WHERE w.from_id = ?1 AND w.rel = 'with'"
             .to_owned(),
-        binds: vec![Bind::Blob(touch_id)],
+        binds: vec![Bind::Blob(activity_id)],
     }
 }
 

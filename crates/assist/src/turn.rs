@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use centraid_domain::action::slot_prompt;
-use centraid_domain::chat::KINDS;
+use centraid_domain::chat::{KINDS, ReadScope};
 use jiff::Zoned;
 
 use crate::ast::{
@@ -21,7 +21,7 @@ use crate::math::{Decimal, DimUnit, Quantity};
 use crate::model::{
     CancelFlag, GenerateOutput, GenerateRequest, LoraMode, Model, ModelError, VisionInput,
 };
-use crate::parse::{parse_statement, validate_statement};
+use crate::parse::{VaultFilter, parse_statement, validate_statement, vault_filter};
 use crate::prompt::{
     OPEN_CHAT_PREFIX, PromptContext, canonicalize_router_input, render_dynamic_prompt_with_head,
     render_static_prefix,
@@ -79,7 +79,8 @@ const TOO_MANY_ALTERNATIVES: &str =
 const FILTER_CONFLICT: &str =
     "Those conditions don't fit together in one lookup. Could you rephrase?";
 const WHICH_RECORD: &str = "Which record do you mean? Tell me its name and I'll look it up.";
-const VAULT_FILTERS_UNSUPPORTED: &str = "I can't combine those conditions in a search across everything. Could you name one kind of record, like notes or events?";
+const VAULT_FILTERS_UNSUPPORTED: &str =
+    "I can search for a name or topic, or show a summary for a date. Which would you like?";
 const BULK_ALTERNATIVES: &str =
     "I can't change alternatives in one go. Could you ask for one part at a time?";
 
@@ -2930,23 +2931,19 @@ impl TurnEngine {
         executed_query: &mut Option<String>,
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> TurnOutcome {
-        let mut about = None;
-        let mut kind_filter = None;
-        let mut during_term = None;
-        if let Some(filter) = &sel.filter {
-            let honoured =
-                extract_vault_filters(filter, &mut about, &mut kind_filter, &mut during_term);
-            if !honoured || (during_term.is_some() && (about.is_some() || kind_filter.is_some())) {
-                return TurnOutcome::Answered {
-                    text: VAULT_FILTERS_UNSUPPORTED.to_owned(),
-                    cards: Vec::new(),
-                    ran: Ran::Told,
-                    chips: Vec::new(),
-                    guide: None,
-                    pending: None,
-                };
-            }
-        }
+        let (Some(filter), Some(ReadScope::Search(kinds))) = (
+            vault_filter(sel),
+            self.schema.table(&sel.table).map(|t| &t.scope),
+        ) else {
+            return TurnOutcome::Answered {
+                text: VAULT_FILTERS_UNSUPPORTED.to_owned(),
+                cards: Vec::new(),
+                ran: Ran::Told,
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            };
+        };
         if ungrounded_temporal(
             &Statement::Select(SelectStmt::Table(Box::new(sel.clone()))),
             user_text,
@@ -2966,25 +2963,18 @@ impl TurnEngine {
                 pending: None,
             };
         }
-        let about_term = about.unwrap_or_default();
         *executed_query = Some(sel.to_string());
-        if about_term.is_empty()
-            && kind_filter.is_none()
-            && let Some(raw_during) = during_term
-        {
-            let normalized_during = normalize_past_weekday(&raw_during, user_text);
-            return self.run_vault_digest(&normalized_during, now, door, state, tz, on_event);
-        }
-        let allowed_slice = kind_filter.as_deref().map(|k| [k]);
-        let allowed: &[&str] = match (
-            allowed_slice.as_ref(),
-            self.schema.table(&sel.table).map(|t| &t.scope),
-        ) {
-            (Some(arr), _) => arr,
-            (None, Some(centraid_domain::chat::ReadScope::Search(kinds))) => kinds,
-            _ => &[],
+        let (about_term, kind_filter) = match filter {
+            VaultFilter::During(raw) => {
+                let normalized = normalize_past_weekday(raw, user_text);
+                return self.run_vault_digest(&normalized, now, door, state, tz, on_event);
+            }
+            VaultFilter::Named { term, kind } => (term, kind),
         };
-        let hits = door.resolve_mention(&about_term, allowed, state);
+        let allowed = kind_filter
+            .as_ref()
+            .map_or(kinds.as_slice(), std::slice::from_ref);
+        let hits = door.resolve_mention(about_term, allowed, state);
         let mut by_kind: BTreeMap<String, Vec<CeixHit>> = BTreeMap::new();
         let mut inside = Vec::new();
         for hit in hits {
@@ -3029,9 +3019,9 @@ impl TurnEngine {
         if !cards.is_empty() {
             on_event(TurnEvent::Cards(cards.clone()));
         }
-        let header = capitalised(&about_term);
+        let header = capitalised(about_term);
         let body = if lines.is_empty() {
-            NOTHING_FOUND.to_owned()
+            "I found no matches in the records I can search.".to_owned()
         } else {
             lines.join("\n")
         };
@@ -3056,7 +3046,7 @@ impl TurnEngine {
     ) -> TurnOutcome {
         let Ok((range, label)) = eval_temporal_filter(raw_during, now) else {
             return TurnOutcome::Answered {
-                text: NOTHING_FOUND.to_owned(),
+                text: "I couldn’t tell which dates to use for the summary.".to_owned(),
                 cards: Vec::new(),
                 ran: Ran::Told,
                 chips: Vec::new(),
@@ -3156,7 +3146,7 @@ impl TurnEngine {
             on_event(TurnEvent::Cards(cards.clone()));
         }
         let body = if sections.is_empty() {
-            NOTHING_FOUND.to_owned()
+            "I found no events, due reminders, spending or steps for that period.".to_owned()
         } else {
             sections.join("\n")
         };
@@ -4839,21 +4829,7 @@ impl FilterContext<'_> {
         filters: &mut BTreeMap<String, SlotValue>,
         header_parts: &mut Vec<String>,
     ) -> Result<(), String> {
-        let link_key = match (self.table.name.as_str(), m.kind.as_str()) {
-            ("photo", "album") => Some("album_id"),
-            ("photo" | "event", "place") => Some("place_id"),
-            ("photo" | "event", "person") => Some("with_person"),
-            (child, owner)
-                if matches!(child, "note" | "document" | "task" | "event")
-                    && reference_accepts(child, "parent_id", owner) =>
-            {
-                Some("parent_id")
-            }
-            ("txn", "account") => Some("account_id"),
-            ("txn" | "budget" | "rule", "category") => Some("category_id"),
-            ("task" | "note", "person") => Some("about_person"),
-            _ => None,
-        };
+        let link_key = self.table.about_link(&m.kind);
         if let Some(key @ ("with_person" | "about_person")) = link_key
             && let Some((_, word)) = self.homonym_persons(m, user_text)
         {
@@ -5462,35 +5438,6 @@ fn normalize_money_filter(raw: &str, user_text: &str) -> String {
         format!("{num} {code}")
     } else {
         num
-    }
-}
-
-fn extract_vault_filters(
-    expr: &BoolExpr,
-    about: &mut Option<String>,
-    kind: &mut Option<String>,
-    during: &mut Option<String>,
-) -> bool {
-    let set_once = |slot: &mut Option<String>, value: &str| {
-        slot.get_or_insert_with(|| value.to_owned()) == value
-    };
-    match expr {
-        BoolExpr::During(t) => set_once(during, t),
-        BoolExpr::About(s) | BoolExpr::Ref(RefTarget::Name(s)) => set_once(about, s),
-        BoolExpr::AboutMatch(_)
-        | BoolExpr::AboutResult(_)
-        | BoolExpr::Ref(RefTarget::Match(_) | RefTarget::Result(_))
-        | BoolExpr::Not(_) => false,
-        BoolExpr::Cmp {
-            column,
-            op: CmpOp::Eq,
-            value: PredValue::Str(s),
-        } if column == "kind" => set_once(kind, s),
-        BoolExpr::And(l, r) => {
-            extract_vault_filters(l, about, kind, during)
-                && extract_vault_filters(r, about, kind, during)
-        }
-        _ => false,
     }
 }
 

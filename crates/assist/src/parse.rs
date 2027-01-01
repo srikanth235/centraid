@@ -634,10 +634,58 @@ fn validate_table_select(sel: &TableSelect, schema: &AssistSchema) -> Result<(),
     if let Some(cond) = &sel.filter {
         validate_bool_expr(cond, table)?;
     }
+    if !table.records() && vault_filter(sel).is_none() {
+        return Err(ParseError::Schema(
+            "vault requires a name or topic with an optional kind, or a date alone".to_owned(),
+        ));
+    }
     if table.name == "measurement" {
         validate_measurement_select(sel)?;
     }
     Ok(())
+}
+
+pub(crate) enum VaultFilter<'a> {
+    During(&'a str),
+    Named {
+        term: &'a str,
+        kind: Option<&'a str>,
+    },
+}
+
+pub(crate) fn vault_filter(sel: &TableSelect) -> Option<VaultFilter<'_>> {
+    fn term(expr: &BoolExpr) -> Option<&str> {
+        match expr {
+            BoolExpr::About(s) | BoolExpr::Ref(RefTarget::Name(s)) if !s.trim().is_empty() => {
+                Some(s)
+            }
+            _ => None,
+        }
+    }
+    fn kind(expr: &BoolExpr) -> Option<&str> {
+        match expr {
+            BoolExpr::Cmp {
+                column,
+                op: CmpOp::Eq,
+                value: PredValue::Str(s),
+            } if column == "kind" => Some(s),
+            _ => None,
+        }
+    }
+    match sel.filter.as_ref()? {
+        BoolExpr::During(d) => Some(VaultFilter::During(d)),
+        BoolExpr::And(a, b) => {
+            let (term, kind) = term(a).zip(kind(b)).or_else(|| term(b).zip(kind(a)))?;
+            Some(VaultFilter::Named {
+                term,
+                kind: Some(kind),
+            })
+        }
+        single => Some(VaultFilter::Named {
+            term: term(single)?,
+            kind: None,
+        }),
+    }
 }
 
 pub(crate) fn validate_operations(

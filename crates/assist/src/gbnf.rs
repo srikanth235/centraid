@@ -58,21 +58,15 @@ impl HandlePools {
     }
 }
 
-fn about_accepts(table_kind: &str, match_kind: &str) -> bool {
-    match table_kind {
-        "vault" => true,
-        "txn" | "budget" => matches!(
-            match_kind,
-            "txn" | "category" | "account" | "person" | "place"
-        ),
-        "photo" => matches!(match_kind, "photo" | "album" | "place" | "person"),
-        "event" => matches!(match_kind, "event" | "place" | "person"),
-        "task" => matches!(match_kind, "task" | "task_list" | "person" | "place"),
-        "note" => matches!(match_kind, "note" | "notebook" | "person" | "place"),
-        "document" => matches!(match_kind, "document" | "folder" | "person" | "place"),
-        "person" => matches!(match_kind, "person" | "place"),
-        other => match_kind == other,
-    }
+fn about_accepts(table: &crate::schema::TableDef, target: &str) -> bool {
+    table.name == target
+        || table.about_link(target).is_some()
+        || matches!(
+            (table.name.as_str(), target),
+            ("txn" | "budget", "person" | "place")
+                | ("budget", "txn" | "account")
+                | ("task" | "note" | "document" | "person", "place")
+        )
 }
 
 fn matching_handles_with_prev(
@@ -254,7 +248,11 @@ pub fn compile_gbnf_with_prev(
             rules.push(format!("order-{rid} ::= {}", sort_cols.join(" | ")));
             format!(r#" (" ORDER BY " order-{rid} (" ASC" | " DESC"))?"#)
         };
-        let source = format!(r#"" FROM {tid}" (" WHERE " or-{rid})?"#);
+        let source = if table.records() {
+            format!(r#"" FROM {tid}" (" WHERE " or-{rid})?"#)
+        } else {
+            format!(r#"" FROM {tid}" " WHERE " or-{rid}"#)
+        };
         let limit = r#" (" LIMIT " limit-lit)?"#;
         let mut rows = vec![format!(
             "cols-{rid} {source}{order}{}",
@@ -653,21 +651,19 @@ fn build_where_rules(
 ) -> Vec<String> {
     let rid = gbnf_rule_id(&table.name);
     let mut atoms = Vec::new();
-    if table.primary_date.is_some() {
+    if table.records() && table.primary_date.is_some() {
         atoms.push("\"during(\" during-lit \")\"".to_owned());
     }
-    if table.searchable {
+    if table.records() && table.searchable {
         let about_handles =
-            matching_handles_with_prev(matches, prev_results, |mk| about_accepts(&table.name, mk));
+            matching_handles_with_prev(matches, prev_results, |mk| about_accepts(table, mk));
         let about_rule = pools.intern_about(about_handles);
         atoms.push(format!("\"about(\" {about_rule} \")\""));
         atoms.push(format!("\"NOT about(\" {about_rule} \")\""));
     }
-    if table.supports_ref() {
-        let tbl_handles = matching_handles_with_prev(matches, prev_results, |mk| {
-            table.name == "vault" || mk == table.name
-        });
-        let tbl_allow_it = focus_kind.is_some_and(|fk| table.name == "vault" || fk == table.name);
+    if table.records() && table.supports_ref() {
+        let tbl_handles = matching_handles_with_prev(matches, prev_results, |mk| mk == table.name);
+        let tbl_allow_it = focus_kind.is_some_and(|fk| fk == table.name);
         let tbl_ref_rule = pools.intern_ref(tbl_handles, tbl_allow_it);
         atoms.push(tbl_ref_rule.clone());
         atoms.push(format!("\"NOT \" {tbl_ref_rule}"));
@@ -723,6 +719,15 @@ fn build_where_rules(
         }
     }
 
+    if !table.records() {
+        return vec![
+            format!("atom-{rid} ::= {}", atoms.join(" | ")),
+            format!(r#"name-{rid} ::= "about(" sql-str ")" | ref-str"#),
+            format!(
+                r#"or-{rid} ::= "during(" during-lit ")" | name-{rid} (" AND " atom-{rid})? | atom-{rid} " AND " name-{rid}"#
+            ),
+        ];
+    }
     let atom_rule = format!(
         "atom-{rid} ::= {} | \"(\" or-{rid} \")\"",
         atoms.join(" | ")

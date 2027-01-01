@@ -270,19 +270,6 @@ fn people_named(
     names.join(", ")
 }
 
-fn touch_people_named(conn: &centraid_vault::rusqlite::Connection, touch_id: &str) -> String {
-    let Some(id_bytes) = centraid_vault::id::try_parse_id_bytes(touch_id) else {
-        return String::new();
-    };
-    let q = centraid_domain::chat_query::touch_people_named(id_bytes.to_vec());
-    conn.query_row(
-        &q.sql,
-        centraid_vault::rusqlite::params_from_iter(super::query::values(&q.binds)),
-        |r| r.get::<_, String>(0),
-    )
-    .unwrap_or_default()
-}
-
 fn human_kind_label(kind: &str) -> String {
     centraid_vault::model::Kind::parse(kind)
         .map_or_else(|| kind.replace('_', " "), centraid_vault::model::Kind::noun)
@@ -1143,7 +1130,7 @@ impl CoreDoor {
                                 .get("id")
                                 .and_then(Value::as_str)
                                 .or(target_id_hint.as_deref())?;
-                            let named = touch_people_named(outer.connection(), id);
+                            let named = super::query::activity_people_named(outer.connection(), id);
                             (!named.is_empty()).then_some(named)
                         })
                         .flatten()

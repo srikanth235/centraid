@@ -83,6 +83,7 @@ impl Model for ScriptedModel {
 struct Round5Door {
     now_iso: String,
     hits: Vec<CeixHit>,
+    matches: Vec<centraid_assist::ground::VaultMatch>,
     queries: Mutex<Vec<ReadPlan>>,
     results: Mutex<BTreeMap<String, QueryResult>>,
     relax_non_empty: Mutex<bool>,
@@ -94,6 +95,7 @@ impl Round5Door {
         Self {
             now_iso: "2026-12-17T10:00:00Z".to_owned(),
             hits: Vec::new(),
+            matches: Vec::new(),
             queries: Mutex::new(Vec::new()),
             results: Mutex::new(BTreeMap::new()),
             relax_non_empty: Mutex::new(false),
@@ -103,6 +105,15 @@ impl Round5Door {
 }
 
 impl VaultDoor for Round5Door {
+    fn ground_matches(
+        &self,
+        _user_text: &str,
+        _state: &SessionState,
+        _tz: &str,
+    ) -> Vec<centraid_assist::ground::VaultMatch> {
+        self.matches.clone()
+    }
+
     fn dry_run_savepoint(
         &self,
         _calls: &[ActCall],
@@ -563,6 +574,19 @@ fn round5_vault_cross_kind_free_at_and_low_margin_guard() {
         }
         other => panic!("{other:?}"),
     }
+
+    let narrowed = run_on(
+        &door,
+        &ScriptedModel::stmt(select_where(
+            "*",
+            "vault",
+            "kind = 'document' AND ref('passport')",
+        )),
+        &mut SessionState::default(),
+        "find my passport document",
+    );
+    assert_eq!(narrowed.cards.len(), 1, "{}", narrowed.text);
+    assert_eq!(narrowed.cards[0].id, "d1");
 
     // Case 47: free_at checks conflicts
     door.results.lock().unwrap().insert(
@@ -3039,6 +3063,42 @@ fn run_stmt(prompt: &str, stmt: String) -> Turn {
 }
 
 #[test]
+fn about_handles_use_the_link_for_the_matched_kind() {
+    for (table, target, field) in [
+        ("event", "calendar", "parent_id"),
+        ("workout", "person", "with_person"),
+        ("photo", "person", "with_person"),
+        ("note", "person", "about_person"),
+        ("rule", "category", "category_id"),
+        ("rule", "account", "account_id"),
+    ] {
+        let door = Round5Door {
+            matches: vec![centraid_assist::ground::VaultMatch {
+                handle: "@m1".to_owned(),
+                kind: target.to_owned(),
+                entity_id: "matched-id".to_owned(),
+                title: "Morgan".to_owned(),
+                detail: String::new(),
+                overlap_words: vec!["morgan".to_owned()],
+            }],
+            ..Round5Door::new()
+        };
+        let turn = run_on(
+            &door,
+            &ScriptedModel::stmt(select_where("*", table, "about(@m1)")),
+            &mut SessionState::default(),
+            &format!("show my {table} records for Morgan"),
+        );
+        assert!(!turn.queries.is_empty(), "{table}: {}", turn.text);
+        assert_eq!(
+            text_filter(&turn.queries[0], field),
+            "matched-id",
+            "{table}"
+        );
+    }
+}
+
+#[test]
 fn explicit_read_orders_reach_the_door_in_both_directions() {
     for table in &AssistSchema::compiled().tables {
         for column in table.columns.iter().filter(|c| c.order.is_some()) {
@@ -3407,22 +3467,29 @@ fn no_condition_is_silently_dropped() {
         "about('lease') AND about('rent')",
         "about('lease') AND starred = true",
         "kind = 'note' AND during('this year')",
+        "kind = 'note'",
+        "NOT about('lease')",
+        "about(@m1)",
+        "ref(@r1)",
+        "about('  ')",
     ] {
         let refused = run_stmt("find the lease", select_where("*", "vault", filter));
-        assert!(
-            refused
-                .text
-                .starts_with("I can't combine those conditions in a search across everything."),
-            "{filter}: {}",
-            refused.text
+        assert_eq!(
+            refused.text,
+            "I can search for a name or topic, or show a summary for a date. Which would you like?",
+            "{filter}"
         );
+        assert_eq!(refused.status, "schema_rejected", "{filter}");
         assert!(refused.queries.is_empty(), "{filter}");
     }
     let plain = run_stmt(
         "find the lease",
         select_where("*", "vault", "about('lease') AND kind = 'note'"),
     );
-    assert!(plain.text.starts_with("Lease\n"), "{}", plain.text);
+    assert_eq!(
+        plain.text,
+        "Lease\n\nI found no matches in the records I can search."
+    );
 }
 
 #[test]

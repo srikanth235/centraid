@@ -91,17 +91,22 @@ fn compiled_manifest_and_parser_use_only_the_catalogue_names() {
                 assert!(!field.required);
             }
         }
+        let select = |column: &str| {
+            if table.records() {
+                select_cols(column, kind.id)
+            } else {
+                select_where(column, kind.id, "about('Plans')")
+            }
+        };
         for (a, b) in table.columns.iter().zip(&source.columns) {
             assert_eq!((&a.name, a.ty, a.unit), (&b.name, b.ty, b.unit));
             assert!(!a.name.ends_with("_minor"));
-            assert!(accepted(&select_cols(&a.name, kind.id)));
-            assert!(!accepted(&select_cols(
-                &format!("bogus_{}", a.name),
-                kind.id
-            )));
+            assert!(accepted(&select(&a.name)));
+            assert!(!accepted(&select(&format!("bogus_{}", a.name))));
         }
         assert!(!accepted(&select_cols("*", &format!("bogus_{}", kind.id))));
     }
+    assert!(!accepted(&select_cols("*", "vault")));
 }
 
 #[test]

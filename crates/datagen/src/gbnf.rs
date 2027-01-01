@@ -317,6 +317,8 @@ mod tests {
             let read = |cols: &str| {
                 if table.name == "measurement" {
                     select_where(cols, &table.name, "metric = 'steps'")
+                } else if !table.records() {
+                    select_where(cols, &table.name, "about('Plans')")
                 } else {
                     select_cols(cols, &table.name)
                 }
@@ -347,6 +349,22 @@ mod tests {
                     );
                 }
             }
+        }
+        check(select_cols("*", "vault"), false);
+        for (filter, valid) in [
+            ("about('Plans')", true),
+            ("ref('Plans') AND kind = 'note'", true),
+            ("kind = 'note' AND about('Plans')", true),
+            ("during('today')", true),
+            ("kind = 'note'", false),
+            ("about('Plans') OR about('Friends')", false),
+            ("about('Plans') AND during('today')", false),
+            ("NOT ref('Plans')", false),
+            ("ref(@m1)", false),
+            ("about(@r1)", false),
+            ("kind = 'locker_item' AND about('Plans')", false),
+        ] {
+            check(select_where("*", "vault", filter), valid);
         }
         for (kind, cols, suffix) in [
             ("task", "*", " GROUP BY status"),
@@ -401,6 +419,47 @@ mod tests {
         let any = grammar("open my locker");
         assert!(gbnf_accepts(&any, "OPEN(\"locker.wall\")"));
         assert!(gbnf_accepts(&any, "OPEN(\"locker.create\")"));
+    }
+
+    #[test]
+    fn about_handles_follow_the_typed_links_and_search_requires_text() {
+        use centraid_assist::ground::VaultMatch;
+        let matches = ["person", "calendar", "category", "account", "notebook"]
+            .iter()
+            .enumerate()
+            .map(|(index, kind)| VaultMatch {
+                handle: format!("@m{}", index + 1),
+                kind: (*kind).to_owned(),
+                entity_id: index.to_string(),
+                title: "Plans".to_owned(),
+                detail: String::new(),
+                overlap_words: Vec::new(),
+            })
+            .collect::<Vec<_>>();
+        let grammar = compile_gbnf(
+            AssistSchema::compiled(),
+            &LexedTurn::default(),
+            &[],
+            Some("person"),
+            &matches,
+        );
+        for (table, filter, valid) in [
+            ("event", "about(@m2)", true),
+            ("event", "about(@m5)", false),
+            ("note", "about(@m5)", true),
+            ("workout", "about(@m1)", true),
+            ("workout", "with_person = ref(@m1)", true),
+            ("workout", "about(@m3)", false),
+            ("rule", "about(@m3)", true),
+            ("rule", "about(@m4)", true),
+            ("rule", "about(@m1)", false),
+            ("vault", "about(@m1)", false),
+            ("vault", "ref(@m1)", false),
+            ("vault", "ref(it)", false),
+        ] {
+            let sql = select_where("*", table, filter);
+            assert_eq!(gbnf_accepts(&grammar, &sql), valid, "{sql}");
+        }
     }
 
     #[test]

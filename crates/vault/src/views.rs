@@ -100,6 +100,13 @@ pub const KINDS: &[View] = &[
                 values: &[],
             },
             ViewField {
+                name: "notes",
+                kind: "text",
+                source: ("person", "notes"),
+                unit: None,
+                values: &[],
+            },
+            ViewField {
                 name: "cadence_days",
                 kind: "number",
                 source: ("person", "cadence_days"),
@@ -682,7 +689,12 @@ pub const KINDS: &[View] = &[
                 values: &[],
             },
         ],
-        links: &[],
+        links: &[ViewLink {
+            kind: "person",
+            label: "people",
+            column: Some("with_person"),
+            via: "with",
+        }],
         trash: true,
         container: false,
         writable: true,

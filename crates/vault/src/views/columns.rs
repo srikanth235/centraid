@@ -104,11 +104,10 @@ impl ColumnDef {
             ("photo", "album_id") => ColumnSource::Computed("album membership"),
             ("photo", "with_person") => ColumnSource::Computed("depicted people"),
             ("event", "with_person") => ColumnSource::Computed("event guests"),
+            ("workout", "with_person") => ColumnSource::Computed("workout participants"),
             (_, "about_person") => ColumnSource::Computed("linked people"),
             (_, "place_id") => ColumnSource::Stored((view.table, "place_id")),
-            (_, "parent_id" | "folder_id" | "notebook_id") => {
-                ColumnSource::Stored(("entity", "parent_id"))
-            }
+            (_, "parent_id") => ColumnSource::Stored(("entity", "parent_id")),
             _ if name == view.name_source.1 => ColumnSource::Stored(view.name_source),
             _ => ColumnSource::Stored(
                 view.date
@@ -232,7 +231,7 @@ impl ColumnDef {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReadScope {
     Records,
-    TransactionRules,
+    TxnRules,
     Search(Vec<&'static str>),
 }
 
@@ -260,6 +259,16 @@ impl TableDef {
     #[must_use]
     pub fn column(&self, name: &str) -> Option<&ColumnDef> {
         self.columns.iter().find(|c| c.name == name)
+    }
+
+    #[must_use]
+    pub fn about_link(&self, target: &str) -> Option<&str> {
+        self.columns
+            .iter()
+            .filter(|c| c.name != "parent_id" || target != self.name || self.name == "task")
+            .filter(|c| matches!(c.ty, ColType::LinkRef(targets) if targets.contains(&target)))
+            .min_by_key(|c| c.name == "parent_id")
+            .map(|c| c.name.as_str())
     }
 
     #[must_use]
@@ -396,7 +405,7 @@ pub fn table_from_kind(kind: &View) -> TableDef {
         primary_date,
         searchable,
         scope: if kind.id == "rule" {
-            ReadScope::TransactionRules
+            ReadScope::TxnRules
         } else {
             ReadScope::Records
         },

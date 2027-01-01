@@ -2808,6 +2808,10 @@ pub(super) fn full_record_text(
             if let Some(k) = w.energy_kcal.filter(|v| *v > 0.0) {
                 lines.push(format!("Energy: {} kcal", k.round() as i64));
             }
+            let people = activity_people_named(conn, id);
+            if !people.is_empty() {
+                lines.push(format!("With: {people}"));
+            }
             if let Some(notes) = w.notes.as_deref().filter(|s| !s.trim().is_empty()) {
                 lines.push(format!("Notes: {notes}"));
             }
@@ -2815,6 +2819,15 @@ pub(super) fn full_record_text(
         })),
         _ => Ok(None),
     }
+}
+
+pub(super) fn activity_people_named(conn: &Connection, id: &str) -> String {
+    let Some(id) = centraid_vault::id::try_parse_id_bytes(id) else {
+        return String::new();
+    };
+    let q = compile::activity_people_named(id.to_vec());
+    conn.query_row(&q.sql, params_from_iter(values(&q.binds)), |row| row.get(0))
+        .unwrap_or_default()
 }
 
 fn unknown_taxonomy_summary(conn: &Connection, kind_id: &str, pred: &Predicate) -> Option<String> {
@@ -7273,6 +7286,140 @@ mod tests {
             .unwrap_or_default();
         assert!(!full_note.contains("[["), "{full_note}");
         assert!(full_note.contains("Lisbon itinerary and Passport"));
+    }
+
+    #[test]
+    fn chat_only_finds_money_rules_with_a_live_category() {
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().unwrap();
+        let handle =
+            crate::Core::open(crate::CoreConfig::new(dir.path().join("vault.db"))).unwrap();
+        handle
+            .with_vault(|vault| Ok(vault.found("Test", "Owner")?))
+            .unwrap();
+        let add = |input, key| {
+            handle.command("rule.add", &input, key).unwrap().output["id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let visible = add(
+            json!({"scope": "txn", "match_mode": "contains", "match_text": "Bistro", "category_id": "category:food.dining"}),
+            "money",
+        );
+        for scope in ["note", "txn"] {
+            add(
+                json!({"scope": scope, "match_mode": "contains", "match_text": "Bistro", "action_json": {"tag": "lunch"}}),
+                scope,
+            );
+        }
+        let door = handle.assist_door();
+        let state = crate::assist::SessionState::default();
+        let rows = door
+            .execute_scoped_query(
+                &ReadPlan {
+                    kind: "rule".to_owned(),
+                    ..Default::default()
+                },
+                &state,
+                "UTC",
+            )
+            .unwrap();
+        assert_eq!(rows.working_set.total_count, 1);
+        assert_eq!(rows.cards[0].id, visible);
+        let hits = door.resolve_mention("Bistro", &["rule"], &state);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].entity_id, visible);
+    }
+
+    #[test]
+    fn person_notes_and_workout_participants_follow_live_commands() {
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().unwrap();
+        let handle =
+            crate::Core::open(crate::CoreConfig::new(dir.path().join("vault.db"))).unwrap();
+        handle
+            .with_vault(|vault| Ok(vault.found("Test", "Owner")?))
+            .unwrap();
+        let person = handle
+            .command(
+                "person.add",
+                &json!({"title": "Kai Reed", "notes": "Running club"}),
+                "kai",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let workout = handle
+            .command(
+                "workout.add",
+                &json!({"title": "Beach run", "kind": "run", "starts": "2026-12-15T07:00", "people": [person]}),
+                "run",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let door = handle.assist_door();
+        let state = crate::assist::SessionState::default();
+        let matches = |kind: &str, field: &str, value: &str| {
+            door.execute_scoped_query(
+                &ReadPlan {
+                    kind: kind.to_owned(),
+                    filters: BTreeMap::from([(
+                        field.to_owned(),
+                        SlotValue::Text(value.to_owned()),
+                    )]),
+                    ..Default::default()
+                },
+                &state,
+                "UTC",
+            )
+            .unwrap()
+            .cards
+            .into_iter()
+            .map(|card| card.id)
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            matches("person", "notes", "Running club"),
+            [person.as_str()]
+        );
+        assert_eq!(matches("person", "notes_null", "false"), [person.as_str()]);
+        for who in ["Kai Reed", person.as_str()] {
+            assert_eq!(matches("workout", "with_person", who), [workout.as_str()]);
+        }
+        assert!(matches("workout", "with_person", "Rin").is_empty());
+        assert!(matches("workout", "with_person_null", "true").is_empty());
+        let detail = || door.full_record_text("workout", &workout).unwrap();
+        assert!(detail().contains("With: Kai Reed"));
+
+        handle
+            .command(
+                "person.edit",
+                &json!({"id": person, "notes": null}),
+                "clear",
+            )
+            .unwrap();
+        assert!(matches("person", "notes", "Running club").is_empty());
+        assert!(matches("person", "notes_null", "false").is_empty());
+        assert!(matches("person", "notes_null", "true").contains(&person));
+        handle
+            .command("entity.trash", &json!({"id": person}), "trash")
+            .unwrap();
+        for who in ["Kai Reed", person.as_str()] {
+            assert!(matches("workout", "with_person", who).is_empty());
+        }
+        assert_eq!(
+            matches("workout", "with_person_null", "true"),
+            [workout.as_str()]
+        );
+        assert!(!detail().contains("Kai Reed"));
     }
 
     #[test]
