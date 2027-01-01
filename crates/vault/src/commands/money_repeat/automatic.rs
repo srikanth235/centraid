@@ -212,7 +212,7 @@ pub fn catch_up_batch(
                 registry,
                 principal,
                 &Command::new(
-                    "transaction.apply_repeat",
+                    "txn.apply_repeat",
                     json!({"id":plan.cursor.id, "expected_rev":plan.head}),
                 ),
             )?;

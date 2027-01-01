@@ -2010,20 +2010,20 @@ mod tests {
             ),
             format!(
                 "{} ORDER BY amount DESC LIMIT 1",
-                dialect::select_where("*", "transaction", "flow = 'out' AND during('this year')")
+                dialect::select_where("*", "txn", "flow = 'out' AND during('this year')")
             ),
             format!(
                 "{} GROUP BY category_id",
                 dialect::select_where(
                     "category_id, sum(amount)",
-                    "transaction",
+                    "txn",
                     "(about('groceries') OR about('fuel')) AND during('last month')"
                 )
             ),
             dialect::select_where("*", "event", "during('day after tomorrow')"),
             dialect::select_where(
                 "sum(amount)",
-                "transaction",
+                "txn",
                 "flow = 'out' AND about('electricity')",
             ),
             dialect::eval_expr("18% * 2450"),
@@ -2035,7 +2035,7 @@ mod tests {
             dialect::eval_with(
                 &[&dialect::select_where(
                     "sum(amount)",
-                    "transaction",
+                    "txn",
                     "flow = 'out' AND during('this month')",
                 )],
                 "$1 / days('this month')",
@@ -2044,12 +2044,12 @@ mod tests {
                 &[
                     &dialect::select_where(
                         "sum(amount)",
-                        "transaction",
+                        "txn",
                         "flow = 'out' AND during('december')",
                     ),
                     &dialect::select_where(
                         "sum(amount)",
-                        "transaction",
+                        "txn",
                         "flow = 'out' AND about('groceries') AND during('december')",
                     ),
                 ],
@@ -2091,7 +2091,7 @@ mod tests {
                 .and_then(|s| validate_statement(&s, schema))
                 .is_ok()
         };
-        let split = |rows: &str| format!("do(transaction.split(id=ref('Cash'), splits=[{rows}]))");
+        let split = |rows: &str| format!("do(txn.split(id=ref('Cash'), splits=[{rows}]))");
         let part =
             "{category_id=ref('Food: café, Joe''s'), amount=7.53, flow=out, memo='bread, milk'}";
         let call = split(&format!(
@@ -2100,8 +2100,8 @@ mod tests {
         assert!(valid(&call));
         assert_eq!(parse_statement(&call).unwrap().to_string(), call);
         for bad in [
-            "do(transaction.split(id=ref('Cash'), splits='Food: 7 out'))",
-            "do(transaction.split(id=ref('Cash'), splits=[{category_id=ref('Food'), amount=7, flow=bad}]))",
+            "do(txn.split(id=ref('Cash'), splits='Food: 7 out'))",
+            "do(txn.split(id=ref('Cash'), splits=[{category_id=ref('Food'), amount=7, flow=bad}]))",
             "do(event.add(title='Meet', starts=at('today'), guests=ref(@m1)))",
             "do(touch.add(people=[ref(@m9)]))",
             "do(note.append(id=ref('Trip'), items=['a', ' ']))",
@@ -2112,7 +2112,7 @@ mod tests {
         }
         for (before, item, after, n) in [
             (
-                "do(transaction.split(id=ref('Cash'), splits=[",
+                "do(txn.split(id=ref('Cash'), splits=[",
                 part,
                 "]))",
                 50usize,
@@ -2226,7 +2226,7 @@ mod tests {
             "do(task.add(title='Call Leo', due=interval '1 hour'))".to_owned(),
             "do(event.add(title='Call Leo', ends=interval '-1 hour'))".to_owned(),
             "do(event.edit(id=ref('Call Leo'), ends=interval '2 days'))".to_owned(),
-            "do(transaction.add(title='Blue Bottle Coffee', amount=42))".to_owned(),
+            "do(txn.add(title='Blue Bottle Coffee', amount=42))".to_owned(),
             "do(reminder.remove(id=ref('dry cleaning')))".to_owned(),
             "do(measurement.add(value=3))".to_owned(),
             "do(measurement.add(metric=steps, value=70, at=at('06:00')))".to_owned(),
@@ -2248,7 +2248,7 @@ mod tests {
             "do(measurement.add(metric=weight_kg, value=70, value2=30))".to_owned(),
             "do(measurement.add(at=at('06:00')))".to_owned(),
             "do(note.edit(id=ref('lisbon'), body='new body'))".to_owned(),
-            dialect::select_where("*", "transaction", "flow = 'expense'"),
+            dialect::select_where("*", "txn", "flow = 'expense'"),
             "do(entity.empty_trash(due_only=true, due_only=true))".to_owned(),
             "do(container.add(title='Tahoe Trip'))".to_owned(),
             "do(person.save_contact_point(id=ref('Maya'), value='maya@example.org'))".to_owned(),
@@ -2264,7 +2264,7 @@ mod tests {
         }
         for good in [
             "do(task.add(due=at('tomorrow')))",
-            "do(transaction.add(title='Blue Bottle Coffee', amount=42, flow=out))",
+            "do(txn.add(title='Blue Bottle Coffee', amount=42, flow=out))",
         ] {
             let parsed = parse_statement(good).expect("parses syntactically");
             validate_statement(&parsed, schema)

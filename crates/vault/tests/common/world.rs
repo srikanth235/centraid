@@ -117,7 +117,7 @@ impl World {
     pub fn bare(&self, kind: Kind, title: &str, parent: Option<&str>) -> String {
         let id = self.mint();
         let account =
-            (kind == Kind::Transaction).then(|| self.bare(Kind::Account, "Fixture account", None));
+            (kind == Kind::Txn).then(|| self.bare(Kind::Account, "Fixture account", None));
         self.commit(|tx| {
             tx.insert_entity_in(&id, kind, title, parent, AT)?;
             host_row(tx.connection(), &id, kind, account.as_deref())
@@ -218,7 +218,7 @@ pub fn host_row(
                 )?;
             }
         }
-        Kind::Transaction => {
+        Kind::Txn => {
             let account = account.expect("a transaction line names its account");
             db.execute("INSERT INTO txn(id,account_id,posted_on,amount_minor,entered) VALUES (?,?, '2026-03-01',-1,'hand')", rusqlite::params![key, centraid_vault::id::parse_id_bytes(account)?])?;
         }

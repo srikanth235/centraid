@@ -1539,7 +1539,7 @@ CREATE INDEX goal_entry_by_day ON goal_entry(goal_id, day, entry_id);
 -- categories are `txn_split`, never a column here.
 CREATE TABLE txn (
   id            BLOB PRIMARY KEY CHECK (length(id) = 16),
-  kind          TEXT GENERATED ALWAYS AS ('transaction') VIRTUAL,
+  kind          TEXT GENERATED ALWAYS AS ('txn') VIRTUAL,
   account_id    BLOB NOT NULL REFERENCES account(id) ON DELETE NO ACTION CHECK (length(account_id) = 16),
   posted_on     TEXT NOT NULL CHECK (date(posted_on) IS posted_on),
   amount_minor  INTEGER NOT NULL,
@@ -1730,7 +1730,7 @@ CREATE TABLE checkpoint (
 
 CREATE TABLE rule (
   id                BLOB PRIMARY KEY CHECK (length(id) = 16),
-  scope             TEXT NOT NULL DEFAULT 'transaction',
+  scope             TEXT NOT NULL DEFAULT 'txn',
   scope_domain      TEXT GENERATED ALWAYS AS (
     CASE WHEN account_id IS NULL AND amount_currency IS NULL AND category_id IS NULL
     THEN 'rule_scope' ELSE 'money_rule_scope' END
@@ -2006,7 +2006,7 @@ CREATE TABLE locker_key (
 INSERT INTO entity_kind (code, linkable, may_be_top, may_be_named, may_be_unnamed) VALUES
   ('person',1,1,1,0), ('place',1,1,1,0), ('event',1,0,1,1), ('task',1,1,1,0), ('workout',1,1,1,1),
   ('touch',1,1,1,1), ('reading',0,1,0,1), ('note',1,1,1,1), ('document',1,1,1,0), ('photo',1,1,1,1),
-  ('account',1,1,1,1), ('goal',0,0,1,0), ('transaction',1,1,1,1), ('thread',0,1,1,0), ('locker_item',1,1,1,1),
+  ('account',1,1,1,1), ('goal',0,0,1,0), ('txn',1,1,1,1), ('thread',0,1,1,0), ('locker_item',1,1,1,1),
   ('tag',0,1,1,1), ('category',0,1,1,1), ('workout_kind',0,1,1,1), ('touch_kind',0,1,1,1), ('relation',0,1,1,1),
   ('notebook',0,1,1,1), ('folder',0,1,1,0), ('album',0,1,1,0), ('list',0,1,1,1), ('task_list',0,1,1,1),
   ('medicine',0,1,1,0),
@@ -2017,13 +2017,13 @@ INSERT INTO entity_kind (code, linkable, may_be_top, may_be_named, may_be_unname
 -- Where each kind may sit. A concept's parent is of its own kind.
 INSERT INTO home_shape (kind, home_kind, shallow) VALUES
   ('goal', 'account', 0),
-  ('photo', 'transaction', 0),
+  ('photo', 'txn', 0),
   ('photo', 'event', 0),
   ('photo', 'workout', 0),
   ('photo', 'note', 0),
   ('photo', 'task', 0),
   ('photo', 'person', 0),
-  ('document', 'transaction', 0),
+  ('document', 'txn', 0),
   ('document', 'event', 0),
   ('document', 'workout', 0),
   ('document', 'note', 0),
@@ -2084,14 +2084,14 @@ INSERT INTO vocab (domain, code) VALUES
   ('txn_status','pending'), ('txn_status','posted'), ('txn_status','reconciled'),
   ('rule_match_mode','is'), ('rule_match_mode','contains'), ('rule_match_mode','matches'),
   ('activity_kind', 'touch'), ('exercise_kind', 'workout'),
-  ('money_rule_scope', 'transaction'),
-  ('rule_scope','transaction'), ('rule_scope','note'), ('rule_scope','document'),
+  ('money_rule_scope', 'txn'),
+  ('rule_scope','txn'), ('rule_scope','note'), ('rule_scope','document'),
   ('rule_scope','task'), ('rule_scope','event'), ('rule_scope','photo');
 
 
 INSERT INTO arrival_via_kind (via, entity_kind) VALUES
   ('picker','photo'), ('camera','photo'), ('scan','photo'), ('vcard','person'), ('markdown','note'), ('csv','person'), ('csv','locker_item'),
-  ('csv','transaction'), ('scan','document'), ('upload','document'),
+  ('csv','txn'), ('scan','document'), ('upload','document'),
   ('share','document'), ('share','photo'), ('share','note'), ('ics','event'),
   ('apple_health','workout'), ('apple_health','reading');
 
@@ -2107,7 +2107,7 @@ INSERT INTO origin_system (code, fills_kind, can_retire, on_device) VALUES
 
 INSERT INTO source_shape (system, entity_kind) VALUES
   ('contacts','person'), ('calendar','event'), ('files','document'), ('health','workout'),
-  ('health','reading'), ('camera_roll','photo'), ('phone_reminders','task'), ('statement','transaction');
+  ('health','reading'), ('camera_roll','photo'), ('phone_reminders','task'), ('statement','txn');
 
 INSERT INTO derivative_variant (code, has_out) VALUES
   ('thumb',1), ('preview',1), ('poster',1), ('text',0), ('caption',0), ('phash',0), ('thumbhash',0);
@@ -2160,7 +2160,7 @@ INSERT INTO edge_shape (rel, from_kind, to_kind, label_kind, ordered, anchored) 
   ('attached',    '*',           'photo',    NULL,       0, 0),
   ('with',     'workout',     'person',   NULL,       0, 0),
   ('with',     'touch',       'person',   NULL,       0, 0),
-  ('with',     'transaction',         'person',   NULL,       0, 0),
+  ('with',     'txn',         'person',   NULL,       0, 0),
   ('with',     'locker_item', 'person',   NULL,       0, 0),
   ('related',  'person',      'person',   'relation', 0, 0),
   ('depicts',  'photo',       'person',   NULL,       0, 0),

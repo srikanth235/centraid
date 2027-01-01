@@ -6,7 +6,7 @@
 /// What an earlier-versions page, an export and a share are handed to format.
 #[derive(Debug, Clone, Copy)]
 pub struct Shown<'a> {
-    /// The kind's noun: "note", "transaction".
+    /// The kind's noun: "note", "txn".
     pub noun: &'a str,
     pub title: &'a str,
     /// The kind's text, when it has one: a note's body, a document's extracted text.

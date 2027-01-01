@@ -115,16 +115,7 @@ enum Notice {
 /// The kinds that say what a vault holds. A Locker item is not one, and neither is what every new
 /// vault starts with.
 const SAID_KINDS: [&str; 10] = [
-    "photo",
-    "note",
-    "document",
-    "person",
-    "event",
-    "task",
-    "transaction",
-    "workout",
-    "reading",
-    "touch",
+    "photo", "note", "document", "person", "event", "task", "txn", "workout", "reading", "touch",
 ];
 const SAID_AT_MOST: usize = 3;
 

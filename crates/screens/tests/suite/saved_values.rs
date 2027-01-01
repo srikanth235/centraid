@@ -17,7 +17,7 @@ fn transaction(h: &Handle) -> String {
     );
     let imported = command(
         h,
-        "transaction.import",
+        "txn.import",
         json!({
             "account_id":account["id"],
             "rows":[{
@@ -44,7 +44,7 @@ fn rent_category(h: &Handle) -> String {
 fn split(h: &Handle, id: &str) {
     command(
         h,
-        "transaction.split",
+        "txn.split",
         json!({"id":id, "splits":[
             {"category_id":"category:food.groceries","amount": "60.00", "flow": "out","memo":"Food"},
             {"category_id":"category:health.care","amount": "24.50", "flow": "out","memo":"Supplies"}
@@ -311,13 +311,13 @@ fn newer_words_are_never_overwritten_or_reported_as_saved() {
     for (route, action, key) in [
         ("person", "person.edit", "role"),
         ("person", "person.edit", "notes"),
-        ("money/txn", "transaction.edit", "memo"),
+        ("money/txn", "txn.edit", "memo"),
         ("health/workout", "workout.edit", "notes"),
     ] {
         let dir = tempfile::tempdir().expect("dir");
         let h = phone(dir.path(), "stale");
         let id = match action {
-            "transaction.edit" => transaction(&h),
+            "txn.edit" => transaction(&h),
             "workout.edit" => workout(&h),
             _ => person(&h),
         };
@@ -338,7 +338,7 @@ fn newer_words_are_never_overwritten_or_reported_as_saved() {
         assert_eq!(words(&retry, key).value, "Mine");
         assert_eq!(read(&h, &entity::REVISION_HEAD, &args)[0].seq, revision);
         let stored = match action {
-            "transaction.edit" => read(&h, &money::TXN_BY_ID, &args).remove(0).memo,
+            "txn.edit" => read(&h, &money::TXN_BY_ID, &args).remove(0).memo,
             "workout.edit" => read(&h, &health::WORKOUT_BY_ID, &args).remove(0).notes,
             _ if key == "role" => {
                 read(&h, &people::BY_ID, &args.clone().int("now", 0))
@@ -488,7 +488,7 @@ fn same_payee_offer(h: &Handle) -> (String, String, RoomShown) {
     let item = read(h, &money::TXN_BY_ID, &Args::new().text("id", &id)).remove(0);
     let other = command(
         h,
-        "transaction.add",
+        "txn.add",
         json!({
             "account_id":item.account_id,"title":item.title,
             "posted_on":"2026-04-04","amount": "84.50", "flow": "out"
@@ -533,7 +533,7 @@ fn a_stale_same_payee_offer_preserves_the_first_filing_and_later_changes() {
             "recategorized" => {
                 command(
                     &h,
-                    "transaction.categorize",
+                    "txn.categorize",
                     json!({"ids":[other],"category_id":"category:food.groceries"}),
                     case,
                 );
@@ -541,7 +541,7 @@ fn a_stale_same_payee_offer_preserves_the_first_filing_and_later_changes() {
             "renamed" => {
                 command(
                     &h,
-                    "transaction.edit",
+                    "txn.edit",
                     json!({"id":other,"title":"Another shop"}),
                     case,
                 );
@@ -550,12 +550,7 @@ fn a_stale_same_payee_offer_preserves_the_first_filing_and_later_changes() {
                 command(&h, "entity.trash", json!({"ids":[other]}), case);
             }
             _ => {
-                command(
-                    &h,
-                    "transaction.edit",
-                    json!({"id":id,"memo":"Later memo"}),
-                    case,
-                );
+                command(&h, "txn.edit", json!({"id":id,"memo":"Later memo"}), case);
             }
         }
         let detail = || read(&h, &money::TXN_BY_ID, &Args::new().text("id", &id));
@@ -596,7 +591,7 @@ fn undoing_an_accepted_offer_never_reverses_just_one_payment() {
         let target = if changed == "first" { &id } else { &other };
         command(
             &h,
-            "transaction.edit",
+            "txn.edit",
             json!({"id":target,"memo":"Later memo"}),
             "changed",
         );

@@ -1,6 +1,6 @@
-//! MONEY AS PORTABLE FILES (#1185): `transaction.export_csv`, the transactions of every account, of
+//! MONEY AS PORTABLE FILES (#1185): `txn.export_csv`, the transactions of every account, of
 //! one account, or one transaction (what a transaction page shares) as one CSV file (RFC 4180),
-//! and `transaction.export_json`, the full Money ledger (`centraid.money.v1`) streamed as JSON.
+//! and `txn.export_json`, the full Money ledger (`centraid.money.v1`) streamed as JSON.
 //! Writes nothing.
 //!
 //! One row per transaction, newest last as the statement reads: the day, the value date, the
@@ -157,19 +157,19 @@ fn file(rows: &[Line]) -> String {
     text
 }
 
-/// The spreadsheet of every transaction as text, and how many it holds. `transaction.export_csv` answers
+/// The spreadsheet of every transaction as text, and how many it holds. `txn.export_csv` answers
 /// the same for any scope; the whole-vault export writes this as `Money/transactions.csv`.
 pub fn transactions_csv(connection: &Connection) -> Result<(String, usize)> {
     let rows = lines(connection, None, None)?;
     Ok((file(&rows), rows.len()))
 }
 
-/// `transaction.export_csv`: every account's transactions, one account's (`account_id`), or one
-/// transaction (`transaction_id`, what a transaction page shares) as a spreadsheet file. `day` is
+/// `txn.export_csv`: every account's transactions, one account's (`account_id`), or one
+/// transaction (`txn_id`, what a transaction page shares) as a spreadsheet file. `day` is
 /// the phone's day, for the name of the whole file. Writes nothing.
 fn export_csv(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let account = ctx.optional_str("account_id");
-    let one = ctx.optional_str("transaction_id");
+    let one = ctx.optional_str("txn_id");
     let rows = lines(ctx.connection(), account, one)?;
     let name = if let (Some(_), Some(first)) = (one, rows.first()) {
         format!("{} {}", file_stem(&first.payee), first.day)
@@ -324,8 +324,7 @@ fn map_json(context: &'static str, error: serde_json::Error) -> VaultError {
 }
 
 pub(super) fn write_json_value<W: Write, T: Serialize>(writer: &mut W, value: &T) -> Result<()> {
-    serde_json::to_writer(&mut *writer, value)
-        .map_err(|error| map_json("transaction.export_json", error))
+    serde_json::to_writer(&mut *writer, value).map_err(|error| map_json("txn.export_json", error))
 }
 
 pub(super) fn write_array_start<W: Write>(writer: &mut W, key: &str) -> Result<()> {
@@ -568,7 +567,7 @@ fn stream_rules<W: Write>(
                 r.min_minor, r.max_minor, r.account_id, r.category_id,
                 r.display_name, r.action_json, r.position, r.amount_currency
            FROM rule r
-          WHERE r.scope = 'transaction'
+          WHERE r.scope = 'txn'
             AND (?1 IS NULL OR r.account_id IS NULL OR r.account_id = ?1)
           ORDER BY r.position, r.created_at, r.id",
     )?;
@@ -606,13 +605,13 @@ fn stream_rules<W: Write>(
     Ok(())
 }
 
-fn stream_transactions<W: Write>(
+fn stream_txns<W: Write>(
     connection: &Connection,
     account_bytes: Option<[u8; 16]>,
     include_trashed: bool,
     writer: &mut W,
 ) -> Result<usize> {
-    write_array_start(writer, "transactions")?;
+    write_array_start(writer, "txns")?;
     let mut txn_stmt = connection.prepare_cached(
         "SELECT t.id, t.account_id, t.posted_on, t.value_date, e.title,
                 (SELECT s.stated_title FROM source s
@@ -812,7 +811,7 @@ fn write_ledger_json<W: Write>(
     stream_checkpoints(connection, account_bytes, include_trashed, writer)?;
     stream_rules(connection, account_bytes, writer)?;
     super::money_repeat::export(connection, account_bytes, include_trashed, writer)?;
-    let count = stream_transactions(connection, account_bytes, include_trashed, writer)?;
+    let count = stream_txns(connection, account_bytes, include_trashed, writer)?;
     stream_transfers(connection, account_bytes, include_trashed, writer)?;
     stream_loan_payments(connection, account_bytes, include_trashed, writer)?;
 
@@ -820,7 +819,7 @@ fn write_ledger_json<W: Write>(
     Ok(count)
 }
 
-/// `transaction.export_json`: full Money ledger (`centraid.money.v1`) streamed to staging or encoded as
+/// `txn.export_json`: full Money ledger (`centraid.money.v1`) streamed to staging or encoded as
 /// base64 when the vault has no staging folder. Writes nothing.
 fn export_json(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: ExportJsonInput = ctx.parse_input()?;
@@ -878,14 +877,14 @@ fn export_json(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 pub fn definitions() -> Vec<CommandDefinition> {
     vec![
         CommandDefinition::plain(
-            "transaction.export_csv",
-            "transaction",
+            "txn.export_csv",
+            "txn",
             r#"{
               "type": "object",
               "additionalProperties": false,
               "properties": {
                 "account_id": { "type": ["string", "null"] },
-                "transaction_id": { "type": ["string", "null"] },
+                "txn_id": { "type": ["string", "null"] },
                 "day": { "type": ["string", "null"], "maxLength": 10 }
               }
             }"#,
@@ -894,8 +893,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
             export_csv,
         ),
         CommandDefinition::plain(
-            "transaction.export_json",
-            "transaction",
+            "txn.export_json",
+            "txn",
             r#"{
               "type": "object",
               "additionalProperties": false,

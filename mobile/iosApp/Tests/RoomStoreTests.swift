@@ -2232,7 +2232,7 @@ final class RoomStoreTests: XCTestCase {
 
     func testBackgroundDismissesPresentationsBeforeCoreLifecycleReturns() {
         let store = RoomStore(core: RoomEffectTestCore())
-        var sheet = shown(instance: 7, depth: 2, key: "money/transaction", secure: false, transition: .push)
+        var sheet = shown(instance: 7, depth: 2, key: "money/txn", secure: false, transition: .push)
         sheet.room.kind = .sheet
         store.apply(sheet)
         var stage = shown(instance: 8, depth: 2, key: "photos/viewer", secure: false, transition: .push)

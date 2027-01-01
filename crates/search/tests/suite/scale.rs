@@ -30,7 +30,7 @@ fn fixture() -> Connection {
         .replace("CREATE INDEX ", "CREATE INDEX ix.")
         .replace("CREATE VIEW ", "CREATE VIEW ix.");
     connection.execute_batch(&ddl).expect("index schema");
-    let tx = connection.transaction().expect("transaction");
+    let tx = connection.transaction().expect("txn");
     {
         let mut entity = tx
             .prepare("INSERT INTO entity VALUES(?1,?2,?3,?4)")
@@ -55,7 +55,7 @@ fn fixture() -> Connection {
             let kind = if n <= 90_000 {
                 Kind::Photo
             } else if n <= 108_000 {
-                Kind::Transaction
+                Kind::Txn
             } else if n <= 108_000 + DOCUMENTS {
                 Kind::Document
             } else {
@@ -205,7 +205,7 @@ fn year_three_queries_bound_rows_statements_steps_and_deletion_work() {
             &centraid_search::EachRequest::new(Vec::<String>::new(), "common", 4),
         )
         .expect("Home groups");
-    for kind in ["note", "photo", "transaction", "document"] {
+    for kind in ["note", "photo", "txn", "document"] {
         assert_eq!(home.iter().filter(|hit| hit.entity == kind).count(), 4);
     }
     assert_eq!(home.len(), 16);
@@ -268,7 +268,7 @@ fn year_three_queries_bound_rows_statements_steps_and_deletion_work() {
             door.indexing().expect("index state"),
         )
         .expect("complete Home search within its budget");
-        for kind in ["note", "photo", "transaction", "document"] {
+        for kind in ["note", "photo", "txn", "document"] {
             assert_eq!(
                 home.page
                     .rows

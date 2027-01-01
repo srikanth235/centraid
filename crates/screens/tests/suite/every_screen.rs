@@ -1075,7 +1075,7 @@ fn unseeded(phone: &Phone, routes: &[String]) -> Vec<String> {
     let renamed: String = ODD.chars().skip(1).take(199).collect();
     for (name, input) in [
         (
-            "transaction.edit",
+            "txn.edit",
             json!({ "id": id("money/txn/"), "title": renamed }),
         ),
         (
@@ -1115,7 +1115,7 @@ fn trashed(phone: &Phone, account: &str) {
             json!({ "id": "018f0000-0000-7000-8000-000000000001", "title": "Binned", "type": "login" }),
         ),
         (
-            "transaction.add",
+            "txn.add",
             json!({ "account_id": account, "posted_on": "2026-11-26", "amount": "0.01", "flow": "out", "title": "Binned" }),
         ),
         ("note.add", json!({ "title": "Binned", "body": "x" })),
@@ -1171,7 +1171,7 @@ fn odd_content(phone: &Phone) -> Vec<String> {
     );
     make(
         "money/txn/",
-        "transaction.add",
+        "txn.add",
         json!({ "account_id": account, "posted_on": "2026-11-26", "amount": "9999999999.99", "flow": "out", "title": title }),
     );
     for n in 0..55 {
@@ -1192,7 +1192,7 @@ fn odd_content(phone: &Phone) -> Vec<String> {
         );
         make(
             "money/txn/",
-            "transaction.add",
+            "txn.add",
             json!({ "account_id": account, "posted_on": "2026-11-20", "amount": "1.00", "flow": "out", "title": format!("Buy {n}") }),
         );
     }

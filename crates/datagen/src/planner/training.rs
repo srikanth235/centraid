@@ -100,21 +100,21 @@ pub(super) fn extend(
                 ],
                 rng,
             );
-            let target = TargetSpec::Fixed(select_where(cols, "transaction", &filter));
+            let target = TargetSpec::Fixed(select_where(cols, "txn", &filter));
             candidates.push(sample(rng, Slice::S3, wi, text, target, family));
         }
         let payment = pick(&w.entities.unique_txn_ids, rng);
         for (family, op, id, key, reference) in [
             (
-                "mt_transaction_account",
-                "transaction.edit",
+                "mt_txn_account",
+                "txn.edit",
                 "id",
                 "account_id",
                 account.title.as_str(),
             ),
             (
-                "mt_transaction_category",
-                "transaction.categorize",
+                "mt_txn_category",
+                "txn.categorize",
                 "ids",
                 "category_id",
                 canonical,
@@ -132,7 +132,7 @@ pub(super) fn extend(
                 prev_ask: Some(format!("Find my payment at {}", payment.title)),
                 prev_stmt: Some(select_where(
                     "*",
-                    "transaction",
+                    "txn",
                     &format!("about({})", sq(&payment.title)),
                 )),
                 prev_results: vec![VaultMatch {

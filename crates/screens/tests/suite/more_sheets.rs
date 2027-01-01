@@ -113,7 +113,7 @@ fn move_to_is_not_offered_to_a_record_that_has_nowhere_to_go() {
         .clone();
     let txn = promise_command(
         &handle,
-        "transaction.add",
+        "txn.add",
         json!({ "account_id": account, "posted_on": "2026-11-26", "amount": "12.50", "flow": "out", "title": "Espresso" }),
         "txn",
     )["id"]

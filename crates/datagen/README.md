@@ -4,7 +4,7 @@ This offline deterministic dataset compiler pairs human-authored English prompt 
 
 The [write emitter](src/planner/writes.rs) takes field order and required arguments from the same action cards as the prompt and grammar. It checks each candidate before sampling, including previous turns and every step of a chain. An unknown action or a missing, duplicated or unwritable field stops generation. Only reference values depend on the matches available at runtime.
 
-Read targets use the vault’s item and field names, including references and computed columns. A transaction target keeps the decimal digits the member entered and states whether money came in or went out. The vault converts amounts using the account currency.
+Read targets use the vault’s item and field names, including references and computed columns. A `txn` target keeps the decimal digits the member entered and states whether money came in or went out. The vault converts amounts using the account currency.
 
 ## Build and verify locally
 

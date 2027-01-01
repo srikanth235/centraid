@@ -1174,7 +1174,7 @@ impl TurnEngine {
                                         CompiledSelect::Single(mut q1, mut h1),
                                         CompiledSelect::Single(mut q2, mut h2),
                                     ) => {
-                                        conserve_transaction_qualifier(
+                                        conserve_txn_qualifier(
                                             &mut q1,
                                             &mut h1,
                                             user_text,
@@ -1187,7 +1187,7 @@ impl TurnEngine {
                                             &ground_matches,
                                             &now,
                                         );
-                                        conserve_transaction_qualifier(
+                                        conserve_txn_qualifier(
                                             &mut q2,
                                             &mut h2,
                                             user_text,
@@ -1228,7 +1228,7 @@ impl TurnEngine {
                                     ) if b1.len() == b2.len() => {
                                         for (_, q) in &mut b1 {
                                             let mut h = String::new();
-                                            conserve_transaction_qualifier(
+                                            conserve_txn_qualifier(
                                                 q,
                                                 &mut h,
                                                 user_text,
@@ -1244,7 +1244,7 @@ impl TurnEngine {
                                         }
                                         for (_, q) in &mut b2 {
                                             let mut h = String::new();
-                                            conserve_transaction_qualifier(
+                                            conserve_txn_qualifier(
                                                 q,
                                                 &mut h,
                                                 user_text,
@@ -1572,7 +1572,7 @@ impl TurnEngine {
             && let CompiledSelect::Single(mut q1, mut h1) =
                 compile_table_select(primary, t1, user_text, ground_matches, now, door, state)
         {
-            conserve_transaction_qualifier(&mut q1, &mut h1, user_text, ground_matches);
+            conserve_txn_qualifier(&mut q1, &mut h1, user_text, ground_matches);
             apply_structural_read_upgrades(&mut q1, &mut h1, user_text, ground_matches, now);
             if let Ok(p1) = serde_json::to_string(&q1) {
                 chips.push(Chip {
@@ -2570,7 +2570,7 @@ impl TurnEngine {
         }
         Ok(match compiled {
             CompiledSelect::Single(mut query, mut header) => {
-                conserve_transaction_qualifier(&mut query, &mut header, user_text, ground_matches);
+                conserve_txn_qualifier(&mut query, &mut header, user_text, ground_matches);
                 apply_structural_read_upgrades(
                     &mut query,
                     &mut header,
@@ -3119,7 +3119,7 @@ impl TurnEngine {
         }
 
         let spend_plan = ReadPlan {
-            kind: "transaction".to_owned(),
+            kind: "txn".to_owned(),
             filters: BTreeMap::from([
                 ("flow".to_owned(), SlotValue::Enum("out".to_owned())),
                 ("posted_on".to_owned(), SlotValue::Text(range.clone())),
@@ -3321,7 +3321,7 @@ impl TurnEngine {
                                 }
                             };
                         }
-                    } else if query.kind == "transaction"
+                    } else if query.kind == "txn"
                         && query.aggregate.is_none()
                         && query.limit.is_none()
                         && total > 1
@@ -3862,7 +3862,7 @@ impl TurnEngine {
                             state,
                         )
                     {
-                        conserve_transaction_qualifier(&mut q2, &mut h2, user_text, ground_matches);
+                        conserve_txn_qualifier(&mut q2, &mut h2, user_text, ground_matches);
                         apply_structural_read_upgrades(
                             &mut q2,
                             &mut h2,
@@ -4410,7 +4410,7 @@ fn compile_table_select(
         state,
         matches,
     };
-    let all_time = table.name == "transaction" && agg.is_some() && user_asks_all_time(user_text);
+    let all_time = table.name == "txn" && agg.is_some() && user_asks_all_time(user_text);
 
     let mut conjuncts = Vec::new();
     if let Some(filter) = &sel.filter {
@@ -4647,7 +4647,7 @@ impl FilterContext<'_> {
             }
             if matches!(
                 table.name.as_str(),
-                "photo" | "transaction" | "measurement" | "workout" | "note" | "document"
+                "photo" | "txn" | "measurement" | "workout" | "note" | "document"
             ) && month > now.date().month()
             {
                 return format!("{} {}", month_name_for_num(month), now.date().year() - 1);
@@ -4676,7 +4676,7 @@ impl FilterContext<'_> {
         }
         if matches!(
             table.name.as_str(),
-            "photo" | "transaction" | "measurement" | "workout" | "note" | "document"
+            "photo" | "txn" | "measurement" | "workout" | "note" | "document"
         ) && matches!(
             TemporalSpec::parse(raw),
             Ok(TemporalSpec::Holiday { year: None, .. }
@@ -4691,7 +4691,7 @@ impl FilterContext<'_> {
         }
         if matches!(
             table.name.as_str(),
-            "photo" | "transaction" | "measurement" | "workout" | "note" | "document"
+            "photo" | "txn" | "measurement" | "workout" | "note" | "document"
         ) && let Ok(TemporalSpec::DayOfMonth { day, suffix }) = TemporalSpec::parse(raw)
             && let Some(date) = latest_day_of_month(now.date(), day)
         {
@@ -4706,7 +4706,7 @@ impl FilterContext<'_> {
         }
         if matches!(
             table.name.as_str(),
-            "photo" | "transaction" | "measurement" | "workout" | "note" | "document"
+            "photo" | "txn" | "measurement" | "workout" | "note" | "document"
         ) && matches!(
             TemporalSpec::parse(raw),
             Ok(TemporalSpec::Weekday { shift: None, .. })
@@ -4849,8 +4849,8 @@ impl FilterContext<'_> {
             {
                 Some("parent_id")
             }
-            ("transaction", "account") => Some("account_id"),
-            ("transaction" | "budget" | "rule", "category") => Some("category_id"),
+            ("txn", "account") => Some("account_id"),
+            ("txn" | "budget" | "rule", "category") => Some("category_id"),
             ("task" | "note", "person") => Some("about_person"),
             _ => None,
         };
@@ -4996,7 +4996,7 @@ impl FilterContext<'_> {
                 let (mut val, mut label) = eval_temporal_filter(&normalized, now)?;
                 if matches!(
                     table.name.as_str(),
-                    "transaction" | "workout" | "measurement" | "note" | "photo" | "document"
+                    "txn" | "workout" | "measurement" | "note" | "photo" | "document"
                 ) && !t.trim_start().to_ascii_lowercase().starts_with("since ")
                     && crate::turn_guards::normalize_spaced_words(user_text).contains(" since ")
                 {
@@ -5729,7 +5729,7 @@ fn special_action_words(op: &str) -> Option<&'static str> {
         "entity.move" => "Move",
         "entity.purge" => "Delete permanently",
         "entity.empty_trash" => "Empty Trash",
-        "transaction.unlink_transfer" => "Unlink transfer",
+        "txn.unlink_transfer" => "Unlink transfer",
         "budget.set" => "Set budget",
         "album.set_cover" => "Set cover",
         "flag.set/starred" => "Star",
@@ -5761,7 +5761,7 @@ fn choice_noun(op: &str) -> String {
         "task" => "Reminder".to_owned(),
         "person" => "Contact".to_owned(),
         "measurement" => "Health figure".to_owned(),
-        "transaction" => "Transaction".to_owned(),
+        "txn" => "Transaction".to_owned(),
         "touch" => "Catch-up".to_owned(),
         other => KINDS
             .iter()
@@ -6021,7 +6021,7 @@ fn lower_do_step(
                     ambiguous,
                     missing,
                 );
-                if step.op == "transaction.add"
+                if step.op == "txn.add"
                     && k == "category_id"
                     && ambiguous.len() > held
                     && ambiguous.last().is_some_and(|g| g.candidates.is_empty())
@@ -6165,13 +6165,13 @@ fn lower_do_step(
         }
         slots.insert("currency".to_owned(), SlotValue::Text(code.to_owned()));
     }
-    if matches!(step.op.as_str(), "transaction.add" | "transaction.edit")
+    if matches!(step.op.as_str(), "txn.add" | "txn.edit")
         && let Some(SlotValue::Text(raw_amt)) = slots.get("amount")
     {
         let explicit_code =
             detect_explicit_currency(raw_amt).or_else(|| detect_explicit_currency(user_text));
         let accts = door.account_currencies();
-        if step.op == "transaction.add" && user_mentions_cash(user_text) && !accts.is_empty() {
+        if step.op == "txn.add" && user_mentions_cash(user_text) && !accts.is_empty() {
             let has_valid_cash = matches!(
                 slots.get("account_id"),
                 Some(SlotValue::Handle(Handle::Entity(id)))
@@ -6201,7 +6201,7 @@ fn lower_do_step(
                 .find(|(_, c, is_cash)| c.eq_ignore_ascii_case(code) && !is_cash)
                 .or_else(|| accts.iter().find(|(_, c, _)| c.eq_ignore_ascii_case(code)))
             {
-                if step.op == "transaction.add" && !slots.contains_key("account_id") {
+                if step.op == "txn.add" && !slots.contains_key("account_id") {
                     slots.insert(
                         "account_id".to_owned(),
                         SlotValue::Handle(Handle::Entity(acct_id.clone())),
@@ -6701,7 +6701,7 @@ fn resolve_ref_slot(
             if cands.len() > 1
                 && cands
                     .iter()
-                    .all(|c| matches!(c.kind.as_str(), "transaction" | "workout" | "photo"))
+                    .all(|c| matches!(c.kind.as_str(), "txn" | "workout" | "photo"))
             {
                 cands = narrow_dated_candidates(cands, user_text, now_date, door);
             }
@@ -7169,7 +7169,7 @@ fn parse_pending_amount_override(user_text: &str) -> Option<String> {
 }
 
 fn patch_pending_amount(call: &mut ActCall, user_text: &str) -> bool {
-    if !matches!(call.op.as_str(), "transaction.add" | "transaction.edit") {
+    if !matches!(call.op.as_str(), "txn.add" | "txn.edit") {
         return false;
     }
     let Some(raw) = parse_pending_amount_override(user_text) else {
@@ -7448,13 +7448,13 @@ fn rewrite_future_touch_to_event(
     })
 }
 
-fn conserve_transaction_qualifier(
+fn conserve_txn_qualifier(
     query: &mut ReadPlan,
     header: &mut String,
     user_text: &str,
     ground_matches: &[crate::ground::VaultMatch],
 ) {
-    if query.kind != "transaction"
+    if query.kind != "txn"
         || query.group_by.is_some()
         || (query.limit.is_none() && query.aggregate.is_none())
         || !query.exclude_queries.is_empty()
@@ -7501,7 +7501,7 @@ fn conserve_transaction_qualifier(
     ];
     let user_words: BTreeSet<String> = normalized_words(user_text).into_iter().collect();
     if let Some(m) = ground_matches.iter().find(|m| {
-        matches!(m.kind.as_str(), "category" | "transaction")
+        matches!(m.kind.as_str(), "category" | "txn")
             && m.overlap_words.iter().any(|w| {
                 let lw = w.to_ascii_lowercase();
                 !GENERIC_MONEY.contains(&lw.as_str()) && user_words.contains(&lw)
@@ -8066,8 +8066,8 @@ fn plans_equivalent(
             return true;
         }
     }
-    if c1.kind == "transaction"
-        && c2.kind == "transaction"
+    if c1.kind == "txn"
+        && c2.kind == "txn"
         && c1.group_by.is_none()
         && c2.group_by.is_none()
         && c1.limit.is_none()
@@ -8192,13 +8192,13 @@ fn apply_structural_read_upgrades(
     ground_matches: &[crate::ground::VaultMatch],
     now: &Zoned,
 ) {
-    if (query.kind == "transaction"
+    if (query.kind == "txn"
         && query.sort.is_none()
         && query.group_by.is_none()
         && user_asks_budget_remaining(user_text))
         || query.kind == "budget"
     {
-        if query.kind == "transaction" {
+        if query.kind == "txn" {
             query.kind = "budget".to_owned();
             query.aggregate = None;
             query.agg_field = None;
@@ -8498,7 +8498,7 @@ fn narrow_dated_candidates(
     if cands.len() <= 1
         || !cands
             .iter()
-            .all(|c| matches!(c.kind.as_str(), "transaction" | "workout" | "photo"))
+            .all(|c| matches!(c.kind.as_str(), "txn" | "workout" | "photo"))
     {
         return cands;
     }
@@ -8576,7 +8576,7 @@ fn narrow_dated_candidates(
             narrowed = by_year;
         }
     }
-    if narrowed.len() > 1 && narrowed.iter().all(|c| c.kind == "transaction") {
+    if narrowed.len() > 1 && narrowed.iter().all(|c| c.kind == "txn") {
         let nums = crate::lex::LexedTurn::extract(user_text, &[], None).numbers;
         let by_amt: Vec<EntityHandle> = narrowed
             .iter()
@@ -8737,10 +8737,7 @@ fn exclusive_body_match<'a>(
     cards: &[Card],
     ground_matches: &'a [crate::ground::VaultMatch],
 ) -> Option<&'a crate::ground::VaultMatch> {
-    if !matches!(
-        query.kind.as_str(),
-        "transaction" | "event" | "task" | "person"
-    ) {
+    if !matches!(query.kind.as_str(), "txn" | "event" | "task" | "person") {
         return None;
     }
     let has_subject_filter = ["query", "merchant", "text", "person", "id"]
@@ -10392,17 +10389,17 @@ mod tests {
             summary: summary.map(str::to_owned),
             next_page_count: None,
         };
-        let c1 = Card::new("money", "transaction", "t1", "Coffee");
-        let c2 = Card::new("money", "transaction", "t2", "Tea");
+        let c1 = Card::new("money", "txn", "t1", "Coffee");
+        let c2 = Card::new("money", "txn", "t2", "Tea");
         let id1 = [1u8; 16];
         let id2 = [2u8; 16];
 
         let q_list = ReadPlan {
-            kind: "transaction".to_owned(),
+            kind: "txn".to_owned(),
             ..Default::default()
         };
         let r_12 = mk_res(
-            "transaction",
+            "txn",
             2,
             vec![id1, id2],
             vec![c1.clone(), c2.clone()],
@@ -10410,7 +10407,7 @@ mod tests {
             None,
         );
         let r_21 = mk_res(
-            "transaction",
+            "txn",
             2,
             vec![id2, id1],
             vec![c2.clone(), c1.clone()],
@@ -10419,57 +10416,29 @@ mod tests {
         );
         assert!(query_results_equivalent(&q_list, &r_12, &q_list, &r_21));
 
-        let r_paged_12 = mk_res(
-            "transaction",
-            2,
-            vec![id1, id2],
-            vec![c1.clone()],
-            true,
-            None,
-        );
-        let r_paged_21 = mk_res(
-            "transaction",
-            2,
-            vec![id2, id1],
-            vec![c2.clone()],
-            true,
-            None,
-        );
+        let r_paged_12 = mk_res("txn", 2, vec![id1, id2], vec![c1.clone()], true, None);
+        let r_paged_21 = mk_res("txn", 2, vec![id2, id1], vec![c2.clone()], true, None);
         assert!(query_results_equivalent(
             &q_list,
             &r_paged_12,
             &q_list,
             &r_paged_21
         ));
-        let r_paged_diff = mk_res(
-            "transaction",
-            2,
-            vec![id1, [3u8; 16]],
-            vec![c1.clone()],
-            true,
-            None,
-        );
+        let r_paged_diff = mk_res("txn", 2, vec![id1, [3u8; 16]], vec![c1.clone()], true, None);
         assert!(!query_results_equivalent(
             &q_list,
             &r_paged_12,
             &q_list,
             &r_paged_diff
         ));
-        let r_paged_empty_ids = mk_res("transaction", 2, Vec::new(), vec![c1.clone()], true, None);
+        let r_paged_empty_ids = mk_res("txn", 2, Vec::new(), vec![c1.clone()], true, None);
         assert!(!query_results_equivalent(
             &q_list,
             &r_paged_empty_ids,
             &q_list,
             &r_paged_empty_ids
         ));
-        let r_total_mismatch = mk_res(
-            "transaction",
-            3,
-            vec![id1, id2],
-            vec![c1.clone()],
-            true,
-            None,
-        );
+        let r_total_mismatch = mk_res("txn", 3, vec![id1, id2], vec![c1.clone()], true, None);
         assert!(!query_results_equivalent(
             &q_list,
             &r_paged_12,
@@ -10478,13 +10447,13 @@ mod tests {
         ));
 
         let q_lim_a = ReadPlan {
-            kind: "transaction".to_owned(),
+            kind: "txn".to_owned(),
             limit: Some(2),
             sort: Some("posted_on_desc".to_owned()),
             ..Default::default()
         };
         let q_lim_b = ReadPlan {
-            kind: "transaction".to_owned(),
+            kind: "txn".to_owned(),
             limit: Some(2),
             sort: Some("posted_on_asc".to_owned()),
             ..Default::default()
@@ -10513,37 +10482,30 @@ mod tests {
         }
 
         let q_sum = ReadPlan {
-            kind: "transaction".to_owned(),
+            kind: "txn".to_owned(),
             aggregate: Some("sum".to_owned()),
             agg_field: Some("amount".to_owned()),
             ..Default::default()
         };
         let r_wide = mk_res(
-            "transaction",
+            "txn",
             2,
             Vec::new(),
             Vec::new(),
             false,
             Some("Nothing matches coffee\n$10.00"),
         );
-        let r_plain = mk_res(
-            "transaction",
-            2,
-            Vec::new(),
-            Vec::new(),
-            false,
-            Some("$10.00"),
-        );
+        let r_plain = mk_res("txn", 2, Vec::new(), Vec::new(), false, Some("$10.00"));
         assert!(query_results_equivalent(&q_sum, &r_wide, &q_sum, &r_plain));
 
         let q_grp_1 = ReadPlan {
-            kind: "transaction".to_owned(),
+            kind: "txn".to_owned(),
             aggregate: Some("sum".to_owned()),
             group_by: Some("category_id".to_owned()),
             ..Default::default()
         };
         let r_grp_a = mk_res(
-            "transaction",
+            "txn",
             2,
             Vec::new(),
             Vec::new(),
@@ -10551,7 +10513,7 @@ mod tests {
             Some("Food: $5\nTravel: $8"),
         );
         let r_grp_b = mk_res(
-            "transaction",
+            "txn",
             2,
             Vec::new(),
             Vec::new(),
@@ -10580,28 +10542,14 @@ mod tests {
         ));
 
         let q_cnt = ReadPlan {
-            kind: "transaction".to_owned(),
+            kind: "txn".to_owned(),
             aggregate: Some("count".to_owned()),
             ..Default::default()
         };
-        let r_cnt_a = mk_res(
-            "transaction",
-            2,
-            vec![id1, id2],
-            Vec::new(),
-            false,
-            Some("2 items"),
-        );
-        let r_cnt_b = mk_res(
-            "transaction",
-            2,
-            vec![id2, id1],
-            Vec::new(),
-            false,
-            Some("2 items"),
-        );
+        let r_cnt_a = mk_res("txn", 2, vec![id1, id2], Vec::new(), false, Some("2 items"));
+        let r_cnt_b = mk_res("txn", 2, vec![id2, id1], Vec::new(), false, Some("2 items"));
         let r_cnt_c = mk_res(
-            "transaction",
+            "txn",
             2,
             vec![id1, [3u8; 16]],
             Vec::new(),
@@ -10614,34 +10562,27 @@ mod tests {
         ));
 
         let q_max = ReadPlan {
-            kind: "transaction".to_owned(),
+            kind: "txn".to_owned(),
             aggregate: Some("max".to_owned()),
             agg_field: Some("amount".to_owned()),
             ..Default::default()
         };
         let q_top1 = ReadPlan {
-            kind: "transaction".to_owned(),
+            kind: "txn".to_owned(),
             limit: Some(1),
             sort: Some("highest".to_owned()),
             ..Default::default()
         };
         let r_one_t1 = mk_res(
-            "transaction",
+            "txn",
             1,
             Vec::new(),
             vec![c1.clone()],
             false,
             Some("Coffee"),
         );
-        let r_one_t2 = mk_res("transaction", 1, Vec::new(), vec![c2], false, Some("Tea"));
-        let r_one_more = mk_res(
-            "transaction",
-            2,
-            Vec::new(),
-            vec![c1.clone()],
-            true,
-            Some("Coffee"),
-        );
+        let r_one_t2 = mk_res("txn", 1, Vec::new(), vec![c2], false, Some("Tea"));
+        let r_one_more = mk_res("txn", 2, Vec::new(), vec![c1.clone()], true, Some("Coffee"));
         assert!(query_results_equivalent(
             &q_max, &r_one_t1, &q_top1, &r_one_t1
         ));
@@ -10670,7 +10611,7 @@ mod tests {
         let mk_res = |cards: Vec<Card>| QueryResult {
             working_set: WorkingSet {
                 handle: "@w1".to_owned(),
-                kind: "transaction".to_owned(),
+                kind: "txn".to_owned(),
                 predicate: String::new(),
                 sort: String::new(),
                 total_count: cards.len() as u64,
@@ -10682,11 +10623,11 @@ mod tests {
             summary: None,
             next_page_count: None,
         };
-        let hit = mk_res(vec![Card::new("money", "transaction", "t1", "Coffee")]);
+        let hit = mk_res(vec![Card::new("money", "txn", "t1", "Coffee")]);
         let empty = mk_res(Vec::new());
 
         let mut q1 = ReadPlan {
-            kind: "transaction".to_owned(),
+            kind: "txn".to_owned(),
             ..Default::default()
         };
         q1.filters
@@ -10713,7 +10654,7 @@ mod tests {
         ));
 
         let q2_same = ReadPlan {
-            kind: "transaction".to_owned(),
+            kind: "txn".to_owned(),
             ..Default::default()
         };
         assert!(is_margin_dominant(
@@ -11202,7 +11143,7 @@ mod tests {
             );
         }
         let mut transaction = DoStep {
-            op: "transaction.add".to_owned(),
+            op: "txn.add".to_owned(),
             args: vec![
                 ("title".to_owned(), DoValue::Str("Lunch".to_owned())),
                 ("amount".to_owned(), DoValue::Number("4.125".to_owned())),
@@ -11380,7 +11321,7 @@ mod tests {
             Some("Delete permanently")
         );
         assert_eq!(
-            special_action_words("transaction.unlink_transfer"),
+            special_action_words("txn.unlink_transfer"),
             Some("Unlink transfer")
         );
         assert_eq!(

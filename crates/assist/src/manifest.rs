@@ -202,7 +202,7 @@ mod tests {
             "medicine.add",
             "document.add/pdf",
             "document.add/file",
-            "transaction.restore_repeat/add",
+            "txn.restore_repeat/add",
             "widget.add",
             "widget.edit",
         ] {
@@ -212,7 +212,7 @@ mod tests {
             );
         }
         for retained in [
-            "transaction.link_transfer",
+            "txn.link_transfer",
             "person.add_date",
             "place.add",
             "touch.edit",

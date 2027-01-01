@@ -162,13 +162,7 @@ fn a_home_refresh_keeps_matches_from_every_app_as_the_index_catches_up() {
         .expect("after indexing");
     assert!(again.refresh);
     let kinds = [
-        "person",
-        "photo",
-        "document",
-        "event",
-        "task",
-        "note",
-        "transaction",
+        "person", "photo", "document", "event", "task", "note", "txn",
     ];
     let rows = kinds
         .iter()

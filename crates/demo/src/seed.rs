@@ -358,7 +358,7 @@ impl Seeder {
         for (external, category) in categories {
             let id = self.followed(&origin, &external)?;
             self.run(
-                "transaction.categorize",
+                "txn.categorize",
                 json!({"ids": [id], "category_id": category}),
             )?;
         }

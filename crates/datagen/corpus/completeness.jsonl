@@ -376,48 +376,48 @@
 {"family": "read_unfiltered_events", "group": "B2", "register": "indirect", "text": "keen to see every appointment in storage"}
 {"family": "read_unfiltered_events", "group": "B2", "register": "implicit", "text": "count events"}
 {"family": "read_unfiltered_events", "group": "B2", "register": "regional", "text": "list every single event yaar"}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "terse", "text": "all transactions"}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "terse", "text": "transaction count"}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "terse", "text": "list payments"}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "terse", "text": "every transaction"}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "terse", "text": "ledger count"}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "plain", "text": "Show all my transactions"}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "plain", "text": "How many transactions are saved?"}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "plain", "text": "List every entry in my ledger"}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "plain", "text": "Count all my payments"}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "plain", "text": "Display the full transaction log"}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "plain", "text": "What is the total number of transactions?"}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "plain", "text": "Bring up every payment record stored"}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "conversational", "text": "Reviewing the whole ledger from scratch, show all transactions."}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "conversational", "text": "Just wondering how busy my ledger is, count every transaction."}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "conversational", "text": "Give me the unfiltered dump of ledger records."}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "conversational", "text": "How many transaction rows live inside the vault altogether?"}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "conversational", "text": "Pull up every payment entry without narrowing dates."}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "conversational", "text": "Before reconciling my sheets, tell me the total transaction count."}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "conversational", "text": "I want to skim the entire transactions list right now."}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "indirect", "text": "curious how many ledger entries exist"}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "indirect", "text": "need my complete transactions history"}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "indirect", "text": "checking total payments logged"}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "indirect", "text": "want to browse every payment record"}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "indirect", "text": "wondering what count my ledger hits"}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "indirect", "text": "looking for the full list of charges"}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "implicit", "text": "full ledger"}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "implicit", "text": "txns total?"}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "implicit", "text": "all charges"}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "regional", "text": "how many txns saved, mate?"}
-{"family": "read_unfiltered_transactions", "group": "A", "register": "regional", "text": "kindly display every transaction"}
-{"family": "read_unfiltered_transactions", "group": "B1", "register": "terse", "text": "txns tally"}
-{"family": "read_unfiltered_transactions", "group": "B1", "register": "plain", "text": "Tell me the count of stored transactions"}
-{"family": "read_unfiltered_transactions", "group": "B1", "register": "conversational", "text": "Making sure nothing dropped on import, pull all ledger entries."}
-{"family": "read_unfiltered_transactions", "group": "B1", "register": "indirect", "text": "hoping to tally every transaction on file"}
-{"family": "read_unfiltered_transactions", "group": "B1", "register": "implicit", "text": "ledger dump"}
-{"family": "read_unfiltered_transactions", "group": "B1", "register": "regional", "text": "give us all transactions, cheers"}
-{"family": "read_unfiltered_transactions", "group": "B2", "register": "terse", "text": "payments tally"}
-{"family": "read_unfiltered_transactions", "group": "B2", "register": "plain", "text": "Fetch every payment stored in the ledger"}
-{"family": "read_unfiltered_transactions", "group": "B2", "register": "conversational", "text": "Checking my archive size — count how many ledger rows exist."}
-{"family": "read_unfiltered_transactions", "group": "B2", "register": "indirect", "text": "keen to inspect all transaction records"}
-{"family": "read_unfiltered_transactions", "group": "B2", "register": "implicit", "text": "count txns"}
-{"family": "read_unfiltered_transactions", "group": "B2", "register": "regional", "text": "show all payment entries yaar"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "terse", "text": "all transactions"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "terse", "text": "transaction count"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "terse", "text": "list payments"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "terse", "text": "every transaction"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "terse", "text": "ledger count"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "plain", "text": "Show all my transactions"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "plain", "text": "How many transactions are saved?"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "plain", "text": "List every entry in my ledger"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "plain", "text": "Count all my payments"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "plain", "text": "Display the full transaction log"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "plain", "text": "What is the total number of transactions?"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "plain", "text": "Bring up every payment record stored"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "conversational", "text": "Reviewing the whole ledger from scratch, show all transactions."}
+{"family": "read_unfiltered_txns", "group": "A", "register": "conversational", "text": "Just wondering how busy my ledger is, count every transaction."}
+{"family": "read_unfiltered_txns", "group": "A", "register": "conversational", "text": "Give me the unfiltered dump of ledger records."}
+{"family": "read_unfiltered_txns", "group": "A", "register": "conversational", "text": "How many transaction rows live inside the vault altogether?"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "conversational", "text": "Pull up every payment entry without narrowing dates."}
+{"family": "read_unfiltered_txns", "group": "A", "register": "conversational", "text": "Before reconciling my sheets, tell me the total transaction count."}
+{"family": "read_unfiltered_txns", "group": "A", "register": "conversational", "text": "I want to skim the entire transactions list right now."}
+{"family": "read_unfiltered_txns", "group": "A", "register": "indirect", "text": "curious how many ledger entries exist"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "indirect", "text": "need my complete transactions history"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "indirect", "text": "checking total payments logged"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "indirect", "text": "want to browse every payment record"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "indirect", "text": "wondering what count my ledger hits"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "indirect", "text": "looking for the full list of charges"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "implicit", "text": "full ledger"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "implicit", "text": "txns total?"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "implicit", "text": "all charges"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "regional", "text": "how many txns saved, mate?"}
+{"family": "read_unfiltered_txns", "group": "A", "register": "regional", "text": "kindly display every transaction"}
+{"family": "read_unfiltered_txns", "group": "B1", "register": "terse", "text": "txns tally"}
+{"family": "read_unfiltered_txns", "group": "B1", "register": "plain", "text": "Tell me the count of stored transactions"}
+{"family": "read_unfiltered_txns", "group": "B1", "register": "conversational", "text": "Making sure nothing dropped on import, pull all ledger entries."}
+{"family": "read_unfiltered_txns", "group": "B1", "register": "indirect", "text": "hoping to tally every transaction on file"}
+{"family": "read_unfiltered_txns", "group": "B1", "register": "implicit", "text": "ledger dump"}
+{"family": "read_unfiltered_txns", "group": "B1", "register": "regional", "text": "give us all transactions, cheers"}
+{"family": "read_unfiltered_txns", "group": "B2", "register": "terse", "text": "payments tally"}
+{"family": "read_unfiltered_txns", "group": "B2", "register": "plain", "text": "Fetch every payment stored in the ledger"}
+{"family": "read_unfiltered_txns", "group": "B2", "register": "conversational", "text": "Checking my archive size — count how many ledger rows exist."}
+{"family": "read_unfiltered_txns", "group": "B2", "register": "indirect", "text": "keen to inspect all transaction records"}
+{"family": "read_unfiltered_txns", "group": "B2", "register": "implicit", "text": "count txns"}
+{"family": "read_unfiltered_txns", "group": "B2", "register": "regional", "text": "show all payment entries yaar"}
 {"family": "read_unfiltered_budgets", "group": "A", "register": "terse", "text": "all budgets"}
 {"family": "read_unfiltered_budgets", "group": "A", "register": "terse", "text": "budget count"}
 {"family": "read_unfiltered_budgets", "group": "A", "register": "terse", "text": "every budget"}

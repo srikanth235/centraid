@@ -166,7 +166,7 @@ macro_rules! kind_counts {
                  ',task:' || count(*) FILTER (WHERE h.kind = 'task') || \
                  ',note:' || count(*) FILTER (WHERE h.kind = 'note') || \
                  ',notebook:' || count(*) FILTER (WHERE h.kind = 'notebook') || \
-                 ',transaction:' || count(*) FILTER (WHERE h.kind = 'transaction') || \
+                 ',txn:' || count(*) FILTER (WHERE h.kind = 'txn') || \
                  ',document:' || count(*) FILTER (WHERE h.kind = 'document') || \
                  ',folder:' || count(*) FILTER (WHERE h.kind = 'folder') || \
                  ',photo:' || count(*) FILTER (WHERE h.kind = 'photo') || \

@@ -120,7 +120,7 @@ fn a_thing_has_one_menu_on_its_row_and_on_its_page() {
     );
     let txn = made(
         &handle,
-        "transaction.add",
+        "txn.add",
         json!({ "account_id": account, "posted_on": "2026-11-24", "amount": "5.00", "flow": "out", "title": "Coffee" }),
     );
     let workout = made(

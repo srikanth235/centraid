@@ -227,7 +227,7 @@ impl TxnForm {
         if !ahead {
             repeat["source_id"] = written.input["id"].clone();
         }
-        let repeat = Act::new("transaction.add_repeat", repeat);
+        let repeat = Act::new("txn.add_repeat", repeat);
         let acts = if ahead {
             vec![repeat]
         } else {
@@ -421,7 +421,7 @@ impl RepeatFrom {
         if !self.loan {
             input["source_id"] = json!(self.id);
         }
-        match e.door.act(&Act::new("transaction.add_repeat", input)) {
+        match e.door.act(&Act::new("txn.add_repeat", input)) {
             Ok(done) => {
                 if plan.mode == Mode::Ask {
                     e.door.want_alerts();
@@ -598,7 +598,7 @@ impl PaymentForm {
         let (act, sentence) = match &self.day {
             Some(day) => (
                 Act::new(
-                    "transaction.respond_repeat",
+                    "txn.respond_repeat",
                     json!({
                         "id": held.id,
                         "expected_rev": held.revision,
@@ -611,7 +611,7 @@ impl PaymentForm {
             ),
             None => (
                 Act::new(
-                    "transaction.edit_repeat",
+                    "txn.edit_repeat",
                     json!({
                         "id": held.id,
                         "expected_rev": held.revision,
@@ -848,7 +848,7 @@ impl RoomScreen for PaymentForm {
             "save" => return self.save(e),
             "stop" => {
                 let input = json!({"id": held.id, "expected_rev": held.revision});
-                return match e.door.act(&Act::new("transaction.stop_repeat", input)) {
+                return match e.door.act(&Act::new("txn.stop_repeat", input)) {
                     Ok(done) => Outcome {
                         nav: Nav::Pop,
                         ..Outcome::done(&words::repeat_stopped(EN), done.undo)
@@ -933,7 +933,7 @@ impl DueRoom {
         let payment = &repeat.term.payment;
         let answer = |decision: &str| {
             Handler::Act(Act::new(
-                "transaction.respond_repeat",
+                "txn.respond_repeat",
                 json!({
                     "id": repeat.id,
                     "expected_rev": repeat.revision,

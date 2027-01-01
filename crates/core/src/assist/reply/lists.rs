@@ -35,8 +35,8 @@ fn things(of: &str, n: u64, asked: &Asked) -> &'static str {
         ("photo", _) => words::reply_photo_many(),
         ("person", _) if one => words::reply_person_one(),
         ("person", _) => words::reply_person_many(),
-        ("transaction", _) if one => words::reply_payment_one(),
-        ("transaction", _) => words::reply_payment_many(),
+        ("txn", _) if one => words::reply_payment_one(),
+        ("txn", _) => words::reply_payment_many(),
         ("category", _) if one => words::reply_category_one(),
         ("category", _) => words::reply_category_many(),
         ("workout", _) if one => words::reply_workout_one(),
@@ -90,7 +90,7 @@ fn listed(cx: &Context, of: &str, n: u64, asked: &Asked) -> String {
 fn about_of(of: &str, asked: &Asked) -> Option<String> {
     let what = asked.about.as_ref().filter(|what| !what.is_empty())?;
     let template = match of {
-        "transaction" => words::reply_about_paid(),
+        "txn" => words::reply_about_paid(),
         "photo" => words::reply_about_photo(),
         "person" => words::reply_about_named(),
         _ => words::reply_about(),
@@ -121,7 +121,7 @@ pub(in crate::assist) fn app_of(of: &str) -> Option<&'static str> {
         "document" | "folder" => "docs",
         "photo" | "album" => "photos",
         "person" => "people",
-        "transaction" | "account" | "category" | "budget" | "rule" => "money",
+        "txn" | "account" | "category" | "budget" | "rule" => "money",
         "workout" | "measurement" => "health",
         _ => return None,
     })
@@ -184,7 +184,7 @@ pub(super) fn items(
                     .map(|(_, event)| (event.id, event.starts))
                     .collect();
             }
-            "transaction" if usize::try_from(total).is_ok_and(|n| n == held.len()) => {
+            "txn" if usize::try_from(total).is_ok_and(|n| n == held.len()) => {
                 if let Some(paid) = paid_in_all(reads, cx, total, asked, &held) {
                     lead = vec![Piece::text(paid)];
                 }
@@ -244,7 +244,7 @@ fn paid_in_all(
     asked: &Asked,
     held: &[Item],
 ) -> Option<String> {
-    let when = when_of(cx, "transaction", asked)?;
+    let when = when_of(cx, "txn", asked)?;
     let mut sums: BTreeMap<String, i64> = BTreeMap::new();
     for batch in held.chunks(cards::BATCH) {
         let ids: Vec<String> = batch.iter().map(|item| item.id.clone()).collect();
@@ -261,7 +261,7 @@ fn paid_in_all(
         words::reply_total_paid(),
         &[
             ("n", &say::opening(&say::count(total))),
-            ("things", things("transaction", total, asked)),
+            ("things", things("txn", total, asked)),
             ("when", &when),
             ("amount", &say::money(minor, &currency)),
         ],

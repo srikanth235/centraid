@@ -722,7 +722,7 @@ pub const TOUCH_BY_ID: Read<RecentTouch> = read(
 pub const BY_ID: Read<PersonDetail> = read(
     ReadDecl {
         name: "people.by_id",
-        shape: Shape::ByKey,
+        shape: Shape::BoundedChild,
         sql: concat!(
             "SELECT entity.id AS id, entity.title AS title, person.form AS form, \
                      person.prefix AS prefix, person.given AS given, person.middle AS middle, \
@@ -736,7 +736,7 @@ pub const BY_ID: Read<PersonDetail> = read(
             " AS last_touch_at, \
                      entity.created_at AS created_at \
               FROM entity JOIN person ON person.id = entity.id \
-              WHERE entity.id = :id AND entity.deleted_at IS NULL"
+              WHERE entity.id = :id AND entity.deleted_at IS NULL LIMIT 2"
         ),
         params: &[param("id", ParamTy::Id), param("now", ParamTy::Int)],
         reads: &["person", "edge", "activity"],
@@ -1298,11 +1298,7 @@ macro_rules! by_edge {
     };
 }
 
-pub const PAYMENTS: Read<Titled> = by_edge!(
-    "people.with_payments",
-    "with",
-    " AND e.kind = 'transaction'"
-);
+pub const PAYMENTS: Read<Titled> = by_edge!("people.with_payments", "with", " AND e.kind = 'txn'");
 pub const WORKOUTS: Read<Titled> =
     by_edge!("people.with_workouts", "with", " AND e.kind = 'workout'");
 pub const CATCH_UPS: Read<Titled> =

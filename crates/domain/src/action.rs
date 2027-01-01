@@ -668,7 +668,7 @@ pub fn reference(op: &str, field: &str) -> Option<Reference> {
         (_, "parent_id") => (Owner, Kind::parse(kind).map_or(&[][..], Kind::parent_kinds)),
         ("task", "section_id") => (Section, &["task_section"]),
         ("task", "next_id") => (ForeignKey, &["task"]),
-        ("transaction", "other_id") => (ForeignKey, &["transaction"]),
+        ("txn", "other_id") => (ForeignKey, &["txn"]),
         ("person", "from" | "into") => (ForeignKey, &["person"]),
         ("place", "from" | "into") => (ForeignKey, &["place"]),
         ("person" | "list", "list_id") => (Edge, &["list"]),

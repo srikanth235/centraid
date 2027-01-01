@@ -285,8 +285,8 @@ mod tests {
                 select_cols("sum(distance)", "workout"),
             ),
             (
-                select_where("*", "transaction", "flow = 'out'"),
-                select_where("*", "transaction", "flow = 'spending'"),
+                select_where("*", "txn", "flow = 'out'"),
+                select_where("*", "txn", "flow = 'spending'"),
             ),
             (
                 select_where("*", "task", "status = 'done'"),
@@ -355,13 +355,13 @@ mod tests {
             ("task", "count(*)", " GROUP BY title"),
             ("event", "count(*)", " GROUP BY day ORDER BY starts DESC"),
             (
-                "transaction",
+                "txn",
                 "sum(amount)",
                 " GROUP BY category_id ORDER BY count DESC",
             ),
             ("rule", "avg(position)", ""),
             ("measurement", "*", " WHERE ref('Test')"),
-            ("transaction", "*", " WHERE status = 'reconciled'"),
+            ("txn", "*", " WHERE status = 'reconciled'"),
         ] {
             check(format!("{}{suffix}", select_cols(cols, kind)), false);
         }
@@ -370,7 +370,7 @@ mod tests {
     #[test]
     fn a_typed_month_rejects_every_other_month() {
         let locked = grammar("rent paid in august 2025");
-        let during = |lit: &str| select_where("*", "transaction", &format!("during('{lit}')"));
+        let during = |lit: &str| select_where("*", "txn", &format!("during('{lit}')"));
         for lit in ["august", "august 2025"] {
             assert!(gbnf_accepts(&locked, &during(lit)), "{lit}");
         }
@@ -409,7 +409,7 @@ mod tests {
         let matches = vec![
             VaultMatch {
                 handle: "@m1".to_owned(),
-                kind: "transaction".to_owned(),
+                kind: "txn".to_owned(),
                 entity_id: String::new(),
                 title: "Blue Bottle".to_owned(),
                 detail: "merchant".to_owned(),
@@ -439,13 +439,10 @@ mod tests {
             None,
             &matches,
         );
+        assert!(gbnf_accepts(&g, &select_where("*", "txn", "about(@m1)")));
         assert!(gbnf_accepts(
             &g,
-            &select_where("*", "transaction", "about(@m1)")
-        ));
-        assert!(gbnf_accepts(
-            &g,
-            &select_where("*", "transaction", "NOT about(@m1)")
+            &select_where("*", "txn", "NOT about(@m1)")
         ));
         assert!(gbnf_accepts(
             &g,
@@ -459,10 +456,7 @@ mod tests {
             &g,
             &select_where("*", "photo", "place_id = ref(@m2)")
         ));
-        assert!(!gbnf_accepts(
-            &g,
-            &select_where("*", "transaction", "about(@m4)")
-        ));
+        assert!(!gbnf_accepts(&g, &select_where("*", "txn", "about(@m4)")));
         assert!(gbnf_accepts(
             &g,
             "do(event.add(title='Brunch', starts=at('new year')))"

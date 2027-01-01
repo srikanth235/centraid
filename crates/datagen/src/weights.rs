@@ -273,7 +273,7 @@ mod tests {
                 "whats the biggest single expense i had this year",
                 format!(
                     "{} ORDER BY amount DESC LIMIT 1",
-                    select_where("*", "transaction", "flow = 'out' AND during('this year')")
+                    select_where("*", "txn", "flow = 'out' AND during('this year')")
                 ),
                 false,
             ),
@@ -283,7 +283,7 @@ mod tests {
                     "{} GROUP BY category_id",
                     select_where(
                         "category_id, sum(amount)",
-                        "transaction",
+                        "txn",
                         "(about('groceries') OR about('fuel')) AND during('last month')"
                     )
                 ),
@@ -298,7 +298,7 @@ mod tests {
                 "total i paid for electricity so far",
                 select_where(
                     "sum(amount)",
-                    "transaction",
+                    "txn",
                     "flow = 'out' AND about('electricity')",
                 ),
                 false,
@@ -310,12 +310,12 @@ mod tests {
                     &[
                         &select_where(
                             "sum(amount)",
-                            "transaction",
+                            "txn",
                             "flow = 'out' AND during('this month')",
                         ),
                         &select_where(
                             "sum(amount)",
-                            "transaction",
+                            "txn",
                             "flow = 'out' AND during('this month') AND about('groceries')",
                         ),
                     ],
@@ -382,7 +382,7 @@ mod tests {
             ),
             (
                 "dropped 42 dollars at blue bottle coffee",
-                "do(transaction.add(title='Blue Bottle Coffee', amount=42, flow=out))".to_owned(),
+                "do(txn.add(title='Blue Bottle Coffee', amount=42, flow=out))".to_owned(),
                 false,
             ),
         ];

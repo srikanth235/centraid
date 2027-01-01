@@ -56,7 +56,7 @@ pub(in crate::assist) fn plan(
         },
         apps: read.apps.to_vec(),
     };
-    if kind.id == "transaction"
+    if kind.id == "txn"
         && read.reduced.is_some_and(|reduced| reduced.op == "sum")
         && let Some(answer) = spending(conn, cx, &filters, &asked)
         && (answer.is_some() || total == 0)

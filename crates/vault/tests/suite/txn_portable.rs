@@ -1,4 +1,4 @@
-//! Money as a spreadsheet file (#1185): `transaction.export_csv` writes RFC 4180 text a spreadsheet reads
+//! Money as a spreadsheet file (#1185): `txn.export_csv` writes RFC 4180 text a spreadsheet reads
 //! back (quoted fields, doubled quotes, CRLF), amounts as plain decimals with the currency in its
 //! own column, names the file for what it holds, leaves the trash out and writes nothing.
 
@@ -111,7 +111,7 @@ impl World {
     }
 
     fn file(&self, input: Value) -> (Value, String) {
-        let out = self.ok("transaction.export_csv", input);
+        let out = self.ok("txn.export_csv", input);
         let text = String::from_utf8(
             base64::Engine::decode(
                 &base64::engine::general_purpose::STANDARD,
@@ -124,7 +124,7 @@ impl World {
     }
 
     fn ledger_json(&self, input: Value) -> (Value, Value) {
-        let out = self.ok("transaction.export_json", input);
+        let out = self.ok("txn.export_json", input);
         let bytes = if let Some(path) = out["path"].as_str() {
             assert!(
                 out.get("content").is_none(),
@@ -227,7 +227,7 @@ fn a_header_then_one_row_per_transaction_with_plain_decimal_amounts() {
     assert_eq!(by_payee("RAMEN")[6], "-1200");
     assert_eq!(by_payee("RAMEN")[7], "JPY");
     let (_, data) = w.ledger_json(json!({}));
-    let line = data["transactions"]
+    let line = data["txns"]
         .as_array()
         .unwrap()
         .iter()
@@ -274,7 +274,7 @@ fn the_members_name_is_the_payee_and_the_banks_words_stay_and_a_category_is_name
     );
     let category = w.id("category.add", json!({ "title": "Coffee" }));
     w.ok(
-        "transaction.categorize",
+        "txn.categorize",
         json!({ "ids": [line], "category_id": category }),
     );
     let (_, text) = w.file(json!({}));
@@ -294,7 +294,7 @@ fn a_trashed_transaction_is_not_in_the_file_and_the_count_says_so() {
     let (out, text) = w.file(json!({}));
     assert_eq!(out["count"], 1);
     assert!(text.contains("KEEP") && !text.contains("GONE"));
-    let (out, _) = w.file(json!({ "transaction_id": gone }));
+    let (out, _) = w.file(json!({ "txn_id": gone }));
     assert_eq!(out["count"], 0);
 }
 
@@ -304,7 +304,7 @@ fn a_hand_line_a_split_and_a_foreign_purchase_are_written_with_where_they_came_f
     let account = w.account("Everyday", "USD");
     w.line(&account, "k", "2026-06-01", -100, "BANK LINE");
     let split = w.id(
-        "transaction.add",
+        "txn.add",
         json!({ "account_id": account, "posted_on": "2026-06-02", "amount": "10.00", "flow": "out",
                 "title": "Costco", "memo": "big shop, \"bulk\"",
                 "splits": [
@@ -351,7 +351,7 @@ fn one_transaction_is_named_for_its_payee_and_day_and_writes_nothing() {
     w.line(&account, "x", "2026-08-01", -100, "OTHER");
     let line = w.line(&account, "y", "2026-08-09", -2599, "Bookshop / Main");
     let before = w.writes();
-    let (out, text) = w.file(json!({ "transaction_id": line }));
+    let (out, text) = w.file(json!({ "txn_id": line }));
     assert_eq!(out["name"], "Bookshop - Main 2026-08-09.csv");
     assert_eq!(out["count"], 1);
     let rows = records(&text);
@@ -371,7 +371,7 @@ fn value_date_check_number_and_category_hierarchy_export_cleanly() {
         json!({ "title": "Specialty", "parent_id": top }),
     );
     w.id(
-        "transaction.add",
+        "txn.add",
         json!({
             "account_id": account,
             "posted_on": "2026-09-02",
@@ -479,7 +479,7 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
     let txn_rule = w.id(
         "rule.add",
         json!({
-            "scope": "transaction",
+            "scope": "txn",
             "enabled": true,
             "match_mode": "contains",
             "match_text": "COFFEE",
@@ -516,7 +516,7 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
     );
 
     let split_txn = w.id(
-        "transaction.add",
+        "txn.add",
         json!({
             "account_id": checking,
             "posted_on": "2026-03-15",
@@ -539,7 +539,7 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
     w.ok("tag.add", json!({ "id": split_txn, "label": "tax" }));
 
     let out_leg = w.id(
-        "transaction.add",
+        "txn.add",
         json!({
             "account_id": checking,
             "posted_on": "2026-03-20",
@@ -548,7 +548,7 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
         }),
     );
     let in_leg = w.id(
-        "transaction.add",
+        "txn.add",
         json!({
             "account_id": savings,
             "posted_on": "2026-03-20",
@@ -557,7 +557,7 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
         }),
     );
     w.ok(
-        "transaction.link_transfer",
+        "txn.link_transfer",
         json!({ "id": out_leg, "other_id": in_leg }),
     );
 
@@ -654,7 +654,7 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
     let rules = doc["rules"].as_array().expect("rules");
     assert_eq!(rules.len(), 1);
     assert_eq!(rules[0]["id"], txn_rule);
-    assert_eq!(rules[0]["scope"], "transaction");
+    assert_eq!(rules[0]["scope"], "txn");
     assert_eq!(rules[0]["enabled"], true);
     assert_eq!(rules[0]["match_mode"], "contains");
     assert_eq!(rules[0]["match_text"], "COFFEE");
@@ -667,7 +667,7 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
     assert_eq!(rules[0]["action_json"], json!({ "tag": "caffeine" }));
     assert_eq!(rules[0]["position"], 1.5);
 
-    let txns = doc["transactions"].as_array().expect("transactions");
+    let txns = doc["txns"].as_array().expect("txns");
     assert_eq!(txns.len(), 4);
     let stmt = txns
         .iter()
@@ -755,7 +755,7 @@ fn export_json_filters_by_account_includes_trashed_and_falls_back_to_base64() {
     let in_trashed_acct = w.line(&trashed_acct, "ta", "2026-04-05", -700, "IN TRASHED ACCT");
 
     w.ok(
-        "transaction.link_transfer",
+        "txn.link_transfer",
         json!({ "id": keep_one, "other_id": keep_two }),
     );
     w.ok("entity.trash", json!({ "id": trash_one }));
@@ -768,10 +768,7 @@ fn export_json_filters_by_account_includes_trashed_and_falls_back_to_base64() {
     assert_eq!(out["count"], 2);
     assert_eq!(doc["accounts"].as_array().expect("accounts").len(), 2);
     assert_eq!(doc["checkpoints"].as_array().expect("checkpoints").len(), 2);
-    assert_eq!(
-        doc["transactions"].as_array().expect("transactions").len(),
-        2
-    );
+    assert_eq!(doc["txns"].as_array().expect("txns").len(), 2);
     assert_eq!(doc["transfers"].as_array().expect("transfers").len(), 1);
 
     // Filtering by account_id scopes accounts, checkpoints, rules, transactions, and transfers.
@@ -792,7 +789,7 @@ fn export_json_filters_by_account_includes_trashed_and_falls_back_to_base64() {
     assert!(rule_ids.contains(&global_rule.as_str()));
     assert!(rule_ids.contains(&one_rule.as_str()));
     assert!(!rule_ids.contains(&two_rule.as_str()));
-    let txns_one = doc_one["transactions"].as_array().expect("transactions");
+    let txns_one = doc_one["txns"].as_array().expect("txns");
     assert_eq!(txns_one.len(), 1);
     assert_eq!(txns_one[0]["id"], keep_one);
     assert_eq!(doc_one["transfers"].as_array().expect("transfers").len(), 1);
@@ -807,17 +804,17 @@ fn export_json_filters_by_account_includes_trashed_and_falls_back_to_base64() {
         .find(|a| a["id"] == trashed_acct)
         .expect("trashed account");
     assert!(trashed_acct_row["deleted_at"].as_str().is_some());
-    let trashed_txn_row = doc_all["transactions"]
+    let trashed_txn_row = doc_all["txns"]
         .as_array()
-        .expect("transactions")
+        .expect("txns")
         .iter()
         .find(|t| t["id"] == trash_one)
         .expect("trashed txn");
     assert!(trashed_txn_row["deleted_at"].as_str().is_some());
     assert!(
-        doc_all["transactions"]
+        doc_all["txns"]
             .as_array()
-            .expect("transactions")
+            .expect("txns")
             .iter()
             .any(|t| t["id"] == in_trashed_acct)
     );

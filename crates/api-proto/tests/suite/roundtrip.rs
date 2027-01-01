@@ -157,7 +157,7 @@ fn every_envelope_body_round_trips() {
         }),
         envelope::Body::Event(core::Event {
             kind: Some(core::event::Kind::Change(core::ChangeEvent {
-                table: "core_transaction".to_owned(),
+                table: "txn".to_owned(),
                 pk_set: vec![RecordKey {
                     values: vec![text("exp_1")],
                 }],

@@ -383,7 +383,7 @@ fn shift_date(date: jiff::civil::Date, span: jiff::Span) -> Result<jiff::civil::
 
 pub(crate) fn zero_quantity_like(first: &Quantity, query: &ReadPlan) -> Quantity {
     match first {
-        Quantity::Money { currency, .. } if query.kind == "transaction" => Quantity::Money {
+        Quantity::Money { currency, .. } if query.kind == "txn" => Quantity::Money {
             amount: Decimal::ZERO,
             currency: currency.clone(),
         },

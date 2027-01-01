@@ -411,7 +411,7 @@ fn cards_name_balances_accounts_and_changes_in_words() {
     };
     let render = |step| super::reply::change::test_row(&vault.core, ZONE, step);
     let spent = preview(
-        "transaction.add",
+        "txn.add",
         &[
             ("title", "Coffee"),
             ("amount", "450.00"),
@@ -850,12 +850,12 @@ fn read_back_uses_the_written_mood_location_and_memo() {
         "account.add",
         json!({"title":"Bank","type":"checking","currency":"INR"}),
     );
-    let transaction = vault.made("transaction.add",json!({"title":"Cafe","amount":"3.00","flow":"out","account_id":bank,"posted_on":"2026-10-28","memo":"Sandwich"}));
+    let transaction = vault.made("txn.add",json!({"title":"Cafe","amount":"3.00","flow":"out","account_id":bank,"posted_on":"2026-10-28","memo":"Sandwich"}));
     let door = vault.core.assist_door();
     for (kind, id, key, val) in [
         ("note", note, "mood", "calm"),
         ("event", event, "location", "Riverside"),
-        ("transaction", transaction, "memo", "Sandwich"),
+        ("txn", transaction, "memo", "Sandwich"),
     ] {
         let found = vault.ask(&read(kind, &[(key, val)]));
         assert_eq!(found.cards.len(), 1, "{kind}");
@@ -875,7 +875,7 @@ fn opening_and_current_amounts_have_distinct_totals_and_rankings() {
     for (title, opening) in [("One", "1000.00"), ("Two", "750.00")] {
         ids.push(vault.made("account.add",json!({"title":title,"type":"checking","currency":"INR","opening":opening,"opening_on":"2026-10-01"})));
     }
-    vault.made("transaction.add",json!({"title":"Train","account_id":ids[0],"amount":"500.00","flow":"out","posted_on":"2026-10-28"}));
+    vault.made("txn.add",json!({"title":"Train","account_id":ids[0],"amount":"500.00","flow":"out","posted_on":"2026-10-28"}));
     for (field, names, total) in [
         ("opening", ["One", "Two"], "1,750"),
         ("balance", ["Two", "One"], "1,250"),
@@ -892,9 +892,9 @@ fn opening_and_current_amounts_have_distinct_totals_and_rankings() {
         assert_eq!(titles(&vault.ask(&q)), [names[0]]);
     }
     let other = vault.made("account.add",json!({"title":"Abroad","type":"checking","currency":"USD","opening":"50.00","opening_on":"2026-10-01"}));
-    vault.made("transaction.add",json!({"title":"Bus","account_id":other,"amount":"2.00","flow":"out","posted_on":"2026-10-28"}));
+    vault.made("txn.add",json!({"title":"Bus","account_id":other,"amount":"2.00","flow":"out","posted_on":"2026-10-28"}));
     for (kind, field) in [
-        ("transaction", "amount"),
+        ("txn", "amount"),
         ("account", "opening"),
         ("account", "balance"),
     ] {

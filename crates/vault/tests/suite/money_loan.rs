@@ -52,7 +52,7 @@ fn amount(w: &World, id: &str) -> i64 {
 }
 
 fn ledger(w: &World) -> Value {
-    let data = w.ok("transaction.export_json", json!({}));
+    let data = w.ok("txn.export_json", json!({}));
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(data["content"].as_str().unwrap())
         .unwrap();
@@ -123,12 +123,12 @@ fn the_full_transfer_and_interest_change_only_the_principal_and_replay_or_undo_t
     let (id, payer) = accounts(&w);
     let rev = setup(&w, &id, &payer);
     let input = pay(&id, rev);
-    w.refused("transaction.pay_loan", pay(&id, rev - 1));
+    w.refused("txn.pay_loan", pay(&id, rev - 1));
     let mut stale = input.clone();
     stale["expected_owed"] = json!("0.99");
-    w.refused("transaction.pay_loan", stale);
+    w.refused("txn.pay_loan", stale);
     assert_eq!(w.one::<i64>("SELECT count(*) FROM txn", &[]), 0);
-    let command = Command::new("transaction.pay_loan", input.clone());
+    let command = Command::new("txn.pay_loan", input.clone());
     let run = || {
         w.vault()
             .execute_keyed(
@@ -148,10 +148,7 @@ fn the_full_transfer_and_interest_change_only_the_principal_and_replay_or_undo_t
     let mut duplicate = input;
     duplicate["posted_on"] = json!("2026-01-16");
     duplicate["expected_owed"] = json!("828750.00");
-    assert!(
-        w.refused("transaction.pay_loan", duplicate)
-            .contains("already")
-    );
+    assert!(w.refused("txn.pay_loan", duplicate).contains("already"));
     assert_eq!(
         saved.output["payment"],
         json!({"amount":"17200.00","interest":"5950.00","principal":"11250.00"})
@@ -175,18 +172,18 @@ fn the_full_transfer_and_interest_change_only_the_principal_and_replay_or_undo_t
     assert_eq!(amount(&w, &payer), -1_720_000);
     assert_eq!(amount(&w, &id), -82_875_000);
     let undo = saved.output["undo"].clone();
-    let undone = w.ok("transaction.undo_loan_payment", undo.clone());
+    let undone = w.ok("txn.undo_loan_payment", undo.clone());
     assert_eq!(undone["trashed"].as_array().unwrap().len(), 3);
-    w.refused("transaction.undo_loan_payment", undo);
+    w.refused("txn.undo_loan_payment", undo);
     assert_eq!(amount(&w, &id), -84_000_000);
     assert_eq!(amount(&w, &payer), 0);
     assert_eq!(w.one::<i64>("SELECT count(*) FROM loan_payment", &[]), 0);
-    let again = w.ok("transaction.pay_loan", pay(&id, rev));
+    let again = w.ok("txn.pay_loan", pay(&id, rev));
     w.ok(
-        "transaction.edit",
+        "txn.edit",
         json!({"id":again["interest_id"],"memo":"Checked"}),
     );
-    w.refused("transaction.undo_loan_payment", again["undo"].clone());
+    w.refused("txn.undo_loan_payment", again["undo"].clone());
     assert_eq!(amount(&w, &id), -82_875_000);
 }
 
@@ -195,7 +192,7 @@ fn an_interruption_after_all_three_lines_leaves_no_payment_or_replay_marker() {
     let w = World::new("loan-interrupted");
     let (id, payer) = accounts(&w);
     let rev = setup(&w, &id, &payer);
-    let command = Command::new("transaction.pay_loan", pay(&id, rev));
+    let command = Command::new("txn.pay_loan", pay(&id, rev));
     let run = || {
         w.vault().execute_keyed(
             &w.registry,
@@ -240,22 +237,22 @@ fn an_unavailable_payer_or_category_refuses_before_writing_and_a_final_extra_pay
     let (id, payer) = accounts(&w);
     let rev = setup(&w, &id, &payer);
     w.ok("entity.trash", json!({"id":payer}));
-    w.refused("transaction.pay_loan", pay(&id, rev));
+    w.refused("txn.pay_loan", pay(&id, rev));
     w.ok("entity.restore", json!({"id":payer}));
     w.ok("flag.set", json!({"id":INTEREST,"flag":"archived"}));
-    w.refused("transaction.pay_loan", pay(&id, rev));
+    w.refused("txn.pay_loan", pay(&id, rev));
     assert_eq!(w.one::<i64>("SELECT count(*) FROM txn", &[]), 0);
     assert_eq!(w.one::<i64>("SELECT count(*) FROM transfer", &[]), 0);
     assert_eq!(w.one::<i64>("SELECT count(*) FROM loan_payment", &[]), 0);
     w.ok("flag.clear", json!({"id":INTEREST,"flag":"archived"}));
     let mut input = pay(&id, rev);
     input["extra"] = json!("1200000.00");
-    let posted = w.ok("transaction.pay_loan", input);
+    let posted = w.ok("txn.pay_loan", input);
     assert_eq!(posted["payment"]["amount"], "845950.00");
     assert_eq!(amount(&w, &id), 0);
     assert_eq!(amount(&w, &payer), -84_595_000);
     w.refused(
-        "transaction.pay_loan",
+        "txn.pay_loan",
         json!({"id":id,"expected_rev":rev,"posted_on":"2026-02-05","expected_owed": "0.00"}),
     );
     assert_eq!(w.one::<i64>("SELECT count(*) FROM loan_payment", &[]), 1);
@@ -270,10 +267,10 @@ fn the_member_can_change_interest_and_a_replacement_must_be_unambiguous() {
         "entity.retitle",
         json!({"id":INTEREST,"title":"Bank charges"}),
     );
-    let missing = w.refused("transaction.pay_loan", pay(&id, rev));
+    let missing = w.refused("txn.pay_loan", pay(&id, rev));
     assert!(missing.contains("Interest"), "{missing}");
     w.ok("category.delete", json!({"id":INTEREST}));
-    w.refused("transaction.pay_loan", pay(&id, rev));
+    w.refused("txn.pay_loan", pay(&id, rev));
     let chosen = w.ok(
         "category.add",
         json!({"title":"Interest","parent_id":"category:fees"}),
@@ -282,11 +279,11 @@ fn the_member_can_change_interest_and_a_replacement_must_be_unambiguous() {
         "category.add",
         json!({"title":"Interest","parent_id":"category:housing"}),
     );
-    let ambiguous = w.refused("transaction.pay_loan", pay(&id, rev));
+    let ambiguous = w.refused("txn.pay_loan", pay(&id, rev));
     assert!(ambiguous.contains("Interest"), "{ambiguous}");
     assert_eq!(w.one::<i64>("SELECT count(*) FROM txn", &[]), 0);
     w.ok("flag.set", json!({"id":second["id"],"flag":"archived"}));
-    let result = w.ok("transaction.pay_loan", pay(&id, rev));
+    let result = w.ok("txn.pay_loan", pay(&id, rev));
     assert_eq!(
         w.one::<String>(
             "SELECT category_id FROM txn_split WHERE txn_id=?1",
@@ -306,10 +303,7 @@ fn a_zero_rate_payment_keeps_its_interest_line_and_undo_clears_both_parts() {
         "account.set_loan",
         json!({"id":id,"expected_rev":revision(&w,&id),"terms":plan}),
     );
-    let result = w.ok(
-        "transaction.pay_loan",
-        pay(&id, saved["rev"].as_i64().unwrap()),
-    );
+    let result = w.ok("txn.pay_loan", pay(&id, saved["rev"].as_i64().unwrap()));
     assert_eq!(amount(&w, &id), -82_280_000);
     assert_eq!(
         w.one::<i64>(
@@ -318,7 +312,7 @@ fn a_zero_rate_payment_keeps_its_interest_line_and_undo_clears_both_parts() {
         ),
         0
     );
-    w.ok("transaction.undo_loan_payment", result["undo"].clone());
+    w.ok("txn.undo_loan_payment", result["undo"].clone());
     assert_eq!(amount(&w, &id), -84_000_000);
 }
 
@@ -334,7 +328,7 @@ fn interest_is_searchable_and_restored_records_still_prevent_a_second_payment() 
     let w = World::new("loan-snapshot");
     let (id, payer) = accounts(&w);
     let rev = setup(&w, &id, &payer);
-    let payment = w.ok("transaction.pay_loan", pay(&id, rev));
+    let payment = w.ok("txn.pay_loan", pay(&id, rev));
     assert_eq!(
         w.one::<i64>(
             "SELECT count(*) FROM search s JOIN entity e ON e.n=s.rowid
@@ -371,16 +365,13 @@ fn interest_is_searchable_and_restored_records_still_prevent_a_second_payment() 
     };
     let mut duplicate = pay(&id, rev);
     duplicate["expected_owed"] = json!("828750.00");
+    assert_eq!(run("txn.pay_loan", duplicate).status, CommandStatus::Failed);
     assert_eq!(
-        run("transaction.pay_loan", duplicate).status,
-        CommandStatus::Failed
-    );
-    assert_eq!(
-        run("transaction.undo_loan_payment", payment["undo"].clone()).status,
+        run("txn.undo_loan_payment", payment["undo"].clone()).status,
         CommandStatus::Executed
     );
     assert_eq!(
-        run("transaction.pay_loan", pay(&id, rev)).status,
+        run("txn.pay_loan", pay(&id, rev)).status,
         CommandStatus::Executed
     );
 }
@@ -390,7 +381,7 @@ fn the_portable_loan_links_existing_lines_and_never_recreates_them_when_imported
     let w = World::new("loan-portable");
     let (id, payer) = accounts(&w);
     let rev = setup(&w, &id, &payer);
-    w.ok("transaction.pay_loan", pay(&id, rev));
+    w.ok("txn.pay_loan", pay(&id, rev));
     let exported = ledger(&w);
     let plan = exported["accounts"]
         .as_array()
@@ -422,25 +413,25 @@ fn the_portable_loan_links_existing_lines_and_never_recreates_them_when_imported
         json!({"id":id,"expected_rev":revision(&other,&id),"terms":plan}),
     );
     marker["expected_rev"] = restored["rev"].clone();
-    other.refused("transaction.import_loan_payment", marker.clone());
+    other.refused("txn.import_loan_payment", marker.clone());
     other.ok(
-        "transaction.transfer",
+        "txn.transfer",
         json!({"id":marker["outflow_id"],"other_id":marker["inflow_id"],
         "account_id":payer,"to_account_id":id,"amount": "17200.00","posted_on":"2026-01-05"}),
     );
     other.ok(
-        "transaction.add",
+        "txn.add",
         json!({"id":marker["interest_id"],"account_id":id,"title":"Interest",
         "category_id":INTEREST,"amount": "5950.00", "flow": "out","posted_on":"2026-01-05"}),
     );
-    let linked = other.ok("transaction.import_loan_payment", marker.clone());
-    other.refused("transaction.import_loan_payment", marker);
+    let linked = other.ok("txn.import_loan_payment", marker.clone());
+    other.refused("txn.import_loan_payment", marker);
     assert_eq!(ledger(&other)["loan_payments"], exported["loan_payments"]);
-    other.ok("transaction.undo_loan_payment", linked["undo"].clone());
+    other.ok("txn.undo_loan_payment", linked["undo"].clone());
     assert_eq!(amount(&other, &id), -82_875_000);
     assert_eq!(
         other.one::<i64>(
-            "SELECT count(*) FROM entity WHERE kind='transaction' AND deleted_at IS NULL",
+            "SELECT count(*) FROM entity WHERE kind='txn' AND deleted_at IS NULL",
             &[]
         ),
         3
@@ -456,14 +447,14 @@ fn a_repeat_into_a_loan_splits_out_the_interest_once_a_month_and_undoes_it_toget
     let (id, payer) = accounts(&w);
     let rev = setup(&w, &id, &payer);
     w.scratch.clock.advance_days(60);
-    w.ok("transaction.pay_loan", pay(&id, rev));
+    w.ok("txn.pay_loan", pay(&id, rev));
     let owed_after_one = 82_875_000;
     let repeat = |mode: &str, day: &str| {
         json!({"id":w.mint(),"account_id":payer,"to_account_id":id,"term":{
             "starts_on":day,"rrule":"FREQ=MONTHLY","mode":mode,
             "payment":{"title":"Car loan","amount": "17200.00", "flow": "out"}}})
     };
-    let added = w.ok("transaction.add_repeat", repeat("auto", "2026-01-05"));
+    let added = w.ok("txn.add_repeat", repeat("auto", "2026-01-05"));
     let days = added["added"].as_array().unwrap();
     assert_eq!(days.len(), 2);
     assert_eq!(days[0]["decision"], "skip", "January is already paid");
@@ -481,23 +472,17 @@ fn a_repeat_into_a_loan_splits_out_the_interest_once_a_month_and_undoes_it_toget
         2,
         "each month is linked once"
     );
-    let undone = w.ok("transaction.restore_repeat", added["undo"].clone());
+    let undone = w.ok("txn.restore_repeat", added["undo"].clone());
     assert_eq!(undone["trashed"].as_array().unwrap().len(), 3);
     assert_eq!(owed("2026-02-28"), owed_after_one);
 
-    let asked = w.ok("transaction.add_repeat", repeat("ask", "2026-01-05"));
+    let asked = w.ok("txn.add_repeat", repeat("ask", "2026-01-05"));
     let answer = |rev: &Value, day: &str| json!({"id":asked["id"],"expected_rev":rev,"day":day,"decision":"add"});
-    let reason = w.refused(
-        "transaction.respond_repeat",
-        answer(&json!(1), "2026-01-05"),
-    );
+    let reason = w.refused("txn.respond_repeat", answer(&json!(1), "2026-01-05"));
     assert!(reason.contains("already recorded"), "{reason}");
-    let paid = w.ok(
-        "transaction.respond_repeat",
-        answer(&json!(1), "2026-02-05"),
-    );
+    let paid = w.ok("txn.respond_repeat", answer(&json!(1), "2026-02-05"));
     assert_eq!(owed("2026-02-28"), owed_after_one - (1_720_000 - interest));
-    w.ok("transaction.restore_repeat", paid["undo"].clone());
+    w.ok("txn.restore_repeat", paid["undo"].clone());
     assert_eq!(owed("2026-02-28"), owed_after_one);
 }
 
@@ -506,16 +491,16 @@ fn a_month_is_free_again_once_its_recorded_lines_are_in_the_trash() {
     let w = World::new("loan-retry");
     let (id, payer) = accounts(&w);
     let rev = setup(&w, &id, &payer);
-    let first = w.ok("transaction.pay_loan", pay(&id, rev));
+    let first = w.ok("txn.pay_loan", pay(&id, rev));
     w.ok(
         "entity.trash",
         json!({"ids":[first["outflow_id"], first["inflow_id"]]}),
     );
     let mut again = pay(&id, rev);
     again["expected_owed"] = json!("845950.00");
-    w.refused("transaction.pay_loan", again);
+    w.refused("txn.pay_loan", again);
     w.ok("entity.trash", json!({"id":first["interest_id"]}));
-    let second = w.ok("transaction.pay_loan", pay(&id, rev));
+    let second = w.ok("txn.pay_loan", pay(&id, rev));
     assert_ne!(first["outflow_id"], second["outflow_id"]);
     assert_eq!(w.one::<i64>("SELECT count(*) FROM loan_payment", &[]), 1);
 }

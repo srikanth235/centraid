@@ -244,23 +244,23 @@ fn totals_and_means_keep_account_currencies_separate() {
             .unwrap();
         let id = &created.output["id"];
         for amount in amounts {
-            let row=s.handle.command("transaction.add",&serde_json::json!({"account_id":id,"posted_on":"2026-03-02","amount": centraid_vault::commands::money::magnitude(amount, iso), "flow": centraid_vault::commands::money::flow(amount),"title":"Perfume receipt"}),&format!("txn-{iso}-{amount}")).unwrap();
+            let row=s.handle.command("txn.add",&serde_json::json!({"account_id":id,"posted_on":"2026-03-02","amount": centraid_vault::commands::money::magnitude(amount, iso), "flow": centraid_vault::commands::money::flow(amount),"title":"Perfume receipt"}),&format!("txn-{iso}-{amount}")).unwrap();
             assert_eq!(row.status, centraid_core::CommandStatus::Executed);
         }
     }
     let q1 = centraid_domain::chat_dialect::select_where(
         "*",
-        "transaction",
+        "txn",
         "about('Perfume') AND during('2026-03-02')",
     );
     let q2 = centraid_domain::chat_dialect::select_where(
         "sum(amount)",
-        "transaction",
+        "txn",
         "about('Perfume') AND during('2026-03-02')",
     );
     let q3 = centraid_domain::chat_dialect::select_where(
         "avg(amount)",
-        "transaction",
+        "txn",
         "about('Perfume') AND during('2026-03-02')",
     );
     install(&s, &[&q1, &q2, &q3]);
@@ -301,19 +301,15 @@ fn a_money_total_that_names_no_date_is_for_this_month_and_says_so() {
         let row = s
             .handle
             .command(
-                "transaction.add",
+                "txn.add",
                 &serde_json::json!({"account_id":id,"posted_on":day,"amount": centraid_vault::commands::money::magnitude(amount, "USD"), "flow": centraid_vault::commands::money::flow(amount),"title":"Window receipt"}),
                 &format!("txn-window-{day}"),
             )
             .unwrap();
         assert_eq!(row.status, centraid_core::CommandStatus::Executed);
     }
-    let q1 = centraid_domain::chat_dialect::select_where("*", "transaction", "about('Window')");
-    let q2 = centraid_domain::chat_dialect::select_where(
-        "sum(amount)",
-        "transaction",
-        "about('Window')",
-    );
+    let q1 = centraid_domain::chat_dialect::select_where("*", "txn", "about('Window')");
+    let q2 = centraid_domain::chat_dialect::select_where("sum(amount)", "txn", "about('Window')");
     install(&s, &[&q1, &q2]);
     let id = s.start("money");
     s.send(id, 1, "Find the Window receipts");
@@ -480,7 +476,7 @@ fn composable_bulk_do_find_calc_find_chat_find_and_open_locker_wall() {
     for (idx, amount) in [1200, 1800].into_iter().enumerate() {
         s.handle
             .command(
-                "transaction.add",
+                "txn.add",
                 &serde_json::json!({
                     "account_id": acct_id,
                     "posted_on": "2026-03-02",
@@ -510,7 +506,7 @@ fn composable_bulk_do_find_calc_find_chat_find_and_open_locker_wall() {
     );
     let coffee_sum = centraid_domain::chat_dialect::select_where(
         "sum(amount)",
-        "transaction",
+        "txn",
         "about('Coffee') AND during('2026-03-02')",
     );
     install(
@@ -670,7 +666,7 @@ fn a_category_is_found_by_its_key_as_well_as_its_title() {
         let row = s
             .handle
             .command(
-                "transaction.add",
+                "txn.add",
                 &serde_json::json!({
                     "account_id": account.output["id"],
                     "posted_on": "2026-03-02",
@@ -692,12 +688,12 @@ fn a_category_is_found_by_its_key_as_well_as_its_title() {
     }
     let about = centraid_domain::chat_dialect::select_where(
         "*",
-        "transaction",
+        "txn",
         "about('transport') AND during('2026-03-02')",
     );
     let column = centraid_domain::chat_dialect::select_where(
         "*",
-        "transaction",
+        "txn",
         "category_id = ref('transport') AND during('2026-03-02')",
     );
     install(&s, &[&about, &column]);

@@ -520,7 +520,7 @@ mod tests {
                         }
                         let has = |key| s.args.iter().any(|(name, _)| name == key);
                         match s.op.as_str() {
-                            "transaction.add" => {
+                            "txn.add" => {
                                 let field = |key: &str| {
                                     s.args.iter().find(|(name, _)| name == key).map(|(_, v)| v)
                                 };
@@ -528,7 +528,7 @@ mod tests {
                                     matches!(field("amount"), Some(DoValue::Number(value)) if !value.starts_with('-'))
                                 );
                                 let Some(DoValue::Ident(flow)) = field("flow") else {
-                                    panic!("transaction.add must name a flow");
+                                    panic!("txn.add must name a flow");
                                 };
                                 flows.insert(flow.clone());
                             }

@@ -351,7 +351,7 @@ impl TxnForm {
             input["memo"] = json!(memo);
         }
         let to = held.to_account_id.clone();
-        let written = Act::new("transaction.transfer", input);
+        let written = Act::new("txn.transfer", input);
         if self.plan.is_some() {
             let mut payment = json!({
                 "title": words::direction_transfer(EN),

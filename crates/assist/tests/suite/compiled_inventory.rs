@@ -15,6 +15,29 @@ fn accepted(text: &str) -> bool {
 }
 
 #[test]
+fn ledger_names_match_the_vault_for_reads_and_writes() {
+    let view = centraid_domain::chat::KINDS
+        .iter()
+        .find(|kind| kind.id == "txn")
+        .unwrap();
+    assert_eq!(view.table, view.id);
+    assert_eq!(view.name, "transaction");
+    assert!(accepted(&select_cols("*", view.id)));
+    assert!(accepted(
+        "do(txn.add(title='Sample', amount=12.30, flow=out))"
+    ));
+    assert!(accepted("do(txn.edit(id=ref('Sample'), title='Example'))"));
+    assert!(!accepted(
+        "do(transaction.add(title='Sample', amount=12.30, flow=out))"
+    ));
+    assert!(
+        !centraid_domain::ACTIONS
+            .iter()
+            .any(|action| action.command.starts_with("transaction."))
+    );
+}
+
+#[test]
 fn owners_are_typed_and_activity_kinds_are_filterable() {
     assert!(!accepted(&select_where(
         "*",
@@ -155,22 +178,22 @@ fn every_write_validates_with_its_exact_command_and_field_names() {
     }
     for (column, table) in [
         ("*", "tasks"),
-        ("*", "txn"),
+        ("*", "transaction"),
         ("name", "person"),
-        ("posted", "transaction"),
-        ("amount_minor", "transaction"),
+        ("posted", "txn"),
+        ("amount_minor", "txn"),
         ("last_contacted", "person"),
     ] {
         let query = select_cols(column, table);
         assert!(!accepted(&query), "{query}");
     }
     for alias in [
-        "do(txn.edit(id=ref('Sample'), title='Example'))",
+        "do(transaction.edit(id=ref('Sample'), title='Example'))",
         "do(account.set_opening(id=ref('Sample'), opening=1))",
         "do(photo.set_place(id=ref('Sample'), place_id=ref('Sample')))",
         "do(task.edit(id=ref('Sample'), shift=interval '2 days'))",
         "do(event.edit(id=ref('Sample'), duration_min=1))",
-        "do(transaction.split(id=ref('Sample'), parts='Sample'))",
+        "do(txn.split(id=ref('Sample'), parts='Sample'))",
         "do(rule.edit(id=ref('Sample'), match='contains', text='Example'))",
     ] {
         assert!(!accepted(alias), "{alias}");
@@ -355,9 +378,9 @@ fn invalid_read_operations_never_reach_the_planner() {
         ("avg(starts)", "event"),
         ("sum(created_at)", "note"),
         ("min(day)", "measurement"),
-        ("sum(amount), count(*)", "transaction"),
-        ("title, sum(amount)", "transaction GROUP BY category_id"),
-        ("avg(amount)", "transaction GROUP BY account_id"),
+        ("sum(amount), count(*)", "txn"),
+        ("title, sum(amount)", "txn GROUP BY category_id"),
+        ("avg(amount)", "txn GROUP BY account_id"),
         ("count(*)", "task GROUP BY status ORDER BY priority ASC"),
         ("count(*)", "vault"),
         ("*", "note ORDER BY body DESC"),

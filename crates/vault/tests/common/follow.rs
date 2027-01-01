@@ -273,7 +273,7 @@ impl Maps for TestMaps {
         SystemMap {
             system: "statement",
             command: STATEMENT,
-            kind: Kind::Transaction,
+            kind: Kind::Txn,
             claims: None,
             fields: &["posted_on", "amount_minor"],
             fixed: &["title", "posted_on", "amount_minor"],

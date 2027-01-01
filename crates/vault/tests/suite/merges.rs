@@ -170,14 +170,14 @@ fn a_category_merged_into_another_files_its_parts_budget_and_rules_under_the_oth
         .expect("an id")
         .to_owned();
     let line = w.ok(
-        "transaction.add",
+        "txn.add",
         json!({ "account_id": &account, "posted_on": "2026-03-02", "amount": "8.00", "flow": "out", "title": "Shop" }),
     )["id"]
         .as_str()
         .expect("an id")
         .to_owned();
     w.ok(
-        "transaction.split",
+        "txn.split",
         json!({ "id": &line, "splits": [
             { "category_id": "category:food.groceries", "amount": "5.00", "flow": "out"},
             { "category_id": "category:food.dining", "amount": "3.00", "flow": "out"} ] }),

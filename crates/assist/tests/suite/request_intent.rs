@@ -349,8 +349,7 @@ fn a_restore_nobody_asked_for_never_reaches_the_vault() {
 
 #[test]
 fn an_unknown_shop_category_moves_into_the_title() {
-    let add =
-        "do(transaction.add(title='Tea', amount=90, flow=out, category_id=ref('Blue Tokai')))";
+    let add = "do(txn.add(title='Tea', amount=90, flow=out, category_id=ref('Blue Tokai')))";
     let vault = Vault::default();
     run(&vault, "spent 90 on tea at blue tokai", add);
     assert_eq!(slot(&vault, "title"), text("Tea at Blue Tokai"));
@@ -360,7 +359,7 @@ fn an_unknown_shop_category_moves_into_the_title() {
     let out = run(
         &account,
         "spent 90 on tea from blue tokai",
-        "do(transaction.add(title='Tea', amount=90, flow=out, account_id=ref('Blue Tokai')))",
+        "do(txn.add(title='Tea', amount=90, flow=out, account_id=ref('Blue Tokai')))",
     );
     assert_eq!(out.status, "target_not_found");
 }

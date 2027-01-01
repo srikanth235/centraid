@@ -2289,8 +2289,8 @@ impl HandleState {
             self.fold_wal_if_oversized(vault);
             if outcome.status == centraid_vault::CommandStatus::Executed
                 && !outcome.replayed
-                && (name == "transaction.import_repeat"
-                    || (name == "transaction.add_repeat" && outcome.output["more"] == true))
+                && (name == "txn.import_repeat"
+                    || (name == "txn.add_repeat" && outcome.output["more"] == true))
             {
                 self.tidy_in_background("centraid-money-repeats", Tidy::Repeats);
             }
@@ -4761,7 +4761,7 @@ mod tests {
             .expect("creates an account");
         let added = handle
             .command(
-                "transaction.add_repeat",
+                "txn.add_repeat",
                 &json!({
                     "id":id,"account_id":account.output["id"],
                     "term":{"starts_on":"2026-01-02","mode":"auto","rrule":"FREQ=DAILY;COUNT=3",

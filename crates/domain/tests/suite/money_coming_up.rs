@@ -63,19 +63,19 @@ fn one_read_across_accounts_and_pages_projects_through_the_last_day_in_each_curr
         &["2026-01-04", "2026-02-04"],
     );
     world.ok(
-        "transaction.add_repeat",
+        "txn.add_repeat",
         monthly(&world, &usd, "  CLOUD  ", -299, "2026-03-28"),
     );
     world.ok(
-        "transaction.add_repeat",
+        "txn.add_repeat",
         monthly(&world, &usd, "Pay", 83000, "2026-03-31"),
     );
     let mut transfer = monthly(&world, &usd, "Move", -30000, "2026-03-01");
     transfer["to_account_id"] = json!(inr);
     transfer["term"]["payment"]["to_amount"] = json!("24500.00");
-    world.ok("transaction.add_repeat", transfer);
+    world.ok("txn.add_repeat", transfer);
     world.ok(
-        "transaction.add_repeat",
+        "txn.add_repeat",
         monthly(&world, &usd, "Later", -1000, "2026-04-01"),
     );
     let reader = world.reader();
@@ -177,20 +177,20 @@ fn a_known_source_remains_one_payment_when_the_member_changes_the_payee_amount_o
     assert_eq!(prior.payments[0].day, "2026-01-14");
     let mut input = monthly(&world, &usd, "Music", -899, "2026-01-16");
     input["source_id"] = json!(source);
-    let id = world.made("transaction.add_repeat", input);
+    let id = world.made("txn.add_repeat", input);
     let now = coming_up(&reader, "2026-01-01").unwrap();
     assert_eq!(now.payments.len(), 1);
     assert_eq!(now.payments[0].day, "2026-01-16");
     assert!(now.payments[0].linked_bill);
     assert_eq!(now.totals["USD"].outgoing_minor, Some(899));
     let skipped = world.ok(
-        "transaction.respond_repeat",
+        "txn.respond_repeat",
         json!({"id":id,"expected_rev":1,"day":"2026-01-16","decision":"skip"}),
     );
     let after = coming_up(&reader, "2026-01-01").unwrap();
     assert!(after.payments.is_empty());
     assert!(after.totals.is_empty());
-    world.ok("transaction.restore_repeat", skipped["undo"].clone());
+    world.ok("txn.restore_repeat", skipped["undo"].clone());
     let restored = coming_up(&reader, "2026-01-01").unwrap();
     assert_eq!(restored.payments.len(), 1);
     assert!(matches!(
@@ -235,11 +235,11 @@ fn no_payment_is_guessed_from_a_task_a_transfer_trash_or_too_few_statement_days(
     let payments = reader.run(&money::TXN_ACTIVITY, &Args::new()).unwrap().rows;
     let txn = |title: &str| &payments.iter().find(|row| row.title == title).unwrap().id;
     let inflow = world.made(
-        "transaction.add",
+        "txn.add",
         json!({"title":"Move","account_id":to,"amount": "9.00", "flow": "in","posted_on":"2026-01-21"}),
     );
     world.ok(
-        "transaction.link_transfer",
+        "txn.link_transfer",
         json!({"id":txn("Move"),"other_id":inflow}),
     );
     world.ok("entity.trash", json!({"id":txn("Cancelled")}));

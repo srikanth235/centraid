@@ -21,7 +21,7 @@ fn attachment_reads_union_homed_captures_and_library_edges_once() {
         json!({ "title": "Checking", "type": "checking", "currency": "USD" }),
     );
     let txn = world.made(
-        "transaction.add",
+        "txn.add",
         json!({
             "account_id": account,
             "posted_on": "2026-11-28",

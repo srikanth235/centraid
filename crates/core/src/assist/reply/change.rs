@@ -173,7 +173,7 @@ pub fn row(reads: &mut impl Reads, cx: &Context, step: &wire::AssistPendingStep)
     let said = || Said::new(cx.zone.name(), cx.twelve, cx.now_ms);
     if act == Act::Add {
         let mut parts = Vec::new();
-        if kind == "transaction" {
+        if kind == "txn" {
             let account = current("account id").unwrap_or_default();
             if let Some(minor) = current("amount minor").and_then(|raw| raw.parse::<i64>().ok())
                 && let Some(unit) = reads
@@ -237,7 +237,7 @@ pub fn row(reads: &mut impl Reads, cx: &Context, step: &wire::AssistPendingStep)
             }
             return row;
         }
-        "split" if kind == "transaction" => {
+        "split" if kind == "txn" => {
             row.details.extend(first().map(str::to_owned));
             if let Some(unit) = reads
                 .rows(

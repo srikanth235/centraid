@@ -26,14 +26,14 @@
 {"family":"multi_pair_star_task","group":"A","register":"plain","text":"Create tasks for {a} and {b}. Mark the {which} as a favorite."}
 {"family":"multi_pair_star_task","group":"A","register":"conversational","text":"Could you remind me to {a} and separately to {b}, then star the {which} reminder?"}
 {"family":"multi_pair_star_task","group":"A","register":"indirect","text":"I need two tasks, {a} and {b}, with a star on the {which} one."}
-{"family":"mt_transaction_account","group":"A","register":"terse","text":"move it to {acct}"}
-{"family":"mt_transaction_account","group":"A","register":"plain","text":"Change that payment to the {acct} account."}
-{"family":"mt_transaction_account","group":"A","register":"conversational","text":"Actually that one came out of {acct}."}
-{"family":"mt_transaction_account","group":"A","register":"indirect","text":"I used {acct} for it. Could you correct the account?"}
-{"family":"mt_transaction_category","group":"A","register":"terse","text":"put it in {cat}"}
-{"family":"mt_transaction_category","group":"A","register":"plain","text":"Change the category for that payment to {cat}."}
-{"family":"mt_transaction_category","group":"A","register":"conversational","text":"That one should go under {cat}, can you change it?"}
-{"family":"mt_transaction_category","group":"A","register":"indirect","text":"I think {cat} is a better category for that purchase."}
+{"family":"mt_txn_account","group":"A","register":"terse","text":"move it to {acct}"}
+{"family":"mt_txn_account","group":"A","register":"plain","text":"Change that payment to the {acct} account."}
+{"family":"mt_txn_account","group":"A","register":"conversational","text":"Actually that one came out of {acct}."}
+{"family":"mt_txn_account","group":"A","register":"indirect","text":"I used {acct} for it. Could you correct the account?"}
+{"family":"mt_txn_category","group":"A","register":"terse","text":"put it in {cat}"}
+{"family":"mt_txn_category","group":"A","register":"plain","text":"Change the category for that payment to {cat}."}
+{"family":"mt_txn_category","group":"A","register":"conversational","text":"That one should go under {cat}, can you change it?"}
+{"family":"mt_txn_category","group":"A","register":"indirect","text":"I think {cat} is a better category for that purchase."}
 {"family":"read_events_month","group":"A","register":"terse","text":"{month} appointments and events"}
 {"family":"read_events_month","group":"A","register":"plain","text":"Show my calendar for the whole of {month}."}
 {"family":"read_events_month","group":"A","register":"conversational","text":"What did I put in my calendar for {month}?"}

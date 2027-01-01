@@ -1,6 +1,6 @@
 //! The dedupe key (R-1099-3).
 //!
-//! `core_transaction.external_id` is `ofx:<FITID>` for a bank's own id and
+//! `source.external_id` is `ofx:<FITID>` for a bank's own id and
 //! `csv:<64 hex>` for a row that has none. The hash is BLAKE3: the repo's one
 //! hash (#1025 S4) and `sha2` is confined to two other crates by the workspace
 //! manifest; the key is only ever compared for equality, so the algorithm is

@@ -1557,7 +1557,7 @@ CREATE TABLE revision_blob (
 -- table rule on rule
 CREATE TABLE rule (
   id                BLOB PRIMARY KEY CHECK (length(id) = 16),
-  scope             TEXT NOT NULL DEFAULT 'transaction',
+  scope             TEXT NOT NULL DEFAULT 'txn',
   scope_domain      TEXT GENERATED ALWAYS AS (
     CASE WHEN account_id IS NULL AND amount_currency IS NULL AND category_id IS NULL
     THEN 'rule_scope' ELSE 'money_rule_scope' END
@@ -1741,7 +1741,7 @@ CREATE TABLE transfer (
 -- table txn on txn
 CREATE TABLE txn (
   id            BLOB PRIMARY KEY CHECK (length(id) = 16),
-  kind          TEXT GENERATED ALWAYS AS ('transaction') VIRTUAL,
+  kind          TEXT GENERATED ALWAYS AS ('txn') VIRTUAL,
   account_id    BLOB NOT NULL REFERENCES account(id) ON DELETE NO ACTION CHECK (length(account_id) = 16),
   posted_on     TEXT NOT NULL CHECK (date(posted_on) IS posted_on),
   amount_minor  INTEGER NOT NULL,

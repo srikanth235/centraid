@@ -235,7 +235,7 @@ pub fn load_for_scope(connection: &rusqlite::Connection, scope: &str) -> Result<
 
 /// Every enabled transaction rule, in the order they apply.
 pub fn load(connection: &rusqlite::Connection) -> Result<Vec<Rule>> {
-    load_for_scope(connection, "transaction")
+    load_for_scope(connection, "txn")
 }
 
 /// The draft a command states, over the stored one when it edits.
@@ -277,7 +277,7 @@ fn draft(ctx: &CommandCtx<'_, '_>, base: Option<&Rule>, held_text: Option<&str>)
     Ok(Draft {
         scope: text("scope", base.map(|rule| rule.scope.clone()))
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "transaction".to_owned()),
+            .unwrap_or_else(|| "txn".to_owned()),
         enabled,
         kind: text("match_mode", base.map(|rule| rule.kind.clone())).unwrap_or_default(),
         text: text("match_text", held_text.map(str::to_owned)).unwrap_or_default(),
@@ -318,7 +318,7 @@ fn judge(ctx: &CommandCtx<'_, '_>, draft: &Draft, moved: bool) -> Result<Option<
     if draft.min.is_some_and(|min| min < 0) || draft.max.is_some_and(|max| max < 0) {
         return Ok(Some("Enter amounts of zero or more.".to_owned()));
     }
-    if draft.scope != "transaction"
+    if draft.scope != "txn"
         && (draft.category.is_some()
             || draft.account.is_some()
             || draft.min.is_some()
@@ -598,7 +598,7 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             ("display_name".to_owned(), json!(current_display_name)),
             ("position".to_owned(), json!(position)),
         ]);
-        if draft.scope != "transaction" || ctx.input.get("scope").is_some() {
+        if draft.scope != "txn" || ctx.input.get("scope").is_some() {
             expected_current.insert("scope".to_owned(), json!(draft.scope));
         }
         if !draft.enabled || ctx.input.get("enabled").is_some() {
@@ -762,12 +762,12 @@ fn apply(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         None => match only {
             Some(id) => stored(ctx, id)?
                 .map(|(rule, _)| rule.scope)
-                .unwrap_or_else(|| "transaction".to_owned()),
-            None => "transaction".to_owned(),
+                .unwrap_or_else(|| "txn".to_owned()),
+            None => "txn".to_owned(),
         },
     };
     let rules = load_for_scope(ctx.connection(), &scope)?;
-    if scope != "transaction" {
+    if scope != "txn" {
         let entities: Vec<(String, String, bool)> = ctx
             .connection()
             .prepare(
@@ -1091,7 +1091,7 @@ mod tests {
     fn rule(kind: &str, text: &str) -> Rule {
         Rule {
             id: "r".to_owned(),
-            scope: "transaction".to_owned(),
+            scope: "txn".to_owned(),
             enabled: true,
             kind: kind.to_owned(),
             text: normalise(text),

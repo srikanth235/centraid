@@ -77,7 +77,7 @@ fn hand_over(e: &mut Event<'_>, id: &str) -> Outcome {
         Some("person") => super::people::share(e, id),
         Some("photo") => super::photos::share(e, id),
         Some("task") => super::reminders::share(e, id),
-        Some("transaction") => super::money::share(e, id),
+        Some("txn") => super::money::share(e, id),
         Some("workout") => super::health::share(e, id),
         _ => Outcome::refuse(&words::share_failed(EN)),
     }

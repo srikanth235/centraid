@@ -215,7 +215,7 @@ fn spending_is_a_graph_and_one_button_narrows_it_and_takes_that_back() {
         if let Some(category) = category {
             input["category_id"] = json!(category);
         }
-        command(&handle, "transaction.add", input, &format!("txn-{n}"));
+        command(&handle, "txn.add", input, &format!("txn-{n}"));
     }
     let shown = saved(
         &handle,

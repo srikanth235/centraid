@@ -82,7 +82,7 @@ fn my_day_changes_with_the_day_and_never_shows_a_figure_that_is_off() {
         "account.add",
         json!({"title":"Savings","type":"checking","currency":"USD"}),
     );
-    w.ok("transaction.add_repeat", json!({"id":new_id(&w),"account_id":account,"term":{"mode":"ask","starts_on":"2026-06-15","rrule":"FREQ=MONTHLY","payment":{"title":"Rent","amount": "3141.59", "flow": "out"}}}));
+    w.ok("txn.add_repeat", json!({"id":new_id(&w),"account_id":account,"term":{"mode":"ask","starts_on":"2026-06-15","rrule":"FREQ=MONTHLY","payment":{"title":"Rent","amount": "3141.59", "flow": "out"}}}));
     let bill = w.made(
         "task.add",
         json!({"title":"Pay the electricity bill","due":"2026-06-15"}),
@@ -550,7 +550,7 @@ fn spending_says_no_figure_until_amounts_are_on() {
     let mut saved = one(Source::Spending, None);
     assert_eq!(drawn(&w, &utc("10:00"), &saved).answer, "Nothing spent yet");
     w.ok(
-        "transaction.add",
+        "txn.add",
         json!({"account_id":account,"posted_on":"2026-06-15","amount": "200.00", "flow": "out","title":"Shop"}),
     );
     let first = drawn(&w, &utc("10:00"), &saved);
@@ -566,7 +566,7 @@ fn spending_says_no_figure_until_amounts_are_on() {
         ("2026-06-11", 990_000),
     ] {
         w.ok(
-            "transaction.add",
+            "txn.add",
             json!({"account_id":account,"posted_on":day,"amount": centraid_vault::commands::money::magnitude(minor, "USD"), "flow": centraid_vault::commands::money::flow(minor),"title":"Shop"}),
         );
     }
@@ -1009,7 +1009,7 @@ fn ready_widgets_never_show_the_cycle_the_locker_or_a_figure() {
         "account.add",
         json!({"title":"Savings","type":"checking","currency":"USD"}),
     );
-    w.ok("transaction.add_repeat", json!({"id":new_id(&w),"account_id":account,"term":{"mode":"ask","starts_on":"2026-06-15","rrule":"FREQ=MONTHLY","payment":{"title":"Rent","amount": "3141.59", "flow": "out"}}}));
+    w.ok("txn.add_repeat", json!({"id":new_id(&w),"account_id":account,"term":{"mode":"ask","starts_on":"2026-06-15","rrule":"FREQ=MONTHLY","payment":{"title":"Rent","amount": "3141.59", "flow": "out"}}}));
     let after = draw();
     assert!(words(&after[2]).contains("Rent"), "{:?}", after[2]);
     for view in &after {

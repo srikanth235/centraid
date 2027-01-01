@@ -139,7 +139,7 @@ pub const CATEGORY: Read<DetailRow> = read(
             months!("coalesce(s.amount_minor,t.amount_minor)"),
             " FROM entity e INDEXED BY entity_by_title_nocase CROSS JOIN txn t ON t.id = e.id ",
             category!(),
-            " AND e.kind = 'transaction' AND e.title COLLATE NOCASE >= :after_title \
+            " AND e.kind = 'txn' AND e.title COLLATE NOCASE >= :after_title \
               AND (e.title COLLATE NOCASE,e.kind) > (:after_title,:after_kind) \
               GROUP BY e.title COLLATE NOCASE, e.kind COLLATE BINARY ",
             payment!("first"),
@@ -169,7 +169,7 @@ pub const CATEGORY: Read<DetailRow> = read(
         ],
     },
     |row| {
-        if row.get::<_, String>("sort_kind")? == "transaction" {
+        if row.get::<_, String>("sort_kind")? == "txn" {
             Ok(DetailRow::Payee {
                 title: row.get("payee")?,
                 payments: row.get("payments")?,

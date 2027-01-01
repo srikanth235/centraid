@@ -376,7 +376,7 @@ mod tests {
             ),
             write(
                 schema,
-                "transaction.split",
+                "txn.split",
                 [
                     ("splits", "[{category_id=ref('Food'), amount=7, flow=out}, {category_id=ref('Coffee'), amount=3, flow=out}]".into()),
                     ("id", "ref('Lunch')".into()),
@@ -400,22 +400,22 @@ mod tests {
         for flow in ["in", "out"] {
             let statement = write(
                 schema,
-                "transaction.add",
+                "txn.add",
                 [("flow", flow.to_owned()), title.clone(), amount.clone()],
             )
-            .expect("transaction");
+            .expect("txn");
             assert_eq!(
                 statement,
-                format!("do(transaction.add(title='Food', amount=10.50, flow={flow}))")
+                format!("do(txn.add(title='Food', amount=10.50, flow={flow}))")
             );
             validate_statement(&parse_statement(&statement).expect("parse"), schema)
                 .expect("validate");
             assert!(gbnf_accepts(&grammar, &statement));
         }
-        assert!(write(schema, "transaction.add", [title, amount]).is_err());
+        assert!(write(schema, "txn.add", [title, amount]).is_err());
         let correction = write(
             schema,
-            "transaction.edit",
+            "txn.edit",
             [("amount", "10.50".into()), ("id", "ref('Food')".into())],
         )
         .expect("amount correction keeps the flow");
@@ -459,7 +459,7 @@ mod tests {
                 let query = format!("I {verb} {amount} for postage on {title} today");
                 let ir = write(
                     AssistSchema::compiled(),
-                    "transaction.add",
+                    "txn.add",
                     [
                         ("account_id", format!("ref({})", sq(&title))),
                         ("title", sq("postage")),

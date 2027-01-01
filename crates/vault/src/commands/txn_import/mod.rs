@@ -1,7 +1,7 @@
 //! STATEMENT IMPORT, AS PURE PARSERS AND ONE SOURCE-MERGED COMMAND.
 //!
 //! CSV and OFX readers produce normalized, source-keyed rows shared by preview
-//! and the single atomic `transaction.import` command. Parsing retains no file bytes.
+//! and the single atomic `txn.import` command. Parsing retains no file bytes.
 //!
 //! The pipeline, each stage a function of the one before:
 //!
@@ -10,7 +10,7 @@
 //! 2. [`csv::read_csv`] / [`ofx::read_ofx`] — [`ParsedRow`]s: each is an
 //!    [`ImportRow`] or a [`RejectReason`] with its 1-based line. **A bad row is
 //!    one rejected row, never a blocked file.**
-//! 3. `transaction.import` passes accepted rows through the statement source merger,
+//! 3. `txn.import` passes accepted rows through the statement source merger,
 //!    preserving member edits and tombstones.
 //!
 //! **Limits are refusals, not truncation** ([`Refusal`]): a file over
@@ -105,7 +105,7 @@ impl Direction {
     }
 }
 
-/// Where a statement came from; `money.import_transactions`' `source`.
+/// Where a statement came from; `txn.import`’s `rows[].source`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Source {

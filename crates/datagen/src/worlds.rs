@@ -1619,7 +1619,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
     for (m_idx, ym) in months.iter().enumerate() {
         let salary_id = mint();
         run(
-            "transaction.add",
+            "txn.add",
             json!({
                 "id": salary_id,
                 "account_id": check_id,
@@ -1632,7 +1632,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
         )?;
         let rent_id = mint();
         run(
-            "transaction.add",
+            "txn.add",
             json!({
                 "id": rent_id,
                 "account_id": check_id,
@@ -1645,7 +1645,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
         )?;
         let g_id = mint();
         run(
-            "transaction.add",
+            "txn.add",
             json!({
                 "id": g_id,
                 "account_id": card_id,
@@ -1658,12 +1658,12 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
         )?;
         entities.txn_ids.push(ResolvedItem {
             id: g_id,
-            kind: "transaction".to_owned(),
+            kind: "txn".to_owned(),
             title: spec.grocery_shop.to_owned(),
         });
         let cafe_id = mint();
         run(
-            "transaction.add",
+            "txn.add",
             json!({
                 "id": cafe_id,
                 "account_id": card_id,
@@ -1677,14 +1677,14 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
         )?;
         entities.txn_ids.push(ResolvedItem {
             id: cafe_id,
-            kind: "transaction".to_owned(),
+            kind: "txn".to_owned(),
             title: spec.cafe_name.to_owned(),
         });
         let freq_day = 3 + (m_idx % 2) * 2;
         for rep in 0..3 {
             let f_id = mint();
             run(
-                "transaction.add",
+                "txn.add",
                 json!({
                     "id": f_id,
                     "account_id": if rep == 0 { &cash_id } else { &card_id },
@@ -1697,14 +1697,14 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
             )?;
             entities.txn_ids.push(ResolvedItem {
                 id: f_id,
-                kind: "transaction".to_owned(),
+                kind: "txn".to_owned(),
                 title: spec.freq_shop.to_owned(),
             });
         }
         if m_idx % 2 == 0 {
             let big_id = mint();
             run(
-                "transaction.add",
+                "txn.add",
                 json!({
                     "id": big_id,
                     "account_id": card_id,
@@ -1717,13 +1717,13 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
             )?;
             entities.txn_ids.push(ResolvedItem {
                 id: big_id,
-                kind: "transaction".to_owned(),
+                kind: "txn".to_owned(),
                 title: spec.biggest_shop.to_owned(),
             });
         }
         let util_id = mint();
         run(
-            "transaction.add",
+            "txn.add",
             json!({
                 "id": util_id,
                 "account_id": check_id,
@@ -1736,7 +1736,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
         )?;
         let fuel_id = mint();
         run(
-            "transaction.add",
+            "txn.add",
             json!({
                 "id": fuel_id,
                 "account_id": card_id,
@@ -1749,7 +1749,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
         )?;
         let tr_id = mint();
         run(
-            "transaction.add",
+            "txn.add",
             json!({
                 "id": tr_id,
                 "account_id": cash_id,
@@ -1763,7 +1763,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
         if m_idx % 3 == 0 {
             let ph_id = mint();
             run(
-                "transaction.add",
+                "txn.add",
                 json!({
                     "id": ph_id,
                     "account_id": card_id,
@@ -1775,7 +1775,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
             )?;
             entities.uncat_txn_ids.push(ResolvedItem {
                 id: ph_id,
-                kind: "transaction".to_owned(),
+                kind: "txn".to_owned(),
                 title: spec.pharmacy_shop.to_owned(),
             });
         }
@@ -1785,7 +1785,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
             let out_xfer_title = format!("To {} {ym}", spec.accounts[3].title);
             let in_xfer_title = format!("From {} {ym}", spec.accounts[1].title);
             run(
-                "transaction.add",
+                "txn.add",
                 json!({
                     "id": out_id,
                     "account_id": check_id,
@@ -1796,7 +1796,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
                 }),
             )?;
             run(
-                "transaction.add",
+                "txn.add",
                 json!({
                     "id": in_id,
                     "account_id": savings_id,
@@ -1807,12 +1807,12 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
                 }),
             )?;
             run(
-                "transaction.link_transfer",
+                "txn.link_transfer",
                 json!({"id": out_id, "other_id": in_id}),
             )?;
             entities.linked_transfers.push(ResolvedItem {
                 id: out_id,
-                kind: "transaction".to_owned(),
+                kind: "txn".to_owned(),
                 title: out_xfer_title,
             });
         }
@@ -1822,7 +1822,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
             let out_title = format!("{} sweep {ym}", spec.accounts[1].title);
             let in_title = format!("{} deposit {ym}", spec.accounts[3].title);
             run(
-                "transaction.add",
+                "txn.add",
                 json!({
                     "id": out_id,
                     "account_id": check_id,
@@ -1833,7 +1833,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
                 }),
             )?;
             run(
-                "transaction.add",
+                "txn.add",
                 json!({
                     "id": in_id,
                     "account_id": savings_id,
@@ -1846,12 +1846,12 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
             entities.unlinked_transfers.push((
                 ResolvedItem {
                     id: out_id,
-                    kind: "transaction".to_owned(),
+                    kind: "txn".to_owned(),
                     title: out_title,
                 },
                 ResolvedItem {
                     id: in_id,
-                    kind: "transaction".to_owned(),
+                    kind: "txn".to_owned(),
                     title: in_title,
                 },
             ));
@@ -1878,7 +1878,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
             let aid = mint();
             let posted_on = format!("2026-06-{day:02}");
             run(
-                "transaction.add",
+                "txn.add",
                 json!({
                     "id": aid,
                     "account_id": if a_idx == 0 { &cash_id } else { &card_id },
@@ -1891,7 +1891,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
             )?;
             entities.txn_ids.push(ResolvedItem {
                 id: aid,
-                kind: "transaction".to_owned(),
+                kind: "txn".to_owned(),
                 title: spec.ambiguous_shop.clone(),
             });
         }
@@ -1971,10 +1971,10 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
         if let Some(c) = cat {
             payload["category_id"] = json!(c);
         }
-        run("transaction.add", payload)?;
+        run("txn.add", payload)?;
         entities.unique_txn_ids.push(ResolvedItem {
             id: oid,
-            kind: "transaction".to_owned(),
+            kind: "txn".to_owned(),
             title: title.clone(),
         });
         let _ = o_idx;
@@ -1985,7 +1985,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
     {
         let sid = mint();
         run(
-            "transaction.add",
+            "txn.add",
             json!({
                 "id": sid,
                 "account_id": card_id,
@@ -1999,7 +1999,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
         let amt2 = amount(inr_total - inr_a, west_total - west_a);
         let item = ResolvedItem {
             id: sid,
-            kind: "transaction".to_owned(),
+            kind: "txn".to_owned(),
             title: title.clone(),
         };
         entities.split_txns.push(SplitTxnSeed {

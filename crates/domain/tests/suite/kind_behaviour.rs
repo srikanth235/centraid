@@ -74,13 +74,13 @@ fn make(world: &World, kind: &str) -> Option<String> {
             "account.add",
             json!({ "title": "Charter account", "type": "checking", "currency": "USD" }),
         ),
-        "transaction" => {
+        "txn" => {
             let account = world.made(
                 "account.add",
                 json!({ "title": "Txn account", "type": "checking", "currency": "USD" }),
             );
             world.made(
-                "transaction.add",
+                "txn.add",
                 json!({ "account_id": account, "posted_on": "2026-11-26", "amount": "12.50", "flow": "out", "title": "Espresso" }),
             )
         }

@@ -23,7 +23,7 @@ pub fn app_of(kind: Kind) -> &'static str {
         Kind::Event | Kind::Calendar => "calendar",
         Kind::Task | Kind::TaskList | Kind::TaskFilter => "reminders",
         Kind::Person | Kind::Touch | Kind::List => "people",
-        Kind::Account | Kind::Transaction => "money",
+        Kind::Account | Kind::Txn => "money",
         Kind::Workout => "health",
         Kind::Widget => "shared",
         Kind::Thread => "chat",
@@ -61,7 +61,7 @@ pub fn entries_for(connection: &Connection, numbers: &[i64]) -> Result<Vec<Entry
                 text::cells(connection, "SELECT sort_title FROM note WHERE id=?1", &id)?
             } else if kind == Kind::Photo {
                 super::untitled_label(connection, &id, kind)?.unwrap_or_default()
-            } else if kind == Kind::Transaction {
+            } else if kind == Kind::Txn {
                 text::cells(
                     connection,
                     "SELECT stated_title FROM source WHERE entity_id=?1 LIMIT 1",

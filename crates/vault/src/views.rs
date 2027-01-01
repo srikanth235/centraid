@@ -541,7 +541,7 @@ pub const KINDS: &[View] = &[
     },
     View {
         app: "money",
-        id: "transaction",
+        id: "txn",
         name: "transaction",
         plural: "transactions",
         table: "txn",

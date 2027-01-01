@@ -91,9 +91,9 @@ impl ColumnDef {
             ("note", "title") => ColumnSource::Stored(("note", "sort_title")),
             ("event", "day") => ColumnSource::Computed("occurrence day"),
             ("event", "duration_min") => ColumnSource::Computed("occurrence duration"),
-            ("transaction", "flow") => ColumnSource::Computed("payment direction"),
-            ("transaction", "month") => ColumnSource::Computed("posting month"),
-            ("transaction", "transfer") => ColumnSource::Computed("linked transfer"),
+            ("txn", "flow") => ColumnSource::Computed("payment direction"),
+            ("txn", "month") => ColumnSource::Computed("posting month"),
+            ("txn", "transfer") => ColumnSource::Computed("linked transfer"),
             ("person", "reconnect") => ColumnSource::Computed("reconnect status"),
             ("person", "birthday") => ColumnSource::Computed("birthday dates"),
             ("person", "phone" | "email") => ColumnSource::Computed("contact points"),
@@ -124,7 +124,7 @@ impl ColumnDef {
             ),
         };
         let filter = match key {
-            ("event", "day") | ("transaction", "month") | (_, "id") => FilterOps::None,
+            ("event", "day") | ("txn", "month") | (_, "id") => FilterOps::None,
             ("person", "birthday" | "reconnect") => FilterOps::Equal,
             _ if matches!(ty, ColType::LinkRef(_)) => FilterOps::Equal,
             _ if ty.is_comparable() => FilterOps::Range,
@@ -137,7 +137,7 @@ impl ColumnDef {
             ("budget", "month")
             | ("rule", "created_at")
             | ("measurement", "day")
-            | ("transaction", "posted_on") => Some(OrderKey::Chronological),
+            | ("txn", "posted_on") => Some(OrderKey::Chronological),
             ("measurement", "value") => Some(OrderKey::Value),
             ("person", "birthday") => Some(OrderKey::Birthday),
             ("budget", "remaining" | "spent" | "amount") | ("account", "balance") => {
@@ -155,7 +155,7 @@ impl ColumnDef {
                 "starts" | "moving_s" | "distance_m" | "energy_kcal" | "heart_bpm" | "climb_m",
             )
             | ("account", "opening" | "opening_on")
-            | ("transaction", "amount") => {
+            | ("txn", "amount") => {
                 let field = view
                     .date
                     .map(|(k, _)| k)
@@ -167,7 +167,7 @@ impl ColumnDef {
             _ => None,
         };
         let reductions: &'static [&str] = match key {
-            ("transaction", "amount")
+            ("txn", "amount")
             | ("account", "opening" | "balance")
             | ("budget", "amount" | "spent" | "remaining")
             | ("measurement", "value")
@@ -177,9 +177,7 @@ impl ColumnDef {
             _ => &[],
         };
         let groups: &'static [Group] = match key {
-            ("transaction", "account_id" | "category_id" | "title" | "month") => {
-                &[COUNT, SUM_AMOUNT]
-            }
+            ("txn", "account_id" | "category_id" | "title" | "month") => &[COUNT, SUM_AMOUNT],
             ("event", "day") | ("task", "status") => &[COUNT],
             _ => &[],
         };
@@ -190,7 +188,7 @@ impl ColumnDef {
                 | ("task", "due")
                 | ("event", "starts")
                 | ("workout", "starts" | "distance_m" | "moving_s")
-                | ("transaction", "amount")
+                | ("txn", "amount")
                 | ("measurement", "value")
                 | ("budget", "amount" | "spent" | "remaining")
         );
@@ -294,16 +292,7 @@ impl TableDef {
 }
 
 const VAULT_KIND_VALUES: &[&str] = &[
-    "person",
-    "event",
-    "task",
-    "note",
-    "document",
-    "photo",
-    "album",
-    "transaction",
-    "workout",
-    "account",
+    "person", "event", "task", "note", "document", "photo", "album", "txn", "workout", "account",
     "category",
 ];
 
@@ -342,7 +331,7 @@ pub fn table_from_kind(kind: &View) -> TableDef {
     if kind.id == "event" {
         push_col("day".to_owned(), ColType::Text, None);
     }
-    if kind.id == "transaction" {
+    if kind.id == "txn" {
         push_col(
             "flow".to_owned(),
             ColType::Enum(&crate::commands::money::FLOWS),

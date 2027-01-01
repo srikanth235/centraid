@@ -65,7 +65,7 @@ impl Things {
     fn new(w: &World) -> Self {
         Self {
             doc: w.made(Kind::Document, "Lease"),
-            line: w.made(Kind::Transaction, "RENT"),
+            line: w.made(Kind::Txn, "RENT"),
             photo: w.made(Kind::Photo, "p1"),
             login: w.made(Kind::LockerItem, "Bank"),
         }

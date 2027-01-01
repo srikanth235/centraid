@@ -62,7 +62,7 @@ fn trashed_kinds(w: &World, kind: &str, table: &str) -> i64 {
 #[test]
 fn a_capture_is_homed_in_its_item_and_goes_to_the_trash_and_comes_back_with_it() {
     let w = world("homed_trash");
-    let payment = w.bare(Kind::Transaction, "Lunch", None);
+    let payment = w.bare(Kind::Txn, "Lunch", None);
     let photo = receipt(&w, "receipt", &payment);
     let scan = w.ok(
         "document.add",
@@ -97,7 +97,7 @@ fn a_capture_is_homed_in_its_item_and_goes_to_the_trash_and_comes_back_with_it()
         "no line of the trash on its own"
     );
     assert_eq!(trashed_kinds(&w, "document", "document"), 0);
-    assert_eq!(trashed_kinds(&w, "transaction", "entity"), 1);
+    assert_eq!(trashed_kinds(&w, "txn", "entity"), 1);
     let refusal = w.refused("entity.restore", json!({ "id": &photo }));
     assert!(
         refusal.contains("Restore “Lunch” from Trash first."),
@@ -116,7 +116,7 @@ fn a_capture_is_homed_in_its_item_and_goes_to_the_trash_and_comes_back_with_it()
 #[test]
 fn the_same_bytes_in_the_library_and_in_an_item_are_two_photographs() {
     let w = world("homed_dedupe");
-    let payment = w.bare(Kind::Transaction, "Lunch", None);
+    let payment = w.bare(Kind::Txn, "Lunch", None);
     let filed = receipt(&w, "same", &payment);
     let library = w.ok(
         "photo.add",
@@ -252,7 +252,7 @@ fn a_capture_on_a_person_survives_merging_them_and_an_attached_library_photo_is_
 #[test]
 fn filing_a_receipt_keeps_it_out_of_the_former_hosts_trash_and_preserves_explicit_links() {
     let w = world("receipt_filing");
-    let payment = w.bare(Kind::Transaction, "Lunch", None);
+    let payment = w.bare(Kind::Txn, "Lunch", None);
     for explicit in [false, true] {
         let photo = receipt(&w, if explicit { "second" } else { "first" }, &payment);
         if explicit {

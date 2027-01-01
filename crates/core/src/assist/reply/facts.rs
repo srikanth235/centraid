@@ -93,7 +93,7 @@ pub(super) fn one(reads: &mut impl Reads, cx: &Context, item: &Item) -> Option<T
         "person" => person(reads, cx, &item.id),
         "event" => event(reads, cx, &item.id),
         "task" => by_id(reads, &cards::TASKS, &item.id).map(|card| Told::says(task(cx, &card.row))),
-        "transaction" => {
+        "txn" => {
             by_id(reads, &cards::PAYMENTS, &item.id).map(|card| Told::says(payment(cx, &card)))
         }
         "workout" => {
@@ -349,7 +349,7 @@ fn payment(cx: &Context, row: &TxnSummary) -> Vec<Piece> {
     phrase(
         template,
         &[
-            ("title", Piece::link(&row.title, "transaction", &row.id)),
+            ("title", Piece::link(&row.title, "txn", &row.id)),
             (
                 "amount",
                 Piece::text(say::money(row.amount_minor.saturating_abs(), &row.currency)),

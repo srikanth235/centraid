@@ -606,7 +606,7 @@ pub(super) fn spending(
             sentence.extend(phrase(
                 words::reply_largest(),
                 &[
-                    ("title", Piece::link(&row.title, "transaction", &row.id)),
+                    ("title", Piece::link(&row.title, "txn", &row.id)),
                     (
                         "amount",
                         Piece::text(say::money(row.amount_minor, &currency)),

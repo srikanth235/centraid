@@ -81,7 +81,7 @@ pub const ENUM_CUES: &[(&str, &str, &[EnumCue])] = &[
         ],
     ),
     (
-        "transaction",
+        "txn",
         "flow",
         &[
             EnumCue {

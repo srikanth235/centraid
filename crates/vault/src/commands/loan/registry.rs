@@ -41,8 +41,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
             actions::set,
         ),
         CommandDefinition::plain(
-            "transaction.pay_loan",
-            "transaction",
+            "txn.pay_loan",
+            "txn",
             r#"{
                 "type":"object","additionalProperties":false,
                 "required":["id","expected_rev","expected_owed","posted_on"],
@@ -59,8 +59,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
             actions::pay,
         ),
         CommandDefinition::plain(
-            "transaction.import_loan_payment",
-            "transaction",
+            "txn.import_loan_payment",
+            "txn",
             r#"{
                 "type":"object","additionalProperties":false,
                 "required":["id","expected_rev","month","outflow_id","inflow_id","interest_id"],
@@ -78,8 +78,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
             actions::import,
         ),
         CommandDefinition::plain(
-            "transaction.undo_loan_payment",
-            "transaction",
+            "txn.undo_loan_payment",
+            "txn",
             r#"{
                 "type":"object","additionalProperties":false,
                 "required":["id","expected_rev","month","outflow_id"],

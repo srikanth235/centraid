@@ -799,7 +799,7 @@ mod tests {
         });
         state.register_working_set(WorkingSet {
             handle: "@s2".to_owned(),
-            kind: "transaction".to_owned(),
+            kind: "txn".to_owned(),
             predicate: "category='groceries' AND posted='2026-12'".to_owned(),
             sort: "updated_at DESC".to_owned(),
             total_count: 14,
@@ -807,7 +807,7 @@ mod tests {
             entity_ids: Vec::new(),
         });
         state.last_query = Some(LastQuery {
-            kind: "transaction".to_owned(),
+            kind: "txn".to_owned(),
             filters: BTreeMap::from([
                 ("category".to_owned(), "groceries".to_owned()),
                 ("posted".to_owned(), "2026-12".to_owned()),

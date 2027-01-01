@@ -101,7 +101,7 @@ fn a_transaction_sets_its_category_and_tags_on_the_page_and_keeps_tag_in_more() 
     ));
     let txn = id_of(&command(
         &handle,
-        "transaction.add",
+        "txn.add",
         json!({ "account_id": account, "posted_on": "2026-11-10", "amount": "5.00", "flow": "out", "title": "Coffee" }),
         "txn",
     ));

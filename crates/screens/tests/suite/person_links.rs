@@ -218,7 +218,7 @@ fn not_them_lasts_only_until_the_transaction_page_is_opened_again() {
         .to_owned();
     let txn = command(
         &handle,
-        "transaction.add",
+        "txn.add",
         json!({ "account_id": account, "posted_on": "2026-11-04", "amount": "1200.00", "flow": "out", "title": "UPI PRIYA R 4412" }),
         "add-txn",
     )["id"]

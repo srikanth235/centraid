@@ -689,7 +689,7 @@ fn a_file_opens_on_the_account_that_holds_it_and_says_so_in_any_other() {
         .to_owned();
     command(
         &handle,
-        "transaction.add",
+        "txn.add",
         json!({ "account_id": other, "posted_on": "2026-11-01", "amount": "1.00", "flow": "out", "title": "Tea" }),
         "tea",
     );

@@ -153,7 +153,7 @@ fn a_payment_already_there_can_repeat_and_its_page_leads_to_the_repeat() {
     let id = "01900000-0000-7000-8000-0000000000a1";
     command(
         &handle,
-        "transaction.add",
+        "txn.add",
         json!({"id": id, "account_id": from, "title": "Netflix", "posted_on": "2026-10-09", "amount": "649.00", "flow": "out"}),
         "netflix",
     );
@@ -187,7 +187,7 @@ fn a_payment_that_asks_waits_for_add_change_or_skip() {
     let days = ["2026-11-26", "2026-11-19", "2026-11-12"];
     command(
         &handle,
-        "transaction.add_repeat",
+        "txn.add_repeat",
         json!({"id": "01900000-0000-7000-8000-0000000000b1", "account_id": from, "term": {
             "starts_on": days[2], "rrule": "FREQ=WEEKLY", "mode": "ask",
             "payment": {"title": "Cook", "amount": "1500.00", "flow": "out"}
@@ -263,7 +263,7 @@ fn coming_up_joins_repeats_and_charges_that_look_monthly_up_to_the_end_of_the_mo
     let repeat = |id: &str, to: Option<&str>, day: &str, rule: &str, title: &str, minor: i64| {
         command(
             &handle,
-            "transaction.add_repeat",
+            "txn.add_repeat",
             json!({"id": id, "account_id": from, "to_account_id": to, "term": {
                 "starts_on": day, "rrule": rule, "mode": "auto",
                 "payment": {"title": title, "amount": centraid_vault::commands::money::magnitude(minor, "USD"), "flow": centraid_vault::commands::money::flow(minor)}

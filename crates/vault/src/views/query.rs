@@ -184,7 +184,7 @@ impl Source {
             "event" => {
                 "trim(t.starts || CASE WHEN t.ends IS NULL OR t.ends='' THEN '' ELSE '–' || t.ends END || ' ' || t.status || CASE WHEN t.rule IS NULL THEN '' ELSE ' · recurring' END || CASE WHEN coalesce(t.location,(SELECT pe.title FROM entity pe WHERE pe.id=t.place_id AND pe.deleted_at IS NULL),'')='' THEN '' ELSE ' · ' || coalesce(t.location,(SELECT pe.title FROM entity pe WHERE pe.id=t.place_id AND pe.deleted_at IS NULL)) END || CASE WHEN coalesce(t.description,'')='' THEN '' ELSE ' · ' || substr(t.description,1,160) END)"
             }
-            "transaction" => {
+            "txn" => {
                 "t.amount_minor || ' minor units ' || (SELECT currency FROM account WHERE id = t.account_id) || ' · ' || t.posted_on"
             }
             "document" => {
@@ -208,7 +208,7 @@ impl Source {
             },
             "measurement" => Self { from:"vault own CROSS JOIN measurement t ON own.id=1 AND t.person_id=own.self_id CROSS JOIN entity owner ON owner.id=t.person_id AND owner.deleted_at IS NULL".into(),key:"CAST(t.day || ':' || t.metric AS BLOB)",stamp:"t.day",tie:"t.metric",title:"t.metric",facts:"t.day || ' · ' || t.value",entity:false,readings:false },
             "budget" => Self { from:"budget t CROSS JOIN entity owner ON owner.id=t.category_id AND owner.deleted_at IS NULL".into(),key:"CAST(hex(t.category_id) || '/' || t.month || '/' || t.currency AS BLOB)",stamp:"t.month",tie:"t.category_id",title:"owner.title",facts:"t.amount_minor || ' minor units ' || t.currency || ' · ' || t.month",entity:false,readings:false },
-            "rule" => Self { from:"rule t INDEXED BY rule_by_created CROSS JOIN entity owner ON owner.id=t.category_id AND owner.deleted_at IS NULL AND t.scope='transaction'".into(),key:"t.id",stamp:"t.created_at",tie:"t.id",title:"t.match_text",facts:"owner.title || ' · ' || t.match_mode || CASE WHEN t.enabled THEN ' · enabled' ELSE ' · paused' END || coalesce(' · ' || t.display_name,'')",entity:false,readings:false },
+            "rule" => Self { from:"rule t INDEXED BY rule_by_created CROSS JOIN entity owner ON owner.id=t.category_id AND owner.deleted_at IS NULL AND t.scope='txn'".into(),key:"t.id",stamp:"t.created_at",tie:"t.id",title:"t.match_text",facts:"owner.title || ' · ' || t.match_mode || CASE WHEN t.enabled THEN ' · enabled' ELSE ' · paused' END || coalesce(' · ' || t.display_name,'')",entity:false,readings:false },
             _ => Self { from:format!("entity e JOIN {} t ON t.id=e.id", kind.table),key:"e.id",stamp:"e.updated_at",tie:"e.id",title:if kind.id=="note" {"t.sort_title"}else{"e.title"},facts,entity:true,readings:false },
         }
     }
@@ -323,12 +323,12 @@ fn split_category(slots: &str) -> String {
 const NOT_TRANSFER: &str = "NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id=t.id) AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.inflow_id=t.id)";
 
 #[derive(Default)]
-struct TransactionFilter {
+struct TxnFilter {
     parts: Vec<String>,
     outflow: Option<bool>,
 }
 
-impl TransactionFilter {
+impl TxnFilter {
     fn filtered_from(&self, driver: &str, condition: &str) -> String {
         let mut from = format!("FROM {driver} WHERE {condition}");
         if let Some(outgoing) = self.outflow {
@@ -369,7 +369,7 @@ fn field(kind: &View, key: &str, source: &Source) -> Result<Field> {
                     "coalesce({},'') || ' ' || coalesce((SELECT d.text FROM derivative d WHERE d.blob=t.blob AND d.variant='text'),'')",
                     source.title
                 ),
-                "transaction" => format!(
+                "txn" => format!(
                     "coalesce({},'') || ' ' || coalesce({CATEGORY_WORDS},'')",
                     source.title
                 ),
@@ -423,8 +423,8 @@ fn field(kind: &View, key: &str, source: &Source) -> Result<Field> {
         ("event","duration_min",_,_) => "(julianday(t.ends)-julianday(t.starts))*1440".into(),
         ("person",_,_,"last_touch_at") => "t.contacted_at".into(),
         ("person","org",_,_) => "coalesce(nullif(t.org,''), (SELECT group_concat(po.org, ' ') FROM person_org po WHERE po.person_id=t.id))".into(),
-        ("transaction","category_id",_,_) => CATEGORY_WORDS.into(),
-        ("transaction","transfer",_,_) => "(EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id=t.id) OR EXISTS (SELECT 1 FROM transfer tr WHERE tr.inflow_id=t.id))".into(),
+        ("txn","category_id",_,_) => CATEGORY_WORDS.into(),
+        ("txn","transfer",_,_) => "(EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id=t.id) OR EXISTS (SELECT 1 FROM transfer tr WHERE tr.inflow_id=t.id))".into(),
         (_,_,_, "account_id"|"category_id"|"parent_id") => format!("(SELECT p.title FROM entity p WHERE p.id={}.{} AND p.deleted_at IS NULL)", if table=="entity" {"e"} else {"t"},col),
         (_,_, "entity",_) if source.entity => format!("e.{col}"),
         (_,_,t,_) if t == kind.table => format!("t.{col}"),
@@ -634,7 +634,7 @@ pub fn minor_value(number: &str, exponent: u8) -> Result<i64> {
 
 fn currency_of(kind: &View) -> Result<&'static str> {
     match kind.id {
-        "transaction" => Ok("(SELECT currency FROM account WHERE id=t.account_id)"),
+        "txn" => Ok("(SELECT currency FROM account WHERE id=t.account_id)"),
         "account" | "budget" => Ok("t.currency"),
         _ => Err("This field has no account currency for aggregation.".into()),
     }
@@ -718,7 +718,7 @@ fn predicate_sql(
     source: &Source,
     values: &mut Vec<Bind>,
     depth: usize,
-    mut txn: Option<&mut TransactionFilter>,
+    mut txn: Option<&mut TxnFilter>,
 ) -> Result<String> {
     if depth > 4 || pred.kind != kind.id || pred.fields.len() > 64 || pred.except.len() > 8 {
         return Err("This search is too complex. Start a new search.".into());
@@ -728,9 +728,8 @@ fn predicate_sql(
         let k = bind(values, Bind::Text(kind.id.into()));
         clauses.push(format!("e.kind={k} AND e.deleted_at IS NULL"));
     }
-    let category = |f: &&Filter| {
-        kind.id == "transaction" && matches!(f.name.as_str(), "category_id" | "related")
-    };
+    let category =
+        |f: &&Filter| kind.id == "txn" && matches!(f.name.as_str(), "category_id" | "related");
     for Filter {
         name,
         value: val,
@@ -878,7 +877,7 @@ fn predicate_sql(
                 ("task" | "note", "about_person") => format!(
                     "{not}EXISTS (SELECT 1 FROM edge px WHERE px.from_id=e.id AND px.rel='about')"
                 ),
-                ("transaction", "category_id") => {
+                ("txn", "category_id") => {
                     format!("{not}EXISTS (SELECT 1 FROM txn_split s WHERE s.txn_id=t.id)")
                 }
                 ("person", "birthday") => format!(
@@ -960,7 +959,7 @@ fn predicate_sql(
             ));
             continue;
         }
-        if matches!(name.as_str(), "flow" | "flow_not") && kind.id == "transaction" {
+        if matches!(name.as_str(), "flow" | "flow_not") && kind.id == "txn" {
             let out = match val.as_str() {
                 "out" => true,
                 "in" => false,
@@ -1003,7 +1002,7 @@ fn predicate_sql(
         }
         if matches!(
             (kind.id, name.as_str()),
-            ("transaction", "account_id")
+            ("txn", "account_id")
                 | ("budget" | "rule", "category_id")
                 | ("rule", "account_id")
                 | ("category", "parent_id")
@@ -1016,7 +1015,7 @@ fn predicate_sql(
             clauses.push(format!("t.{name}={p}"));
             continue;
         }
-        if name == "category_id" && kind.id == "transaction" {
+        if name == "category_id" && kind.id == "txn" {
             let part = if let Some(id) = crate::id::parse_uuid_bytes(val).or_else(|| {
                 val.strip_prefix("category:")
                     .is_some_and(|s| !s.is_empty())
@@ -1037,7 +1036,7 @@ fn predicate_sql(
             ));
             continue;
         }
-        if name == "related" && kind.id == "transaction" {
+        if name == "related" && kind.id == "txn" {
             let found = related(val).ok_or_else(|| format!("Unknown related term {val}"))?;
             clauses.push(match &found.covers {
                 Covers::Category(slug) => {
@@ -1178,7 +1177,7 @@ fn predicate_sql(
             (name.as_str(), None)
         };
         let f = field(kind, base_name, source)?;
-        let expr = if kind.id == "transaction"
+        let expr = if kind.id == "txn"
             && base_name == "amount"
             && let Some(scope) = txn.as_deref()
         {
@@ -1444,7 +1443,7 @@ fn predicate_sql(
                             _ => "=",
                         };
                         if (kind.id == "budget" && text_prefix_len == 7)
-                            || (kind.id == "transaction"
+                            || (kind.id == "txn"
                                 && base_name == "posted_on"
                                 && text_prefix_len == 10)
                         {
@@ -1476,7 +1475,7 @@ fn predicate_sql(
                         )
                     }
                 };
-                let alt = if kind.id == "transaction" {
+                let alt = if kind.id == "txn" {
                     match tok.to_ascii_lowercase().as_str() {
                         "amazon" => Some("amzn"),
                         "amzn" => Some("amazon"),
@@ -1606,7 +1605,7 @@ pub struct Matched {
     condition: String,
     binds: Vec<Bind>,
     prefers_oldest_first: bool,
-    txn: TransactionFilter,
+    txn: TxnFilter,
     metric: Option<crate::lookups::ChatMetric>,
 }
 
@@ -1643,7 +1642,7 @@ pub fn matched(predicate: &Predicate) -> Result<Matched> {
             || named("starts_after")
             || named("upcoming"));
     let by_photo = kind.id == "photo";
-    let by_txn = kind.id == "transaction";
+    let by_txn = kind.id == "txn";
     if by_due {
         source.stamp = "t.due";
         source.tie = "t.id";
@@ -1670,7 +1669,7 @@ pub fn matched(predicate: &Predicate) -> Result<Matched> {
     if kind.id == "person" {
         binds.push(Bind::Int(predicate.as_of_ms));
     }
-    let mut txn = TransactionFilter::default();
+    let mut txn = TxnFilter::default();
     let clause = predicate_sql(predicate, kind, &source, &mut binds, 0, Some(&mut txn))?;
     let driven = if by_parent {
         "entity e INDEXED BY entity_by_home CROSS JOIN task t ON t.id=e.id".to_owned()
@@ -1887,7 +1886,7 @@ impl Matched {
             OrderKey::Field(name) => {
                 let value = field(self.kind, name, src)?.expr;
                 match (self.kind.id, name) {
-                    ("transaction", "amount") => format!("ABS({})", self.amount_expr()),
+                    ("txn", "amount") => format!("ABS({})", self.amount_expr()),
                     ("task", "priority") => "nullif(t.priority,0)".to_owned(),
                     (_, "created_at") => {
                         from = self.ordered_from(&format!(
@@ -2029,7 +2028,7 @@ impl Matched {
     /// Transaction totals grouped by `category_id`, `account_id`, or `title` and currency, largest first.
     ///
     /// # Errors
-    /// Returns an error if the kind is not `transaction` or the group column is unsupported.
+    /// Returns an error if the kind is not `txn` or the group column is unsupported.
     pub fn grouped_txn_sum(
         &self,
         group_by: &str,
@@ -2055,7 +2054,7 @@ impl Matched {
         limit: usize,
         count: bool,
     ) -> Result<Compiled> {
-        if self.kind.id != "transaction" {
+        if self.kind.id != "txn" {
             return Err("Breakdown is only supported for transactions.".into());
         }
         let (key, label) = match group_by {
@@ -2224,7 +2223,7 @@ impl Matched {
                 from = format!("{from} AND t.month={slot}");
                 window = Some(format!("for {}", now.month));
             }
-            "transaction"
+            "txn"
                 if !self
                     .filtered
                     .iter()
@@ -2261,7 +2260,7 @@ impl Matched {
                 window,
             });
         }
-        let expr = if self.kind.id == "transaction" && name == "amount" {
+        let expr = if self.kind.id == "txn" && name == "amount" {
             self.amount_expr()
         } else {
             f.expr
@@ -2340,7 +2339,7 @@ impl Matched {
             });
         }
         if f.ty == "money" {
-            let from = if self.kind.id == "transaction" {
+            let from = if self.kind.id == "txn" {
                 from.replacen("INDEXED BY txn_by_day", "INDEXED BY txn_by_account_day", 1)
             } else {
                 from
@@ -2893,7 +2892,7 @@ pub fn live_rules(limit: usize) -> Compiled {
                      r.match_mode, r.scope, r.enabled \
               FROM rule r INDEXED BY rule_by_scope \
               JOIN entity cat ON cat.id = r.category_id AND cat.deleted_at IS NULL \
-              WHERE r.scope = 'transaction' \
+              WHERE r.scope = 'txn' \
               ORDER BY r.scope DESC, r.id DESC LIMIT ?1"
             .to_owned(),
         binds: vec![Bind::Int(i64::try_from(limit.clamp(1, 500)).unwrap_or(200))],
@@ -2906,7 +2905,7 @@ pub fn rule_by_id(rule_id: Vec<u8>) -> Compiled {
                      r.match_mode, r.scope, r.enabled \
               FROM rule r \
               JOIN entity cat ON cat.id = r.category_id AND cat.deleted_at IS NULL \
-              WHERE r.id = ?1 AND r.scope = 'transaction' LIMIT 1"
+              WHERE r.id = ?1 AND r.scope = 'txn' LIMIT 1"
             .to_owned(),
         binds: vec![Bind::Blob(rule_id)],
     }
@@ -2967,7 +2966,7 @@ mod tests {
             }
         }
         for former in [
-            "txn",
+            "transaction",
             "transactions",
             "daily_figure",
             "list",
@@ -2980,7 +2979,7 @@ mod tests {
         for (id, old) in [
             ("task", "completed"),
             ("note", "created"),
-            ("transaction", "amount_minor"),
+            ("txn", "amount_minor"),
             ("workout", "distance"),
             ("person", "name"),
         ] {
@@ -3036,7 +3035,7 @@ mod tests {
         assert!(page.binds.contains(&Bind::Text("2026-12-13".into())));
 
         let month_txns = matched(&Predicate {
-            kind: "transaction".into(),
+            kind: "txn".into(),
             fields: vec![Filter {
                 name: "posted_on".into(),
                 value: "2026-12".into(),
@@ -3199,7 +3198,7 @@ mod tests {
     #[test]
     fn money_magnitude_and_grouped_event_count_compile_cleanly() {
         let txn = matched(&Predicate {
-            kind: "transaction".into(),
+            kind: "txn".into(),
             fields: vec![Filter {
                 name: "amount_after".into(),
                 value: "200 USD".into(),
@@ -3237,7 +3236,7 @@ mod tests {
 
     #[test]
     fn curly_quotes_leading_articles_and_budget_facts_compile_cleanly() {
-        let txn = kind("transaction").unwrap();
+        let txn = kind("txn").unwrap();
         let event = kind("event").unwrap();
         assert_eq!(
             normalize_query_text(txn, "Nature\u{2019}s Basket"),
@@ -3250,7 +3249,7 @@ mod tests {
         );
 
         let curly = matched(&Predicate {
-            kind: "transaction".into(),
+            kind: "txn".into(),
             fields: vec![Filter {
                 name: "query".into(),
                 value: "Nature\u{2019}s Basket".into(),
@@ -3333,7 +3332,7 @@ mod tests {
         assert!(t_page.sql.contains("t.rule IS NOT NULL"), "{}", t_page.sql);
 
         let uncat = matched(&Predicate {
-            kind: "transaction".into(),
+            kind: "txn".into(),
             fields: vec![Filter {
                 name: "category_id_null".into(),
                 value: "true".into(),
@@ -3518,13 +3517,13 @@ mod tests {
             [account],
         )
         .unwrap();
-        insert_entity(&conn, &purchase, "transaction", "Shop");
+        insert_entity(&conn, &purchase, "txn", "Shop");
         conn.execute("INSERT INTO txn (id,account_id,posted_on,amount_minor) VALUES (?1,?2,'2026-12-01',-10000)", rusqlite::params![purchase,account]).unwrap();
         let groceries = crate::id::derive_id_bytes("category:food.groceries");
         let fuel = crate::id::derive_id_bytes("category:transport.fuel");
         conn.execute("INSERT INTO txn_split (txn_id,position,category_id,amount_minor) VALUES (?1,0,?2,-2000),(?1,1,?2,-4000),(?1,2,?3,-4000)",
             rusqlite::params![purchase,groceries,fuel]).unwrap();
-        let all = money_match("transaction", &[]);
+        let all = money_match("txn", &[]);
         let sums = |pred: &Matched, group: &str| {
             money_rows(
                 &conn,
@@ -3556,7 +3555,7 @@ mod tests {
             [1]
         );
         for category in ["category:food", "category:food.groceries", "Groceries"] {
-            let pred = money_match("transaction", &[("category_id", category)]);
+            let pred = money_match("txn", &[("category_id", category)]);
             assert_eq!(
                 sums(&pred, "category_id"),
                 [("Groceries".into(), "USD".into(), 6000)]
@@ -3566,7 +3565,7 @@ mod tests {
             }
         }
         let scoped = money_match(
-            "transaction",
+            "txn",
             &[("amount", "60 USD"), ("category_id", "category:food")],
         );
         let page = scoped.page(None, Sort::NewestFirst, 2).unwrap();
@@ -3597,7 +3596,7 @@ mod tests {
             (28, 10, -2600, Some(groceries)),
         ] {
             let id = [n; 16];
-            insert_entity(&conn, &id, "transaction", "Shop");
+            insert_entity(&conn, &id, "txn", "Shop");
             conn.execute("INSERT INTO txn (id,account_id,posted_on,amount_minor,status) VALUES (?1,?2,'2026-12-02',?3,?4)",
                 rusqlite::params![id,[acct as u8;16],amount,if n==27 {"pending"}else{"posted"}]).unwrap();
             if let Some(category) = category {
@@ -3615,8 +3614,8 @@ mod tests {
             [[28_u8; 16]],
         )
         .unwrap();
-        let out = money_match("transaction", &[("flow", "out")]);
-        let incoming = money_match("transaction", &[("flow", "in")]);
+        let out = money_match("txn", &[("flow", "out")]);
+        let incoming = money_match("txn", &[("flow", "in")]);
         for descending in [false, true] {
             let sort = Sort::By {
                 key: OrderKey::Title,
@@ -3669,20 +3668,17 @@ mod tests {
             money_rows(&conn, &out.count(10), |r| r.get::<_, i64>(0).unwrap()),
             [4]
         );
-        let parent = money_match(
-            "transaction",
-            &[("category_id", "category:food"), ("flow", "out")],
-        );
+        let parent = money_match("txn", &[("category_id", "category:food"), ("flow", "out")]);
         assert_eq!(
             sums(&parent, "category_id"),
             [("Groceries".into(), "USD".into(), 5000)]
         );
-        let held = money_match("transaction", &[("status", "pending")]);
+        let held = money_match("txn", &[("status", "pending")]);
         assert_eq!(
             sums(&held, "category_id"),
             [("Groceries".into(), "USD".into(), 8000)]
         );
-        let transfers = money_match("transaction", &[("transfer", "true")]);
+        let transfers = money_match("txn", &[("transfer", "true")]);
         assert_eq!(
             sums(&transfers, "category_id"),
             [("Uncategorized".into(), "USD".into(), 2500)]
@@ -3732,7 +3728,7 @@ mod tests {
         .unwrap();
         for (n, amount) in [(11_u8, -1245_i64), (12, 1245), (13, 0)] {
             let id = [n; 16];
-            insert_entity(&conn, &id, "transaction", "Purchase");
+            insert_entity(&conn, &id, "txn", "Purchase");
             conn.execute("INSERT INTO txn (id, account_id, posted_on, amount_minor, status) VALUES (?1, ?2, '2026-12-10', ?3, 'posted')",
                 rusqlite::params![id.as_slice(),account.as_slice(),amount]).unwrap();
         }
@@ -3743,7 +3739,7 @@ mod tests {
         };
         let selected = |fields| {
             matched(&Predicate {
-                kind: "transaction".into(),
+                kind: "txn".into(),
                 fields,
                 ..Default::default()
             })
@@ -3811,7 +3807,7 @@ mod tests {
             rusqlite::params![&account],
         )
         .unwrap();
-        insert_entity(&conn, &txn, "transaction", "Pharmacy and Clothes");
+        insert_entity(&conn, &txn, "txn", "Pharmacy and Clothes");
         conn.execute(
             "INSERT INTO txn (id, account_id, posted_on, amount_minor, status) VALUES (?1, ?2, '2026-12-10', -289900, 'posted')",
             rusqlite::params![&txn, &account],
@@ -3831,7 +3827,7 @@ mod tests {
         let sum = Aggregate::Sum("amount".into());
 
         let by_health = matched(&Predicate {
-            kind: "transaction".into(),
+            kind: "txn".into(),
             fields: vec![Filter {
                 name: "category_id".into(),
                 value: "category:health.care".into(),
@@ -3847,7 +3843,7 @@ mod tests {
         );
 
         let group = matched(&Predicate {
-            kind: "transaction".into(),
+            kind: "txn".into(),
             fields: vec![Filter {
                 name: "category_id".into(),
                 value: "category:health".into(),
@@ -3862,7 +3858,7 @@ mod tests {
         );
 
         let by_shopping = matched(&Predicate {
-            kind: "transaction".into(),
+            kind: "txn".into(),
             fields: vec![Filter {
                 name: "category_id".into(),
                 value: "category:shopping.general".into(),
@@ -3878,7 +3874,7 @@ mod tests {
         );
 
         let by_related = matched(&Predicate {
-            kind: "transaction".into(),
+            kind: "txn".into(),
             fields: vec![Filter {
                 name: "related".into(),
                 value: "clothes".into(),
@@ -3900,7 +3896,7 @@ mod tests {
             rusqlite::params![custom_cat.as_slice()],
         )
         .unwrap();
-        insert_entity(&conn, &custom_txn, "transaction", "Store Run");
+        insert_entity(&conn, &custom_txn, "txn", "Store Run");
         conn.execute(
             "INSERT INTO txn (id, account_id, posted_on, amount_minor, status) VALUES (?1, ?2, '2026-12-12', -15000, 'posted')",
             rusqlite::params![&custom_txn, &account],
@@ -3912,7 +3908,7 @@ mod tests {
         )
         .unwrap();
         let by_uuid = matched(&Predicate {
-            kind: "transaction".into(),
+            kind: "txn".into(),
             fields: vec![Filter {
                 name: "category_id".into(),
                 value: "01890000-0000-7000-8000-0000000000aa".into(),
@@ -3928,9 +3924,9 @@ mod tests {
         );
 
         let excluded = matched(&Predicate {
-            kind: "transaction".into(),
+            kind: "txn".into(),
             except: vec![Predicate {
-                kind: "transaction".into(),
+                kind: "txn".into(),
                 fields: vec![Filter {
                     name: "category_id".into(),
                     value: "category:health.care".into(),
@@ -3965,13 +3961,13 @@ mod tests {
             rusqlite::params![&account],
         )
         .unwrap();
-        insert_entity(&conn, &oct_txn, "transaction", "Truffles");
+        insert_entity(&conn, &oct_txn, "txn", "Truffles");
         conn.execute(
             "INSERT INTO txn (id, account_id, posted_on, amount_minor, status) VALUES (?1, ?2, '2026-10-15', -1000, 'posted')",
             rusqlite::params![&oct_txn, &account],
         )
         .unwrap();
-        insert_entity(&conn, &nov_txn, "transaction", "Truffles");
+        insert_entity(&conn, &nov_txn, "txn", "Truffles");
         conn.execute(
             "INSERT INTO txn (id, account_id, posted_on, amount_minor, status) VALUES (?1, ?2, '2026-11-15', -2000, 'posted')",
             rusqlite::params![&nov_txn, &account],
@@ -3979,7 +3975,7 @@ mod tests {
         .unwrap();
 
         let truffles = matched(&Predicate {
-            kind: "transaction".into(),
+            kind: "txn".into(),
             fields: vec![Filter {
                 name: "query".into(),
                 value: "Truffles".into(),

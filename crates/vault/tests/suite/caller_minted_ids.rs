@@ -49,11 +49,11 @@ fn every_caller_minted_create_id_refuses_as_a_sentence() {
         ("food_entry.add", "id", json!({"id": "x"})),
         ("water.add", "id", json!({"id": "x"})),
         ("measurement.add", "id", json!({"id": "x"})),
-        ("transaction.add_repeat", "id", json!({"id": "x"})),
+        ("txn.add_repeat", "id", json!({"id": "x"})),
         ("rule.add", "id", json!({"id": "x"})),
         ("task.add", "id", json!({"id": "x"})),
         ("touch.add", "id", json!({"id": "x"})),
-        ("transaction.add", "id", json!({"id": "x"})),
+        ("txn.add", "id", json!({"id": "x"})),
         ("workout.add", "id", json!({"id": "x"})),
         ("locker.add_item", "id", json!({"id": "x"})),
     ];

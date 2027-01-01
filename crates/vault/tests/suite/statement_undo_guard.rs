@@ -26,7 +26,7 @@ fn undo_without_seq_cannot_revert_a_statement_line() {
         })
     };
     let imported = world.ok(
-        "transaction.import",
+        "txn.import",
         json!({ "account_id": account, "rows": [row(-420, "Cafe")] }),
     );
     let id = imported["created_ids"][0]
@@ -38,7 +38,7 @@ fn undo_without_seq_cannot_revert_a_statement_line() {
         "statement"
     );
     world.ok(
-        "transaction.import",
+        "txn.import",
         json!({ "account_id": account, "rows": [row(-400, "Cafe revised")] }),
     );
     let revisions = world.one::<i64>("SELECT COUNT(*) FROM revision WHERE entity_id = ?1", &[&id]);

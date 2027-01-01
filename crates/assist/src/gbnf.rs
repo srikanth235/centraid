@@ -61,9 +61,9 @@ impl HandlePools {
 fn about_accepts(table_kind: &str, match_kind: &str) -> bool {
     match table_kind {
         "vault" => true,
-        "transaction" | "budget" => matches!(
+        "txn" | "budget" => matches!(
             match_kind,
-            "transaction" | "category" | "account" | "person" | "place"
+            "txn" | "category" | "account" | "person" | "place"
         ),
         "photo" => matches!(match_kind, "photo" | "album" | "place" | "person"),
         "event" => matches!(match_kind, "event" | "place" | "person"),
@@ -1132,7 +1132,7 @@ mod tests {
             ("account", "balance"),
             ("budget", "spent"),
             ("budget", "remaining"),
-            ("transaction", "transfer"),
+            ("txn", "transfer"),
             ("task", "repeating"),
             ("event", "repeating"),
             ("person", "last_touch_at"),
@@ -1153,7 +1153,7 @@ mod tests {
             }
             assert!(checked > 0, "{table}");
         }
-        for op in ["transaction.add", "transaction.edit"] {
+        for op in ["txn.add", "txn.edit"] {
             assert!(lines_for(op).contains(r#""flow" "=""#));
         }
         for action in &schema.actions {

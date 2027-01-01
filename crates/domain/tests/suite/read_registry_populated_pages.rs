@@ -331,7 +331,7 @@ fn parameter_value(
                 "task_id" => Some("task"),
                 "series_id" => Some("event"),
                 "account" => Some("account"),
-                "txn" => Some("transaction"),
+                "txn" => Some("txn"),
                 "album" => Some("album"),
                 "place" => Some("place"),
                 "tag" => Some("tag"),
@@ -822,18 +822,18 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     let trashed_event = id_for(&world, "event");
     world.ok("entity.trash", json!({ "id": trashed_event }));
     world.ok(
-        "transaction.add_repeat",
+        "txn.add_repeat",
         json!({"id":world.vault.ids().next(),"account_id":account,
             "term":{"mode":"ask","starts_on":"2026-03-17","rrule":"FREQ=MONTHLY",
                     "payment":{"title":"Rent","amount": "1200.00", "flow": "out"}}}),
     );
     let txn = world.made(
-        "transaction.add",
+        "txn.add",
         json!({ "account_id": account, "posted_on": "2026-06-15",
                 "amount": "5.00", "flow": "out", "title": "Audit category line" }),
     );
     world.ok(
-        "transaction.split",
+        "txn.split",
         json!({ "id": txn, "splits": [{ "category_id": category, "amount": "5.00", "flow": "out"}] }),
     );
     world.ok(
@@ -851,17 +851,17 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         })
         .expect("a second account for the transfer pair");
     let transfer_out = world.made(
-        "transaction.add",
+        "txn.add",
         json!({ "account_id": account, "posted_on": "2026-06-14",
                 "amount": "2.00", "flow": "out", "title": "Audit transfer out" }),
     );
     let transfer_in = world.made(
-        "transaction.add",
+        "txn.add",
         json!({ "account_id": second_account, "posted_on": "2026-06-14",
                 "amount": "2.00", "flow": "in", "title": "Audit transfer in" }),
     );
     world.ok(
-        "transaction.link_transfer",
+        "txn.link_transfer",
         json!({ "id": transfer_out, "other_id": transfer_in }),
     );
     let (owner, minor): (String, i64) = world
@@ -869,13 +869,13 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         .read(|connection| {
             Ok(connection.query_row(
                 "SELECT t.account_id, t.amount_minor FROM txn t WHERE t.id = ?1",
-                [centraid_vault::id::parse_id_bytes(&id_for(&world, "transaction"))?.as_slice()],
+                [centraid_vault::id::parse_id_bytes(&id_for(&world, "txn"))?.as_slice()],
                 |row| Ok((centraid_vault::id::get_id(row, 0)?, row.get(1)?)),
             )?)
         })
         .expect("the transaction every read asks about");
     world.made(
-        "transaction.add",
+        "txn.add",
         json!({ "account_id": if owner == account { &second_account } else { &account },
                 "posted_on": "2026-06-14", "amount": centraid_vault::commands::money::magnitude(-minor, "USD"), "flow": centraid_vault::commands::money::flow(-minor), "title": "Audit other side" }),
     );
@@ -951,7 +951,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     let goal = world.made("goal.add",json!({"id":world.vault.ids().next(),"parent_id":current,"title":"Family trip","currency":"USD","target": "240.00","starting": "5.00"}));
     world.ok("goal.record",json!({"id":goal,"entry_id":world.vault.ids().next(),"amount": "15.00", "flow": "in","day":"2026-06-11"}));
     let match_hand = world.made(
-        "transaction.add",
+        "txn.add",
         json!({ "account_id": account, "posted_on": "2026-06-15",
                 "amount": "5.00", "flow": "out", "title": "Audit match" }),
     );
@@ -967,7 +967,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         .expect("the imported match source row")
         .expect("a created statement transaction");
     world.ok(
-        "transaction.dismiss_match",
+        "txn.dismiss_match",
         json!({ "hand_id": match_hand, "statement_id": match_statement }),
     );
     let someone = id_for(&world, "person");
@@ -1016,7 +1016,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     let trashed_person = world.made("person.add", json!({ "title": "Audit archived person" }));
     world.ok("entity.trash", json!({ "id": trashed_person }));
     let trashed_txn = world.made(
-        "transaction.add",
+        "txn.add",
         json!({ "account_id": account, "posted_on": "2026-06-20",
                 "amount": "0.17", "flow": "out", "title": "Audit trashed transaction" }),
     );

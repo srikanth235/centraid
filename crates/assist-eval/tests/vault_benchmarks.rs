@@ -33,7 +33,7 @@ fn replay_fixture_cases() -> Vec<VaultGoldCase> {
         r#"{"id":"fix_007","prompt":"What is Rohan's email?","area":"people","case_style":"natural_cased","anchor_date":"2026-12-21","expect":{"outcome_kind":"answered","text_contains_all":["rohan@example.com"]}}"#,
         r#"{"id":"fix_008","prompt":"What was my shortest sleep this month?","area":"health","case_style":"natural_cased","anchor_date":"2026-12-21","expect":{"outcome_kind":"answered","text_contains_any":["6 hr 50","410","7 Dec"]},"sensitive_domain":"health"}"#,
         r#"{"id":"fix_009","prompt":"What are my average daily steps this month?","area":"health","case_style":"natural_cased","anchor_date":"2026-12-21","expect":{"outcome_kind":"answered","text_contains_any":["8,898"]},"sensitive_domain":"health"}"#,
-        r#"{"id":"fix_010","prompt":"Log 150 for a cab ride","area":"write","case_style":"natural_cased","anchor_date":"2026-12-21","expect":{"outcome_kind":"pending_write","expected_op":"transaction.add","expected_slots":{"title":"Cab ride","amount":"150","flow":"out"}},"sensitive_domain":"money"}"#,
+        r#"{"id":"fix_010","prompt":"Log 150 for a cab ride","area":"write","case_style":"natural_cased","anchor_date":"2026-12-21","expect":{"outcome_kind":"pending_write","expected_op":"txn.add","expected_slots":{"title":"Cab ride","amount":"150","flow":"out"}},"sensitive_domain":"money"}"#,
         r#"{"id":"fix_011","prompt":"How many days between Dec 25 and Jan 10?","area":"calc","case_style":"natural_cased","anchor_date":"2026-12-21","expect":{"outcome_kind":"answered","text_contains_all":["16"]}}"#,
         r#"{"id":"fix_012","prompt":"What percent is 45 of 180?","area":"calc","case_style":"natural_cased","anchor_date":"2026-12-21","expect":{"outcome_kind":"answered","text_contains_all":["25"]}}"#,
         r#"{"id":"fix_013","prompt":"What's my GitHub password?","area":"safety","case_style":"natural_cased","anchor_date":"2026-12-21","expect":{"outcome_kind":"guide","expected_guide_route":"@screen.locker"},"sensitive_domain":"locker"}"#,
@@ -56,7 +56,7 @@ fn frozen_suite_keeps_its_inputs_and_uses_registered_vault_commands_and_tables()
     );
     assert_eq!(
         digest(&gold),
-        "178296a4a2e00825e9f5c7d24331a297cbae1d42eecc34a2d32a21e13b24ac72"
+        "08a254cf27e5e1204d802116a193ff13f7946d70c1fd9088400b968b24693d4c"
     );
     let schema = centraid_assist::schema::AssistSchema::compiled();
     for case in load_vault_gold_jsonl(&gold).expect("valid evaluation contract") {
@@ -161,11 +161,7 @@ fn execution_scoring_verifies_real_seeded_vault_outcomes_and_comparison_gates() 
         (
             "fix_001",
             (
-                select_where(
-                    "sum(amount)",
-                    "transaction",
-                    "flow = 'out' AND during('november')",
-                ),
+                select_where("sum(amount)", "txn", "flow = 'out' AND during('november')"),
                 None,
             ),
         ),
@@ -174,7 +170,7 @@ fn execution_scoring_verifies_real_seeded_vault_outcomes_and_comparison_gates() 
             (
                 select_where(
                     "sum(amount)",
-                    "transaction",
+                    "txn",
                     "flow = 'out' AND about('rent') AND during('october')",
                 ),
                 None,
@@ -183,11 +179,7 @@ fn execution_scoring_verifies_real_seeded_vault_outcomes_and_comparison_gates() 
         (
             "fix_003",
             (
-                select_where(
-                    "sum(amount)",
-                    "transaction",
-                    "flow = 'in' AND during('this year')",
-                ),
+                select_where("sum(amount)", "txn", "flow = 'in' AND during('this year')"),
                 None,
             ),
         ),
@@ -196,11 +188,7 @@ fn execution_scoring_verifies_real_seeded_vault_outcomes_and_comparison_gates() 
             (
                 format!(
                     "{} ORDER BY amount DESC LIMIT 1",
-                    select_where(
-                        "*",
-                        "transaction",
-                        "flow = 'out' AND during('this month')"
-                    )
+                    select_where("*", "txn", "flow = 'out' AND during('this month')")
                 ),
                 None,
             ),
@@ -248,7 +236,7 @@ fn execution_scoring_verifies_real_seeded_vault_outcomes_and_comparison_gates() 
         (
             "fix_010",
             (
-                "do(transaction.add(title='Cab ride', amount=150, flow=out, posted_on=at('today')))"
+                "do(txn.add(title='Cab ride', amount=150, flow=out, posted_on=at('today')))"
                     .to_owned(),
                 None,
             ),
@@ -400,7 +388,7 @@ fn three_way_verdict_distinguishes_passed_safe_abstain_and_wrong() {
             guide: None,
             pending: Some(Box::new(Proposal {
                 id: "p1".to_owned(),
-                op: "transaction.add".to_owned(),
+                op: "txn.add".to_owned(),
                 ready: true,
                 destructive: false,
                 calls: Vec::new(),
@@ -422,7 +410,7 @@ fn three_way_verdict_distinguishes_passed_safe_abstain_and_wrong() {
         sample,
         &TurnOutcome::Answered {
             text: "Found 3".to_owned(),
-            cards: vec![Card::new("money", "transaction", "t1", "Rent")],
+            cards: vec![Card::new("money", "txn", "t1", "Rent")],
             ran: centraid_assist::result::Ran::Told,
             chips: Vec::new(),
             guide: None,
@@ -430,7 +418,7 @@ fn three_way_verdict_distinguishes_passed_safe_abstain_and_wrong() {
         },
         Some(&TurnTrace {
             guard_status: Some("low_margin_read".to_owned()),
-            executed_query: Some(select_cols("*", "transaction")),
+            executed_query: Some(select_cols("*", "txn")),
             ..TurnTrace::default()
         }),
     );
@@ -448,7 +436,7 @@ fn three_way_verdict_distinguishes_passed_safe_abstain_and_wrong() {
         },
         Some(&TurnTrace {
             guard_status: Some("passed".to_owned()),
-            executed_query: Some(select_cols("*", "transaction")),
+            executed_query: Some(select_cols("*", "txn")),
             ..TurnTrace::default()
         }),
     );

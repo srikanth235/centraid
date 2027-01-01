@@ -22,7 +22,7 @@ const SHOWN: usize = 3;
 pub(super) const SHOW_ALL: &str = "around:all";
 const PREFIX: &str = "around/";
 const PHOTOS_PREFIX: &str = "linked-photos/";
-const NAMING_KINDS: [&str; 6] = ["note", "event", "task", "touch", "workout", "transaction"];
+const NAMING_KINDS: [&str; 6] = ["note", "event", "task", "touch", "workout", "txn"];
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Reason {

@@ -970,12 +970,12 @@ mod tests {
 
         let txn_gold_s = select_where(
             "sum(amount)",
-            "transaction",
+            "txn",
             "category_id = ref('restaurants') AND during('last month')",
         );
         let txn_pred_s = select_where(
             "sum(amount)",
-            "transaction",
+            "txn",
             "during('last month') AND category_id = ref('restaurant')",
         );
         let txn_gold = parse_statement(&txn_gold_s).unwrap();

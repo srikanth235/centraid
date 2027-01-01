@@ -26,7 +26,7 @@ const ADDED_KINDS: &[&str] = &[
     "event",
     "task",
     "photo",
-    "transaction",
+    "txn",
     "document",
     "workout",
     "note",

@@ -31,7 +31,7 @@ fn account(handle: &centraid_core::Handle, title: &str) -> String {
 fn payment(handle: &centraid_core::Handle, account: &str, title: &str) -> String {
     added(
         handle,
-        "transaction.add",
+        "txn.add",
         json!({ "account_id": account, "posted_on": "2026-11-24", "amount": "84.50", "flow": "out", "title": title }),
         title,
     )
@@ -112,7 +112,7 @@ fn a_currency_is_chosen_from_a_list_and_a_change_can_be_undone() {
     );
     added(
         &handle,
-        "transaction.add",
+        "txn.add",
         json!({ "account_id": wallet, "posted_on": "2026-11-24", "amount": "12.00", "flow": "out", "title": "Tea" }),
         "tea",
     );
@@ -282,7 +282,7 @@ fn moving_a_transaction_between_currencies_keeps_the_entered_amount_and_its_part
     let tea = added(&handle, "category.add", json!({ "title": "Tea" }), "tea");
     let txn = added(
         &handle,
-        "transaction.add",
+        "txn.add",
         json!({"account_id": cash, "posted_on": "2026-11-24", "amount": "11.00", "flow": "out", "splits": [
             {"category_id": bus, "amount": "6.00", "flow": "out"},
             {"category_id": tea, "amount": "5.00", "flow": "out"},
@@ -376,7 +376,7 @@ fn every_currency_has_its_own_line_and_the_one_used_most_is_first() {
         for day in 0..days {
             added(
                 &handle,
-                "transaction.add",
+                "txn.add",
                 json!({
                     "account_id": id, "posted_on": format!("2026-11-2{day}"), "amount": "188.00", "flow": "out",
                     "title": "Food", "category_id": groceries,
@@ -442,7 +442,7 @@ fn two_sides_of_a_transfer_are_linked_by_hand_and_leave_spending() {
     let line = |account: &str, day: &str, amount: i64, title: &str| {
         added(
             &handle,
-            "transaction.add",
+            "txn.add",
             json!({ "account_id": account, "posted_on": day, "amount": centraid_vault::commands::money::magnitude(amount, "USD"), "flow": centraid_vault::commands::money::flow(amount), "title": title }),
             title,
         )
@@ -494,7 +494,7 @@ fn two_sides_of_a_transfer_are_linked_by_hand_and_leave_spending() {
 
     command(
         &handle,
-        "transaction.link_transfer",
+        "txn.link_transfer",
         json!({ "id": out, "other_id": near }),
         "again",
     );

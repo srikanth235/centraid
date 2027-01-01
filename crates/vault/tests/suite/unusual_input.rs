@@ -427,12 +427,12 @@ fn money_and_health_export_unusual_text_as_csv_that_reads_back() {
         json!({ "kind": "run", "title": controls(), "starts": "2026-03-20" }),
     );
 
-    let money = String::from_utf8(w.content("transaction.export_csv", json!({}))).expect("utf-8");
+    let money = String::from_utf8(w.content("txn.export_csv", json!({}))).expect("utf-8");
     let health = String::from_utf8(w.content("health.export_csv", json!({ "what": "workouts" })))
         .expect("utf-8");
     assert_eq!(
         money.as_bytes(),
-        w.content("transaction.export_csv", json!({})),
+        w.content("txn.export_csv", json!({})),
         "deterministic"
     );
     for (what, text) in [("money", money), ("health", health)] {

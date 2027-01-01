@@ -396,7 +396,7 @@ impl Posting {
             interest_id: ctx.next_id(),
         };
         (ctx.apply)(
-            "transaction.transfer",
+            "txn.transfer",
             json!({
                 "id":lines.outflow_id,"other_id":lines.inflow_id,
                 "account_id":payer,"to_account_id":loan.id,"posted_on":day,
@@ -404,7 +404,7 @@ impl Posting {
             }),
         )?;
         (ctx.apply)(
-            "transaction.add",
+            "txn.add",
             json!({
                 "id":lines.interest_id,"account_id":loan.id,"posted_on":day,
                 "amount":money::decimal(instalment.interest_minor, &loan.currency),"flow":"out","title":"Interest","category_id":category
@@ -507,8 +507,8 @@ pub(super) fn undo(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
 pub(super) fn check(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let checked = match ctx.command {
         "account.set_loan" => checked_terms(ctx).map(drop),
-        "transaction.pay_loan" => checked_payment(ctx).map(drop),
-        "transaction.import_loan_payment" => checked_import(ctx).map(drop),
+        "txn.pay_loan" => checked_payment(ctx).map(drop),
+        "txn.import_loan_payment" => checked_import(ctx).map(drop),
         _ => checked_undo(ctx).map(drop),
     };
     match checked {

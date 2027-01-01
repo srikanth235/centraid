@@ -297,7 +297,7 @@ pub fn supports_bulk_subquery(op: &str) -> bool {
             | "event.edit"
             | "tag.add"
             | "tag.remove"
-            | "transaction.categorize"
+            | "txn.categorize"
     )
 }
 
@@ -491,13 +491,7 @@ mod tests {
             et_kind.field_type,
             FieldType::Enum(
                 [
-                    "task",
-                    "note",
-                    "document",
-                    "photo",
-                    "person",
-                    "transaction",
-                    "account",
+                    "task", "note", "document", "photo", "person", "txn", "account",
                 ]
                 .into_iter()
                 .map(str::to_owned)
@@ -529,7 +523,7 @@ mod tests {
             "rule.add",
             "rule.edit",
             "rule.delete",
-            "transaction.unlink_transfer",
+            "txn.unlink_transfer",
             "album.set_cover",
             "entity.purge",
             "event.respond",
@@ -722,7 +716,7 @@ mod tests {
             "event.cancel",
             "note.append",
             "person.merge",
-            "transaction.split",
+            "txn.split",
             "tag.add",
         ] {
             let matching: Vec<_> = prefix

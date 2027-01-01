@@ -269,7 +269,7 @@ fn one_category_follows_a_changed_amount_and_parts_that_do_not_add_up_keep_save_
         ("category", "7", None, Some(&music), (&music, -700)),
     ] {
         let txn = id_of(
-            "transaction.add",
+            "txn.add",
             json!({"account_id": account, "posted_on": "2026-11-24", "amount": "10.00", "flow": "out", "category_id": books}),
             case,
         );
@@ -286,7 +286,7 @@ fn one_category_follows_a_changed_amount_and_parts_that_do_not_add_up_keep_save_
     }
 
     let txn = id_of(
-        "transaction.add",
+        "txn.add",
         json!({"account_id": account, "posted_on": "2026-11-24", "amount": "10.00", "flow": "out", "splits": [
             {"category_id": books, "amount": "6.00", "flow": "out"},
             {"category_id": music, "amount": "4.00", "flow": "out"},

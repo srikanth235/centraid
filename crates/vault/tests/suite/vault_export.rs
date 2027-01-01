@@ -143,7 +143,7 @@ fn seeded() -> (World, Vec<u8>, Vec<u8>) {
         json!({ "title": "Everyday", "type": "checking", "currency": "USD" }),
     );
     w.ok(
-        "transaction.add",
+        "txn.add",
         json!({ "account_id": account, "posted_on": "2026-03-01", "amount": "4.50", "flow": "out", "title": "Cafe" }),
     );
     w.ok(
@@ -305,11 +305,7 @@ fn every_app_has_its_folder_the_text_is_each_apps_own_export_and_the_originals_a
     for (path, command, input) in [
         ("Calendar/calendar.ics", "event.export_ics", json!({})),
         ("Reminders/reminders.ics", "task.export_ics", json!({})),
-        (
-            "Money/transactions.csv",
-            "transaction.export_csv",
-            json!({}),
-        ),
+        ("Money/transactions.csv", "txn.export_csv", json!({})),
         (
             "Health/Daily totals.csv",
             "health.export_csv",
@@ -352,7 +348,7 @@ fn every_app_has_its_folder_the_text_is_each_apps_own_export_and_the_originals_a
     let ledger: Value = serde_json::from_slice(find(&entries, "Money/ledger.json")).expect("json");
     assert_eq!(ledger["schema"], "centraid.money.v1");
     assert_eq!(ledger["accounts"].as_array().map(Vec::len), Some(1));
-    assert_eq!(ledger["transactions"].as_array().map(Vec::len), Some(1));
+    assert_eq!(ledger["txns"].as_array().map(Vec::len), Some(1));
     assert_eq!(
         String::from_utf8_lossy(find(&entries, "Left out.txt")),
         "These originals could not be included in this archive.\n\nPhotos/2025/2025-07-02 100000.jpg (not on this phone)\n"
@@ -535,7 +531,7 @@ fn lossless_export_all_preserves_money_ledger_photo_companions_people_events_and
         json!({ "match_mode": "contains", "match_text": "market", "category_id": "category:food.groceries" }),
     );
     w.ok(
-        "transaction.add",
+        "txn.add",
         json!({
             "account_id": &acct1,
             "posted_on": "2026-03-02",
@@ -548,7 +544,7 @@ fn lossless_export_all_preserves_money_ledger_photo_companions_people_events_and
         }),
     );
     let outflow = w.id(
-        "transaction.add",
+        "txn.add",
         json!({
             "account_id": &acct1,
             "posted_on": "2026-03-03",
@@ -557,7 +553,7 @@ fn lossless_export_all_preserves_money_ledger_photo_companions_people_events_and
         }),
     );
     let inflow = w.id(
-        "transaction.add",
+        "txn.add",
         json!({
             "account_id": &acct2,
             "posted_on": "2026-03-03",
@@ -566,7 +562,7 @@ fn lossless_export_all_preserves_money_ledger_photo_companions_people_events_and
         }),
     );
     w.ok(
-        "transaction.link_transfer",
+        "txn.link_transfer",
         json!({ "id": &outflow, "other_id": &inflow }),
     );
 
@@ -674,7 +670,7 @@ fn lossless_export_all_preserves_money_ledger_photo_companions_people_events_and
     assert_eq!(ledger["rules"].as_array().map(Vec::len), Some(1));
     assert_eq!(ledger["transfers"].as_array().map(Vec::len), Some(1));
     assert!(
-        ledger["transactions"]
+        ledger["txns"]
             .as_array()
             .unwrap()
             .iter()

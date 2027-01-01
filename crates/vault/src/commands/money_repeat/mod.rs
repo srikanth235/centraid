@@ -433,14 +433,14 @@ impl Payment {
                 let code = money::account_currency(ctx.connection(), to)?;
                 input["to_amount"] = json!(money::decimal(amount, &code));
             }
-            (ctx.apply)("transaction.transfer", input)?;
+            (ctx.apply)("txn.transfer", input)?;
             Ok(Some((id, Some(other))))
         } else {
             input["flow"] = json!(money::flow(self.amount_minor));
             if let Some(category) = &self.category_id {
                 input["category_id"] = json!(category);
             }
-            (ctx.apply)("transaction.add", input)?;
+            (ctx.apply)("txn.add", input)?;
             Ok(Some((id, None)))
         }
     }
@@ -826,13 +826,13 @@ fn restore(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
 
 fn check(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let checked = match ctx.command {
-        "transaction.add_repeat" => new_repeat(ctx).map(drop),
-        "transaction.edit_repeat" => edited(ctx).map(drop),
-        "transaction.respond_repeat" => response(ctx).map(drop),
-        "transaction.restore_repeat" => undo(ctx).map(drop),
-        "transaction.import_repeat" => portable::check(ctx),
+        "txn.add_repeat" => new_repeat(ctx).map(drop),
+        "txn.edit_repeat" => edited(ctx).map(drop),
+        "txn.respond_repeat" => response(ctx).map(drop),
+        "txn.restore_repeat" => undo(ctx).map(drop),
+        "txn.import_repeat" => portable::check(ctx),
         _ => Held::load(ctx).and_then(|held| {
-            if ctx.command == "transaction.stop_repeat" && held.stopped_on.is_some() {
+            if ctx.command == "txn.stop_repeat" && held.stopped_on.is_some() {
                 Err(refused("This payment has already stopped repeating."))
             } else {
                 Ok(())

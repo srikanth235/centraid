@@ -717,7 +717,7 @@ fn pre_take<M: Maps>(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     }
     if let Some(input) = statement_edit(link, id, field) {
         let mut edit = ctx.for_target(id);
-        edit.command = "transaction.edit";
+        edit.command = "txn.edit";
         edit.input = input;
         return money::checked(crate::commands::txn::pre_edit(&edit));
     }
@@ -768,7 +768,7 @@ fn take_stated<M: Maps>(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         link.stated.get(field).cloned().unwrap_or(Json::Null),
     );
     let changed = if let Some(input) = statement_edit(link, id, field) {
-        (ctx.apply)("transaction.edit", input)?["changed"] == true
+        (ctx.apply)("txn.edit", input)?["changed"] == true
     } else if let Some(child) = map.child(field) {
         let changed = (child.take)(ctx, id, input.item_key.as_deref(), &said)?;
         if changed {

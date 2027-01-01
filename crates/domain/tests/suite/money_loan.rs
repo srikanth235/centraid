@@ -91,7 +91,7 @@ fn one_indexed_read_supports_the_loan_and_extra_payment_preview_at_year_three() 
     assert_eq!(reader.answered() - before, 1);
 
     world.ok(
-        "transaction.pay_loan",
+        "txn.pay_loan",
         json!({"id":id,"expected_rev":loan.revision,"posted_on":scheduled.next_on,
                "expected_owed": centraid_vault::commands::money::decimal(preview.still_to_pay_minor, &loan.currency)}),
     );
@@ -136,7 +136,7 @@ fn the_loan_balance_distinguishes_unavailable_zero_and_live_posted_lines() {
     assert_eq!(unknown.still_to_pay_minor(), None);
     assert!(unknown.project(0).unwrap().is_none());
     let missing = world.run(
-        "transaction.pay_loan",
+        "txn.pay_loan",
         json!({"id":id,"expected_rev":unknown.revision,
         "expected_owed": "1200000.00","posted_on":"2026-01-06"}),
     );
@@ -156,12 +156,12 @@ fn the_loan_balance_distinguishes_unavailable_zero_and_live_posted_lines() {
         ("2026-01-07", "posted"),
     ] {
         world.ok(
-            "transaction.add",
+            "txn.add",
             json!({"account_id":id,"amount": "1.00", "flow": "out","status":status,"posted_on":day}),
         );
     }
     let actual = world.made(
-        "transaction.add",
+        "txn.add",
         json!({"account_id":id,"amount": "400.00", "flow": "out","posted_on":"2026-01-06"}),
     );
     for day in ["2025-12-23", "2025-12-24", "2026-01-06", "2026-01-07"] {

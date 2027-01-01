@@ -7,10 +7,10 @@
 //!   Every field of either is the member's to edit; a statement line keeps what its bank last said
 //!   in `source.stated`, so a re-import keeps the member's edits and shows the bank's figure beside
 //!   them. When a statement arrives the hand lines it seems to match are PROPOSED
-//!   ([`proposed_matches`]) and nothing merges until the member confirms (`transaction.confirm_match`):
+//!   ([`proposed_matches`]) and nothing merges until the member confirms (`txn.confirm_match`):
 //!   then the statement's amount and day win, the hand line's categories and memo carry over, and
 //!   the hand line becomes the statement line (the one change of `entered` the table allows). A
-//!   pair the member says is not the same money is dismissed (`transaction.dismiss_match`) and kept, so it
+//!   pair the member says is not the same money is dismissed (`txn.dismiss_match`) and kept, so it
 //!   is not proposed again.
 //! - **A line's categories are `txn_split`** (E3): one part for an ordinary line, several for a
 //!   split, none for an uncategorised one, and every report reads that one table. **The parts add
@@ -34,7 +34,7 @@ use crate::commands::{
 use crate::error::{Result, VaultError};
 use crate::model::Kind;
 
-/// The most lines one `transaction.categorize` names.
+/// The most lines one `txn.categorize` names.
 pub const CATEGORIZE_MAX: usize = 2_000;
 
 /// How many days apart a hand line and a statement line may be and still be proposed as one.
@@ -193,7 +193,7 @@ pub(crate) fn check_split_sums(connection: &Connection, touched: &BTreeSet<Strin
 
 /// Count distinct transactions that refer to any category in the purge planner's scope. This
 /// includes a lone part as well as a split transaction and uses `txn_split_by_category` seeks.
-pub(crate) fn ungrouped_purge_transactions(
+pub(crate) fn ungrouped_purge_txns(
     connection: &Connection,
     categories: &[String],
 ) -> Result<usize> {
@@ -232,7 +232,7 @@ pub(crate) fn refile_parts_of(ctx: &CommandCtx<'_, '_>, category: &str) -> Resul
         .optional()?;
     let Some(group) = &group else {
         let scope = [category.to_owned()];
-        if ungrouped_purge_transactions(connection, &scope)? > 0 {
+        if ungrouped_purge_txns(connection, &scope)? > 0 {
             return Err(VaultError::Refused {
                 sentence:
                     "Move every transaction out of this category before deleting it for good."
@@ -421,7 +421,7 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     )
 }
 
-/// `transaction.add`: a line entered by hand, on any account. A one-time import of lines that is not a
+/// `txn.add`: a line entered by hand, on any account. A one-time import of lines that is not a
 /// statement follow (a CSV from another app) is an arrival (`arrived_via` and `arrived_label`);
 /// its lines are hand lines the member can edit.
 fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
@@ -432,10 +432,10 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let check_number = trim_nonempty(input.check_number.as_deref());
     let id = match input.id.as_deref() {
         Some(id) => {
-            ctx.insert_entity_in(id, Kind::Transaction, &title, None)?;
+            ctx.insert_entity_in(id, Kind::Txn, &title, None)?;
             id.to_owned()
         }
-        None => ctx.insert_entity_under(Kind::Transaction, &title, None)?,
+        None => ctx.insert_entity_under(Kind::Txn, &title, None)?,
     };
     crate::commands::mention::stage_pins(ctx, &id, "")?;
     connection.execute(
@@ -460,7 +460,7 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         &id,
         figures.splits.as_deref().unwrap_or_default(),
     )?;
-    arrival::record(ctx, &id, Kind::Transaction)?;
+    arrival::record(ctx, &id, Kind::Txn)?;
     Ok(json!({ "id": id }))
 }
 
@@ -580,7 +580,7 @@ pub(super) fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     }
 }
 
-/// `transaction.edit`: change a line. The answer carries the revision the next save names.
+/// `txn.edit`: change a line. The answer carries the revision the next save names.
 fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: EditInput = ctx.parse_input()?;
     crate::commands::mention::stage_pins(ctx, &input.id, "")?;
@@ -822,7 +822,7 @@ fn pre_split(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     )
 }
 
-/// `transaction.split`: say the line's categories whole: one part, several, or none (uncategorised). The
+/// `txn.split`: say the line's categories whole: one part, several, or none (uncategorised). The
 /// parts add up to the line's amount. The answer names the parts it replaced, which is how the
 /// act is taken back.
 fn split(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
@@ -1022,7 +1022,7 @@ fn transfer(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         if let Some(title) = &input.title {
             line["title"] = json!(title);
         }
-        (ctx.apply)("transaction.add", line)?;
+        (ctx.apply)("txn.add", line)?;
     }
     ctx.connection().execute(
         "INSERT INTO transfer (outflow_id, inflow_id, made_together) VALUES (?1, ?2, 1)",
@@ -1096,8 +1096,8 @@ pub struct Proposal {
 
 /// The pairs of an account's hand lines and statement lines that seem to be one: the same amount,
 /// at most [`MATCH_DAYS`] days apart, neither in the trash, and not a pair the member dismissed
-/// (`transaction.dismiss_match`, one `txn_match_dismissal` row, a seek of its primary key). **Only a proposal**: nothing is merged
-/// until `transaction.confirm_match`. One walk of the account's hand lines (`txn_hand_by_account`), each
+/// (`txn.dismiss_match`, one `txn_match_dismissal` row, a seek of its primary key). **Only a proposal**: nothing is merged
+/// until `txn.confirm_match`. One walk of the account's hand lines (`txn_hand_by_account`), each
 /// with a seek of the days around it (`txn_by_account_day`).
 ///
 /// # Errors
@@ -1241,7 +1241,7 @@ struct ConfirmInput {
     statement_id: String,
 }
 
-/// `transaction.confirm_match`: the hand line the member entered IS the statement line. The statement's
+/// `txn.confirm_match`: the hand line the member entered IS the statement line. The statement's
 /// amount, day, status and what was charged win; the hand line keeps its category, its memo and its
 /// name (a blank one takes the bank's); the sources that stated the statement line state this one
 /// from now on, and the statement's own row, which the hand line makes a duplicate of, is purged.
@@ -1387,7 +1387,7 @@ fn pre_dismiss(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     ))
 }
 
-/// `transaction.dismiss_match`: the member says this hand line and this statement line are NOT the same
+/// `txn.dismiss_match`: the member says this hand line and this statement line are NOT the same
 /// money. The pair is kept (`txn_match_dismissal`) and [`proposed_matches`] leaves it out from now
 /// on. Dismissing a pair twice is one dismissal.
 fn dismiss(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
@@ -1403,7 +1403,7 @@ fn dismiss(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     Ok(json!({ "dismissed": dismissed }))
 }
 
-/// `transaction.reconsider_match`: a dismissed pair may be proposed again.
+/// `txn.reconsider_match`: a dismissed pair may be proposed again.
 fn reconsider(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: ConfirmInput = ctx.parse_input()?;
     let removed = ctx.connection().execute(
@@ -1556,7 +1556,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
         },
     ];
     const LINE: &[CommandCondition] = &[CommandCondition {
-        predicate: "transaction_exists",
+        predicate: "txn_exists",
         check: pre_line,
     }];
     const TRANSFER: &[CommandCondition] = &[CommandCondition {
@@ -1574,8 +1574,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
     }];
 
     let mut confirm_match = CommandDefinition::plain(
-        "transaction.confirm_match",
-        "transaction",
+        "txn.confirm_match",
+        "txn",
         r#"{
           "type": "object",
           "required": ["hand_id", "statement_id"],
@@ -1592,25 +1592,18 @@ pub fn definitions() -> Vec<CommandDefinition> {
     confirm_match.risk = Risk::Medium;
 
     vec![
+        CommandDefinition::plain("txn.add", "txn", add_schema(), Idempotency::Once, ADD, add),
         CommandDefinition::plain(
-            "transaction.add",
-            "transaction",
-            add_schema(),
-            Idempotency::Once,
-            ADD,
-            add,
-        ),
-        CommandDefinition::plain(
-            "transaction.edit",
-            "transaction",
+            "txn.edit",
+            "txn",
             edit_schema(),
             Idempotency::Idempotent,
             EDIT,
             edit,
         ),
         CommandDefinition::plain(
-            "transaction.categorize",
-            "transaction",
+            "txn.categorize",
+            "txn",
             r#"{
               "type": "object",
               "required": ["ids", "category_id"],
@@ -1631,8 +1624,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
             categorize,
         ),
         CommandDefinition::plain(
-            "transaction.split",
-            "transaction",
+            "txn.split",
+            "txn",
             SPLIT_SCHEMA,
             Idempotency::Idempotent,
             SPLIT,
@@ -1640,8 +1633,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
         ),
         confirm_match,
         CommandDefinition::plain(
-            "transaction.dismiss_match",
-            "transaction",
+            "txn.dismiss_match",
+            "txn",
             r#"{
               "type": "object",
               "required": ["hand_id", "statement_id"],
@@ -1656,8 +1649,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
             dismiss,
         ),
         CommandDefinition::plain(
-            "transaction.reconsider_match",
-            "transaction",
+            "txn.reconsider_match",
+            "txn",
             r#"{
               "type": "object",
               "required": ["hand_id", "statement_id"],
@@ -1672,8 +1665,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
             reconsider,
         ),
         CommandDefinition::plain(
-            "transaction.transfer",
-            "transaction",
+            "txn.transfer",
+            "txn",
             r#"{
               "type": "object",
               "required": ["id","other_id","account_id","to_account_id","posted_on","amount"],
@@ -1700,8 +1693,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
             transfer,
         ),
         CommandDefinition::plain(
-            "transaction.link_transfer",
-            "transaction",
+            "txn.link_transfer",
+            "txn",
             r#"{
               "type": "object",
               "required": ["id", "other_id"],
@@ -1716,8 +1709,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
             link_transfer,
         ),
         CommandDefinition::plain(
-            "transaction.unlink_transfer",
-            "transaction",
+            "txn.unlink_transfer",
+            "txn",
             r#"{
               "type": "object",
               "required": ["id"],

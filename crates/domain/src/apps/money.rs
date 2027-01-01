@@ -764,7 +764,7 @@ impl PayeeLine {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CategoryUse {
-    pub transactions: i64,
+    pub txns: i64,
     pub split: i64,
     pub budgets: i64,
     pub rules: i64,
@@ -773,7 +773,7 @@ pub struct CategoryUse {
 impl CategoryUse {
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
-            transactions: row.get("transactions")?,
+            txns: row.get("txns")?,
             split: row.get("split")?,
             budgets: row.get("budgets")?,
             rules: row.get("rules")?,
@@ -801,7 +801,7 @@ impl Id {
 
 fn lines(row: &Row<'_>) -> rusqlite::Result<Held> {
     Ok(Held {
-        kind: "transaction".to_owned(),
+        kind: "txn".to_owned(),
         count: row.get("count")?,
     })
 }
@@ -902,7 +902,7 @@ pub const PAYEE_UNFILED: Read<PayeeLine> = read(
         sql: "SELECT e.id AS id, e.created_at AS at, e.edit_version \
               FROM entity e INDEXED BY entity_by_title_nocase \
               CROSS JOIN txn t ON t.id = e.id \
-              WHERE e.kind = 'transaction' AND e.title = :payee COLLATE NOCASE AND e.deleted_at IS NULL \
+              WHERE e.kind = 'txn' AND e.title = :payee COLLATE NOCASE AND e.deleted_at IS NULL \
                 AND NOT EXISTS (SELECT 1 FROM txn_split s WHERE s.txn_id = t.id) \
                 AND NOT EXISTS (SELECT 1 FROM transfer o WHERE o.outflow_id = t.id) \
                 AND NOT EXISTS (SELECT 1 FROM transfer i WHERE i.inflow_id = t.id) \
@@ -923,7 +923,7 @@ pub const CATEGORY_USE: Read<CategoryUse> = read(
     ReadDecl {
         name: "money.category_use",
         shape: Shape::Aggregate,
-        sql: "SELECT count(*) AS transactions, \
+        sql: "SELECT count(*) AS txns, \
                      coalesce(sum(EXISTS (SELECT 1 FROM txn_split o \
                        WHERE o.txn_id = s.txn_id AND o.category_id <> :category)), 0) AS split, \
                      (SELECT count(*) FROM budget b WHERE b.category_id = :category) AS budgets, \
@@ -951,7 +951,7 @@ pub const PAYEE_CATEGORY: Read<Option<String>> = read(
               FROM entity e INDEXED BY entity_by_title_nocase \
               CROSS JOIN txn t ON t.id = e.id \
               CROSS JOIN txn_split s ON s.txn_id = t.id \
-              WHERE e.kind = 'transaction' AND e.title = :payee COLLATE NOCASE AND e.deleted_at IS NULL",
+              WHERE e.kind = 'txn' AND e.title = :payee COLLATE NOCASE AND e.deleted_at IS NULL",
         params: &[param("payee", ParamTy::Text)],
         reads: &["txn", "txn_split"],
         across: &["entity"],
@@ -2136,7 +2136,8 @@ macro_rules! protected_account {
 }
 pub(crate) use protected_account;
 
-pub const TRASH: Read<Trashed> = trash!(@read "money.trash", "'account', 'transaction', 'goal'", "t.title", protected_account!(), "txn");
+pub const TRASH: Read<Trashed> =
+    trash!(@read "money.trash", "'account', 'txn', 'goal'", "t.title", protected_account!(), "txn");
 
 pub const PROTECTED_ACCOUNTS: Read<Count> = read(
     ReadDecl {
@@ -2234,7 +2235,7 @@ pub const KINDS: &[KindDecl] = &[
         "goals",
         Trash::Listed("money.trash"),
     )
-    .exports(Export::Within("transaction"))
+    .exports(Export::Within("txn"))
     .shares(Share::Never("a savings goal stays on the phone")),
     KindDecl::new(
         centraid_vault::model::Kind::Account,
@@ -2244,14 +2245,14 @@ pub const KINDS: &[KindDecl] = &[
         Trash::Listed("money.trash"),
     )
     .holds(
-        &["transaction", "goal"],
+        &["txn", "goal"],
         &["money.account_lines", "entity.held_counts"],
     )
     .footers(&[Footer::Linked, Footer::MentionedIn])
-    .exports(Export::Within("transaction"))
+    .exports(Export::Within("txn"))
     .shares(Share::Never("an account's balances stay on the phone")),
     KindDecl::new(
-        centraid_vault::model::Kind::Transaction,
+        centraid_vault::model::Kind::Txn,
         "money",
         "transaction",
         "transactions",

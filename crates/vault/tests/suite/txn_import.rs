@@ -46,7 +46,7 @@ fn shared_csv_reader_and_atomic_import_keep_identity_and_one_undo() {
     let account = account(&w);
     let key = "csv:stable-row-1";
     let first = w.ok(
-        "transaction.import",
+        "txn.import",
         json!({"account_id": account, "rows": [row_status(key, "Cafe", -420, "pending")]}),
     );
     assert_eq!(first["added"], 1);
@@ -56,7 +56,7 @@ fn shared_csv_reader_and_atomic_import_keep_identity_and_one_undo() {
     w.ok("entity.retitle", json!({ "id": id, "title": "My Cafe" }));
 
     let changed = w.ok(
-        "transaction.import",
+        "txn.import",
         json!({
             "account_id": account,
             "rows": [row_status(key, "Cafe revised", -420, "posted"), row("csv:stable-row-2", "Tea", -180)]
@@ -82,7 +82,7 @@ fn shared_csv_reader_and_atomic_import_keep_identity_and_one_undo() {
 
     // An unchanged re-import has no inverse targets and creates no duplicate.
     let again = w.ok(
-        "transaction.import",
+        "txn.import",
         json!({"account_id": account, "rows": [row(key, "Cafe", -420)]}),
     );
     assert!(again["created_items"].as_array().unwrap().is_empty());
@@ -102,7 +102,7 @@ fn shared_csv_reader_and_atomic_import_keep_identity_and_one_undo() {
 
     let before = w.one::<i64>("SELECT writes FROM vault", &[]);
     let refused = w.refused(
-        "transaction.import",
+        "txn.import",
         json!({
             "account_id": account,
             "rows": [row("csv:valid", "Good", -50), {
@@ -142,7 +142,7 @@ fn import_undo_restores_csv_profile_and_ofx_checkpoint_with_rows() {
         "indicator_out_value": null
     });
     let csv = w.ok(
-        "transaction.import",
+        "txn.import",
         json!({
             "account_id": csv_account,
             "rows": [row("csv:metadata", "CSV import", -250)],
@@ -193,7 +193,7 @@ fn import_undo_restores_csv_profile_and_ofx_checkpoint_with_rows() {
     let mut ofx_row = row("ofx:metadata", "OFX import", -400);
     ofx_row["source"] = json!("ofx");
     let ofx = w.ok(
-        "transaction.import",
+        "txn.import",
         json!({
             "account_id": ofx_account,
             "rows": [ofx_row],
@@ -246,7 +246,7 @@ fn import_metadata_undo_refuses_stale_layout_or_checkpoint_without_trashing_rows
         "indicator_out_value": null
     });
     let csv = w.ok(
-        "transaction.import",
+        "txn.import",
         json!({
             "account_id": csv_account,
             "rows": [row("csv:stale-layout", "CSV import", -250)],
@@ -305,7 +305,7 @@ fn import_metadata_undo_refuses_stale_layout_or_checkpoint_without_trashing_rows
     let mut ofx_row = row("ofx:stale-checkpoint", "OFX import", -400);
     ofx_row["source"] = json!("ofx");
     let ofx = w.ok(
-        "transaction.import",
+        "txn.import",
         json!({
             "account_id": ofx_account,
             "rows": [ofx_row],
@@ -360,7 +360,7 @@ fn malformed_layout_restore_refuses_before_trashing_imported_rows() {
         "indicator_out_value": null
     });
     let imported = w.ok(
-        "transaction.import",
+        "txn.import",
         json!({
             "account_id": account_id,
             "rows": [row("csv:malformed-profile", "Imported", -250)],
@@ -441,7 +441,7 @@ fn txn_import_writes_check_number_and_value_date_and_validates_value_date() {
     let w = World::new("statement-import-check-value-date");
     let acc = account(&w);
     let imported = w.ok(
-        "transaction.import",
+        "txn.import",
         json!({
             "account_id": acc,
             "rows": [
@@ -486,7 +486,7 @@ fn txn_import_writes_check_number_and_value_date_and_validates_value_date() {
     );
 
     let refused = w.refused(
-        "transaction.import",
+        "txn.import",
         json!({
             "account_id": acc,
             "rows": [{

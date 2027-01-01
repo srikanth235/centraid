@@ -116,7 +116,7 @@ fn every_text_field_compiles_its_wikilinks() {
     );
     let txn = id_of(
         &w.ok(
-            "transaction.add",
+            "txn.add",
             json!({ "account_id": account, "posted_on": "2026-03-01", "amount": "5.00", "flow": "out",
                     "title": "Lunch", "memo": "Paid [[Ben]] back" }),
         ),
@@ -274,7 +274,7 @@ fn removing_a_mention_writes_the_title_back_in_whichever_field_holds_it() {
     );
     let txn = id_of(
         &w.ok(
-            "transaction.add",
+            "txn.add",
             json!({ "account_id": account, "posted_on": "2026-03-01", "amount": "0.01", "flow": "out",
                     "memo": "[[Ana]]" }),
         ),

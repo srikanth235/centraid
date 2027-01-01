@@ -65,7 +65,7 @@ impl Said {
                 }
                 ""
             }
-            "transaction" => {
+            "txn" => {
                 let Some((amount, day)) = amount(facts) else {
                     return facts.to_owned();
                 };
@@ -566,7 +566,7 @@ mod tests {
                 "today 11:15–12:30, Café Lume",
             ),
             (
-                "transaction",
+                "txn",
                 "-2400 minor units USD · 2026-12-08",
                 "-$24.00, Tue 8 Dec",
             ),

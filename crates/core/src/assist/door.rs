@@ -106,9 +106,7 @@ fn app_for_prefix(prefix: &str) -> &'static str {
         "person" | "people" => "people",
         "note" | "notebook" | "notes" => "notes",
         "doc" | "document" | "docs" => "docs",
-        "transaction" | "category" | "rule" | "account" | "budget" | "checkpoint" | "money" => {
-            "money"
-        }
+        "txn" | "category" | "rule" | "account" | "budget" | "checkpoint" | "money" => "money",
         "health" | "workout" | "measurement" | "reading" | "health_entry" => "health",
         "asset" | "album" | "photo" | "photos" => "photos",
         _ => "",
@@ -286,7 +284,8 @@ fn touch_people_named(conn: &centraid_vault::rusqlite::Connection, touch_id: &st
 }
 
 fn human_kind_label(kind: &str) -> String {
-    kind.replace('_', " ")
+    centraid_vault::model::Kind::parse(kind)
+        .map_or_else(|| kind.replace('_', " "), centraid_vault::model::Kind::noun)
 }
 
 fn non_locker_trash_kinds() -> Vec<String> {
@@ -389,7 +388,7 @@ fn entity_context_line(
 ) -> Option<String> {
     let id_bytes = centraid_vault::id::try_parse_id_bytes(id)?;
     match kind {
-        "transaction" => {
+        "txn" => {
             let q = centraid_domain::chat_query::txn_context(id_bytes.to_vec());
             let (minor, currency, posted_on, account_title): (i64, String, String, String) = conn
                 .query_row(
@@ -623,8 +622,8 @@ fn step_phrase(
         {
             format!("set opening balance{quoted}")
         }
-        "transaction.link_transfer" => format!("mark as a transfer{quoted}"),
-        "transaction.unlink_transfer" => format!("unmark the transfer{quoted}"),
+        "txn.link_transfer" => format!("mark as a transfer{quoted}"),
+        "txn.unlink_transfer" => format!("unmark the transfer{quoted}"),
         _ => format!(
             "{} {}{quoted}",
             verb.replace('_', " "),
@@ -1065,8 +1064,7 @@ impl CoreDoor {
                     .into_iter()
                     .next()
                 });
-                let Some(rule) =
-                    current.filter(|r| r.scope == "transaction" && r.category_title.is_some())
+                let Some(rule) = current.filter(|r| r.scope == "txn" && r.category_title.is_some())
                 else {
                     return Ok(Some(CheckError::Other(
                         "Choose a Money rule with a current category.".to_owned(),
@@ -1115,16 +1113,16 @@ impl CoreDoor {
                         .get("id")
                         .and_then(Value::as_str)
                         .or(target_id_hint.as_deref())?;
-                    if command == "transaction.split" {
+                    if command == "txn.split" {
                         entity_context_line(
                             outer.connection(),
-                            "transaction",
+                            "txn",
                             target_id,
                             preview_said.as_ref(),
                         )
                     } else if command == "entity.trash"
                         && let Some(ent) = &pre_entity
-                        && matches!(ent.kind.as_str(), "transaction" | "event" | "task")
+                        && matches!(ent.kind.as_str(), "txn" | "event" | "task")
                     {
                         entity_context_line(
                             outer.connection(),
@@ -1295,7 +1293,7 @@ impl CoreDoor {
                         }
                         Ok(())
                     })?;
-                    if command == "transaction.split" {
+                    if command == "txn.split" {
                         let splits = centraid_domain::read::door::run_on(
                             outer.connection(),
                             &centraid_domain::apps::money::TXN_SPLITS,
@@ -1800,7 +1798,7 @@ impl CoreDoor {
                             row_changes.insert(0, key.clone());
                             when_parts.push(key);
                         }
-                    } else if command.starts_with("transaction.") {
+                    } else if command.starts_with("txn.") {
                         if let Some(amount) = input_map.get("amount").and_then(Value::as_str) {
                             let code = input_map
                                 .get("currency")
@@ -1840,7 +1838,7 @@ impl CoreDoor {
                                 .unwrap_or_else(|| posted.to_owned());
                             when_parts.push(formatted);
                         }
-                        if command == "transaction.add"
+                        if command == "txn.add"
                             && let Some(account) =
                                 input_map.get("account_id").and_then(Value::as_str)
                         {
@@ -2660,7 +2658,7 @@ fn expand_bulk_calls(
         };
 
         if let Some(key) = target_key {
-            let keep_as_ids = resolve_op(&call.op).2 == "transaction.categorize" && key == "ids";
+            let keep_as_ids = resolve_op(&call.op).2 == "txn.categorize" && key == "ids";
             let found = match call.slots.get(key) {
                 Some(SlotValue::HandleList(handles)) => Some(handles.clone()),
                 Some(SlotValue::Find(inner)) => {
@@ -3079,7 +3077,7 @@ fn resolve_slots(
                 out.insert("day".to_owned(), Value::String(today_iso(tz, now_ms)?));
             }
         }
-        if command == "transaction.add" {
+        if command == "txn.add" {
             let needs_account = out
                 .get("account_id")
                 .and_then(Value::as_str)
@@ -3171,7 +3169,7 @@ fn resolve_slots(
                 out.insert("day".to_owned(), Value::String(day));
             }
         }
-        if command == "transaction.categorize"
+        if command == "txn.categorize"
             && let Some(Value::String(id)) = out.get("ids").cloned()
         {
             out.insert("ids".to_owned(), Value::Array(vec![Value::String(id)]));
@@ -4976,7 +4974,7 @@ mod tests {
     }
 
     #[test]
-    fn transaction_add_defaults_account_and_date_through_savepoint() {
+    fn txn_add_defaults_account_and_date_through_savepoint() {
         let (_dir, handle) = open_test_core();
         let acc = handle
             .command(
@@ -4988,7 +4986,7 @@ mod tests {
         assert!(acc.output["id"].is_string(), "{acc:?}");
         let door = handle.assist_door();
         let calls = vec![ActCall {
-            op: "transaction.add".to_owned(),
+            op: "txn.add".to_owned(),
             slots: BTreeMap::from([
                 ("title".to_owned(), SlotValue::Text("Lunch".to_owned())),
                 ("amount".to_owned(), SlotValue::Text("450".to_owned())),
@@ -4998,7 +4996,7 @@ mod tests {
         let preview = door.dry_run_savepoint(&calls, "Asia/Kolkata").unwrap();
         assert!(
             preview.proposal.ready,
-            "transaction.add should default account_id and posted_on: {:?}",
+            "txn.add should default account_id and posted_on: {:?}",
             preview.summary_lines
         );
         assert!(
@@ -5247,7 +5245,7 @@ mod tests {
         ] {
             handle
                 .command(
-                    "transaction.add",
+                    "txn.add",
                     &serde_json::json!({
                         "account_id": acct_id,
                         "title": "Market",
@@ -5326,7 +5324,7 @@ mod tests {
             .unwrap();
         let yday_id = handle
             .command(
-                "transaction.add",
+                "txn.add",
                 &serde_json::json!({
                     "account_id": acct_id,
                     "title": "Uber",
@@ -5342,7 +5340,7 @@ mod tests {
             .to_owned();
         let older_id = handle
             .command(
-                "transaction.add",
+                "txn.add",
                 &serde_json::json!({
                     "account_id": acct_id,
                     "title": "Uber",
@@ -5363,7 +5361,7 @@ mod tests {
             &door,
             &mut SessionState::default(),
             "change uber to 400",
-            "do(transaction.edit(id=ref('Uber'), amount=400))",
+            "do(txn.edit(id=ref('Uber'), amount=400))",
             "UTC",
         );
         match ambig {
@@ -5392,7 +5390,7 @@ mod tests {
             &door,
             &mut SessionState::default(),
             "yesterday's uber was 350, not 310",
-            "do(transaction.edit(id=ref('Uber'), amount=350))",
+            "do(txn.edit(id=ref('Uber'), amount=350))",
             "UTC",
         );
         let edit_prop = match edit_out {
@@ -5428,7 +5426,7 @@ mod tests {
             &door,
             &mut SessionState::default(),
             "put the last uber under transport",
-            "do(transaction.categorize(ids=ref('Uber'), category_id=ref('Transport')))",
+            "do(txn.categorize(ids=ref('Uber'), category_id=ref('Transport')))",
             "UTC",
         );
         let cat_prop = match cat_out {
@@ -5499,7 +5497,7 @@ mod tests {
         for idx in 0..3 {
             handle
                 .command(
-                    "transaction.add",
+                    "txn.add",
                     &serde_json::json!({
                         "account_id": acct_id,
                         "title": "Small Cafe",
@@ -5512,7 +5510,7 @@ mod tests {
         }
         handle
             .command(
-                "transaction.add",
+                "txn.add",
                 &serde_json::json!({
                     "account_id": acct_id,
                     "title": "Big Store",
@@ -5554,7 +5552,7 @@ mod tests {
 
         let spent_ir = centraid_domain::chat_dialect::select_where(
             "title, sum(amount)",
-            "transaction",
+            "txn",
             "flow = 'out' GROUP BY title ORDER BY amount DESC LIMIT 1",
         );
         let spent_out = run_scripted_turn(
@@ -5805,7 +5803,7 @@ mod tests {
         ] {
             handle
                 .command(
-                    "transaction.add",
+                    "txn.add",
                     &serde_json::json!({
                         "account_id": acct_id,
                         "title": title,
@@ -5857,7 +5855,7 @@ mod tests {
 
         let since_ir = centraid_domain::chat_dialect::select_where(
             "sum(amount)",
-            "transaction",
+            "txn",
             &format!("flow = 'out' AND during('{prev_month_name}')"),
         );
         let since_out = run_scripted_turn(
@@ -5938,8 +5936,7 @@ mod tests {
             other => panic!("{other:?}"),
         }
 
-        let doc_ir =
-            centraid_domain::chat_dialect::select_where("*", "transaction", "about('Cafe Lume')");
+        let doc_ir = centraid_domain::chat_dialect::select_where("*", "txn", "about('Cafe Lume')");
         let doc_out = run_scripted_turn(
             &door,
             &mut SessionState::default(),
@@ -6548,7 +6545,7 @@ mod tests {
             .unwrap();
         let txn_id = handle
             .command(
-                "transaction.add",
+                "txn.add",
                 &serde_json::json!({
                     "account_id": acct_id,
                     "title": "BigBasket",
@@ -6567,7 +6564,7 @@ mod tests {
         let matches = door.ground_matches(prompt, &SessionState::default(), "UTC");
         let txn_idx = matches
             .iter()
-            .position(|m| m.kind == "transaction" && m.title.eq_ignore_ascii_case("BigBasket"))
+            .position(|m| m.kind == "txn" && m.title.eq_ignore_ascii_case("BigBasket"))
             .expect("grounded txn hit")
             + 1;
         let out = run_scripted_turn(
@@ -6575,7 +6572,7 @@ mod tests {
             &mut SessionState::default(),
             prompt,
             &format!(
-                "do(transaction.split(id=ref(@m{txn_idx}), splits=[{{category_id=ref('Groceries'), amount=400, flow=out}}, {{category_id=ref('Eating out'), amount=200, flow=out}}]))"
+                "do(txn.split(id=ref(@m{txn_idx}), splits=[{{category_id=ref('Groceries'), amount=400, flow=out}}, {{category_id=ref('Eating out'), amount=200, flow=out}}]))"
             ),
             "UTC",
         );
@@ -6585,7 +6582,7 @@ mod tests {
             } if p.ready => p,
             other => panic!("{other:?}"),
         };
-        assert_eq!(prop.calls[0].op, "transaction.split");
+        assert_eq!(prop.calls[0].op, "txn.split");
         let shown = door.dry_run_savepoint_detailed(&prop.calls, "UTC").unwrap();
         let row = test_row(&handle, "UTC", &shown.steps[0]);
         let date = super::super::said::Said::human_iso_date(&today.to_string()).unwrap();
@@ -7033,7 +7030,7 @@ mod tests {
             .to_owned();
         let txn_id = handle
             .command(
-                "transaction.add",
+                "txn.add",
                 &serde_json::json!({
                     "account_id": acct_id,
                     "title": "Store",
@@ -7262,7 +7259,7 @@ mod tests {
             .to_owned();
         let uber_txn_id = handle
             .command(
-                "transaction.add",
+                "txn.add",
                 &serde_json::json!({
                     "account_id": acct_id,
                     "title": "Uber",
@@ -7292,8 +7289,7 @@ mod tests {
 
         let door = handle.assist_door();
         assert_eq!(
-            door.read_scalar_time("transaction", &uber_txn_id)
-                .as_deref(),
+            door.read_scalar_time("txn", &uber_txn_id).as_deref(),
             Some(today_s.as_str())
         );
         let engine = centraid_assist::turn::TurnEngine::compiled();
@@ -7388,15 +7384,11 @@ mod tests {
         }
 
         let cat_model = MarginScriptedModel {
-            primary_ir: centraid_domain::chat_dialect::select_where(
-                "*",
-                "transaction",
-                "about('uber')",
-            ),
+            primary_ir: centraid_domain::chat_dialect::select_where("*", "txn", "about('uber')"),
             primary_prob: 0.68,
             alt_ir: Some(centraid_domain::chat_dialect::select_where(
                 "*",
-                "transaction",
+                "txn",
                 "category_id = ref('Uber')",
             )),
             alt_prob: Some(0.25),
@@ -7843,7 +7835,7 @@ mod tests {
             "lunch",
         );
         add(
-            "transaction.add",
+            "txn.add",
             serde_json::json!({
                 "account_id":account,"title":"Trip","posted_on":"2026-12-07","amount":"100","flow":"out",
                 "splits":[{"category_id":fares,"amount":"20","flow":"out"},
@@ -7853,21 +7845,21 @@ mod tests {
             "trip",
         );
         add(
-            "transaction.add",
+            "txn.add",
             serde_json::json!({
                 "account_id":account,"title":"Trip","posted_on":"2026-12-12","amount":"10","flow":"in","category_id":fares
             }),
             "refund",
         );
         add(
-            "transaction.add",
+            "txn.add",
             serde_json::json!({
                 "account_id":account,"title":"Taxi","posted_on":"2026-12-08","amount":"5","flow":"out"
             }),
             "taxi",
         );
         add(
-            "transaction.add",
+            "txn.add",
             serde_json::json!({
                 "account_id":account,"title":"Income","posted_on":"2026-12-08","amount":"500","flow":"in"
             }),
@@ -7891,7 +7883,7 @@ mod tests {
         assert_eq!(report.summary.total_minor, Some(9500));
         let door = handle.assist_door();
         let spent = ReadPlan {
-            kind: "transaction".into(),
+            kind: "txn".into(),
             filters: BTreeMap::from([
                 ("posted_on".into(), SlotValue::Text("2026-12".into())),
                 ("flow".into(), SlotValue::Enum("out".into())),
@@ -8066,7 +8058,7 @@ mod tests {
                     "category_id":category,"month":month,"currency":code,"amount":amount,"carry":true
                 }),&format!("set-{month}-{code}")).unwrap();
             }
-            handle.command("transaction.add",&serde_json::json!({
+            handle.command("txn.add",&serde_json::json!({
                 "account_id":account,"posted_on":"2026-12-01","title":"Cafe","amount":spent,"flow":"out",
                 "splits":[{"category_id":category,"amount":spent,"flow":"out"}]
             }),&format!("spent-{code}")).unwrap();
@@ -8229,7 +8221,7 @@ mod tests {
             .unwrap();
         handle
             .command(
-                "transaction.add",
+                "txn.add",
                 &serde_json::json!({
                     "account_id": acct_id,
                     "title": "Bistro",
@@ -8355,7 +8347,7 @@ mod tests {
             .unwrap();
         let txn1_id = handle
             .command(
-                "transaction.add",
+                "txn.add",
                 &serde_json::json!({
                     "account_id": acct_id,
                     "title": "Transfer out",
@@ -8371,7 +8363,7 @@ mod tests {
             .to_owned();
         let txn2_id = handle
             .command(
-                "transaction.add",
+                "txn.add",
                 &serde_json::json!({
                     "account_id": acct2_id,
                     "title": "Transfer in",
@@ -8387,7 +8379,7 @@ mod tests {
             .to_owned();
         handle
             .command(
-                "transaction.link_transfer",
+                "txn.link_transfer",
                 &serde_json::json!({ "id": txn1_id, "other_id": txn2_id }),
                 "c12-link",
             )
@@ -8704,7 +8696,7 @@ mod tests {
         let unlink_prev = door
             .dry_run_savepoint_detailed(
                 &[ActCall {
-                    op: "transaction.unlink_transfer".to_owned(),
+                    op: "txn.unlink_transfer".to_owned(),
                     slots: BTreeMap::from([("id".to_owned(), SlotValue::Text(txn1_id))]),
                 }],
                 "UTC",

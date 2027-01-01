@@ -105,7 +105,19 @@ fn app_read_plans_keep_the_note_people_and_calendar_indexes_bounded() {
     let world = World::new("app-read-plans");
     let reader = world.reader();
 
-    let checks: [(&str, &ReadDecl, &[&str], &[&str]); 14] = [
+    let checks: [(&str, &ReadDecl, &[&str], &[&str]); 15] = [
+        (
+            "people.by_id",
+            &people::BY_ID.decl,
+            &[
+                "SEARCH entity USING INDEX sqlite_autoindex_entity_2 (id=?)",
+                "SEARCH person USING INDEX sqlite_autoindex_person_1 (id=?)",
+                "edge_reverse (to_id=? AND rel=?)",
+                "SEARCH te USING INDEX sqlite_autoindex_entity_2 (id=?)",
+                "SEARCH touch USING INDEX sqlite_autoindex_activity_1 (id=?)",
+            ],
+            &["SCAN ", "USE TEMP B-TREE"],
+        ),
         (
             "people.reconnect_count",
             &people::RECONNECT_COUNT.decl,
@@ -301,7 +313,7 @@ fn contacts_use_the_members_date_for_payments_and_the_actual_instant_for_zoned_e
         json!({"title":"Cash","type":"checking","currency":"USD"}),
     );
     let txn = world.made(
-        "transaction.add",
+        "txn.add",
         json!({"title":"Eve","account_id":account,"amount": "2.00", "flow": "out","posted_on":"2026-11-12"}),
     );
     world.ok("edge.add", json!({"from":txn,"rel":"with","to":person}));
@@ -374,7 +386,7 @@ fn money_activity_filters_apply_before_the_posted_date_page() {
         .to_owned();
     for index in 0..60 {
         world.ok(
-            "transaction.add",
+            "txn.add",
             serde_json::json!({
                 "account_id": account,
                 "posted_on": format!("2026-03-{:02}", (index % 28) + 1),
@@ -384,7 +396,7 @@ fn money_activity_filters_apply_before_the_posted_date_page() {
         );
     }
     let pending_categorized = world.ok(
-        "transaction.add",
+        "txn.add",
         serde_json::json!({
             "account_id": account,
             "posted_on": "2026-01-01",
@@ -397,14 +409,14 @@ fn money_activity_filters_apply_before_the_posted_date_page() {
         .expect("transaction id")
         .to_owned();
     world.ok(
-        "transaction.split",
+        "txn.split",
         serde_json::json!({
             "id": pending_categorized,
             "splits": [{ "category_id": category, "amount": "3.00", "flow": "out"}],
         }),
     );
     let pending_uncategorized = world.ok(
-        "transaction.add",
+        "txn.add",
         serde_json::json!({
             "account_id": account,
             "posted_on": "2025-12-31",
@@ -1426,7 +1438,7 @@ fn money_match_hands_and_candidates_are_paged_without_dropping_dense_matches() {
         serde_json::json!({ "title": "Everyday", "type": "checking", "currency": "USD" }),
     );
     let hand = world.made(
-        "transaction.add",
+        "txn.add",
         serde_json::json!({
             "account_id": account,
             "posted_on": "2026-03-02",
@@ -1504,7 +1516,7 @@ fn money_match_hands_and_candidates_are_paged_without_dropping_dense_matches() {
 
     let dismissed = candidates[0].clone();
     world.ok(
-        "transaction.dismiss_match",
+        "txn.dismiss_match",
         serde_json::json!({ "hand_id": hand, "statement_id": dismissed }),
     );
     let candidates = reader
@@ -1947,7 +1959,7 @@ fn money_window_aggregates_are_posted_only_and_separate_by_currency() {
         (&usd, -900, "pending"),
     ] {
         world.ok(
-            "transaction.add",
+            "txn.add",
             serde_json::json!({
                 "account_id": account, "posted_on": "2026-03-10", "amount": centraid_vault::commands::money::magnitude(amount, "USD"), "flow": centraid_vault::commands::money::flow(amount),
                 "title": "Groceries", "status": status, "category_id": category
@@ -1955,7 +1967,7 @@ fn money_window_aggregates_are_posted_only_and_separate_by_currency() {
         );
     }
     world.ok(
-        "transaction.add",
+        "txn.add",
         serde_json::json!({
             "account_id": usd, "posted_on": "2026-03-11", "amount": "0.75", "flow": "out",
             "title": "Uncategorized", "status": "posted"
@@ -2054,7 +2066,7 @@ fn currency_catalogue_pages_every_live_account_currency_once() {
     }
     for (account, currency) in &accounts {
         world.ok(
-            "transaction.add",
+            "txn.add",
             serde_json::json!({
                 "account_id": account, "posted_on": "2026-03-10",
                 "amount": centraid_vault::commands::money::decimal(25, currency), "flow": "out",
@@ -2295,7 +2307,7 @@ fn txn_category_groups_same_category_splits_and_pages_unique_transactions() {
         serde_json::json!({"title": "Food Cursor Fixture"}),
     );
     let first = world.made(
-        "transaction.add",
+        "txn.add",
         serde_json::json!({
             "account_id": account, "posted_on": "2026-03-09", "amount": "0.05", "flow": "out",
             "title": "Split receipt", "splits": [
@@ -2307,7 +2319,7 @@ fn txn_category_groups_same_category_splits_and_pages_unique_transactions() {
     let mut ids = BTreeSet::from([first.clone()]);
     for n in 0..50 {
         ids.insert(world.made(
-            "transaction.add",
+            "txn.add",
             serde_json::json!({
                 "account_id": account, "posted_on": "2026-03-10", "amount": "0.01", "flow": "out",
                 "title": format!("Transaction {n}"), "category_id": category

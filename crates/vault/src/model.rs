@@ -68,7 +68,6 @@ impl KindSpec {
     pub const fn host_table(&self) -> &'static str {
         match self.group {
             KindGroup::Own if matches!(self.kind, Kind::Workout | Kind::Touch) => "activity",
-            KindGroup::Own if matches!(self.kind, Kind::Transaction) => "txn",
             KindGroup::Own => self.name,
             KindGroup::Concept | KindGroup::Container => "grouping",
         }
@@ -237,7 +236,10 @@ impl Kind {
     /// A short noun for a sentence about the kind ("a workout kind").
     #[must_use]
     pub fn noun(self) -> String {
-        self.as_str().replace('_', " ")
+        match self {
+            Self::Txn => "transaction".into(),
+            _ => self.as_str().replace('_', " "),
+        }
     }
 }
 
@@ -307,13 +309,12 @@ mod tests {
 
     #[test]
     fn every_kind_round_trips_and_has_one_host() {
-        assert_eq!(Kind::parse("txn"), None);
-        assert_eq!(Kind::parse("transaction"), Some(Kind::Transaction));
+        assert_eq!(Kind::parse("transaction"), None);
+        assert_eq!(Kind::parse("txn"), Some(Kind::Txn));
         for kind in Kind::ALL {
             assert_eq!(Kind::parse(kind.as_str()), Some(kind));
             assert!(!(kind.is_concept() && kind.is_container()));
             let expected = match kind {
-                Kind::Transaction => "txn",
                 Kind::Workout | Kind::Touch => "activity",
                 _ if kind.is_concept() || kind.is_container() => "grouping",
                 _ => kind.as_str(),

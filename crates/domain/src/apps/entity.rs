@@ -284,7 +284,7 @@ pub const HAS_OWN_ITEM: Read<bool> = read(
 /// Kinds shown by Home, setup, People or the replacement warning.
 macro_rules! displayed_kinds {
     () => {
-        "('person','event','task','photo','transaction','account','document','workout','reading','touch','note','locker_item')"
+        "('person','event','task','photo','txn','account','document','workout','reading','touch','note','locker_item')"
     };
 }
 

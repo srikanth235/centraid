@@ -280,7 +280,7 @@ fn changing_one_occurrence_updates_its_posting_and_missing_hints_recover_after_r
     let main = rusqlite::Connection::open(&path).expect("main database");
     main.pragma_update(None, "wal_autocheckpoint", 0)
         .expect("vault owns its checkpoints");
-    main.execute_batch("BEGIN IMMEDIATE").expect("transaction");
+    main.execute_batch("BEGIN IMMEDIATE").expect("txn");
     main.execute("UPDATE occurrence SET description='thyme' WHERE series_id=?1 AND original_start='2026-01-11'", [bytes]).expect("committed edit");
     main.execute(
         "INSERT INTO search_owed(n) SELECT n FROM entity WHERE id=?1",

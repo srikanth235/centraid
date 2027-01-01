@@ -96,7 +96,7 @@ pub fn of(kind: &str) -> Option<&'static Read<Moment>> {
     match kind {
         "task" => Some(&TASKS),
         "event" => Some(&EVENTS),
-        "transaction" => Some(&PAYMENTS),
+        "txn" => Some(&PAYMENTS),
         "photo" => Some(&PHOTOS),
         "workout" => Some(&WORKOUTS),
         _ => None,

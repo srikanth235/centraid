@@ -33,7 +33,7 @@ fn the_command_list_is_the_registry() {
 
 /// The groups a command is named under besides an entity kind: the shared verbs' own, the tables
 /// a command writes with no kind of their own, and the followed stores.
-const GROUPS: [&str; 22] = [
+const GROUPS: [&str; 21] = [
     "alert",
     "blob",
     "budget",
@@ -53,7 +53,6 @@ const GROUPS: [&str; 22] = [
     "reminder",
     "rule",
     "tag",
-    "transaction",
     "vault",
     "water",
 ];

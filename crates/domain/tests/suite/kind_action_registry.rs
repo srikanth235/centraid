@@ -772,7 +772,7 @@ fn write_arguments_match_the_command_types_item_shapes_and_limits() {
         let props = &schema["properties"];
         if action.decl.target == Target::Set {
             let ids = &props["ids"];
-            let limit = if op == "transaction.categorize" {
+            let limit = if op == "txn.categorize" {
                 assert_eq!(props["expected_unfiled"]["maxProperties"], CATEGORIZE_MAX);
                 assert_eq!(
                     chat::write_field(op, "ids").unwrap().ty,
@@ -837,7 +837,7 @@ fn write_arguments_match_the_command_types_item_shapes_and_limits() {
                 }
                 (Ty::List, SemanticType::Splits(max)) => {
                     assert_eq!(max, 50);
-                    assert_eq!((op, key), ("transaction.split", "splits"));
+                    assert_eq!((op, key), ("txn.split", "splits"));
                     assert_eq!(prop["maxItems"], max);
                     assert_eq!(item["type"], "object");
                     assert_eq!(item["additionalProperties"], false);
@@ -850,7 +850,7 @@ fn write_arguments_match_the_command_types_item_shapes_and_limits() {
                     assert_eq!(ty_of(&part["memo"], false), Ty::NullableText);
                 }
                 (Ty::List, SemanticType::SetRef) => {
-                    assert_eq!((op, key), ("transaction.categorize", "ids"))
+                    assert_eq!((op, key), ("txn.categorize", "ids"))
                 }
                 (Ty::OneOf(words) | Ty::NullableOneOf(words), SemanticType::Enum(values)) => {
                     assert_eq!(values, words, "{op}.{key}")
@@ -1081,10 +1081,10 @@ fn what_chat_says_names_one_action_and_each_action_one_verb() {
 }
 
 #[test]
-fn transaction_edit_exposes_only_its_editable_fields_to_chat() {
+fn txn_edit_exposes_only_its_editable_fields_to_chat() {
     let action = ACTIONS
         .iter()
-        .find(|action| action.name() == "transaction.edit")
+        .find(|action| action.name() == "txn.edit")
         .expect("transaction edit is registered");
     let fields = chat::write_fields(action.command);
     let names: BTreeSet<_> = fields.iter().map(|f| f.name).collect();
@@ -1138,7 +1138,7 @@ fn the_confirm_classes_and_the_chat_surfaces_are_the_catalogues_rules() {
             "note.import",
             "person.import_vcf",
             "person.import_csv",
-            "transaction.import",
+            "txn.import",
             "event.add/ics",
             "event.import_ics",
             "health.import",
@@ -1149,8 +1149,8 @@ fn the_confirm_classes_and_the_chat_surfaces_are_the_catalogues_rules() {
     assert_eq!(
         handoff(Handoff::OwnerCheck),
         named(&[
-            "transaction.export_csv",
-            "transaction.export_json",
+            "txn.export_csv",
+            "txn.export_json",
             "vault.export_all",
             "event.export_ics",
             "task.export_ics",
@@ -1206,7 +1206,7 @@ fn the_confirm_classes_and_the_chat_surfaces_are_the_catalogues_rules() {
             "flag.clear/archived",
             "tag.add",
             "tag.remove",
-            "transaction.categorize",
+            "txn.categorize",
         ])
     );
 }
@@ -1443,7 +1443,7 @@ fn a_currency_change_is_its_own_inverse_and_an_earlier_version_rescales_too() {
         json!({ "title": "Everyday", "type": "checking", "currency": "USD", "opening": "123.00", "opening_on": "2026-01-01" }),
     );
     world.made(
-        "transaction.add",
+        "txn.add",
         json!({ "account_id": account, "posted_on": "2026-01-02", "amount": "12.00", "flow": "out", "title": "Tea" }),
     );
     let figure = || -> (String, i64, i64) {

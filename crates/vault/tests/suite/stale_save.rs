@@ -189,14 +189,14 @@ fn app_editor_saves_refuse_stale_revisions_for_documents_accounts_and_filed_line
         .expect("card account")
         .to_owned();
     let line = w.ok(
-        "transaction.add",
+        "txn.add",
         json!({ "account_id": &cash, "posted_on": "2026-03-05", "amount": "12.00", "flow": "out", "title": "Ticket" }),
     )["id"]
         .as_str()
         .expect("transaction id")
         .to_owned();
     w.the_four_facts(
-        "transaction.edit",
+        "txn.edit",
         &line,
         |rev, title| {
             let account_id = if title == "elsewhere" || title == "again" {

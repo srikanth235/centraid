@@ -79,7 +79,7 @@ const CHOICES: [Choice; 8] = [
         takes_words: true,
     },
     Choice {
-        id: "transaction",
+        id: "txn",
         label: words::add_transaction,
         icon: "Coin",
         hue: "money",

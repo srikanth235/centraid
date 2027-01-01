@@ -1,4 +1,4 @@
-//! RFC 4180 TEXT, shared by every command that answers a spreadsheet file (`transaction.export_csv`,
+//! RFC 4180 TEXT, shared by every command that answers a spreadsheet file (`txn.export_csv`,
 //! `health.export_csv`): a field holding a comma, a quote or a line break is quoted with the
 //! quote doubled, and every record ends in CRLF.
 

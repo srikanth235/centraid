@@ -110,7 +110,7 @@ fn owner_targets_match_the_vault_and_non_owning_links_keep_their_roles() {
     );
     assert_eq!(targets("goal.add", "parent_id"), ["account"]);
     assert_eq!(targets("event.add", "parent_id"), ["calendar"]);
-    assert_eq!(targets("transaction.split", "category_id"), ["category"]);
+    assert_eq!(targets("txn.split", "category_id"), ["category"]);
     assert_eq!(targets("task", "list_id"), ["task_list"]);
     assert_eq!(targets("person", "list_id"), ["list"]);
     assert_eq!(slot_prompt("note", "parent_id"), "Which notebook?");
@@ -119,7 +119,7 @@ fn owner_targets_match_the_vault_and_non_owning_links_keep_their_roles() {
         ("task.add", "section_id", ReferenceRole::Section),
         ("person", "list_id", ReferenceRole::Edge),
         ("touch.add", "people", ReferenceRole::Members),
-        ("transaction.add", "account_id", ReferenceRole::ForeignKey),
+        ("txn.add", "account_id", ReferenceRole::ForeignKey),
     ] {
         assert_eq!(reference(op, field).unwrap().role, role);
     }
@@ -477,15 +477,15 @@ fn every_write_input_has_exactly_one_source_and_only_arguments_are_public() {
         asked,
         BTreeSet::from([
             ("person.add_note", "title"),
-            ("transaction.add", "title"),
+            ("txn.add", "title"),
             ("rule.add", "category_id"),
         ])
     );
     assert_eq!(
         defaulted,
         BTreeSet::from([
-            ("transaction.add", "account_id"),
-            ("transaction.add", "posted_on"),
+            ("txn.add", "account_id"),
+            ("txn.add", "posted_on"),
             ("checkpoint.add", "day"),
             ("measurement.clear", "day"),
         ])
@@ -630,7 +630,7 @@ fn restricted_commands_and_private_fields_never_become_planner_arguments() {
                             "form" | "prefix" | "suffix" | "middle" | "list_id"
                         )
                         | ("rule.add" | "rule.edit", "scope" | "min" | "max")
-                        | ("transaction.add" | "transaction.edit", "status" | "splits")
+                        | ("txn.add" | "txn.edit", "status" | "splits")
                         | (
                             "measurement.add" | "measurement.clear",
                             "person_id" | "value2" | "context" | "sleep_on"
@@ -646,7 +646,7 @@ fn restricted_commands_and_private_fields_never_become_planner_arguments() {
     assert_eq!(
         open,
         BTreeSet::from([
-            "transaction.link_transfer",
+            "txn.link_transfer",
             "place.add",
             "place.edit",
             "person.add_date",
@@ -690,13 +690,7 @@ fn write_choices_over_text_properties_are_backed_by_vault_vocabulary() {
                     assert_eq!(
                         options,
                         [
-                            "task",
-                            "note",
-                            "document",
-                            "photo",
-                            "person",
-                            "transaction",
-                            "account"
+                            "task", "note", "document", "photo", "person", "txn", "account"
                         ]
                     );
                     assert!(options.iter().all(|kind| Kind::parse(kind).is_some()));

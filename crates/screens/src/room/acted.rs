@@ -216,11 +216,11 @@ pub(super) fn sentence(
         ("document.set_signature", _) if input["sealed"].is_null() => pdf::signature_gone(EN),
         ("document.set_signature", _) => pdf::signature_kept(EN),
         (_, "restore_version") => crate::strings::shared::version_restored(EN),
-        ("transaction.respond_repeat", _) if text(input, "decision").as_deref() == Some("skip") => {
+        ("txn.respond_repeat", _) if text(input, "decision").as_deref() == Some("skip") => {
             crate::strings::money::repeat_skipped(EN)
         }
-        ("transaction.respond_repeat", _) => crate::strings::money::due_added(EN),
-        ("transaction.stop_repeat", _) => crate::strings::money::repeat_stopped(EN),
+        ("txn.respond_repeat", _) => crate::strings::money::due_added(EN),
+        ("txn.stop_repeat", _) => crate::strings::money::repeat_stopped(EN),
         (_, "unlink_transfer") => crate::strings::money::transfer_unlinked(EN),
         (_, "trash") => words::acted_trashed(EN),
         (_, "purge" | "delete") => words::acted_deleted(EN),

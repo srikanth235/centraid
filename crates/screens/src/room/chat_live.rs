@@ -2795,11 +2795,11 @@ mod tests {
         wire::AssistPending {
             pending_id: "p1".to_owned(),
             ready: false,
-            op: "transaction.add".to_owned(),
+            op: "txn.add".to_owned(),
             editor_route: "@screen.money/txn/new".to_owned(),
             steps: vec![wire::AssistPendingStep {
                 verb: "add".to_owned(),
-                kind: "transaction".to_owned(),
+                kind: "txn".to_owned(),
                 title: "Coffee".to_owned(),
                 ..Default::default()
             }],

@@ -418,7 +418,7 @@ pub const ON_DAY: Read<Near> = read(
                          WHERE sg.event_id = hit AND sg.person_id IN (:p1, :p2, :p3) LIMIT 1), \
                       (SELECT sm.target_id FROM mention_match sm INDEXED BY match_by_target \
                          WHERE sm.target_id IN (:p1, :p2, :p3) AND sm.source_id = hit LIMIT 1))",
-            "'event', 'photo', 'transaction', 'workout', 'touch', 'note', 'task'",
+            "'event', 'photo', 'txn', 'workout', 'touch', 'note', 'task'",
             "201",
             on_day!(
                 "txn o INDEXED BY txn_by_day",
@@ -664,7 +664,7 @@ pub const UNDATED_SHARING: Read<Near> = sharing!(
 /// own shows.
 pub const SHARING: Read<Near> = sharing!(
     "connected.sharing",
-    "'event', 'photo', 'transaction', 'workout', 'touch', 'note', 'document', 'task'",
+    "'event', 'photo', 'txn', 'workout', 'touch', 'note', 'document', 'task'",
     &[
         "edge",
         "event",

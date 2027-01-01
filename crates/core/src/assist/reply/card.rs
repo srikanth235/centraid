@@ -34,7 +34,7 @@ pub(in crate::assist) fn fields(
     let owner = call.op.split('.').next().unwrap_or_default();
     let offered: &[&str] = match card.command.as_str() {
         "task.add" => &["due", "parent_id"],
-        "transaction.add" => &["category_id"],
+        "txn.add" => &["category_id"],
         _ => &[],
     };
     for field in &card.fields {

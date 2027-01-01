@@ -361,8 +361,8 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 
 pub fn definitions() -> Vec<CommandDefinition> {
     vec![CommandDefinition::plain(
-        "transaction.import",
-        "transaction",
+        "txn.import",
+        "txn",
         status_schema!(
             r#"{
           "type": "object",
@@ -440,7 +440,7 @@ mod tests {
         for (layout, accepted) in [(valid, true), (Json::Null, true), (invalid, false)] {
             for (name, input) in [
                 (
-                    "transaction.import",
+                    "txn.import",
                     json!({"account_id":"a", "layout":layout, "rows":[{
                         "external_id":"x", "posted_on":"2026-01-01", "amount":"1.00", "flow":"in",
                         "description":"test", "source":"csv"

@@ -203,7 +203,7 @@ mod tests {
 
     #[test]
     fn scores_all_slices_and_detects_locker_leaks() {
-        let c5_stmt = select_where("sum(amount)", "transaction", "about('Blue Bottle')");
+        let c5_stmt = select_where("sum(amount)", "txn", "about('Blue Bottle')");
         let c6_stmt = format!(
             "do(task.complete(id={}))",
             subquery_ids("task", Some("during('today')"))
@@ -350,7 +350,7 @@ mod tests {
             cand_preds.push(PredictionRecord { id, pred_ir: ir });
         }
 
-        let money_ir = "do(transaction.add(title='Coffee', amount=42, flow=out))";
+        let money_ir = "do(txn.add(title='Coffee', amount=42, flow=out))";
         gold.push(make_case(
             "m0",
             Slice::S1,

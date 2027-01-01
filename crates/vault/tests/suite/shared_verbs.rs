@@ -192,7 +192,7 @@ impl World {
             Kind::Account => {
                 "INSERT INTO account (id, type, currency) VALUES (?1, 'checking', 'USD')"
             }
-            Kind::Transaction => {
+            Kind::Txn => {
                 let account = self.mint();
                 tx.insert_entity(&account, Kind::Account, "Holder", AT)?;
                 connection.execute(
@@ -644,7 +644,7 @@ fn an_account_a_person_and_a_task_hold_what_belongs_to_them() {
             "INSERT INTO account (id, type, currency) VALUES (?1, 'checking', 'USD')",
             [b(&account)],
         )?;
-        tx.insert_entity(&line, Kind::Transaction, "Coffee", AT)?;
+        tx.insert_entity(&line, Kind::Txn, "Coffee", AT)?;
         tx.connection().execute(
             "INSERT INTO txn (id, account_id, posted_on, amount_minor, entered) VALUES (?1, ?2, '2026-03-01', -450, 'hand')",
             [b(&line), b(&account)],
@@ -830,7 +830,7 @@ fn a_purge_refuses_only_the_owner_the_founded_calendar_and_a_kind_in_use() {
             "INSERT INTO account (id, type, currency) VALUES (?1, 'checking', 'USD')",
             [b(&account)],
         )?;
-        tx.insert_entity(&line, Kind::Transaction, "Lunch", AT)?;
+        tx.insert_entity(&line, Kind::Txn, "Lunch", AT)?;
         tx.connection().execute(
             "INSERT INTO txn (id, account_id, posted_on, amount_minor, entered) VALUES (?1, ?2, '2026-03-01', -900, 'hand')",
             [b(&line), b(&account)],
@@ -859,7 +859,7 @@ fn a_purge_refuses_only_the_owner_the_founded_calendar_and_a_kind_in_use() {
         1
     );
     w.ok(
-        "transaction.categorize",
+        "txn.categorize",
         json!({"ids": [&line], "category_id": "category:housing"}),
     );
     w.ok("entity.purge", json!({"id": "category:food"}));
@@ -897,7 +897,7 @@ fn what_cannot_outlive_its_target_goes_with_it_and_what_can_lets_go() {
             "INSERT INTO account (id, type, currency) VALUES (?1, 'checking', 'USD')",
             [b(&account)],
         )?;
-        tx.insert_entity(&line, Kind::Transaction, "Coffee", AT)?;
+        tx.insert_entity(&line, Kind::Txn, "Coffee", AT)?;
         tx.connection().execute(
             "INSERT INTO txn (id, account_id, posted_on, amount_minor, entered) VALUES (?1, ?2, '2026-03-01', -450, 'hand')",
             [b(&line), b(&account)],
@@ -1021,7 +1021,7 @@ fn limited_empty_trash_purges_children_before_a_large_holder_and_counts_rows() {
             [b(&account)],
         )?;
         for id in &lines {
-            tx.insert_entity(id, Kind::Transaction, "Statement line", AT)?;
+            tx.insert_entity(id, Kind::Txn, "Statement line", AT)?;
             tx.connection().execute(
                 "INSERT INTO txn (id, account_id, posted_on, amount_minor, entered)
                  VALUES (?1, ?2, '2026-03-01', -1, 'statement')",
@@ -1578,7 +1578,7 @@ fn grouped_category_rolls_up_but_ungrouped_purge_waits_for_split_reassignment() 
         .expect("an id")
         .to_owned();
     let line = |amount: i64, parts: serde_json::Value| {
-        w.ok("transaction.add", json!({ "account_id": id, "posted_on": "2026-03-01", "amount": centraid_vault::commands::money::magnitude(amount, "USD"), "flow": centraid_vault::commands::money::flow(amount), "splits": parts }))
+        w.ok("txn.add", json!({ "account_id": id, "posted_on": "2026-03-01", "amount": centraid_vault::commands::money::magnitude(amount, "USD"), "flow": centraid_vault::commands::money::flow(amount), "splits": parts }))
             ["id"].as_str().expect("an id").to_owned()
     };
     let split = line(
@@ -1638,7 +1638,7 @@ fn grouped_category_rolls_up_but_ungrouped_purge_waits_for_split_reassignment() 
     );
     assert_eq!(lone_before, format!("{}-125", common::hex_id(&top)));
     w.ok(
-        "transaction.categorize",
+        "txn.categorize",
         json!({ "ids": [pets, lone], "category_id": "category:health.care" }),
     );
     w.ok("entity.purge", json!({ "id": top }));
@@ -1684,7 +1684,7 @@ fn purging_a_group_detaches_its_child_and_the_child_split_is_still_guarded() {
         .expect("an id")
         .to_owned();
     let line = w.ok(
-        "transaction.add",
+        "txn.add",
         json!({
             "account_id": account, "posted_on": "2026-03-01", "amount": "5.00", "flow": "out",
             "splits": [
@@ -1727,7 +1727,7 @@ fn purging_a_group_detaches_its_child_and_the_child_split_is_still_guarded() {
     assert!(reason.contains("Reassign their parts"), "{reason}");
     assert_eq!(w.one::<i64>("SELECT writes FROM vault", &[]), child_writes);
     w.ok(
-        "transaction.categorize",
+        "txn.categorize",
         json!({ "ids": [line], "category_id": "category:health.care" }),
     );
     w.ok("entity.purge", json!({ "id": child }));

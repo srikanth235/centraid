@@ -29,7 +29,7 @@ const APPS: [(&str, &str); 8] = [
     ("reminders", "task"),
     ("notes", "note"),
     ("people", "person"),
-    ("money", "transaction"),
+    ("money", "txn"),
     ("health", "workout"),
 ];
 
@@ -408,7 +408,7 @@ mod tests {
                             "ends": "2026-11-26T10:30", "timing": "floating" }),
                 ),
                 (
-                    "transaction.add",
+                    "txn.add",
                     json!({ "account_id": account, "posted_on": "2026-11-24",
                             "amount": centraid_vault::commands::money::magnitude(-100 - i64::try_from(round).unwrap(), "USD"), "flow": centraid_vault::commands::money::flow(-100 - i64::try_from(round).unwrap()), "title": format!("Shop {round}") }),
                 ),

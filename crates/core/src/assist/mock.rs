@@ -35,10 +35,10 @@ const COMMANDS: &[(&str, &str, &str, &str)] = &[
     (
         "eating out",
         "sum(amount)",
-        "transaction",
+        "txn",
         "flow = 'out' AND category_id = ref('eating out')",
     ),
-    ("spend", "sum(amount)", "transaction", "flow = 'out'"),
+    ("spend", "sum(amount)", "txn", "flow = 'out'"),
     ("photos", "*", "photo", ""),
     ("ravi", "*", "person", "about('Ravi')"),
     ("lunch", "*", "event", "about('Lunch with Ana')"),

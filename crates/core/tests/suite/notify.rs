@@ -770,7 +770,7 @@ fn a_payment_that_asks_sounds_on_its_day_until_it_is_answered_and_can_be_snoozed
     };
     for (id, mode, title) in [(&repeat, "ask", "Rent"), (&added, "auto", "Gym")] {
         world.run(
-            "transaction.add_repeat",
+            "txn.add_repeat",
             json!({"id": id, "account_id": account, "term": term(mode, title)}),
         );
     }
@@ -837,7 +837,7 @@ fn a_payment_that_asks_sounds_on_its_day_until_it_is_answered_and_can_be_snoozed
     assert_eq!(snoozed.all[0].fire_at_ms, rang + HOUR);
 
     let answer = |day: &str, rev: i64| json!({"id": repeat, "expected_rev": rev, "day": day, "decision": "skip"});
-    world.run("transaction.respond_repeat", answer("2026-11-27", 1));
+    world.run("txn.respond_repeat", answer("2026-11-27", 1));
     let answered = world.set(&scheduler, rang);
     assert_eq!(answered.all[0].reminder_id, "2026-12-27");
     assert!(answered.live_ids.is_empty());

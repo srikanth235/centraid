@@ -2664,10 +2664,10 @@ pub fn generate_split(
                 let tx = w.entities.unique_txn_ids[rng.gen_range(w.entities.unique_txn_ids.len())]
                     .clone();
                 let t = tx.title.clone();
-                ("transaction", tx, t)
+                ("txn", tx, t)
             }
         };
-        let surface = if kind == "transaction" {
+        let surface = if kind == "txn" {
             raw_title
         } else {
             partial_ref(&raw_title, &mut rng, is_train)
@@ -4398,7 +4398,7 @@ pub fn generate_split(
                 ("documents", "document"),
                 ("photos", "photo"),
                 ("people", "person"),
-                ("payments", "transaction"),
+                ("payments", "txn"),
                 ("accounts", "account"),
             ],
             &mut rng,
@@ -4782,7 +4782,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "transaction.add",
+                op: "txn.add",
                 args,
             },
             "txn_add_spend",
@@ -4831,7 +4831,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "transaction.add",
+                op: "txn.add",
                 args,
             },
             "txn_add_income",
@@ -4899,7 +4899,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "transaction.add",
+                op: "txn.add",
                 args,
             },
             "txn_add_with_account",
@@ -4922,18 +4922,18 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "transaction.edit",
+                op: "txn.edit",
                 args: vec![
                     ArgSpec::EntityRef {
                         field: "id",
-                        kind: "transaction",
+                        kind: "txn",
                         item: tx.clone(),
                         fallback_name: Some(tx.title),
                     },
                     ArgSpec::Raw("memo", sq(memo)),
                 ],
             },
-            "transaction.edit",
+            "txn.edit",
         );
     }
 
@@ -4964,18 +4964,18 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "transaction.edit",
+                op: "txn.edit",
                 args: vec![
                     ArgSpec::EntityRef {
                         field: "id",
-                        kind: "transaction",
+                        kind: "txn",
                         item: tx.clone(),
                         fallback_name: Some(tx.title),
                     },
                     ArgSpec::Raw("amount", clean_amt),
                 ],
             },
-            "transaction.edit",
+            "txn.edit",
         );
     }
 
@@ -4995,18 +4995,18 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "transaction.categorize",
+                op: "txn.categorize",
                 args: vec![
                     ArgSpec::EntityRef {
                         field: "ids",
-                        kind: "transaction",
+                        kind: "txn",
                         item: tx.clone(),
                         fallback_name: Some(tx.title),
                     },
                     ArgSpec::Raw("category_id", format!("ref({})", sq(cat_ir))),
                 ],
             },
-            "transaction.categorize",
+            "txn.categorize",
         );
     }
 
@@ -5030,23 +5030,23 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "transaction.link_transfer",
+                op: "txn.link_transfer",
                 args: vec![
                     ArgSpec::EntityRef {
                         field: "id",
-                        kind: "transaction",
+                        kind: "txn",
                         item: tx1.clone(),
                         fallback_name: Some(tx1.title),
                     },
                     ArgSpec::EntityRef {
                         field: "other_id",
-                        kind: "transaction",
+                        kind: "txn",
                         item: tx2.clone(),
                         fallback_name: Some(tx2.title),
                     },
                 ],
             },
-            "transaction.link_transfer",
+            "txn.link_transfer",
         );
     }
 
@@ -5077,18 +5077,18 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "transaction.split",
+                op: "txn.split",
                 args: vec![
                     ArgSpec::EntityRef {
                         field: "id",
-                        kind: "transaction",
+                        kind: "txn",
                         item: sp.item.clone(),
                         fallback_name: Some(sp.item.title),
                     },
                     ArgSpec::Raw("splits", splits),
                 ],
             },
-            "transaction.split",
+            "txn.split",
         );
     }
 
@@ -5540,7 +5540,7 @@ pub fn generate_split(
             text,
             TargetSpec::MultiDo(vec![
                 StepSpec {
-                    op: "transaction.add",
+                    op: "txn.add",
                     args: vec![
                         ArgSpec::Raw("title", sq(shop)),
                         ArgSpec::Raw("amount", clean_amt),
@@ -5577,7 +5577,7 @@ pub fn generate_split(
             Slice::S3,
             wi,
             text,
-            TargetSpec::Fixed(select_where("sum(amount)", "transaction", &filter)),
+            TargetSpec::Fixed(select_where("sum(amount)", "txn", &filter)),
             "read_txn_sum_month",
         );
     }
@@ -5600,7 +5600,7 @@ pub fn generate_split(
             Slice::S3,
             wi,
             text,
-            TargetSpec::Fixed(select_where("*", "transaction", &filter)),
+            TargetSpec::Fixed(select_where("*", "txn", &filter)),
             "read_txn_list_month",
         );
     }
@@ -5620,7 +5620,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "sum(amount)",
-                "transaction",
+                "txn",
                 &format!("flow = 'out' AND during('{m_canon}')"),
             )),
             "read_txn_sum_all_month",
@@ -5652,7 +5652,7 @@ pub fn generate_split(
             Slice::S3,
             wi,
             text,
-            TargetSpec::Fixed(select_where("*", "transaction", &filter)),
+            TargetSpec::Fixed(select_where("*", "txn", &filter)),
             "read_txn_or_cats",
         );
     }
@@ -5677,7 +5677,7 @@ pub fn generate_split(
             Slice::S2,
             wi,
             text,
-            TargetSpec::Fixed(select_where("sum(amount)", "transaction", &filter)),
+            TargetSpec::Fixed(select_where("sum(amount)", "txn", &filter)),
             "read_txn_last_n_months",
         );
     }
@@ -5702,7 +5702,7 @@ pub fn generate_split(
             Slice::S2,
             wi,
             text,
-            TargetSpec::Fixed(select_where("sum(amount)", "transaction", &filter)),
+            TargetSpec::Fixed(select_where("sum(amount)", "txn", &filter)),
             "read_txn_since_month",
         );
     }
@@ -5728,7 +5728,7 @@ pub fn generate_split(
             Slice::S1,
             wi,
             text,
-            TargetSpec::Fixed(select_where("*", "transaction", &filter)),
+            TargetSpec::Fixed(select_where("*", "txn", &filter)),
             "read_txn_account_list",
         );
     }
@@ -5754,7 +5754,7 @@ pub fn generate_split(
             Slice::S3,
             wi,
             text,
-            TargetSpec::Fixed(select_where("sum(amount)", "transaction", &filter)),
+            TargetSpec::Fixed(select_where("sum(amount)", "txn", &filter)),
             "read_txn_account_sum",
         );
     }
@@ -5783,11 +5783,7 @@ pub fn generate_split(
             Slice::S3,
             wi,
             text,
-            TargetSpec::Fixed(select_where(
-                "*",
-                "transaction",
-                &format!("about({})", sq(shop)),
-            )),
+            TargetSpec::Fixed(select_where("*", "txn", &format!("about({})", sq(shop)))),
             "read_txn_shop_list",
         );
     }
@@ -5823,7 +5819,7 @@ pub fn generate_split(
             Slice::S3,
             wi,
             text,
-            TargetSpec::Fixed(select_where("sum(amount)", "transaction", &filter)),
+            TargetSpec::Fixed(select_where("sum(amount)", "txn", &filter)),
             "read_txn_shop_sum",
         );
     }
@@ -5850,7 +5846,7 @@ pub fn generate_split(
                 Slice::S3,
                 wi,
                 text,
-                TargetSpec::Fixed(select_where("*", "transaction", &filter)),
+                TargetSpec::Fixed(select_where("*", "txn", &filter)),
                 fam,
             );
         }
@@ -5871,7 +5867,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "*",
-                "transaction",
+                "txn",
                 &format!("flow = 'out' AND during('{m_canon}') ORDER BY amount DESC LIMIT 1"),
             )),
             "read_txn_biggest_overall",
@@ -5898,7 +5894,7 @@ pub fn generate_split(
                 Slice::S3,
                 wi,
                 text,
-                TargetSpec::Fixed(select_where(agg, "transaction", &filter)),
+                TargetSpec::Fixed(select_where(agg, "txn", &filter)),
                 fam,
             );
         }
@@ -5913,7 +5909,7 @@ pub fn generate_split(
             Slice::S3,
             wi,
             text,
-            TargetSpec::Fixed(select_where("*", "transaction", "category_id IS NULL")),
+            TargetSpec::Fixed(select_where("*", "txn", "category_id IS NULL")),
             true,
             "read_txn_uncat",
         );
@@ -8320,7 +8316,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "avg(amount)",
-                "transaction",
+                "txn",
                 &format!(
                     "flow = 'out' AND about({}) AND during('{m_canon}')",
                     sq(cat_ir)
@@ -8346,7 +8342,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "*",
-                "transaction",
+                "txn",
                 &format!(
                     "flow = 'out' AND NOT about({}) AND during('{m_canon}') ORDER BY amount DESC LIMIT 1",
                     sq(cat_ir)
@@ -8371,7 +8367,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "category_id, sum(amount)",
-                "transaction",
+                "txn",
                 &format!("flow = 'out' AND during('{m_canon}') GROUP BY category_id"),
             )),
             "read_txn_group_category",
@@ -8415,11 +8411,7 @@ pub fn generate_split(
             Slice::S2,
             wi,
             text,
-            TargetSpec::Fixed(select_where(
-                "*",
-                "transaction",
-                &format!("during('{when_ir}')"),
-            )),
+            TargetSpec::Fixed(select_where("*", "txn", &format!("during('{when_ir}')"))),
             "read_txn_list_when",
         );
     }
@@ -8444,7 +8436,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(format!(
                 "{} ORDER BY posted_on DESC LIMIT {lim}",
-                select_cols("*", "transaction")
+                select_cols("*", "txn")
             )),
             true,
             "read_txn_latest",
@@ -8454,7 +8446,7 @@ pub fn generate_split(
     for (fam, table, cnt_tr, cnt_ev) in [
         ("read_unfiltered_people", "person", 80, 7),
         ("read_unfiltered_events", "event", 60, 6),
-        ("read_unfiltered_transactions", "transaction", 55, 5),
+        ("read_unfiltered_txns", "txn", 55, 5),
         ("read_unfiltered_budgets", "budget", 60, 6),
         ("read_unfiltered_documents", "document", 55, 5),
         ("read_unfiltered_daily_figures", "measurement", 45, 5),
@@ -8498,11 +8490,7 @@ pub fn generate_split(
             Slice::S3,
             wi,
             text,
-            TargetSpec::Fixed(select_where(
-                "category_id, sum(amount)",
-                "transaction",
-                &filter,
-            )),
+            TargetSpec::Fixed(select_where("category_id, sum(amount)", "txn", &filter)),
             "read_txn_or_cats_group",
         );
     }
@@ -8534,7 +8522,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "count(*)",
-                "transaction",
+                "txn",
                 &format!("about({}) AND during('{m_canon}')", sq(shop)),
             )),
             "read_txn_shop_count",
@@ -8556,7 +8544,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(select_where(
                 "*",
-                "transaction",
+                "txn",
                 &format!("category_id IS NULL AND during('{m_canon}')"),
             )),
             "read_txn_uncat_month",
@@ -9048,7 +9036,7 @@ pub fn generate_split(
             (
                 select_where(
                     "sum(amount)",
-                    "transaction",
+                    "txn",
                     &format!(
                         "flow = 'out' AND about({}) AND during('{m1_c}')",
                         sq(cat_ir)
@@ -9056,7 +9044,7 @@ pub fn generate_split(
                 ),
                 select_where(
                     "sum(amount)",
-                    "transaction",
+                    "txn",
                     &format!(
                         "flow = 'out' AND about({}) AND during('{m2_c}')",
                         sq(cat_ir)
@@ -9067,12 +9055,12 @@ pub fn generate_split(
             (
                 select_where(
                     "sum(amount)",
-                    "transaction",
+                    "txn",
                     &format!("flow = 'out' AND during('{m1_c}')"),
                 ),
                 select_where(
                     "sum(amount)",
-                    "transaction",
+                    "txn",
                     &format!("flow = 'out' AND during('{m2_c}')"),
                 ),
             )
@@ -9096,7 +9084,7 @@ pub fn generate_split(
         let text = fill(tmpl, &[("cat", cat_txt), ("month", m_disp)]);
         let q1 = select_where(
             "sum(amount)",
-            "transaction",
+            "txn",
             &format!(
                 "flow = 'out' AND about({}) AND during('{m_canon}')",
                 sq(cat_ir)
@@ -9104,7 +9092,7 @@ pub fn generate_split(
         );
         let q2 = select_where(
             "sum(amount)",
-            "transaction",
+            "txn",
             &format!("flow = 'in' AND during('{m_canon}')"),
         );
         push_s(
@@ -9279,7 +9267,7 @@ pub fn generate_split(
         let q1 = if tmpl.contains("{cat}") {
             select_where(
                 "sum(amount)",
-                "transaction",
+                "txn",
                 &format!(
                     "flow = 'out' AND about({}) AND during('{when_ir}')",
                     sq(cat_ir)
@@ -9288,7 +9276,7 @@ pub fn generate_split(
         } else {
             select_where(
                 "sum(amount)",
-                "transaction",
+                "txn",
                 &format!("flow = 'out' AND during('{when_ir}')"),
             )
         };
@@ -9560,7 +9548,7 @@ pub fn generate_split(
         );
         let prev = write(
             schema,
-            "transaction.add",
+            "txn.add",
             [
                 ("title", sq(shop)),
                 ("amount", old_val.to_string()),
@@ -9585,7 +9573,7 @@ pub fn generate_split(
             )),
             pending_proposal: Some(Proposal {
                 id: "p_tx".to_owned(),
-                op: "transaction.add".to_owned(),
+                op: "txn.add".to_owned(),
                 ready: true,
                 destructive: false,
                 calls: Vec::new(),
@@ -9604,7 +9592,7 @@ pub fn generate_split(
             image_card: None,
             target_builder: TargetSpec::Fixed(write(
                 schema,
-                "transaction.add",
+                "txn.add",
                 [
                     ("title", sq(shop)),
                     ("amount", clean_amt),
@@ -9700,7 +9688,7 @@ pub fn generate_split(
             0 => (
                 select_where(
                     "sum(amount)",
-                    "transaction",
+                    "txn",
                     &format!(
                         "flow = 'out' AND about({}) AND during('{prev_ir}')",
                         sq(cat_ir)
@@ -9708,7 +9696,7 @@ pub fn generate_split(
                 ),
                 select_where(
                     "sum(amount)",
-                    "transaction",
+                    "txn",
                     &format!(
                         "flow = 'out' AND about({}) AND during('{target_ir_when}')",
                         sq(cat_ir)
@@ -10008,7 +9996,7 @@ pub fn generate_split(
                     image_card: Some((CardKind::Receipt, format!("RECEIPT {shop}"))),
                     target_builder: TargetSpec::Fixed(write(
                         schema,
-                        "transaction.add",
+                        "txn.add",
                         [
                             ("title", sq(shop)),
                             ("amount", base_val.to_string()),
@@ -10607,7 +10595,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "transaction.add",
+                op: "txn.add",
                 args: vec![
                     ArgSpec::Raw("title", sq(shop)),
                     ArgSpec::Raw("amount", clean_amt),
@@ -10662,7 +10650,7 @@ pub fn generate_split(
             text,
             TargetSpec::MultiDo(vec![
                 StepSpec {
-                    op: "transaction.add",
+                    op: "txn.add",
                     args: vec![
                         ArgSpec::Raw("title", sq(shop)),
                         ArgSpec::Raw("amount", clean_amt),
@@ -10722,7 +10710,7 @@ pub fn generate_split(
             text,
             TargetSpec::Fixed(write(
                 schema,
-                "transaction.edit",
+                "txn.edit",
                 [("id", format!("ref({})", sq(shop))), ("amount", clean_amt)],
             )?),
             "ambiguous_payment_edit",
@@ -11267,7 +11255,7 @@ pub fn generate_split(
         );
         let prev = write(
             schema,
-            "transaction.add",
+            "txn.add",
             [
                 ("title", sq(shop)),
                 ("amount", old_val.to_string()),
@@ -11292,7 +11280,7 @@ pub fn generate_split(
             )),
             pending_proposal: Some(Proposal {
                 id: "mt_tx_a".to_owned(),
-                op: "transaction.add".to_owned(),
+                op: "txn.add".to_owned(),
                 ready: true,
                 destructive: false,
                 calls: Vec::new(),
@@ -11311,7 +11299,7 @@ pub fn generate_split(
             image_card: None,
             target_builder: TargetSpec::Fixed(write(
                 schema,
-                "transaction.add",
+                "txn.add",
                 [
                     ("title", sq(shop)),
                     ("amount", clean_amt),
@@ -11455,7 +11443,7 @@ pub fn generate_split(
         );
         let prev = write(
             schema,
-            "transaction.add",
+            "txn.add",
             [
                 ("title", sq(shop)),
                 ("amount", amt_s.clone()),
@@ -11477,7 +11465,7 @@ pub fn generate_split(
             pending: Some(format!("Add expense \"{shop}\" {disp_amt}")),
             pending_proposal: Some(Proposal {
                 id: "mt_tx_ac".to_owned(),
-                op: "transaction.add".to_owned(),
+                op: "txn.add".to_owned(),
                 ready: true,
                 destructive: false,
                 calls: Vec::new(),
@@ -11492,7 +11480,7 @@ pub fn generate_split(
             ocr_lines: Vec::new(),
             image_card: None,
             target_builder: TargetSpec::Do {
-                op: "transaction.add",
+                op: "txn.add",
                 args: vec![
                     ArgSpec::Raw("title", sq(shop)),
                     ArgSpec::Raw("amount", amt_s),
@@ -11538,7 +11526,7 @@ pub fn generate_split(
             0 => (
                 select_where(
                     "sum(amount)",
-                    "transaction",
+                    "txn",
                     &format!(
                         "flow = 'out' AND about({}) AND during('{prev_ir}')",
                         sq(cat_ir)
@@ -11546,7 +11534,7 @@ pub fn generate_split(
                 ),
                 select_where(
                     "sum(amount)",
-                    "transaction",
+                    "txn",
                     &format!(
                         "flow = 'out' AND about({}) AND during('{target_ir_when}')",
                         sq(cat_ir)
@@ -11617,7 +11605,7 @@ pub fn generate_split(
             (
                 select_where(
                     "sum(amount)",
-                    "transaction",
+                    "txn",
                     &format!(
                         "flow = 'out' AND about({}) AND (during('this month') OR during('last month'))",
                         sq(cat_ir)
@@ -11625,7 +11613,7 @@ pub fn generate_split(
                 ),
                 select_where(
                     "sum(amount)",
-                    "transaction",
+                    "txn",
                     &format!(
                         "flow = 'out' AND about({}) AND during('this month')",
                         sq(cat_ir)
@@ -11633,7 +11621,7 @@ pub fn generate_split(
                 ),
                 select_where(
                     "sum(amount)",
-                    "transaction",
+                    "txn",
                     &format!(
                         "flow = 'out' AND about({}) AND during('last month')",
                         sq(cat_ir)
@@ -11696,7 +11684,7 @@ pub fn generate_split(
             0 => (
                 select_where(
                     "sum(amount)",
-                    "transaction",
+                    "txn",
                     &format!(
                         "flow = 'out' AND about({}) AND during('{m_canon}')",
                         sq(old_cat)
@@ -11704,7 +11692,7 @@ pub fn generate_split(
                 ),
                 select_where(
                     "sum(amount)",
-                    "transaction",
+                    "txn",
                     &format!(
                         "flow = 'out' AND about({}) AND during('{m_canon}')",
                         sq(new_cat_ir)
@@ -11715,7 +11703,7 @@ pub fn generate_split(
             1 => (
                 select_where(
                     "*",
-                    "transaction",
+                    "txn",
                     &format!(
                         "flow = 'out' AND about({}) AND during('{m_canon}')",
                         sq(old_cat)
@@ -11723,7 +11711,7 @@ pub fn generate_split(
                 ),
                 select_where(
                     "*",
-                    "transaction",
+                    "txn",
                     &format!(
                         "flow = 'out' AND about({}) AND during('{m_canon}')",
                         sq(new_cat_ir)
@@ -12169,11 +12157,11 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "transaction.split",
+                op: "txn.split",
                 args: vec![
                     ArgSpec::EntityRef {
                         field: "id",
-                        kind: "transaction",
+                        kind: "txn",
                         item: sp.item.clone(),
                         fallback_name: Some(sp.item.title),
                     },
@@ -12213,7 +12201,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "transaction.add",
+                op: "txn.add",
                 args: vec![
                     ArgSpec::Raw("title", sq(shop)),
                     ArgSpec::Raw("amount", clean_amt),
@@ -12406,11 +12394,11 @@ pub fn generate_split(
             text,
             TargetSpec::MultiDo(vec![
                 StepSpec {
-                    op: "transaction.categorize",
+                    op: "txn.categorize",
                     args: vec![
                         ArgSpec::EntityRef {
                             field: "ids",
-                            kind: "transaction",
+                            kind: "txn",
                             item: tx.clone(),
                             fallback_name: Some(tx.title.clone()),
                         },
@@ -12421,7 +12409,7 @@ pub fn generate_split(
                     op: "flag.set/starred",
                     args: vec![ArgSpec::EntityRef {
                         field: "id",
-                        kind: "transaction",
+                        kind: "txn",
                         item: tx.clone(),
                         fallback_name: Some(tx.title),
                     }],
@@ -12745,15 +12733,15 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Do {
-                op: "transaction.unlink_transfer",
+                op: "txn.unlink_transfer",
                 args: vec![ArgSpec::EntityRef {
                     field: "id",
-                    kind: "transaction",
+                    kind: "txn",
                     item: xfer.clone(),
                     fallback_name: Some(xfer.title),
                 }],
             },
-            "transaction.unlink_transfer",
+            "txn.unlink_transfer",
         );
     }
 
@@ -13941,11 +13929,11 @@ pub fn generate_split(
             Vec::new(),
             None,
             TargetSpec::Do {
-                op: "transaction.split",
+                op: "txn.split",
                 args: vec![
                     ArgSpec::EntityRef {
                         field: "id",
-                        kind: "transaction",
+                        kind: "txn",
                         item: sp.item.clone(),
                         fallback_name: Some(sp.item.title),
                     },
@@ -14401,7 +14389,7 @@ pub fn generate_split(
                     format!("log {}{val} at {shop}", w.spec.currency_sym),
                     write(
                         schema,
-                        "transaction.add",
+                        "txn.add",
                         [
                             ("title", sq(shop)),
                             ("amount", val.to_string()),
@@ -14411,7 +14399,7 @@ pub fn generate_split(
                     Vec::new(),
                     "spending".to_owned(),
                     "this month",
-                    select_where("*", "transaction", "flow = 'out' AND during('this month')"),
+                    select_where("*", "txn", "flow = 'out' AND during('this month')"),
                 )
             }
         };
@@ -14445,7 +14433,7 @@ pub fn generate_split(
                 format!("how much did I spend on {cat_ir} in {m_canon}"),
                 select_where(
                     "sum(amount)",
-                    "transaction",
+                    "txn",
                     &format!(
                         "flow = 'out' AND about({}) AND during('{m_canon}')",
                         sq(cat_ir)
@@ -14454,7 +14442,7 @@ pub fn generate_split(
                 (150 + rng.gen_range(1650)).to_string(),
                 select_where(
                     "*",
-                    "transaction",
+                    "txn",
                     &format!(
                         "flow = 'out' AND about({}) AND during('{m_canon}')",
                         sq(cat_ir)
@@ -14485,7 +14473,7 @@ pub fn generate_split(
                 format!("average {cat_ir} payment in {m_canon}"),
                 select_where(
                     "avg(amount)",
-                    "transaction",
+                    "txn",
                     &format!(
                         "flow = 'out' AND about({}) AND during('{m_canon}')",
                         sq(cat_ir)
@@ -14494,7 +14482,7 @@ pub fn generate_split(
                 (18 + rng.gen_range(122)).to_string(),
                 select_where(
                     "*",
-                    "transaction",
+                    "txn",
                     &format!(
                         "flow = 'out' AND about({}) AND during('{m_canon}')",
                         sq(cat_ir)
@@ -14637,7 +14625,7 @@ pub fn generate_split(
                 format!("how much did I spend on {cat_ir} in {m_canon}"),
                 select_where(
                     "sum(amount)",
-                    "transaction",
+                    "txn",
                     &format!(
                         "flow = 'out' AND about({}) AND during('{m_canon}')",
                         sq(cat_ir)
@@ -14792,7 +14780,7 @@ pub fn generate_split(
                 format!("log {}{old_val} at {shop}", w.spec.currency_sym),
                 write(
                     schema,
-                    "transaction.add",
+                    "txn.add",
                     [
                         ("title", sq(shop)),
                         ("amount", old_val.to_string()),
@@ -14800,10 +14788,10 @@ pub fn generate_split(
                     ],
                 )?,
                 format!("Add expense \"{shop}\" {}{old_val}", w.spec.currency_sym),
-                "transaction.add",
+                "txn.add",
                 write(
                     schema,
-                    "transaction.add",
+                    "txn.add",
                     [
                         ("title", sq(shop)),
                         ("amount", clean_amt),
@@ -14934,7 +14922,7 @@ pub fn generate_split(
                         format!("how much did I spend on {cat_ir} in {m_canon}"),
                         select_where(
                             "sum(amount)",
-                            "transaction",
+                            "txn",
                             &format!(
                                 "flow = 'out' AND about({}) AND during('{m_canon}')",
                                 sq(cat_ir)

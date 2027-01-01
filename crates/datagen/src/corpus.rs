@@ -195,8 +195,8 @@ mod tests {
             "read_category_month",
             "read_income_account",
             "multi_pair_star_task",
-            "mt_transaction_account",
-            "mt_transaction_category",
+            "mt_txn_account",
+            "mt_txn_category",
             "reading_weight_at",
         ];
         assert_eq!(b.total(), 16_479 + 96);

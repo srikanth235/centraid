@@ -64,7 +64,7 @@ fn a_row_menus_select_picks_that_row_on_every_list_page() {
         "account",
     );
     let txn = id_of(
-        "transaction.add",
+        "txn.add",
         json!({ "account_id": account, "posted_on": "2026-11-24", "amount": "84.50", "flow": "out", "title": "Market Fresh" }),
         "txn",
     );

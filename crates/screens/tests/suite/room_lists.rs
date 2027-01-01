@@ -409,32 +409,32 @@ fn money_activity_draws_every_variant() {
     );
     cmd(
         &handle,
-        "transaction.add",
+        "txn.add",
         json!({ "id": id(301), "account_id": id(101), "posted_on": "2026-11-24", "amount": "84.50", "flow": "out", "title": "Market Fresh", "category_id": id(201) }),
     );
     cmd(
         &handle,
-        "transaction.add",
+        "txn.add",
         json!({ "id": id(302), "account_id": id(101), "posted_on": "2026-11-15", "amount": "4200.00", "flow": "in", "title": "Payroll" }),
     );
     cmd(
         &handle,
-        "transaction.add",
+        "txn.add",
         json!({ "id": id(303), "account_id": id(101), "posted_on": "2026-11-20", "amount": "24.00", "flow": "out", "title": "Corner Cafe", "status": "pending" }),
     );
     cmd(
         &handle,
-        "transaction.add",
+        "txn.add",
         json!({ "id": id(304), "account_id": id(101), "posted_on": "2026-11-10", "amount": "500.00", "flow": "out", "title": "Transfer to Savings" }),
     );
     cmd(
         &handle,
-        "transaction.add",
+        "txn.add",
         json!({ "id": id(305), "account_id": id(102), "posted_on": "2026-11-10", "amount": "500.00", "flow": "in", "title": "Transfer from Checking" }),
     );
     cmd(
         &handle,
-        "transaction.link_transfer",
+        "txn.link_transfer",
         json!({ "id": id(304), "other_id": id(305) }),
     );
     drawn(
@@ -484,7 +484,7 @@ fn a_list_of_the_members_items_has_square_marks_no_chevron_and_ink_day_headings(
     );
     cmd(
         &handle,
-        "transaction.add",
+        "txn.add",
         json!({ "id": id(301), "account_id": id(101), "posted_on": "2026-11-24", "amount": "84.50", "flow": "out", "title": "Market Fresh" }),
     );
     for (n, kind) in ["Running", "Lap swim", "Rowing"].into_iter().enumerate() {

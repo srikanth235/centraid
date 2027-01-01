@@ -393,7 +393,7 @@ impl World {
         for offset in 0..shape.transactions {
             let id = make_entity(
                 100_000 + offset,
-                "transaction",
+                "txn",
                 &format!("Transaction {offset:04}"),
                 None,
                 false,

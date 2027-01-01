@@ -305,7 +305,7 @@ fn human_kind_label(kind: &str) -> &'static str {
         "place" => "Place",
         "photo" => "Photo",
         "account" => "Account",
-        "transaction" => "Transaction",
+        "txn" => "Transaction",
         "category" => "Category",
         _ => "Item",
     }

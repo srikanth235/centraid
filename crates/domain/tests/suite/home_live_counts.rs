@@ -137,7 +137,7 @@ fn every_kind_can_coexist_without_losing_home_or_replacement_counts() {
             "reading",
             "task",
             "touch",
-            "transaction",
+            "txn",
             "workout"
         ],
     );

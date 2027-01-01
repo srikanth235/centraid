@@ -43,9 +43,9 @@ fn one_of_each(handle: &Handle) -> Vec<(Kind, String, &'static str)> {
         ),
         (Kind::Person, person, "Ada Lindell"),
         (
-            Kind::Transaction,
+            Kind::Txn,
             make(
-                "transaction.add",
+                "txn.add",
                 json!({ "account_id": account, "posted_on": DAY, "amount": "12.50", "flow": "out", "title": "Espresso" }),
             ),
             "Espresso",

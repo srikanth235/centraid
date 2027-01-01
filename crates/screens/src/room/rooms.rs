@@ -106,7 +106,7 @@ const RESUMABLE_DRAFTS: &[(&str, &str)] = &[
     ("person", "people/new"),
     ("event", "calendar/new"),
     ("calendar", "calendar/calendars/new"),
-    ("transaction", "money/new"),
+    ("txn", "money/new"),
     ("album", "photos/albums/new"),
     ("account", "money/account/new"),
     ("goal", "money/goals/new"),

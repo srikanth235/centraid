@@ -73,7 +73,7 @@ fn world() -> World {
     );
     let txn = made(
         &handle,
-        "transaction.add",
+        "txn.add",
         json!({ "account_id": account, "title": "Trattoria Roma", "posted_on": "2026-11-20", "amount": "24.00", "flow": "out"}),
         "txn",
     );

@@ -2372,7 +2372,7 @@ mod tests {
             .to_owned();
         handle
             .command(
-                "transaction.add",
+                "txn.add",
                 &serde_json::json!({
                     "account_id": hdfc,
                     "amount": "500.00", "flow": "out",
@@ -2421,7 +2421,7 @@ mod tests {
             .run_turn(
                 &ScriptedIr(centraid_domain::chat_dialect::select_where(
                     "*",
-                    "transaction",
+                    "txn",
                     "amount > 200",
                 )),
                 &door,
@@ -2446,7 +2446,7 @@ mod tests {
             .run_turn(
                 &ScriptedIr(centraid_domain::chat_dialect::select_where(
                     "*",
-                    "transaction",
+                    "txn",
                     "amount > '200 USD'",
                 )),
                 &door,
@@ -2473,7 +2473,7 @@ mod tests {
         let usd_write_out = engine
             .run_turn(
                 &ScriptedIr(
-                    "do(transaction.add(title='Lunch', amount=18, flow='out', posted_on=at('today')))"
+                    "do(txn.add(title='Lunch', amount=18, flow='out', posted_on=at('today')))"
                         .to_owned(),
                 ),
                 &door,

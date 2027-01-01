@@ -62,7 +62,7 @@ fn every_app_trash_says_how_long_it_keeps_things() {
         ),
         (
             "money",
-            "transaction.add",
+            "txn.add",
             json!({ "account_id": account, "posted_on": "2026-11-26", "amount": "12.50", "flow": "out", "title": "Espresso" }),
         ),
         (
@@ -123,7 +123,7 @@ fn every_app_trash_says_how_long_it_keeps_things() {
 
     let unnamed = command(
         &handle,
-        "transaction.add",
+        "txn.add",
         json!({ "account_id": account, "posted_on": "2026-11-26", "amount": "0.01", "flow": "out"}),
         "unnamed",
     )["id"]
@@ -314,7 +314,7 @@ fn a_trashed_item_opens_read_only_with_restore_and_delete_forever() {
         ),
         (
             "money",
-            "transaction.add",
+            "txn.add",
             json!({ "account_id": account, "posted_on": "2026-11-26", "amount": "12.50", "flow": "out",
                     "title": "Espresso" }),
             "12.50",
@@ -573,7 +573,7 @@ fn money_trash_never_promises_to_erase_an_account_with_a_restored_payment() {
     let add = |title| {
         seeded(
             &handle,
-            "transaction.add",
+            "txn.add",
             json!({"account_id":account,"posted_on":"2026-11-26","amount": "12.50", "flow": "out","title":title}),
             title,
         )

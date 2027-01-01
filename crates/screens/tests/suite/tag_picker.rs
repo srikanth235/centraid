@@ -648,7 +648,7 @@ fn detail_targets(handle: &centraid_core::Handle) -> [(String, String); 4] {
         json!({"title":"Budget","type":"checking","currency":"USD"}),
     );
     let payment = make(
-        "transaction.add",
+        "txn.add",
         json!({"account_id":account,"title":"Steps","amount": "5.00", "flow": "out","posted_on":"2026-11-26"}),
     );
     let reminder = make(

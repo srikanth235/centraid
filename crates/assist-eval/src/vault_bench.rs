@@ -1684,7 +1684,7 @@ mod tests {
     fn proposal() -> Proposal {
         let calls = vec![
             ActCall {
-                op: "transaction.add".into(),
+                op: "txn.add".into(),
                 slots: BTreeMap::from([
                     ("amount".into(), SlotValue::Text("128.00".into())),
                     ("title".into(), SlotValue::Text("Dining".into())),
@@ -1696,7 +1696,7 @@ mod tests {
                 ]),
             },
             ActCall {
-                op: "transaction.add".into(),
+                op: "txn.add".into(),
                 slots: BTreeMap::from([
                     ("amount".into(), SlotValue::Text("28".into())),
                     ("flow".into(), SlotValue::Text("in".into())),
@@ -1711,7 +1711,7 @@ mod tests {
             build_proposal_fields(&calls, &[], &SessionState::default(), compiled_manifest());
         Proposal {
             id: "test".into(),
-            op: "transaction.add".into(),
+            op: "txn.add".into(),
             calls,
             ready: true,
             destructive: false,
@@ -1730,7 +1730,7 @@ mod tests {
             check_pending_write(
                 p,
                 &VaultExpectation {
-                    expected_op: Some("transaction.add".into()),
+                    expected_op: Some("txn.add".into()),
                     expected_slots: BTreeMap::from([
                         ("amount".into(), amount.into()),
                         ("flow".into(), flow.into()),
@@ -1750,7 +1750,7 @@ mod tests {
         assert!(!matches(&p, "128", "out", "second"));
         assert!(!matches(&p, "128.0000001", "out", "first"));
         assert!(!slot_matches(&p, 0, "title", "Din"));
-        p.calls[0].op = "transaction.edit".into();
+        p.calls[0].op = "txn.edit".into();
         assert!(!matches(&p, "128", "out", "first"));
     }
 

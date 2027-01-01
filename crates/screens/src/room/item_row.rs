@@ -59,7 +59,7 @@ impl Cards {
                 "document" => found.take(b, &cards::DOCS, &ids, |card| {
                     (card.id.clone(), Card::Doc(Box::new(card)))
                 }),
-                "transaction" => found.take(b, &cards::PAYMENTS, &ids, |card| {
+                "txn" => found.take(b, &cards::PAYMENTS, &ids, |card| {
                     (card.id.clone(), Card::Payment(Box::new(card)))
                 }),
                 "workout" => found.take(b, &cards::WORKOUTS, &ids, |card| {

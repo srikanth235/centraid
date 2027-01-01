@@ -228,7 +228,7 @@ fn entity_table_rebuild_preserves_all_children_edges_revisions_and_schema_digest
         json!({ "title": "Checking", "type": "checking", "currency": "USD" }),
     );
     let txn = sv.id_of(
-        "transaction.add",
+        "txn.add",
         json!({
             "account_id": &account,
             "posted_on": "2026-12-06",

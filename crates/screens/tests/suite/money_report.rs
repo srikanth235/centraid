@@ -32,7 +32,7 @@ impl Spending<'_> {
         }
         id(command(
             self.handle,
-            "transaction.add",
+            "txn.add",
             input,
             &format!("spend-{}", self.made),
         ))
@@ -77,7 +77,7 @@ fn a_report_compares_a_period_by_category_and_each_opens_its_own_page() {
     spend.add(&dollars, "Taxi", "2026-11-03", -2_000, &out);
     command(
         &handle,
-        "transaction.transfer",
+        "txn.transfer",
         json!({"id": "01900000-0000-7000-8000-0000000000f1", "other_id": "01900000-0000-7000-8000-0000000000f2",
                "account_id": rupees, "to_account_id": other, "posted_on": "2026-11-04", "amount": "90000.00"}),
         "transfer",

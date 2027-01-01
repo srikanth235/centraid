@@ -77,7 +77,7 @@ pub(crate) fn explicit_kind_in_text(user_text: &str) -> Option<&'static str> {
     } else if has(" account ") || has(" accounts ") {
         Some("account")
     } else if has(" transaction ") || has(" transactions ") {
-        Some("transaction")
+        Some("txn")
     } else {
         None
     }
@@ -1981,7 +1981,7 @@ pub(crate) fn write_is_grounded(steps: &[DoStep], user_text: &str) -> bool {
         && steps.iter().all(|s| {
             matches!(
                 s.op.as_str(),
-                "workout.add" | "measurement.add" | "touch.add" | "transaction.add"
+                "workout.add" | "measurement.add" | "touch.add" | "txn.add"
             )
         });
     let did_activity_log = is_past_log_op
@@ -3071,7 +3071,7 @@ mod tests {
             "i won't make lunch with ada, take it off the calendar"
         ));
         let edit_step = DoStep {
-            op: "transaction.edit".to_owned(),
+            op: "txn.edit".to_owned(),
             args: Vec::new(),
         };
         assert!(write_is_grounded(
@@ -3126,10 +3126,7 @@ mod tests {
             &[step("event.add")],
             "my dentist is tomorrow at 3pm"
         ));
-        assert!(write_is_grounded(
-            &[step("transaction.add")],
-            "the coffee was 250"
-        ));
+        assert!(write_is_grounded(&[step("txn.add")], "the coffee was 250"));
         assert!(write_is_grounded(
             &[step("note.append")],
             "tomatoes and curd need to go on the groceries list"
@@ -3334,7 +3331,7 @@ mod tests {
             "purge the old tax draft"
         ));
         assert!(write_is_grounded(
-            &[step("transaction.unlink_transfer")],
+            &[step("txn.unlink_transfer")],
             "unlink the rent transfer"
         ));
         assert!(write_is_grounded(

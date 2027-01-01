@@ -1706,7 +1706,7 @@ fn derive_image_tiers_respects_existing_blob_derivatives_without_re_deriving() {
 #[test]
 fn captures_use_one_home_and_preserve_provenance_when_filed_or_albumed() {
     let w = world("dp_unified_containment");
-    let txn = w.bare(centraid_vault::model::Kind::Transaction, "Coffee", None);
+    let txn = w.bare(centraid_vault::model::Kind::Txn, "Coffee", None);
     let docs_folder = folder(&w, "Receipts", None);
     let album = w.container("album", "Spending");
 

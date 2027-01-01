@@ -143,15 +143,11 @@ mod tests {
     #[test]
     fn counts_explicit_fields_once_per_query_including_nested_operations() {
         let mut coverage = TrainingCoverage::new(AssistSchema::compiled());
-        let sum = select_where(
-            "sum(amount)",
-            "transaction",
-            "flow = 'out' AND transfer = false",
-        );
+        let sum = select_where("sum(amount)", "txn", "flow = 'out' AND transfer = false");
         for query in [
-            select_cols("*", "transaction"),
+            select_cols("*", "txn"),
             eval_with(&[&sum], "$1 + 1"),
-            select_where("amount", "transaction", "amount > 1 ORDER BY amount"),
+            select_where("amount", "txn", "amount > 1 ORDER BY amount"),
             format!(
                 "do(entity.trash(id={}))",
                 subquery_ids("note", Some("title = 'Draft'"))
@@ -160,8 +156,8 @@ mod tests {
         ] {
             coverage.record(&parse_statement(&query).expect("valid coverage fixture"));
         }
-        assert_eq!(coverage.reads["transaction"].count, 3);
-        let fields = &coverage.reads["transaction"].fields;
+        assert_eq!(coverage.reads["txn"].count, 3);
+        let fields = &coverage.reads["txn"].fields;
         assert_eq!(fields["title"], 0);
         assert_eq!(fields["amount"], 2);
         assert_eq!(fields["flow"], 1);
@@ -170,6 +166,6 @@ mod tests {
         assert_eq!(coverage.actions["entity.trash"].fields["id"], 1);
         assert_eq!(coverage.actions["note.add"].fields["title"], 1);
         assert_eq!(coverage.actions["note.edit"].fields["title"], 1);
-        assert!(coverage.gaps().any(|name| name == "transaction.add"));
+        assert!(coverage.gaps().any(|name| name == "txn.add"));
     }
 }

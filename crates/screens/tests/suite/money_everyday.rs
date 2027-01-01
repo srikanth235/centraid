@@ -32,7 +32,7 @@ fn cash(handle: &Handle) -> String {
 fn paid(handle: &Handle, account: &str, title: &str, day: &str, minor: i64) -> String {
     id(
         handle,
-        "transaction.add",
+        "txn.add",
         json!({ "account_id": account, "posted_on": day, "amount": centraid_vault::commands::money::magnitude(minor, "USD"), "flow": centraid_vault::commands::money::flow(minor), "title": title }),
         &format!("{title}-{day}-{minor}"),
     )
@@ -121,7 +121,7 @@ fn a_month_is_compared_only_with_the_budgets_it_has() {
     for (title, minor, category) in [("Market", -1_000, &groceries), ("Flat", -90_000, &rent)] {
         command(
             &handle,
-            "transaction.add",
+            "txn.add",
             json!({ "account_id": account, "posted_on": "2026-11-20", "amount": centraid_vault::commands::money::magnitude(minor, "USD"), "flow": centraid_vault::commands::money::flow(minor), "title": title, "category_id": category }),
             title,
         );
@@ -155,7 +155,7 @@ fn activity_spending_and_plans_include_every_budget_across_pages() {
         if index == 200 {
             command(
                 &handle,
-                "transaction.add",
+                "txn.add",
                 json!({"title":"Book","account_id":account,"category_id":id,"posted_on":"2026-11-20","amount": "0.70", "flow": "out"}),
                 "book",
             );
@@ -459,7 +459,7 @@ fn a_deleted_category_counts_what_it_leaves_and_its_group_can_be_renamed() {
     let groceries = category(&handle, "Greengrocer", Some(&food));
     let txn = id(
         &handle,
-        "transaction.add",
+        "txn.add",
         json!({ "account_id": account, "posted_on": "2026-11-20", "amount": "5.00", "flow": "out", "title": "Market", "category_id": groceries }),
         "market",
     );
@@ -594,7 +594,7 @@ fn a_search_says_that_it_leaves_the_filter_out_and_finds_what_the_filter_hides()
     let groceries = category(&handle, "Market food", None);
     command(
         &handle,
-        "transaction.add",
+        "txn.add",
         json!({ "account_id": account, "posted_on": "2026-11-20", "amount": "5.00", "flow": "out", "title": "Market", "category_id": groceries }),
         "market",
     );

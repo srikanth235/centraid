@@ -31,7 +31,7 @@ codes! { Kind, 31;
     Photo => "photo",
     Account => "account",
     Goal => "goal",
-    Transaction => "transaction",
+    Txn => "txn",
     Thread => "thread",
     LockerItem => "locker_item",
     Tag => "tag",
@@ -65,7 +65,7 @@ pub const KIND_SPECS: [KindSpec; Kind::ALL.len()] = [
     KindSpec::new(Kind::Photo, KindGroup::Own, true, true, true, true),
     KindSpec::new(Kind::Account, KindGroup::Own, true, true, true, true),
     KindSpec::new(Kind::Goal, KindGroup::Own, false, false, true, false),
-    KindSpec::new(Kind::Transaction, KindGroup::Own, true, true, true, true),
+    KindSpec::new(Kind::Txn, KindGroup::Own, true, true, true, true),
     KindSpec::new(Kind::Thread, KindGroup::Own, false, true, true, false),
     KindSpec::new(Kind::LockerItem, KindGroup::Own, true, true, true, true),
     KindSpec::new(Kind::Tag, KindGroup::Concept, false, true, true, true),
@@ -119,20 +119,14 @@ impl Kind {
         match self {
             Self::Category => &["category"],
             Self::Document => &[
-                "transaction",
-                "event",
-                "workout",
-                "note",
-                "task",
-                "person",
-                "folder",
+                "txn", "event", "workout", "note", "task", "person", "folder",
             ],
             Self::Event => &["calendar"],
             Self::Folder => &["folder"],
             Self::Goal => &["account"],
             Self::Note => &["notebook"],
             Self::Notebook => &["notebook"],
-            Self::Photo => &["transaction", "event", "workout", "note", "task", "person"],
+            Self::Photo => &["txn", "event", "workout", "note", "task", "person"],
             Self::Tag => &["tag"],
             Self::Task => &["task_list", "task"],
             Self::TouchKind => &["touch_kind"],
@@ -162,7 +156,7 @@ pub const PARENT_KINDS: [&str; 15] = [
     "task",
     "task_list",
     "touch_kind",
-    "transaction",
+    "txn",
     "workout",
     "workout_kind",
 ];
@@ -368,7 +362,7 @@ codes! { RuleMatchMode, 3;
     Matches => "matches",
 }
 
-pub const RULE_SCOPE: [&str; 6] = ["transaction", "note", "document", "task", "event", "photo"];
+pub const RULE_SCOPE: [&str; 6] = ["txn", "note", "document", "task", "event", "photo"];
 
 codes! { RecurrenceAnchor, 2;
     Scheduled => "scheduled",
@@ -406,7 +400,7 @@ macro_rules! vocab_json {
     (locker_type) => { r#"["login", "card", "note", "identity", "wifi", "password", "ssh_key", "api_credential", "passport", "bank_account", "driving_licence", "software_licence", "crypto_wallet", "membership", "document"]"# };
     (note_format) => { r#"["markdown", "plain"]"# };
     (rule_match_mode) => { r#"["is", "contains", "matches"]"# };
-    (rule_scope) => { r#"["transaction", "note", "document", "task", "event", "photo"]"# };
+    (rule_scope) => { r#"["txn", "note", "document", "task", "event", "photo"]"# };
     (task_anchor) => { r#"["scheduled", "completion"]"# };
     (task_filter_due) => { r#"["any", "overdue", "today", "week", "month", "none"]"# };
     (task_filter_sort) => { r#"["date", "priority", "name"]"# };

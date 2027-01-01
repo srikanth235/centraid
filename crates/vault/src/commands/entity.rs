@@ -701,7 +701,7 @@ fn purge_refusal(
             .optional()?;
         if live_group.is_none() {
             let scope = category_purge_scope(connection, &found.id)?;
-            let affected = crate::commands::txn::ungrouped_purge_transactions(connection, &scope)?;
+            let affected = crate::commands::txn::ungrouped_purge_txns(connection, &scope)?;
             if affected > 0 {
                 return Ok(Some(format!(
                     "“{}” is used in {affected} {}. Reassign their parts before permanently deleting this category.",
@@ -1955,7 +1955,7 @@ mod purge_bound_tests {
                 )?;
                 for id in &lines {
                     let id_bytes = crate::id::parse_id_bytes(id)?;
-                    tx.insert_entity(id, Kind::Transaction, "Line", &now)?;
+                    tx.insert_entity(id, Kind::Txn, "Line", &now)?;
                     tx.connection().execute(
                         "INSERT INTO txn (id, account_id, posted_on, amount_minor, entered)
                          VALUES (?1, ?2, '2026-03-01', -1, 'statement')",

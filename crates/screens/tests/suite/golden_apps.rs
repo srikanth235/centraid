@@ -357,7 +357,7 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
         .to_owned();
     cmd(
         &handle,
-        "transaction.add",
+        "txn.add",
         json!({ "account_id": acct_id, "posted_on": "2026-11-26", "amount": "12.50", "flow": "out", "title": "Espresso" }),
     );
     let money_txt = assert_ready(&open_root(&handle, "money"), "money");

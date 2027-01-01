@@ -2306,7 +2306,7 @@ impl RoomScreen for PersonDetail {
         }
         for (source, kind, read) in [
             ("photos", "photo", &reads::PHOTOS),
-            ("payments", "transaction", &reads::PAYMENTS),
+            ("payments", "txn", &reads::PAYMENTS),
             ("workouts", "workout", &reads::WORKOUTS),
             ("catch_ups", "touch", &reads::CATCH_UPS),
             ("docs", "document", &reads::DOCS),
@@ -3073,7 +3073,7 @@ impl RoomScreen for WithSection {
             "events" => "event",
             "notes" => "note",
             "photos" => "photo",
-            "payments" => "transaction",
+            "payments" => "txn",
             "workouts" => "workout",
             "catch_ups" => "touch",
             _ => "document",

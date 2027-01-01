@@ -24,16 +24,10 @@ const NOTE_ITEMS: &[Field] = &[
 
 const fn restore_repeat(qualifier: &'static str, inverse: &'static str) -> ActionDecl {
     const INPUT: &[Field] = &[req("expected_rev", Ty::Int), req("id", Ty::Text)];
-    act(
-        InApp,
-        "transaction",
-        "restore_repeat",
-        "transaction.restore_repeat",
-        INPUT,
-    )
-    .q(qualifier)
-    .pair(inverse)
-    .hand(Handoff::Open)
+    act(InApp, "txn", "restore_repeat", "txn.restore_repeat", INPUT)
+        .q(qualifier)
+        .pair(inverse)
+        .hand(Handoff::Open)
 }
 
 const ACCOUNT_EDIT: &[Field] = &[
@@ -218,9 +212,9 @@ pub const ACTIONS: &[ActionDecl] = &[
     .hand(Handoff::Open),
     act(
         InApp,
-        "transaction",
+        "txn",
         "pay_loan",
-        "transaction.pay_loan",
+        "txn.pay_loan",
         &[
             req("expected_owed", Ty::Text).money(),
             req("expected_rev", Ty::Int),
@@ -229,13 +223,13 @@ pub const ACTIONS: &[ActionDecl] = &[
             req("posted_on", Ty::Text),
         ],
     )
-    .pair("transaction.undo_loan_payment/pay")
+    .pair("txn.undo_loan_payment/pay")
     .hand(Handoff::Open),
     act(
         InApp,
-        "transaction",
+        "txn",
         "import_loan_payment",
-        "transaction.import_loan_payment",
+        "txn.import_loan_payment",
         &[
             req("expected_rev", Ty::Int),
             req("id", Ty::Text),
@@ -245,13 +239,13 @@ pub const ACTIONS: &[ActionDecl] = &[
             req("outflow_id", Ty::Text),
         ],
     )
-    .pair("transaction.undo_loan_payment/import")
+    .pair("txn.undo_loan_payment/import")
     .hand(Handoff::Open),
     act(
         InApp,
-        "transaction",
+        "txn",
         "undo_loan_payment",
-        "transaction.undo_loan_payment",
+        "txn.undo_loan_payment",
         &[
             req("expected_rev", Ty::Int),
             req("id", Ty::Text),
@@ -260,13 +254,13 @@ pub const ACTIONS: &[ActionDecl] = &[
         ],
     )
     .q("pay")
-    .pair("transaction.pay_loan")
+    .pair("txn.pay_loan")
     .hand(Handoff::Open),
     act(
         InApp,
-        "transaction",
+        "txn",
         "undo_loan_payment",
-        "transaction.undo_loan_payment",
+        "txn.undo_loan_payment",
         &[
             req("expected_rev", Ty::Int),
             req("id", Ty::Text),
@@ -275,7 +269,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         ],
     )
     .q("import")
-    .pair("transaction.import_loan_payment")
+    .pair("txn.import_loan_payment")
     .hand(Handoff::Open),
     act(
         Write,
@@ -332,9 +326,9 @@ pub const ACTIONS: &[ActionDecl] = &[
     .say("log", &["account"]),
     act(
         InApp,
-        "transaction",
+        "txn",
         "add_repeat",
-        "transaction.add_repeat",
+        "txn.add_repeat",
         &[
             req("account_id", Ty::Text),
             mint_req("id"),
@@ -343,35 +337,35 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("to_account_id", Ty::NullableText),
         ],
     )
-    .pair("transaction.restore_repeat/add")
+    .pair("txn.restore_repeat/add")
     .hand(Handoff::Open),
     act(
         InApp,
-        "transaction",
+        "txn",
         "edit_repeat",
-        "transaction.edit_repeat",
+        "txn.edit_repeat",
         &[
             req("expected_rev", Ty::Int),
             req("id", Ty::Text),
             req("term", Ty::Object),
         ],
     )
-    .pair("transaction.restore_repeat/edit")
+    .pair("txn.restore_repeat/edit")
     .hand(Handoff::Open),
     act(
         InApp,
-        "transaction",
+        "txn",
         "stop_repeat",
-        "transaction.stop_repeat",
+        "txn.stop_repeat",
         &[req("expected_rev", Ty::Int), req("id", Ty::Text)],
     )
-    .pair("transaction.restore_repeat/stop")
+    .pair("txn.restore_repeat/stop")
     .hand(Handoff::Open),
     act(
         InApp,
-        "transaction",
+        "txn",
         "respond_repeat",
-        "transaction.respond_repeat",
+        "txn.respond_repeat",
         &[
             req("day", Ty::Text),
             req("decision", Ty::OneOf(&["add", "change", "skip"])),
@@ -380,32 +374,32 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("payment", Ty::Object),
         ],
     )
-    .pair("transaction.restore_repeat/respond")
+    .pair("txn.restore_repeat/respond")
     .hand(Handoff::Open),
     act(
         InApp,
-        "transaction",
+        "txn",
         "apply_repeat",
-        "transaction.apply_repeat",
+        "txn.apply_repeat",
         &[req("expected_rev", Ty::Int), req("id", Ty::Text)],
     )
-    .pair("transaction.restore_repeat/apply")
+    .pair("txn.restore_repeat/apply")
     .hand(Handoff::Open),
     act(
         InApp,
-        "transaction",
+        "txn",
         "import_repeat",
-        "transaction.import_repeat",
+        "txn.import_repeat",
         &[req("item", Ty::Object)],
     )
-    .pair("transaction.restore_repeat/import")
+    .pair("txn.restore_repeat/import")
     .hand(Handoff::Open),
-    restore_repeat("add", "transaction.add_repeat"),
-    restore_repeat("edit", "transaction.edit_repeat"),
-    restore_repeat("stop", "transaction.stop_repeat"),
-    restore_repeat("respond", "transaction.respond_repeat"),
-    restore_repeat("apply", "transaction.apply_repeat"),
-    restore_repeat("import", "transaction.import_repeat"),
+    restore_repeat("add", "txn.add_repeat"),
+    restore_repeat("edit", "txn.edit_repeat"),
+    restore_repeat("stop", "txn.stop_repeat"),
+    restore_repeat("respond", "txn.respond_repeat"),
+    restore_repeat("apply", "txn.apply_repeat"),
+    restore_repeat("import", "txn.import_repeat"),
     act(
         Write,
         "rule",
@@ -483,9 +477,9 @@ pub const ACTIONS: &[ActionDecl] = &[
     .hand(Handoff::Open),
     act(
         Write,
-        "transaction",
+        "txn",
         "add",
-        "transaction.add",
+        "txn.add",
         &[
             req("account_id", Ty::Text).typed(EntityRef).chat(Defaulted),
             req("amount", Ty::Text).money().chat(Argument),
@@ -508,12 +502,12 @@ pub const ACTIONS: &[ActionDecl] = &[
     .here(&[Scope::Account, Scope::Day, Scope::Person])
     .with(&["edge.add"])
     .pair("entity.trash")
-    .say("create", &["transaction"]),
+    .say("create", &["txn"]),
     act(
         InApp,
-        "transaction",
+        "txn",
         "import",
-        "transaction.import",
+        "txn.import",
         &[
             req("account_id", Ty::Text),
             req("rows", Ty::List),
@@ -523,13 +517,12 @@ pub const ACTIONS: &[ActionDecl] = &[
     )
     .here(&[Scope::Account])
     .pair("entity.trash")
-    .say("import", &["transactions"])
     .hand(Handoff::PickFile),
     act(
         Write,
-        "transaction",
+        "txn",
         "edit",
-        "transaction.edit",
+        "txn.edit",
         &[
             opt("account_id", Ty::Text).typed(EntityRef).chat(Argument),
             opt("amount", Ty::Text).money().chat(Argument),
@@ -549,12 +542,12 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("value_date", Ty::NullableText).chat(AppOnly),
         ],
     )
-    .say("edit", &["transaction"]),
+    .say("edit", &["txn"]),
     act(
         Write,
-        "transaction",
+        "txn",
         "categorize",
-        "transaction.categorize",
+        "txn.categorize",
         &[
             req("category_id", Ty::NullableText)
                 .typed(EntityRef)
@@ -565,24 +558,24 @@ pub const ACTIONS: &[ActionDecl] = &[
         ],
     )
     .set()
-    .say("categorize", &["transaction"]),
+    .say("categorize", &["txn"]),
     act(
         Write,
-        "transaction",
+        "txn",
         "split",
-        "transaction.split",
+        "txn.split",
         &[
             opt("expected_rev", Ty::Int).chat(Precondition),
             req("id", Ty::Text).typed(EntityRef).chat(Argument),
             req("splits", Ty::List).typed(Splits(50)).chat(Argument),
         ],
     )
-    .say_q("edit", &["transaction"], "split"),
+    .say_q("edit", &["txn"], "split"),
     act(
         InApp,
-        "transaction",
+        "txn",
         "transfer",
-        "transaction.transfer",
+        "txn.transfer",
         &[
             req("account_id", Ty::Text),
             req("amount", Ty::Text).money(),
@@ -601,59 +594,59 @@ pub const ACTIONS: &[ActionDecl] = &[
     .hand(Handoff::Open),
     act(
         Write,
-        "transaction",
+        "txn",
         "link_transfer",
-        "transaction.link_transfer",
+        "txn.link_transfer",
         &[
             req("id", Ty::Text).typed(EntityRef).chat(Argument),
             req("other_id", Ty::Text).typed(EntityRef).chat(Argument),
         ],
     )
-    .pair("transaction.unlink_transfer")
+    .pair("txn.unlink_transfer")
     .hand(Handoff::Open),
     act(
         Write,
-        "transaction",
+        "txn",
         "unlink_transfer",
-        "transaction.unlink_transfer",
+        "txn.unlink_transfer",
         &[req("id", Ty::Text).typed(EntityRef).chat(Argument)],
     )
-    .pair("transaction.link_transfer")
-    .say_q("unlink", &["transaction"], "transfer"),
+    .pair("txn.link_transfer")
+    .say_q("unlink", &["txn"], "transfer"),
     act(
         InApp,
-        "transaction",
+        "txn",
         "confirm_match",
-        "transaction.confirm_match",
+        "txn.confirm_match",
         &[req("hand_id", Ty::Text), req("statement_id", Ty::Text)],
     )
     .hand(Handoff::Open),
     act(
         InApp,
-        "transaction",
+        "txn",
         "dismiss_match",
-        "transaction.dismiss_match",
+        "txn.dismiss_match",
         &[req("hand_id", Ty::Text), req("statement_id", Ty::Text)],
     )
-    .pair("transaction.reconsider_match")
+    .pair("txn.reconsider_match")
     .hand(Handoff::Open),
     act(
         InApp,
-        "transaction",
+        "txn",
         "reconsider_match",
-        "transaction.reconsider_match",
+        "txn.reconsider_match",
         &[req("hand_id", Ty::Text), req("statement_id", Ty::Text)],
     )
-    .pair("transaction.dismiss_match")
+    .pair("txn.dismiss_match")
     .hand(Handoff::Open),
     act(
         InApp,
-        "transaction",
+        "txn",
         "export_csv",
-        "transaction.export_csv",
+        "txn.export_csv",
         &[
             opt("account_id", Ty::NullableText),
-            opt("transaction_id", Ty::NullableText),
+            opt("txn_id", Ty::NullableText),
             opt("day", Ty::NullableText),
         ],
     )
@@ -662,9 +655,9 @@ pub const ACTIONS: &[ActionDecl] = &[
     .hand(Handoff::OwnerCheck),
     act(
         InApp,
-        "transaction",
+        "txn",
         "export_json",
-        "transaction.export_json",
+        "txn.export_json",
         &[
             opt("account_id", Ty::NullableText),
             opt("include_trashed", Ty::Bool),
@@ -741,7 +734,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             "document",
             "workout",
             "locker_item",
-            "transaction",
+            "txn",
             "note",
             "photo",
             "task",
@@ -773,7 +766,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             "document",
             "workout",
             "locker_item",
-            "transaction",
+            "txn",
             "note",
             "photo",
             "task",
@@ -824,7 +817,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             "document",
             "workout",
             "locker_item",
-            "transaction",
+            "txn",
             "note",
             "photo",
             "task",
@@ -858,13 +851,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("due_only", Ty::Bool).chat(AppOnly),
             opt("kind", Ty::Text)
                 .typed(Enum(&[
-                    "task",
-                    "note",
-                    "document",
-                    "photo",
-                    "person",
-                    "transaction",
-                    "account",
+                    "task", "note", "document", "photo", "person", "txn", "account",
                 ]))
                 .chat(Argument),
             opt("kinds", Ty::List).chat(AppOnly),
@@ -904,7 +891,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             "document",
             "photo",
             "account",
-            "transaction",
+            "txn",
             "locker_item",
         ],
     ),
@@ -933,7 +920,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             "document",
             "photo",
             "account",
-            "transaction",
+            "txn",
             "locker_item",
         ],
     ),
@@ -1053,7 +1040,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             "document",
             "workout",
             "locker_item",
-            "transaction",
+            "txn",
             "note",
             "photo",
             "task",
@@ -1079,7 +1066,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             "document",
             "workout",
             "locker_item",
-            "transaction",
+            "txn",
             "note",
             "photo",
             "task",

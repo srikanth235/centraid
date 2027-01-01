@@ -435,7 +435,7 @@ enum AssistNotice {
 
 // A reference to one real item, which the room reads and draws as its own app does.
 message AssistCard {
-  // The entity's kind: `task`, `event`, `transaction`.
+  // The entity's kind: `task`, `event`, `txn`.
   string entity = 1;
   string id = 2;
   // `home` for what the items are from: a list, an album, a category.
@@ -580,7 +580,7 @@ message AssistPending {
   repeated AssistProposalField fields = 7;
   // Optional editor route for "[Open in Editor]" in 0 ms.
   string editor_route = 8;
-  // Canonical operation name (e.g. "transaction.add").
+  // Canonical operation name (e.g. "txn.add").
   string op = 9;
   // Each step stands alone, so the member can leave any of them out.
   bool can_leave = 10;

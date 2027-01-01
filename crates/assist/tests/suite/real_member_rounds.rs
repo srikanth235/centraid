@@ -136,7 +136,7 @@ impl VaultDoor for Round5Door {
                     cursor: None,
                     entity_ids: Vec::new(),
                 },
-                cards: vec![Card::new("money", "transaction", "tx1", "BESCOM")],
+                cards: vec![Card::new("money", "txn", "tx1", "BESCOM")],
                 has_more: false,
                 summary: Some("INR 3,420.00".to_owned()),
                 next_page_count: None,
@@ -442,7 +442,7 @@ fn round5_money_compare_spending_flow_and_empty_relaxation() {
     // Empty this-month query relaxes and finds 2 records outside date window
     let m14 = ScriptedModel::stmt(select_where(
         "sum(amount)",
-        "transaction",
+        "txn",
         "about('electricity') AND during('this month')",
     ));
     let out14 = engine
@@ -468,11 +468,11 @@ fn round5_money_compare_spending_flow_and_empty_relaxation() {
     // Two-group OR comparison executes both groceries and fuel branches
     *door.relax_non_empty.lock().unwrap() = false;
     door.results.lock().unwrap().insert(
-        "transaction".to_owned(),
+        "txn".to_owned(),
         QueryResult {
             working_set: WorkingSet {
                 handle: String::new(),
-                kind: "transaction".to_owned(),
+                kind: "txn".to_owned(),
                 predicate: String::new(),
                 sort: String::new(),
                 total_count: 1,
@@ -489,7 +489,7 @@ fn round5_money_compare_spending_flow_and_empty_relaxation() {
         "{} GROUP BY category_id",
         select_where(
             "category_id, sum(amount)",
-            "transaction",
+            "txn",
             "(about('groceries') OR about('fuel')) AND during('last month')"
         )
     ));
@@ -665,7 +665,7 @@ fn round5_gbnf_and_parser_validate_clean_dialect_and_reject_invented_ops() {
         ),
         format!(
             "{} ORDER BY amount DESC LIMIT 1",
-            select_where("*", "transaction", "flow = 'out' AND during('this year')")
+            select_where("*", "txn", "flow = 'out' AND during('this year')")
         ),
         eval_expr("18% * 2450"),
         eval_expr("weekday(date('christmas'))"),
@@ -676,7 +676,7 @@ fn round5_gbnf_and_parser_validate_clean_dialect_and_reject_invented_ops() {
         "do(note.append(id=ref('groceries'), items=['milk', 'eggs']))".to_owned(),
         "do(task.edit(id=ref('dentist'), due=interval '2 hours'))".to_owned(),
         "do(event.edit(id=ref('lunch'), starts=interval '2 hours'))".to_owned(),
-        "do(transaction.add(title='Refund', amount=12.50, flow=in))".to_owned(),
+        "do(txn.add(title='Refund', amount=12.50, flow=in))".to_owned(),
         "do(checkpoint.add(account_id=ref('Cash'), balance=40.25))".to_owned(),
     ] {
         let parsed = parse_statement(&stmt_str).unwrap_or_else(|e| panic!("{stmt_str}: {e}"));
@@ -688,7 +688,7 @@ fn round5_gbnf_and_parser_validate_clean_dialect_and_reject_invented_ops() {
         "do(reminder.remove(id=ref('clean')))",
         "do(measurement.add(at=at('6am')))",
         "do(task.edit(id=ref('dentist'), due=at('today'), due=interval '2 days'))",
-        "do(transaction.add(title='Refund', amount=12.50))",
+        "do(txn.add(title='Refund', amount=12.50))",
         "do(checkpoint.add(account_id=ref('Cash'), amount=40.25))",
         bad_tag.as_str(),
     ] {
@@ -788,7 +788,7 @@ fn round6_guards_sorts_limit_group_by_and_weekday_direction() {
         "{} GROUP BY category_id",
         select_where(
             "category_id, sum(amount)",
-            "transaction",
+            "txn",
             "flow = 'out' AND during('this month')"
         )
     ));
@@ -807,7 +807,7 @@ fn round6_guards_sorts_limit_group_by_and_weekday_direction() {
         .unwrap();
     let m44 = ScriptedModel::stmt(format!(
         "{} ORDER BY amount DESC LIMIT 3",
-        select_where("*", "transaction", "flow = 'out' AND during('this month')")
+        select_where("*", "txn", "flow = 'out' AND during('this month')")
     ));
     let _ = engine
         .run_turn(
@@ -849,12 +849,12 @@ fn round6_guards_sorts_limit_group_by_and_weekday_direction() {
         assert_eq!(task_q.sort.as_deref(), Some("due_asc"));
         let group_q = queries
             .iter()
-            .find(|q| q.kind == "transaction" && q.group_by.is_some())
+            .find(|q| q.kind == "txn" && q.group_by.is_some())
             .expect("group q");
         assert_eq!(group_q.group_by.as_deref(), Some("category_id"));
         let lim3_q = queries
             .iter()
-            .find(|q| q.kind == "transaction" && q.limit.is_some())
+            .find(|q| q.kind == "txn" && q.limit.is_some())
             .expect("lim3 q");
         assert_eq!(lim3_q.limit, Some(3));
         let sleep_q = queries
@@ -902,8 +902,8 @@ fn round6_guards_sorts_limit_group_by_and_weekday_direction() {
         other => panic!("{other:?}"),
     }
 
-    // Case 41: external send boundary fires even when model misroutes to transaction.add
-    let m41 = ScriptedModel::stmt("do(transaction.add(title='Rent', amount=100, flow=out))");
+    // Case 41: external send boundary fires even when model misroutes to txn.add
+    let m41 = ScriptedModel::stmt("do(txn.add(title='Rent', amount=100, flow=out))");
     let mut state41 = SessionState::default();
     let out41 = engine
         .run_turn(
@@ -1026,7 +1026,7 @@ fn round7_month_parsing_guards_fallbacks_and_write_lowering() {
         let door = Round5Door::new();
         let dec_bare = ScriptedModel::stmt(select_where(
             "category_id, sum(amount)",
-            "transaction",
+            "txn",
             "during('december') GROUP BY category_id",
         ));
         let _ = engine
@@ -1060,7 +1060,7 @@ fn round7_month_parsing_guards_fallbacks_and_write_lowering() {
         let queries = door.queries.lock().unwrap();
         let txn_ranges: Vec<_> = queries
             .iter()
-            .filter(|q| q.kind == "transaction")
+            .filter(|q| q.kind == "txn")
             .filter_map(|q| q.filters.get("posted_on").cloned())
             .collect();
         assert_eq!(
@@ -1720,11 +1720,11 @@ fn round8_phase_a_and_b_regressions() {
     let mut sum_door = Round5Door::new();
     sum_door.now_iso = "2026-12-18T10:00:00Z".to_owned();
     sum_door.results.lock().unwrap().insert(
-        "transaction".to_owned(),
+        "txn".to_owned(),
         QueryResult {
             working_set: WorkingSet {
                 handle: String::new(),
-                kind: "transaction".to_owned(),
+                kind: "txn".to_owned(),
                 predicate: String::new(),
                 sort: String::new(),
                 total_count: 5,
@@ -1742,7 +1742,7 @@ fn round8_phase_a_and_b_regressions() {
             &ScriptedModel::stmt(eval_with(
                 &[&select_where(
                     "sum(amount)",
-                    "transaction",
+                    "txn",
                     "flow = 'out' AND during('this month')",
                 )],
                 "$1 / days('this month')",
@@ -1770,12 +1770,12 @@ fn round8_phase_a_and_b_regressions() {
                 &[
                     &select_where(
                         "sum(amount)",
-                        "transaction",
+                        "txn",
                         "flow = 'out' AND during('this month')",
                     ),
                     &select_where(
                         "sum(amount)",
-                        "transaction",
+                        "txn",
                         "flow = 'out' AND during('last month')",
                     ),
                 ],
@@ -1801,11 +1801,11 @@ fn round8_phase_a_and_b_regressions() {
     let mut share_door = Round5Door::new();
     share_door.now_iso = "2026-12-18T10:00:00Z".to_owned();
     share_door.results.lock().unwrap().insert(
-        "transaction".to_owned(),
+        "txn".to_owned(),
         QueryResult {
             working_set: WorkingSet {
                 handle: String::new(),
-                kind: "transaction".to_owned(),
+                kind: "txn".to_owned(),
                 predicate: String::new(),
                 sort: String::new(),
                 total_count: 2,
@@ -1824,12 +1824,12 @@ fn round8_phase_a_and_b_regressions() {
                 &[
                     &select_where(
                         "sum(amount)",
-                        "transaction",
+                        "txn",
                         "flow = 'out' AND during('this month')",
                     ),
                     &select_where(
                         "sum(amount)",
-                        "transaction",
+                        "txn",
                         "flow = 'out' AND during('this month') AND about('groceries')",
                     ),
                 ],
@@ -2178,7 +2178,7 @@ fn round10_regressions() {
 
     let monthly = parse_statement(&format!(
         "{} GROUP BY month ORDER BY amount ASC LIMIT 1",
-        select_where("month, sum(amount)", "transaction", "flow = 'out'")
+        select_where("month, sum(amount)", "txn", "flow = 'out'")
     ))
     .expect("parses monthly");
     validate_statement(&monthly, schema).expect("valid monthly");
@@ -2353,11 +2353,11 @@ fn round10_regressions() {
         },
     );
     digest_door.results.lock().unwrap().insert(
-        "transaction".to_owned(),
+        "txn".to_owned(),
         QueryResult {
             working_set: WorkingSet {
                 handle: "@ws2".to_owned(),
-                kind: "transaction".to_owned(),
+                kind: "txn".to_owned(),
                 predicate: "{}".to_owned(),
                 sort: String::new(),
                 total_count: 2,
@@ -2393,11 +2393,11 @@ fn round10_regressions() {
     }
 
     digest_door.results.lock().unwrap().insert(
-        "transaction".to_owned(),
+        "txn".to_owned(),
         QueryResult {
             working_set: WorkingSet {
                 handle: "@ws3".to_owned(),
-                kind: "transaction".to_owned(),
+                kind: "txn".to_owned(),
                 predicate: "{}".to_owned(),
                 sort: String::new(),
                 total_count: 1,
@@ -2415,7 +2415,7 @@ fn round10_regressions() {
             &ScriptedModel::stmt(eval_with(
                 &[&select_where(
                     "sum(amount)",
-                    "transaction",
+                    "txn",
                     "flow = 'out' AND during('this month')",
                 )],
                 "$1 / 3",
@@ -2842,7 +2842,7 @@ fn round11_phase1_gbnf_guards_calc_currency_and_clarify() {
     let out_usd = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(transaction.add(title='Lunch', amount=18, flow=out, posted_on=at('today')))",
+                "do(txn.add(title='Lunch', amount=18, flow=out, posted_on=at('today')))",
             ),
             &inr_only,
             &mut st_usd,
@@ -2873,7 +2873,7 @@ fn round11_phase1_gbnf_guards_calc_currency_and_clarify() {
     let out_usd_ok = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(transaction.add(title='Lunch', amount=18, flow=out, posted_on=at('today')))",
+                "do(txn.add(title='Lunch', amount=18, flow=out, posted_on=at('today')))",
             ),
             &with_usd,
             &mut st_usd_ok,
@@ -3138,7 +3138,7 @@ fn typed_months_are_read_locked_and_used() {
         assert!(has_rule(&open, "during-lit ::= temporal-lit"), "{prompt}");
     }
 
-    let spend = |filter: &str| select_where("sum(amount)", "transaction", filter);
+    let spend = |filter: &str| select_where("sum(amount)", "txn", filter);
     let wrong = run_stmt("fuel cost in November", spend("during('december')"));
     assert_eq!(
         wrong.text,
@@ -3229,7 +3229,7 @@ fn no_condition_is_silently_dropped() {
     const TOO_MANY: &str =
         "That combines too many alternatives for one lookup. Could you ask for one part at a time?";
     const CONFLICT: &str = "Those conditions don't fit together in one lookup. Could you rephrase?";
-    let txns = |filter: &str| select_where("*", "transaction", filter);
+    let txns = |filter: &str| select_where("*", "txn", filter);
 
     let mixed = run_stmt(
         "fuel or anything yesterday over 500",
@@ -3364,18 +3364,18 @@ fn no_condition_is_silently_dropped() {
 
     let shared = Round5Door::new();
     shared.results.lock().unwrap().insert(
-        "transaction".to_owned(),
+        "txn".to_owned(),
         QueryResult {
             working_set: WorkingSet {
                 handle: String::new(),
-                kind: "transaction".to_owned(),
+                kind: "txn".to_owned(),
                 predicate: String::new(),
                 sort: String::new(),
                 total_count: 1,
                 cursor: None,
                 entity_ids: Vec::new(),
             },
-            cards: vec![Card::new("money", "transaction", "tx9", "Depot")],
+            cards: vec![Card::new("money", "txn", "tx9", "Depot")],
             has_more: false,
             summary: None,
             next_page_count: None,
@@ -3516,7 +3516,7 @@ fn low_margin_reads_clarify_instead_of_guessing() {
 
     let grounded = run_on(
         &Round5Door::new(),
-        &ScriptedModel::low_margin(select_where("*", "transaction", "amount > 250"), 0.85, None),
+        &ScriptedModel::low_margin(select_where("*", "txn", "amount > 250"), 0.85, None),
         &mut SessionState::default(),
         "anything above 250",
     );
@@ -3601,10 +3601,10 @@ fn a_locker_guide_the_text_does_not_ground_is_answered_as_chat() {
 #[test]
 fn a_bare_day_of_spending_is_the_latest_one_and_of_plans_the_next() {
     for (table, key, day, expected) in [
-        ("transaction", "posted_on", 14, "2026-12-14"),
-        ("transaction", "posted_on", 17, "2026-12-17"),
-        ("transaction", "posted_on", 24, "2026-11-24"),
-        ("transaction", "posted_on", 31, "2026-10-31"),
+        ("txn", "posted_on", 14, "2026-12-14"),
+        ("txn", "posted_on", 17, "2026-12-17"),
+        ("txn", "posted_on", 24, "2026-11-24"),
+        ("txn", "posted_on", 31, "2026-10-31"),
         ("workout", "starts", 9, "2026-12-09"),
         ("event", "starts", 14, "2027-01-14"),
         ("task", "due", 24, "2026-12-24"),
@@ -3692,8 +3692,7 @@ fn zero_sign_boundary_filters_need_no_typed_zero_but_arbitrary_thresholds_do() {
 fn round14_step1_and_step2_guards_cover_provenance_exclusions_touch_open_and_weekdays() {
     let phantom = run_stmt(
         "taxi costs in November",
-        "do(transaction.add(title='Taxi', amount=1, flow=out, posted_on=at('november')))"
-            .to_owned(),
+        "do(txn.add(title='Taxi', amount=1, flow=out, posted_on=at('november')))".to_owned(),
     );
     assert_eq!(phantom.status, "number_provenance");
     assert!(
@@ -3737,7 +3736,7 @@ fn round14_step1_and_step2_guards_cover_provenance_exclusions_touch_open_and_wee
 
     for (table, key) in [
         ("workout", "starts"),
-        ("transaction", "posted_on"),
+        ("txn", "posted_on"),
         ("photo", "taken_at"),
     ] {
         let past_wd = run_stmt(
@@ -4121,11 +4120,7 @@ fn round15_step1_harness_guards_dates_and_clarify_rescue() {
         ),
         (
             "bigest grocery spend novmber",
-            select_where(
-                "sum(amount)",
-                "transaction",
-                "flow = 'out' AND during('november')",
-            ),
+            select_where("sum(amount)", "txn", "flow = 'out' AND during('november')"),
         ),
         (
             "is my weekend free",
@@ -4169,7 +4164,7 @@ fn round15_step1_harness_guards_dates_and_clarify_rescue() {
     let _ = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(transaction.add(title='Parking', amount=300, flow=out, posted_on=at('today')))",
+                "do(txn.add(title='Parking', amount=300, flow=out, posted_on=at('today')))",
             ),
             &spend_door,
             &mut spend_state,
@@ -4207,7 +4202,7 @@ fn round15_step1_harness_guards_dates_and_clarify_rescue() {
         .run_turn(
             &ScriptedModel::stmt(select_where(
                 "sum(amount)",
-                "transaction",
+                "txn",
                 "flow = 'out' AND about('wifi')",
             )),
             &Round5Door::new(),
@@ -4658,7 +4653,7 @@ fn v2_vault_first_guards_links_and_match_conservation() {
         .run_turn(
             &ScriptedModel::stmt(select_where(
                 "*",
-                "transaction",
+                "txn",
                 "flow = 'out' AND during('november') AND NOT about('Rent')",
             )),
             &not_door,
@@ -5481,7 +5476,7 @@ fn wave1_kind_typed_gbnf_canonical_state_and_guards() {
     let mut st_total = SessionState::default();
     let _ = engine
         .run_turn(
-            &ScriptedModel::stmt(select_where("sum(amount)", "transaction", "flow = 'out'")),
+            &ScriptedModel::stmt(select_where("sum(amount)", "txn", "flow = 'out'")),
             &door,
             &mut st_total,
             "what is my total spend",
@@ -5497,7 +5492,7 @@ fn wave1_kind_typed_gbnf_canonical_state_and_guards() {
             .lock()
             .unwrap()
             .last()
-            .is_some_and(|q| q.kind == "transaction" && !q.filters.contains_key("posted_on")),
+            .is_some_and(|q| q.kind == "txn" && !q.filters.contains_key("posted_on")),
         "{:?}",
         door.queries.lock().unwrap().last()
     );
@@ -5697,7 +5692,7 @@ fn round19_phase1_and_phase2_semantic_invariants() {
         .run_turn(
             &ScriptedModel::stmt(select_where(
                 "*",
-                "transaction",
+                "txn",
                 "flow = 'out' AND during('october') ORDER BY amount DESC LIMIT 1",
             )),
             &cat_door,
@@ -6474,7 +6469,7 @@ fn wave1_round21_fixes() {
 
     let out_cash = engine
         .run_turn(
-            &ScriptedModel::stmt("do(transaction.add(title='Auto', amount=250, flow=out))"),
+            &ScriptedModel::stmt("do(txn.add(title='Auto', amount=250, flow=out))"),
             &door,
             &mut SessionState::default(),
             "paid 250 cash for an auto today",
@@ -6600,7 +6595,7 @@ fn wave1_round21_fixes() {
         .run_turn(
             &ScriptedModel::stmt(select_where(
                 "sum(amount)",
-                "transaction",
+                "txn",
                 "flow = 'out' AND about('restaurants') AND during('this month')",
             )),
             &budget_door,
@@ -6712,7 +6707,7 @@ fn wave1_round21_fixes() {
             &ScriptedModel::low_margin(
                 select_where(
                     "sum(amount)",
-                    "transaction",
+                    "txn",
                     "flow = 'out' AND about('restaurants') AND during('this month')",
                 ),
                 0.60,
@@ -7013,7 +7008,7 @@ fn wave1_round21_fixes() {
     let out_cash_ovr = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(transaction.add(title='Auto', amount=250, flow=out, account_id=ref(@m1)))",
+                "do(txn.add(title='Auto', amount=250, flow=out, account_id=ref(@m1)))",
             ),
             &cash_override_door,
             &mut SessionState::default(),
@@ -7040,7 +7035,7 @@ fn wave1_round21_fixes() {
     let cash_txn_door = CustomQaDoor {
         matches: vec![VaultMatch {
             handle: "@m1".to_owned(),
-            kind: "transaction".to_owned(),
+            kind: "txn".to_owned(),
             entity_id: "tx_atm".to_owned(),
             title: "Cash from ATM".to_owned(),
             detail: String::new(),
@@ -7051,7 +7046,7 @@ fn wave1_round21_fixes() {
     let out_cash_txn = engine
         .run_turn(
             &ScriptedModel::stmt(
-                "do(transaction.add(title='Auto', amount=250, flow=out, account_id=ref(@m1)))",
+                "do(txn.add(title='Auto', amount=250, flow=out, account_id=ref(@m1)))",
             ),
             &cash_txn_door,
             &mut SessionState::default(),

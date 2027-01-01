@@ -52,7 +52,10 @@ fn human_field(field: &str) -> String {
 fn human_kind(kind: &str) -> String {
     match kind {
         "task" => "reminder".to_owned(),
-        other => other.replace('_', " "),
+        other => centraid_domain::chat::KINDS
+            .iter()
+            .find(|view| view.id == other)
+            .map_or_else(|| other.replace('_', " "), |view| view.name.to_owned()),
     }
 }
 
@@ -130,6 +133,7 @@ mod tests {
 
     #[test]
     fn typed_errors_format_cleanly_and_never_mask_dates_as_times() {
+        assert_eq!(human_kind("txn"), "transaction");
         let need_time = CheckError::NeedsTime.member_message();
         assert!(!need_time.contains("YYYY-MM-DD"));
         assert!(!need_time.contains('`'));

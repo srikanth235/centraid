@@ -376,10 +376,7 @@ fn a_statement_is_an_accounts_one_origin_names_no_device_and_is_never_stopped() 
         1
     );
     assert_eq!(
-        f.count(
-            "SELECT COUNT(*) FROM entity WHERE kind = 'transaction'",
-            &[]
-        ),
+        f.count("SELECT COUNT(*) FROM entity WHERE kind = 'txn'", &[]),
         1
     );
     // A later pass that does not name the account finds it by the origin's own ref.
@@ -390,10 +387,7 @@ fn a_statement_is_an_accounts_one_origin_names_no_device_and_is_never_stopped() 
         false,
     );
     assert_eq!(
-        f.count(
-            "SELECT COUNT(*) FROM entity WHERE kind = 'transaction'",
-            &[]
-        ),
+        f.count("SELECT COUNT(*) FROM entity WHERE kind = 'txn'", &[]),
         2
     );
     // And it is never stopped.

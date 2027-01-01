@@ -719,9 +719,9 @@ const CALLER_MINTED_ID_COMMANDS: &[&str] = &[
     "rule.add",
     "task.add",
     "touch.add",
-    "transaction.add",
-    "transaction.add_repeat",
-    "transaction.transfer",
+    "txn.add",
+    "txn.add_repeat",
+    "txn.transfer",
     "water.add",
     "workout.add",
 ];

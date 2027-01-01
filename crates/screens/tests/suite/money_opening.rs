@@ -62,7 +62,7 @@ fn a_day_ahead_is_refused_and_an_edit_says_what_changes_before_it_saves() {
     for (day, minor) in [("2026-11-01", -10_000), ("2026-11-20", -5_000)] {
         command(
             &handle,
-            "transaction.add",
+            "txn.add",
             json!({ "account_id": account, "posted_on": day, "amount": centraid_vault::commands::money::magnitude(minor, "USD"), "flow": centraid_vault::commands::money::flow(minor), "title": "Tea" }),
             day,
         );

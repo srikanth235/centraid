@@ -72,7 +72,7 @@ fn predicates(kind: &ChatKind) -> Vec<(String, Predicate)> {
             ),
         ));
     }
-    if kind.id == "transaction" {
+    if kind.id == "txn" {
         out.push(("related category".into(), filter(kind, "related", "fuel")));
         out.push(("related titles".into(), filter(kind, "related", "pharmacy")));
         let mut spent = filter(kind, "flow", "out");

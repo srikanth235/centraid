@@ -324,7 +324,7 @@ fn draft_key_for(door: &dyn Door, kind: &str) -> Option<String> {
 }
 
 fn draft_key(door: &dyn Door) -> Option<String> {
-    draft_key_for(door, "transaction")
+    draft_key_for(door, "txn")
 }
 
 fn last_used_account(door: &dyn Door) -> Option<String> {
@@ -1231,7 +1231,7 @@ fn txn_menu<'a>(
     let (label, handler) = if transfer {
         (
             words::menu_unlink_transfer(EN),
-            Handler::Act(Act::new("transaction.unlink_transfer", json!({ "id": id }))),
+            Handler::Act(Act::new("txn.unlink_transfer", json!({ "id": id }))),
         )
     } else {
         (
@@ -1272,12 +1272,9 @@ pub(super) fn share(e: &mut Event<'_>, id: &str) -> Outcome {
         Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
     };
     match detail {
-        Some(txn) => super::export::share(
-            &txn.title,
-            "transaction",
-            txn.memo.as_deref(),
-            &words::shared(EN),
-        ),
+        Some(txn) => {
+            super::export::share(&txn.title, "txn", txn.memo.as_deref(), &words::shared(EN))
+        }
         None => Outcome::refuse(&words::txn_not_found(EN)),
     }
 }
@@ -1324,7 +1321,7 @@ fn search_results(b: &mut Build<'_>, key: &str) -> Option<wire::Room> {
         search_view::Results {
             title: &words::title(EN),
             placeholder: &words::search_placeholder(EN),
-            kinds: &["transaction", "account"],
+            kinds: &["txn", "account"],
             hue: "app.money",
         },
         |b, key| money_band(&mut b.sel, key),
@@ -1570,7 +1567,7 @@ impl RoomScreen for ActivityRoom {
             actions.extend(super::organize::move_item(
                 &mut b.sel,
                 "selection/move",
-                "transaction",
+                "txn",
                 &picked,
             ));
             let mut trash = blocks::menu_item(
@@ -1612,7 +1609,7 @@ impl RoomScreen for ActivityRoom {
                     &words::empty_filtered(EN),
                     Some(clear),
                 )]
-            } else if first::holds(b, "transaction") {
+            } else if first::holds(b, "txn") {
                 vec![blocks::empty(
                     glyph("Coin", "app.money"),
                     &fill(
@@ -1692,7 +1689,7 @@ impl RoomScreen for ActivityRoom {
             || pending_only
             || transfers_only;
         let mut blocks_out = blocks_out;
-        if !selecting && (!filtered.is_empty() || first::holds(b, "transaction")) {
+        if !selecting && (!filtered.is_empty() || first::holds(b, "txn")) {
             let mut head = vec![month_choice(b.door, &mut b.sel, (year, month))];
             if !has_filters {
                 let pending = filtered.iter().any(|txn| txn.status == "pending");
@@ -1991,7 +1988,7 @@ impl RoomScreen for SpendingRoom {
             );
         }
 
-        if first::holds(b, "transaction") {
+        if first::holds(b, "txn") {
             let row = blocks::row(
                 &mut b.sel,
                 "spending/report",
@@ -2043,7 +2040,7 @@ fn by_account_page(
     account: &str,
     content: Vec<wire::RoomBlock>,
 ) -> wire::Room {
-    let content = if first::holds(b, "transaction") {
+    let content = if first::holds(b, "txn") {
         content
     } else {
         vec![first_open(b)]
@@ -3023,7 +3020,7 @@ impl RoomScreen for TxnDetailRoom {
         let memo = txn.memo.as_deref().unwrap_or_default();
         if let Some(head) = &revision {
             facts.push(
-                super::inline::Edit::new("transaction.edit", &self.id, head.seq)
+                super::inline::Edit::new("txn.edit", &self.id, head.seq)
                     .hint(&words::add_memo(EN))
                     .paragraph(b, "memo", memo, &words::field_memo(EN), MAX_TEXT),
             );
@@ -3141,10 +3138,7 @@ impl RoomScreen for TxnDetailRoom {
                         "transfer/unlink",
                         &words::menu_unlink_transfer(EN),
                         "Link",
-                        Handler::Act(Act::new(
-                            "transaction.unlink_transfer",
-                            json!({ "id": self.id }),
-                        )),
+                        Handler::Act(Act::new("txn.unlink_transfer", json!({ "id": self.id }))),
                     ))
                     .block(tr_row)
                     .into_block(),
@@ -3274,7 +3268,7 @@ impl RoomScreen for TxnDetailRoom {
             && let Ok(minor) = amount_str.parse::<i64>()
         {
             return match e.door.act(&Act::new(
-                "transaction.edit",
+                "txn.edit",
                 json!({
                     "id": self.id,
                     "amount": money_input::magnitude(minor, currency),
@@ -3287,7 +3281,7 @@ impl RoomScreen for TxnDetailRoom {
         }
         if let Some(day) = tag.strip_prefix("take:date:") {
             return match e.door.act(&Act::new(
-                "transaction.edit",
+                "txn.edit",
                 json!({ "id": self.id, "posted_on": day }),
             )) {
                 Ok(done) => Outcome::done(&words::statement_taken(EN), done.undo),
@@ -3380,7 +3374,7 @@ impl RoomScreen for TransferSheet {
             return Outcome::default();
         };
         match e.door.act(&Act::new(
-            "transaction.link_transfer",
+            "txn.link_transfer",
             json!({ "id": self.id, "other_id": other }),
         )) {
             Ok(done) => Outcome {
@@ -3582,7 +3576,7 @@ impl TxnCategorySheet {
                     let ids: Vec<_> = lines.iter().map(|line| &line.id).collect();
                     let expected: BTreeMap<_, _> = lines.iter().map(|line| (&line.id, line.revision)).collect();
                     Act::new(
-                        "transaction.categorize",
+                        "txn.categorize",
                         json!({ "ids": ids, "category_id": category, "expected_unfiled": expected }),
                     )
                 })
@@ -3666,7 +3660,7 @@ impl RoomScreen for TxnCategorySheet {
         if let Some(revision) = self.expected_rev {
             input["expected_rev"] = json!(revision);
         }
-        match e.door.act(&Act::new("transaction.categorize", input)) {
+        match e.door.act(&Act::new("txn.categorize", input)) {
             Ok(done) => {
                 let title = category.and_then(|id| {
                     let answer = e
@@ -3949,7 +3943,7 @@ impl TxnForm {
         map.insert("route".to_owned(), json!(NEW_TXN));
         let payload = json!({
             "v": 1,
-            "kind": "transaction",
+            "kind": "txn",
             "fields": Value::Object(map),
             "saved_at": door.now_ms(),
         });
@@ -4890,7 +4884,7 @@ impl TxnForm {
                     obj.insert("splits".to_owned(), Value::Array(splits_json));
                 }
             }
-            let done = match e.door.act(&Act::new("transaction.edit", input)) {
+            let done = match e.door.act(&Act::new("txn.edit", input)) {
                 Ok(done) => done,
                 Err(refused) => return Outcome::refuse(&refused.0),
             };
@@ -4933,7 +4927,7 @@ impl TxnForm {
                     obj.insert("splits".to_owned(), Value::Array(splits_json));
                 }
             }
-            let written = Act::new("transaction.add", input);
+            let written = Act::new("txn.add", input);
             if self.plan.is_some() {
                 let mut payment = json!({"title": title, "amount": amount, "flow": flow});
                 if !self.category_id.is_empty() {
@@ -5974,7 +5968,7 @@ impl RoomScreen for CsvImportRoom {
                 {
                     command["layout"] = json!(layout);
                 }
-                match e.door.act(&Act::new("transaction.import", command)) {
+                match e.door.act(&Act::new("txn.import", command)) {
                     Ok(done) => {
                         save_last_used_account(e.door, &self.account_id);
                         let tally = ["added", "matched", "updated", "unchanged"].map(|key| {
@@ -8543,8 +8537,8 @@ impl RoomScreen for CategoryDelete {
         );
         let count = |n: i64| u64::try_from(n).unwrap_or_default();
         let mut body = Vec::new();
-        if used.transactions > 0 {
-            body.push(words::category_delete_moves(EN, count(used.transactions)));
+        if used.txns > 0 {
+            body.push(words::category_delete_moves(EN, count(used.txns)));
         }
         if used.split > 0 {
             body.push(words::category_delete_split(EN, count(used.split)));
@@ -9413,7 +9407,7 @@ impl RoomScreen for ExportRoom {
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
         if tag == "page:export" {
             return super::export::ask(
-                "transaction.export_csv",
+                "txn.export_csv",
                 json!({ "day": e.door.today() }),
                 &shared::owner_reason_export(EN),
             );

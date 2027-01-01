@@ -49,7 +49,7 @@ fn account(handle: &Handle) -> String {
 fn payment(handle: &Handle, account: &str, title: &str) -> String {
     made(
         handle,
-        "transaction.add",
+        "txn.add",
         json!({ "account_id": account, "posted_on": DAY, "amount": "5.00", "flow": "out", "title": title }),
     )
 }

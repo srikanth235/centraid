@@ -106,7 +106,7 @@ fn cross_currency_transfer_is_one_relationship_and_deletion_removes_it() {
     };
     let txn = |a: &str, amt: i64| {
         w.ok(
-            "transaction.add",
+            "txn.add",
             json!({"account_id":a,"posted_on":"2026-03-02","amount": centraid_vault::commands::money::magnitude(amt, "USD"), "flow": centraid_vault::commands::money::flow(amt),"title":"transfer"}),
         )["id"]
             .as_str()
@@ -118,10 +118,7 @@ fn cross_currency_transfer_is_one_relationship_and_deletion_removes_it() {
         account("Right account", "EUR"),
     );
     let (debit, credit) = (txn(&d, -10000), txn(&e, 9100));
-    w.ok(
-        "transaction.link_transfer",
-        json!({"id":credit,"other_id":debit}),
-    );
+    w.ok("txn.link_transfer", json!({"id":credit,"other_id":debit}));
     assert_eq!(
         w.one::<i64>(
             "SELECT count(*) FROM transfer WHERE outflow_id=?1 AND inflow_id=?2",

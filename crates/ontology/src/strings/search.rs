@@ -24,7 +24,7 @@ pub fn kind_label(kind: &str) -> &'static str {
         "place" => "Place",
         "event" => "Event",
         "task" => "Reminder",
-        "transaction" => "Transaction",
+        "txn" => "Transaction",
         "document" => "Document",
         "photo" => "Photo",
         "account" => "Account",

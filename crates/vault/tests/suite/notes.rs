@@ -38,7 +38,7 @@ fn probe_make(ctx: &CommandCtx<'_, '_>) -> centraid_vault::Result<Value> {
     let kind = Kind::parse(ctx.required_str("kind")?).expect("a kind");
     let id =
         ctx.insert_entity_under(kind, ctx.required_str("title")?, ctx.optional_str("parent"))?;
-    let account = if kind == Kind::Transaction {
+    let account = if kind == Kind::Txn {
         let account = ctx.insert_entity_under(Kind::Account, "Fixture account", None)?;
         common::world::host_row(ctx.connection(), &account, Kind::Account, None)?;
         Some(account)

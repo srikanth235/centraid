@@ -112,7 +112,7 @@ fn app_for_kind(kind: &str) -> String {
         "note" | "notebook" => "notes",
         "document" | "folder" => "docs",
         "photo" | "album" => "photos",
-        "account" | "budget" | "category" | "checkpoint" | "rule" | "transaction" => "money",
+        "account" | "budget" | "category" | "checkpoint" | "rule" | "txn" => "money",
         "workout" | "measurement" => "health",
         _ => "vault",
     }
@@ -146,7 +146,7 @@ fn action_gloss(decl: &ActionDecl, op: &str) -> String {
         "person.add_note" => "attach a note about a person".to_owned(),
         "container.add" => "create album, notebook, folder, list, or calendar".to_owned(),
         "entity.move" => "move item into another folder or parent".to_owned(),
-        "transaction.add" => "log money expense, purchase, or income".to_owned(),
+        "txn.add" => "log money expense, purchase, or income".to_owned(),
         "workout.add" => "log physical exercise or workout session".to_owned(),
         "measurement.add" => "log weight at a time or a daily figure for a day".to_owned(),
         "note.append" => "add item or line to note or checklist".to_owned(),

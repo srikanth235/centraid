@@ -737,7 +737,7 @@ impl PaySheet {
         if let Some(extra) = self.extra.minor(&loan.currency) {
             input["extra"] = json!(money_input::decimal(extra, &loan.currency));
         }
-        match e.door.act(&Act::new("transaction.pay_loan", input)) {
+        match e.door.act(&Act::new("txn.pay_loan", input)) {
             Ok(done) => Outcome {
                 nav: Nav::Pop,
                 ..Outcome::done(&words::loan_recorded(EN), done.undo)

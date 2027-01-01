@@ -74,14 +74,14 @@ fn two_vaults_restore_in_reverse_order_and_revoking_one_leaves_the_other_writabl
         );
         let repeat = mint();
         make(
-            "transaction.add_repeat",
+            "txn.add_repeat",
             json!({"id":repeat,"account_id":account,"term":{
                 "starts_on":"2026-12-01","rrule":"FREQ=MONTHLY","mode":"ask",
                 "payment":{"title":"Rent","amount": "12.00", "flow": "out"}
             }}),
         );
         make(
-            "transaction.respond_repeat",
+            "txn.respond_repeat",
             json!({"id":repeat,"expected_rev":1,"day":"2026-12-01","decision":"skip"}),
         );
         make(

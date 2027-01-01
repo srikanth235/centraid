@@ -326,11 +326,11 @@ fn starters_are_what_the_vault_holds_today_then_the_general_questions() {
         serde_json::json!({"title":"Eating out extras"}),
     );
     run(
-        "transaction.add",
+        "txn.add",
         serde_json::json!({"account_id":account["id"],"category_id":category["id"],"posted_on":day,"amount": "12.00", "flow": "out","title":"Lunch"}),
     );
     run(
-        "transaction.add",
+        "txn.add",
         serde_json::json!({"account_id":account["id"],"posted_on":day,"amount": "11.00", "flow": "out","title":"Lunch with extras",
             "splits":[{"category_id":category["id"], "amount": "8.00", "flow": "out"},{"category_id":other["id"], "amount": "3.00", "flow": "out"}]}),
     );

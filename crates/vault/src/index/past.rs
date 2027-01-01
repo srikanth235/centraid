@@ -54,7 +54,7 @@ pub const EARLIER_KINDS: [Kind; 10] = [
     Kind::Person,
     Kind::Document,
     Kind::Photo,
-    Kind::Transaction,
+    Kind::Txn,
     Kind::Workout,
     Kind::Touch,
     Kind::LockerItem,
