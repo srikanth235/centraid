@@ -326,10 +326,18 @@ const NOT_TRANSFER: &str = "NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.outfl
 struct TransactionFilter {
     parts: Vec<String>,
     outflow: Option<bool>,
-    clause: String,
 }
 
 impl TransactionFilter {
+    fn filtered_from(&self, driver: &str, condition: &str) -> String {
+        let mut from = format!("FROM {driver} WHERE {condition}");
+        if let Some(outgoing) = self.outflow {
+            let sign = if outgoing { "<" } else { ">=" };
+            from.push_str(&format!(" AND {}{sign}0", self.amount()));
+        }
+        from
+    }
+
     fn amount(&self) -> String {
         if self.parts.is_empty() {
             return "t.amount_minor".into();
@@ -1683,14 +1691,7 @@ pub fn matched(predicate: &Predicate) -> Result<Matched> {
     } else {
         source.from.clone()
     };
-    let mut from = format!("FROM {driven} WHERE {clause}");
-    if by_txn {
-        txn.clause = clause;
-        if let Some(outgoing) = txn.outflow {
-            let sign = if outgoing { "<" } else { ">=" };
-            from.push_str(&format!(" AND {}{sign}0", txn.amount()));
-        }
-    }
+    let from = txn.filtered_from(&driven, &clause);
     Ok(Matched {
         filtered: predicate.fields.iter().map(|f| f.name.clone()).collect(),
         kind,
@@ -1970,7 +1971,7 @@ impl Matched {
     }
 
     fn ordered_from(&self, driver: &str) -> String {
-        format!("FROM {driver} WHERE {}", self.condition)
+        self.txn.filtered_from(driver, &self.condition)
     }
 
     pub fn ranked_measurement(
@@ -2117,7 +2118,7 @@ impl Matched {
              LEFT JOIN txn_split s INDEXED BY split_by_txn_category ON s.txn_id=t.id
              LEFT JOIN entity c ON c.id=s.category_id
              WHERE {} AND c.deleted_at IS NULL",
-            self.txn.clause
+            self.condition
         );
         if self.txn.outflow.is_none() {
             if !self
@@ -3615,6 +3616,21 @@ mod tests {
         )
         .unwrap();
         let out = money_match("transaction", &[("flow", "out")]);
+        let incoming = money_match("transaction", &[("flow", "in")]);
+        for descending in [false, true] {
+            let sort = Sort::By {
+                key: OrderKey::Title,
+                descending,
+            };
+            let page = out.ordered_page(None, sort, false, 20, None).unwrap();
+            let mut ids = money_rows(&conn, &page, |row| row.get::<_, Vec<u8>>(0).unwrap()[0]);
+            ids.sort_unstable();
+            assert_eq!(ids, [11, 21, 22, 24]);
+            let page = incoming.ordered_page(None, sort, false, 20, None).unwrap();
+            let mut ids = money_rows(&conn, &page, |row| row.get::<_, Vec<u8>>(0).unwrap()[0]);
+            ids.sort_unstable();
+            assert_eq!(ids, [20, 23]);
+        }
         for groups in [&all, &out] {
             assert_eq!(
                 sums(groups, "category_id"),
