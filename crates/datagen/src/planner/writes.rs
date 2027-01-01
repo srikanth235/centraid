@@ -553,6 +553,7 @@ mod tests {
     #[test]
     fn measurement_grammar_pairs_the_date_and_reductions_with_the_metric() {
         use centraid_domain::chat::{CHAT_HEALTH_METRICS, chat_metric};
+        use centraid_domain::chat_dialect::{select_cols, select_where};
 
         let schema = AssistSchema::compiled();
         let lexed = LexedTurn::extract("72 today at 07:30", &[], None);
@@ -578,26 +579,22 @@ mod tests {
                 &format!("do(measurement.clear(metric={code}))"),
                 !spec.timed,
             );
-            let from = format!("FROM measurement WHERE metric = '{code}'");
-            check(&format!("SELECT sum(value) {from}"), spec.additive());
-            check(
-                &format!("SELECT avg(value) {from} AND during('today')"),
-                true,
-            );
-            check(
-                &format!("SELECT * {from} ORDER BY value DESC LIMIT 1"),
-                true,
-            );
-            check(&format!("SELECT day, value {from} ORDER BY day ASC"), true);
+            let query = |cols: &str, extra: &str| {
+                select_where(cols, "measurement", &format!("metric = '{code}'{extra}"))
+            };
+            check(&query("sum(value)", ""), spec.additive());
+            check(&query("avg(value)", " AND during('today')"), true);
+            check(&query("*", " ORDER BY value DESC LIMIT 1"), true);
+            check(&query("day, value", " ORDER BY day ASC"), true);
         }
         for invalid in [
-            "SELECT sum(value) FROM measurement",
-            "SELECT * FROM measurement ORDER BY value ASC",
-            "SELECT * FROM measurement WHERE metric = 'blood_pressure'",
-            "do(measurement.add(metric=water_ml, value=72))",
-            "do(measurement.add(metric=weight_kg, value=72, day=at('today'), at=at('today 07:30')))",
+            select_cols("sum(value)", "measurement"),
+            select_cols("*", "measurement ORDER BY value ASC"),
+            select_where("*", "measurement", "metric = 'blood_pressure'"),
+            "do(measurement.add(metric=water_ml, value=72))".to_owned(),
+            "do(measurement.add(metric=weight_kg, value=72, day=at('today'), at=at('today 07:30')))".to_owned(),
         ] {
-            check(invalid, false);
+            check(&invalid, false);
         }
     }
 
