@@ -80,14 +80,10 @@ pub struct ColumnDef {
     pub reductions: &'static [&'static str],
     pub groups: &'static [Group],
     pub scalar: bool,
+    pub bind_reduction: bool,
 }
 
 impl ColumnDef {
-    #[must_use]
-    pub fn bind_reduction(&self) -> bool {
-        !self.reductions.is_empty() && self.order != Some(OrderKey::Computed)
-    }
-
     fn for_view(view: &View, name: String, ty: ColType, unit: Option<&'static str>) -> Self {
         let key = (view.id, name.as_str());
         let source = match key {
@@ -196,7 +192,9 @@ impl ColumnDef {
                 | ("workout", "starts" | "distance_m" | "moving_s")
                 | ("transaction", "amount")
                 | ("measurement", "value")
+                | ("budget", "amount" | "spent" | "remaining")
         );
+        let bind_reduction = !reductions.is_empty() && key != ("account", "balance");
         Self {
             name,
             ty,
@@ -208,6 +206,7 @@ impl ColumnDef {
             reductions,
             groups,
             scalar,
+            bind_reduction,
         }
     }
 
@@ -227,6 +226,7 @@ impl ColumnDef {
             reductions: &[],
             groups: &[],
             scalar: false,
+            bind_reduction: false,
         }
     }
 }

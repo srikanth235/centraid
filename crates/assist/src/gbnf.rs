@@ -551,7 +551,7 @@ fn build_select_cols_rule(table: &crate::schema::TableDef) -> String {
 fn build_aggregate_rule(table: &crate::schema::TableDef, binding: bool) -> String {
     let mut alts = vec![gbnf_str("count(*)")];
     for column in &table.columns {
-        if binding && !column.bind_reduction() {
+        if binding && !column.bind_reduction {
             continue;
         }
         for op in column.reductions {

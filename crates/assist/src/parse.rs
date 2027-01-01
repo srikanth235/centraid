@@ -535,7 +535,7 @@ fn validate_eval_program(prog: &EvalProgram, schema: &AssistSchema) -> Result<()
                 if !schema
                     .table(&sel.table)
                     .and_then(|table| table.column(column))
-                    .is_some_and(|c| c.bind_reduction())
+                    .is_some_and(|c| c.bind_reduction)
                 {
                     return Err(ParseError::Schema(format!(
                         "unsupported aggregate binding on `{}.{column}`",
