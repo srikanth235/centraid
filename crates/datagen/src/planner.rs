@@ -5958,7 +5958,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Fixed(select_where(
-                "category_id, currency, remaining",
+                "*",
                 "budget",
                 &format!("remaining < 0 AND during('{when_ir}')"),
             )),
@@ -8276,11 +8276,7 @@ pub fn generate_split(
             Slice::S3,
             wi,
             text,
-            TargetSpec::Fixed(select_where(
-                "category_id, currency, remaining",
-                "budget",
-                &format!("during('{m_canon}')"),
-            )),
+            TargetSpec::Fixed(select_where("*", "budget", &format!("during('{m_canon}')"))),
             "read_budgets_all_month",
         );
     }
@@ -8299,7 +8295,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Fixed(select_where(
-                "category_id, currency, remaining",
+                "*",
                 "budget",
                 &format!("remaining < 0 AND during('{m_canon}')"),
             )),
