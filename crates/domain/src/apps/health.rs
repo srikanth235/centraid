@@ -479,11 +479,11 @@ pub const WORKOUT_BY_ID: Read<WorkoutDetail> = read(
     ReadDecl {
         name: "health.workout_by_id",
         shape: Shape::ByKey,
-        sql: "SELECT activity.id, entity.title, activity.type_id, k.title AS kind, activity.starts, activity.ends, activity.offset_min, \
+        sql: "SELECT activity.id, entity.title, activity.type_id, (SELECT title FROM entity WHERE id = activity.type_id) AS kind, activity.starts, activity.ends, activity.offset_min, \
                      activity.place_id, activity.recorded_by, activity.moving_s, activity.distance_m, \
                      activity.energy_kcal, activity.heart_bpm, activity.climb_m, activity.notes, \
                      entity.starred_at, entity.arrived_via, entity.arrived_label, entity.updated_at \
-              FROM activity JOIN entity ON entity.id = activity.id JOIN entity k ON k.id = activity.type_id \
+              FROM activity JOIN entity ON entity.id = activity.id \
               WHERE activity.kind = 'workout' AND activity.id = :id AND entity.deleted_at IS NULL",
         params: &[param("id", ParamTy::Id)],
         reads: &["activity"],
@@ -499,9 +499,9 @@ pub const WORKOUT_NAMING: Read<WorkoutNaming> = read(
     ReadDecl {
         name: "health.workout_naming",
         shape: Shape::ByKey,
-        sql: "SELECT entity.title AS title, k.title AS kind, activity.starts AS starts, \
+        sql: "SELECT entity.title AS title, (SELECT title FROM entity WHERE id = activity.type_id) AS kind, activity.starts AS starts, \
                      activity.offset_min AS offset_min \
-              FROM activity JOIN entity ON entity.id = activity.id JOIN entity k ON k.id = activity.type_id \
+              FROM activity JOIN entity ON entity.id = activity.id \
               WHERE activity.kind = 'workout' AND activity.id = :id",
         params: &[param("id", ParamTy::Id)],
         reads: &["activity"],
