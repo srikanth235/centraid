@@ -476,7 +476,12 @@ fn changing_a_title_or_location_undoes_one_field_and_keeps_every_other_event_det
                 continue;
             }
             "title" => expected.title = value.to_owned(),
-            _ => expected.location = (!value.trim().is_empty()).then(|| value.to_owned()),
+            _ => {
+                expected.location = (!value.trim().is_empty()).then(|| value.to_owned());
+                expected.lat = None;
+                expected.lon = None;
+                expected.place_id = None;
+            }
         }
         assert_eq!(one(&h, &id), expected);
         assert!(read(&h, &notes::NOTE_TAGS, &Args::new().text("id", &id)).is_empty());

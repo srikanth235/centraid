@@ -243,6 +243,52 @@ fn the_calendar_is_the_events_home_and_a_move_is_the_shared_verb() {
 }
 
 #[test]
+fn replacing_a_venue_invalidates_its_old_coordinates_and_place_on_edits_and_splits() {
+    let w = World::new("event-location-change");
+    let place = w.made(Kind::Place, "Studio");
+    let id = event(
+        &w,
+        json!({"title":"Practice","starts":"2026-03-02T09:00","timing":"floating","rule":"FREQ=WEEKLY",
+        "location":"Studio","lat":51.5,"lon":-0.1,"place_id":place}),
+    );
+    let saved_place = |id: &str| text(&w, "SELECT place_id FROM event WHERE id = ?1", &[id]);
+    let coords = |id: &str| {
+        w.one::<bool>(
+            "SELECT lat IS NOT NULL AND lon IS NOT NULL FROM event WHERE id=?1",
+            &[id],
+        )
+    };
+    w.ok("event.edit", json!({"id":id,"location":" Studio "}));
+    let split = w.ok(
+        "event.split",
+        json!({"id":id,"original_start":"2026-03-16T09:00","location":"New studio"}),
+    );
+    let later = split["new_id"].as_str().expect("new series");
+    assert_eq!(saved_place(later), None);
+    assert!(!coords(later));
+    assert_eq!(saved_place(&id), Some(place.clone()));
+    assert!(coords(&id));
+    w.ok(
+        "event.edit",
+        json!({"id":id,"location":"New studio","lat":41.0,"lon":15.0}),
+    );
+    assert_eq!(saved_place(&id), None);
+    assert_eq!(
+        w.one::<f64>("SELECT lat FROM event WHERE id=?1", &[&id]),
+        41.0
+    );
+    w.ok(
+        "event.edit",
+        json!({"id":id,"location":"Studio","place_id":place}),
+    );
+    assert_eq!(saved_place(&id), Some(place));
+    assert!(!coords(&id));
+    w.ok("event.edit", json!({"id":id,"location":null}));
+    assert_eq!(saved_place(&id), None);
+    assert!(!coords(&id));
+}
+
+#[test]
 fn where_it_is_is_words_and_never_makes_a_place() {
     let w = World::new("event_location");
     let places_before: i64 = w.one("SELECT COUNT(*) FROM entity WHERE kind = 'place'", &[]);

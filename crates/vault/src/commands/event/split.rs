@@ -209,16 +209,22 @@ pub(super) fn split(ctx: &crate::commands::CommandCtx<'_, '_>, input: &EditInput
         Some(value) => value.clone(),
         None => was.clone(),
     };
-    let (description, location, place_id, url, conference_url) = (
+    let (description, location, url, conference_url) = (
         text(&input.description, &old.description),
         text(&input.location, &old.location).map(|words| words.trim().to_owned()),
-        text(&input.place_id, &old.place_id),
         text(&input.url, &old.url),
         text(&input.conference_url, &old.conference_url).map(|words| words.trim().to_owned()),
     );
+    let same_place = input.location.is_none() || (location.is_some() && location == old.location);
+    let place_id = match &input.place_id {
+        Some(id) => id.clone(),
+        None if same_place => old.place_id,
+        None => None,
+    };
     let (lat, lon) = match (input.lat, input.lon) {
         (Some(lat), Some(lon)) => (lat, lon),
-        _ => (old.lat, old.lon),
+        _ if same_place => (old.lat, old.lon),
+        _ => (None, None),
     };
     let attachments = match &input.attachments {
         Some(list) => list.clone().unwrap_or_default(),

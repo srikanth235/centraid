@@ -3462,15 +3462,34 @@ impl RoomScreen for EventDetailRoom {
                 wire::RoomFactKind::Text,
             ));
         }
+        let place = if let Some(id) = event
+            .place_id
+            .as_deref()
+            .filter(|_| event.location.is_none())
+        {
+            match b.run(
+                &centraid_domain::apps::photos::PLACE_BY_ID,
+                &Args::new().text("id", id),
+            ) {
+                Ok(answer) => answer.rows.into_iter().next(),
+                Err(error) => return event_detail_failed(b, &self.key(), &error.0),
+            }
+        } else {
+            None
+        };
+        let location = event
+            .location
+            .as_deref()
+            .or_else(|| place.as_ref().map(|p| p.title.as_str()));
         if let Some(edit) = edit {
             facts.push(edit.hint(&words::field_location_hint(EN)).optional_line(
                 b,
                 "location",
-                event.location.as_deref(),
+                location,
                 &words::fact_location(EN),
                 MAX_TEXT,
             ));
-        } else if let Some(loc) = event.location.as_deref().filter(|s| !s.is_empty()) {
+        } else if let Some(loc) = location.filter(|s| !s.is_empty()) {
             facts.push(blocks::fact(
                 &words::fact_location(EN),
                 loc,
@@ -3507,10 +3526,10 @@ impl RoomScreen for EventDetailRoom {
         }
         facts.push(blocks::fact(
             &words::field_show_as(EN),
-            &if event.busy {
-                words::show_busy(EN)
-            } else {
-                words::show_free(EN)
+            &match event.availability.as_str() {
+                "free" => words::show_free(EN),
+                "tentative" => words::calendar_state_tentative(EN),
+                _ => words::show_busy(EN),
             },
             wire::RoomFactKind::Text,
         ));
@@ -3535,7 +3554,15 @@ impl RoomScreen for EventDetailRoom {
             &b.door.platform(),
             event.location.as_deref(),
             event.lat.zip(event.lon),
-        );
+        )
+        .or_else(|| {
+            let place = place.as_ref()?;
+            directions_url(
+                &b.door.platform(),
+                place.address.as_deref(),
+                place.lat.zip(place.lon),
+            )
+        });
         if self.directions.is_some() {
             let directions = blocks::action(
                 &mut b.sel,
@@ -3986,13 +4013,15 @@ fn held_on_day(
     if let Some(title) = row.title {
         event.title = title;
     }
-    event.location = row.location.or(event.location.take());
-    event.url = row.url.or(event.url.take());
-    event.conference_url = row.conference_url.or(event.conference_url.take());
-    if row.lat.is_some() && row.lon.is_some() {
+    let other_location = row.location.is_some() && row.location != event.location;
+    if other_location || row.place_id.is_some() || row.lat.is_some() {
+        event.place_id = row.place_id;
         event.lat = row.lat;
         event.lon = row.lon;
     }
+    event.location = row.location.or(event.location.take());
+    event.url = row.url.or(event.url.take());
+    event.conference_url = row.conference_url.or(event.conference_url.take());
     event.description = row.description.or(event.description.take());
     Ok(())
 }
@@ -4226,8 +4255,9 @@ struct AttachmentDraft {
 struct Copying {
     id: String,
     day: Option<String>,
-    /// Where the copied place stands on the map, while the place is still that one.
-    place: Option<(String, f64, f64)>,
+    location: String,
+    coordinates: Option<(f64, f64)>,
+    place_id: Option<String>,
 }
 
 struct EventForm {
@@ -4245,7 +4275,7 @@ struct EventForm {
     initial_start: Option<String>,
     original_zone: Option<String>,
     original_rule: Option<String>,
-    original_busy: bool,
+    original_availability: String,
     original_travel: Option<i64>,
     starts_changed: bool,
     ends_changed: bool,
@@ -4276,7 +4306,7 @@ struct EventForm {
     alert_sheet: Option<AlertSheet>,
     zone_sheet: Option<ZoneSheet>,
     zone_city: Option<&'static str>,
-    busy: bool,
+    availability: String,
     travel: String,
     zone: String,
     attachments: Vec<AttachmentDraft>,
@@ -5207,7 +5237,7 @@ impl EventForm {
             initial_start: None,
             original_zone: None,
             original_rule: None,
-            original_busy: true,
+            original_availability: "busy".to_owned(),
             original_travel: None,
             starts_changed: false,
             ends_changed: false,
@@ -5234,7 +5264,7 @@ impl EventForm {
             alert_sheet: None,
             zone_sheet: None,
             zone_city: None,
-            busy: true,
+            availability: "busy".to_owned(),
             travel: "none".to_owned(),
             zone: String::new(),
             attachments: Vec::new(),
@@ -5273,7 +5303,9 @@ impl EventForm {
             copying: Some(Copying {
                 id,
                 day,
-                place: None,
+                location: String::new(),
+                coordinates: None,
+                place_id: None,
             }),
             keeps_draft: true,
             ..Self::blank()
@@ -5338,11 +5370,9 @@ impl EventForm {
         ] {
             b.ui.fields.reset(name, value.unwrap_or_default());
         }
-        copying.place = event
-            .location
-            .zip(event.lat)
-            .zip(event.lon)
-            .map(|((place, lat), lon)| (place, lat, lon));
+        copying.location = event.location.unwrap_or_default();
+        copying.coordinates = event.lat.zip(event.lon);
+        copying.place_id = event.place_id;
         self.all_day = event.timing == "all-day";
         if event.timing == "floating" {
             self.original_timing = Some(event.timing);
@@ -5352,7 +5382,7 @@ impl EventForm {
             .or_else(|| b.door.time_zone().map(|zone| zone.name().to_owned()))
             .unwrap_or_default();
         self.alerts = longest_first(alerts.iter().map(|alert| alert.offset_min).collect());
-        self.busy = event.busy;
+        self.availability = event.availability;
         self.travel = event
             .travel_min
             .map_or("none".to_owned(), |minutes| minutes.to_string());
@@ -5442,7 +5472,7 @@ impl EventForm {
             "repeat": self.repeat,
             "rule": self.rule,
             "alerts": self.reminders_changed.then_some(&self.alerts),
-            "busy": self.busy,
+            "availability": self.availability,
             "travel": self.travel,
             "zone": self.zone,
             "parent_id": self.parent_id,
@@ -5467,7 +5497,7 @@ impl EventForm {
             self.repeat.clone(),
             self.rule.clone().unwrap_or_default(),
             format!("{:?}", self.alerts),
-            self.busy.to_string(),
+            self.availability.clone(),
             self.travel.clone(),
             self.zone.clone(),
             self.guest_person_id.clone().unwrap_or_default(),
@@ -5668,8 +5698,8 @@ impl RoomScreen for EventForm {
                     self.original_rule = ev.rule;
                     self.alerts =
                         longest_first(reminders.iter().map(|alert| alert.offset_min).collect());
-                    self.busy = ev.busy;
-                    self.original_busy = ev.busy;
+                    self.original_availability.clone_from(&ev.availability);
+                    self.availability = ev.availability;
                     self.travel = ev.travel_min.map_or("none".to_owned(), |m| m.to_string());
                     self.original_travel = ev.travel_min;
                     self.zone = ev
@@ -5746,6 +5776,7 @@ impl RoomScreen for EventForm {
                     }
                     let text = |name: &str| fields.get(name).and_then(Value::as_str);
                     for (name, slot) in [
+                        ("availability", &mut self.availability),
                         ("travel", &mut self.travel),
                         ("zone", &mut self.zone),
                         ("parent_id", &mut self.parent_id),
@@ -5760,9 +5791,6 @@ impl RoomScreen for EventForm {
                         self.reminders_changed = true;
                     }
                     self.rule = text("rule").map(str::to_owned);
-                    if let Some(busy) = fields.get("busy").and_then(Value::as_bool) {
-                        self.busy = busy;
-                    }
                 }
                 let (start, end) = suggested_times(
                     &default_day,
@@ -6010,12 +6038,17 @@ impl RoomScreen for EventForm {
             fields.push(
                 form::choice(
                     &mut b.sel,
-                    "busy",
+                    "availability",
                     &words::field_show_as(EN),
                     wire::RoomChoiceStyle::Menu,
                     vec![
-                        blocks::option("busy", &words::show_busy(EN), self.busy),
-                        blocks::option("free", &words::show_free(EN), !self.busy),
+                        blocks::option("busy", &words::show_busy(EN), self.availability == "busy"),
+                        blocks::option("free", &words::show_free(EN), self.availability == "free"),
+                        blocks::option(
+                            "tentative",
+                            &words::calendar_state_tentative(EN),
+                            self.availability == "tentative",
+                        ),
                     ],
                 )
                 .build(),
@@ -6308,9 +6341,9 @@ impl RoomScreen for EventForm {
                 self.save_draft(e);
                 Outcome::default()
             }
-            "busy" => {
+            "availability" => {
                 if let Input::Option(opt) = input {
-                    self.busy = opt != "free";
+                    opt.clone_into(&mut self.availability);
                 }
                 self.save_draft(e);
                 Outcome::default()
@@ -6555,14 +6588,16 @@ impl RoomScreen for EventForm {
                         },
                     );
                 }
-                if let Some(Copying {
-                    place: Some((place, lat, lon)),
-                    ..
-                }) = &self.copying
-                    && place.trim() == loc
+                if let Some(copy) = &self.copying
+                    && copy.location.trim() == loc
                 {
-                    payload.insert("lat".to_owned(), json!(lat));
-                    payload.insert("lon".to_owned(), json!(lon));
+                    if let Some((lat, lon)) = copy.coordinates {
+                        payload.insert("lat".to_owned(), json!(lat));
+                        payload.insert("lon".to_owned(), json!(lon));
+                    }
+                    if let Some(id) = &copy.place_id {
+                        payload.insert("place_id".to_owned(), json!(id));
+                    }
                 }
                 let url = e.ui.fields.value("url").unwrap_or("").trim();
                 if self.editing_id.is_none() && !url.is_empty() {
@@ -6660,8 +6695,8 @@ impl RoomScreen for EventForm {
                         },
                     );
                 }
-                if self.editing_id.is_none() || self.busy != self.original_busy {
-                    payload.insert("busy".to_owned(), Value::Bool(self.busy));
+                if self.editing_id.is_none() || self.availability != self.original_availability {
+                    payload.insert("availability".to_owned(), json!(self.availability));
                 }
                 let travel = self.travel.parse::<i64>().ok();
                 if self.editing_id.is_none() {

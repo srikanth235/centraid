@@ -56,6 +56,8 @@ pub struct EventDetail {
     pub rule: Option<String>,
     pub status: String,
     pub busy: bool,
+    pub availability: String,
+    pub place_id: Option<String>,
     pub location: Option<String>,
     pub lat: Option<f64>,
     pub lon: Option<f64>,
@@ -128,6 +130,8 @@ impl EventDetail {
             rule: row.get("rule")?,
             status: row.get("status")?,
             busy: row.get::<_, i64>("busy")? != 0,
+            availability: row.get("availability")?,
+            place_id: opt_id(row, "place_id")?,
             location: row.get("location")?,
             lat: row.get("lat")?,
             lon: row.get("lon")?,
@@ -577,7 +581,9 @@ pub const BY_ID: Read<EventDetail> = read(
         sql: "SELECT event.id AS id, entity.title AS title, entity.parent_id, \
                 event.starts AS starts, event.ends AS ends, event.timing AS timing, \
                 event.zone AS zone, event.rule AS rule, event.status AS status, \
-                event.busy AS busy, event.location AS location, event.lat AS lat, \
+                event.busy AS busy, event.availability, \
+                (SELECT p.id FROM entity p WHERE p.id = event.place_id AND p.deleted_at IS NULL) AS place_id, \
+                event.location AS location, event.lat AS lat, \
                 event.lon AS lon, event.url AS url, event.conference_url AS conference_url, \
                 event.travel_min AS travel_min, \
                 event.description AS description, entity.starred_at AS starred_at, \

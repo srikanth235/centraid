@@ -457,6 +457,34 @@ fn directions_handoff_uses_only_the_event_location_on_both_phones() {
         );
         let no_location = lunch(&handle);
         assert!(!text(&detail(&no_location)).contains("event/directions"));
+        let place = command(
+            &handle,
+            "place.add",
+            json!({"title":"Studio","lat":51.5,"lon":-0.1}),
+            "studio",
+        )["id"]
+            .clone();
+        let venue = event(
+            &handle,
+            json!({"title":"Practice","starts":"2026-11-26T11:00","timing":"floating","place_id":place}),
+        );
+        let page = detail(&venue);
+        assert!(text(&page).contains("Studio"));
+        let directions = tap(&handle, page.instance, "event/directions");
+        assert!(directions.effects.iter().any(|effect| matches!(
+            &effect.kind, Some(wire::shell_effect::Kind::OpenUrl(target)) if target.url == format!("{prefix}51.5%2C-0.1")
+        )));
+        command(
+            &handle,
+            "event.edit",
+            json!({"id":venue,"location":null}),
+            "clear",
+        );
+        let cleared = text(&detail(&venue));
+        assert!(
+            !cleared.contains("event/directions") && !cleared.contains("Studio"),
+            "{cleared}"
+        );
     }
 }
 

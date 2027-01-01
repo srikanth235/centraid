@@ -34,6 +34,68 @@ fn titled(handle: &Handle, title: &str) -> Vec<String> {
 }
 
 #[test]
+fn copies_preserve_the_actual_availability_and_only_the_unchanged_venue() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let h = phone(dir.path(), "duplicate-venue");
+    let place = command(
+        &h,
+        "place.add",
+        json!({"title":"Studio","lat":51.5,"lon":-0.1}),
+        "studio",
+    )["id"]
+        .clone();
+    for (title, availability, venue) in [
+        (
+            "Venue",
+            "tentative",
+            json!({"location":"Studio","lat":51.5,"lon":-0.1,"place_id":place}),
+        ),
+        ("Coordinates", "busy", json!({"lat":51.5,"lon":-0.1})),
+        ("Saved", "free", json!({"place_id":place})),
+    ] {
+        let mut input = json!({"title":title,"starts":"2026-11-11T10:00","timing":"floating","availability":availability});
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(venue.as_object().unwrap().clone());
+        let id = made(&h, input, title);
+        let source = event(&h, &id);
+        assert_eq!(source.availability, availability);
+        for change in [false, true] {
+            open(&h, "calendar");
+            let page = push(&h, &format!("calendar/event/{id}"));
+            if availability == "tentative" {
+                assert!(rendered(&page).contains("Tentative"));
+            }
+            let mut form = last(send(&h, &page, tap("menu/duplicate")));
+            if change {
+                form = last(send(
+                    &h,
+                    &form,
+                    text_change("field/location", 1, "New venue"),
+                ));
+            }
+            let saved = last(send(&h, &form, tap("form/save")));
+            let ids = titled(&h, title);
+            assert_eq!(ids.len(), 2, "{}", rendered(&saved));
+            let copy = event(&h, &ids[1]);
+            assert_eq!(copy.availability, availability);
+            if change {
+                assert_eq!(copy.location.as_deref(), Some("New venue"));
+                assert_eq!((copy.lat, copy.lon, copy.place_id), (None, None, None));
+            } else {
+                assert_eq!(copy.location, source.location);
+                assert_eq!((copy.lat, copy.lon), (source.lat, source.lon));
+                assert_eq!(copy.place_id, source.place_id);
+            }
+            send(&h, &saved, tap("status/undo"));
+            assert_eq!(titled(&h, title), std::slice::from_ref(&id));
+            assert_eq!(event(&h, &id), source);
+        }
+    }
+}
+
+#[test]
 fn a_duplicate_is_a_week_later_with_its_details_and_without_its_guests_links_or_repeat() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "duplicate");
@@ -120,7 +182,7 @@ fn duplicating_one_day_of_a_series_copies_that_day_and_does_not_repeat() {
     let id = made(
         &handle,
         json!({ "title": "Team standup", "starts": "2026-11-02T09:00", "ends": "2026-11-02T09:30",
-                "timing": "floating", "rule": "FREQ=WEEKLY", "location": "Call" }),
+                "timing": "floating", "rule": "FREQ=WEEKLY", "location": "Call", "lat":51.0, "lon":1.0 }),
         "standup",
     );
     let day = "2026-11-16T09:00";
@@ -145,6 +207,8 @@ fn duplicating_one_day_of_a_series_copies_that_day_and_does_not_repeat() {
     assert_eq!(copy.starts, "2026-11-24T14:00");
     assert_eq!(copy.ends.as_deref(), Some("2026-11-24T15:00"));
     assert_eq!(copy.rule, None);
+    assert_eq!(copy.location.as_deref(), Some("Studio Nine"));
+    assert_eq!((copy.lat, copy.lon), (None, None));
 }
 
 #[test]

@@ -564,7 +564,11 @@ fn write_event(ctx: &CommandCtx<'_, '_>, input: &EditInput, after: &Times) -> Re
     }
     if let Some(location) = &input.location {
         connection.execute(
-            "UPDATE event SET location = ?2 WHERE id = ?1",
+            "UPDATE event SET location = ?2,
+                    lat = CASE WHEN location = ?2 THEN lat END,
+                    lon = CASE WHEN location = ?2 THEN lon END,
+                    place_id = CASE WHEN location = ?2 THEN place_id END
+              WHERE id = ?1",
             rusqlite::params![id_bytes, location.as_deref().map(str::trim)],
         )?;
     }
