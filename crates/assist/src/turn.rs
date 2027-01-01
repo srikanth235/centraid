@@ -3689,7 +3689,7 @@ impl TurnEngine {
                 };
                 let grounded = match step.args.iter().find(|(k, _)| k == "due") {
                     Some((_, DoValue::At(raw))) => {
-                        keep_reminder_due(due, raw, user_text, ocr_lines, now)
+                        keep_grounded_time(due, raw, user_text, ocr_lines, now)
                     }
                     _ => std::iter::once(user_text)
                         .chain(ocr_lines.iter().map(String::as_str))
@@ -6103,14 +6103,16 @@ fn lower_do_step(
                     implicit_today_time_fields.push(k.clone());
                 }
                 let start = temporal_start_str(&eval);
-                if step.op == "reading.add"
-                    && k == "at"
-                    && !matches!(eval, EvaluatedTemporal::Instant(_))
-                {
-                    SlotValue::Text(start.get(..10).unwrap_or(start).to_owned())
-                } else {
-                    SlotValue::Text(start.to_owned())
+                if step.op == "measurement.add" && k == "at" {
+                    let mut when = start.to_owned();
+                    if !matches!(eval, EvaluatedTemporal::Instant(_))
+                        || !keep_grounded_time(&mut when, t, user_text, ocr_lines, now)
+                        || when.len() <= 10
+                    {
+                        return Err(crate::check::CheckError::NeedsTime.member_message());
+                    }
                 }
+                SlotValue::Text(start.to_owned())
             }
             DoValue::Interval(raw) => SlotValue::Text(raw.clone()),
             DoValue::Str(s) | DoValue::Ident(s) | DoValue::Number(s) => SlotValue::Text(s.clone()),
@@ -6273,8 +6275,39 @@ fn lower_do_step(
     }
 
     let op = step.op.clone();
+    if op == "measurement.add"
+        && !slots.contains_key("at")
+        && matches!(slots.get("metric"), Some(SlotValue::Text(code))
+            if centraid_domain::chat::chat_metric(code).is_some_and(|spec| spec.timed))
+        && std::iter::once(user_text)
+            .chain(ocr_lines.iter().map(String::as_str))
+            .any(|line| {
+                let words =
+                    crate::turn_guards::normalize_spaced_words(line).replace(" today ", " ");
+                let lexed = LexedTurn::extract(&words, &[], None);
+                lexed.other_time_words
+                    || !lexed.months.is_empty()
+                    || !lexed.month_years.is_empty()
+                    || line
+                        .split(|c: char| !c.is_ascii_digit() && c != '-')
+                        .any(|part| part.len() == 10 && part.parse::<jiff::civil::Date>().is_ok())
+                    || !clocks_in(line).is_empty()
+                    || [
+                        " morning ",
+                        " afternoon ",
+                        " evening ",
+                        " night ",
+                        " noon ",
+                        " midnight ",
+                    ]
+                    .iter()
+                    .any(|word| words.contains(word))
+            })
+    {
+        return Err(crate::check::CheckError::NeedsTime.member_message());
+    }
     if matches!(op.as_str(), "measurement.add" | "measurement.clear")
-        && matches!(slots.get("metric"), Some(SlotValue::Text(metric)) if metric == "sleep_min")
+        && matches!(slots.get("metric"), Some(SlotValue::Text(metric)) if metric.starts_with("sleep_"))
         && step.args.iter().any(|(name, val)| name == "day"
             && matches!(val, DoValue::At(t) if matches!(TemporalSpec::parse(t), Ok(TemporalSpec::LastNight))))
     {
@@ -7085,7 +7118,7 @@ fn clocks_in(user_text: &str) -> Vec<jiff::civil::Time> {
     found
 }
 
-fn keep_reminder_due(
+fn keep_grounded_time(
     due: &mut String,
     raw: &str,
     user_text: &str,
@@ -8286,7 +8319,7 @@ fn apply_structural_read_upgrades(
     if query.kind == "measurement" {
         let is_sleep = matches!(
             query.filters.get("metric"),
-            Some(SlotValue::Text(m) | SlotValue::Enum(m)) if m == "sleep_min"
+            Some(SlotValue::Text(m) | SlotValue::Enum(m)) if m.starts_with("sleep_")
         ) || {
             let w = crate::turn_guards::normalize_spaced_words(user_text);
             w.contains(" sleep ") || w.contains(" slept ")
@@ -11161,6 +11194,18 @@ mod tests {
 
         for (op, metric, when, expected) in [
             ("measurement.add", "sleep_min", "last night", "2026-12-17"),
+            (
+                "measurement.add",
+                "sleep_core_min",
+                "last night",
+                "2026-12-17",
+            ),
+            (
+                "measurement.clear",
+                "sleep_deep_min",
+                "last night",
+                "2026-12-17",
+            ),
             ("measurement.clear", "sleep_min", "last night", "2026-12-17"),
             ("measurement.clear", "sleep_min", "yesterday", "2026-12-16"),
             ("measurement.clear", "steps", "last night", "2026-12-16"),
@@ -11207,19 +11252,18 @@ mod tests {
             calls[0].slots.get("flow"),
             Some(&SlotValue::Text("out".to_owned()))
         );
-        let reading_metric = centraid_domain::chat_query::READING_METRICS[0];
         let (calls, _, missing) = lower(
             &DoStep {
                 op: "measurement.clear".to_owned(),
                 args: vec![
-                    ("metric".to_owned(), DoValue::Str(reading_metric.to_owned())),
+                    ("metric".to_owned(), DoValue::Ident("steps".to_owned())),
                     (
                         "day".to_owned(),
                         DoValue::Str("2026-12-17T09:00:00".to_owned()),
                     ),
                 ],
             },
-            "clear today's reading",
+            "clear today's steps",
         );
         assert!(missing.is_empty(), "{missing:?}");
         assert_eq!(calls[0].op, "measurement.clear");

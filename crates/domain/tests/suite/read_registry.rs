@@ -2650,7 +2650,7 @@ fn weight_mean_uses_both_complete_periods_and_half_open_boundaries() {
     for (day, kg) in [("2026-03-01", 60), ("2026-03-02", 80)] {
         for minute in 0..55 {
             world.ok(
-                "reading.add",
+                "measurement.add",
                 serde_json::json!({
                     "metric":"weight_kg","at":format!("{day}T00:{minute:02}:00Z"),"value": kg
                 }),

@@ -464,7 +464,7 @@ fn every_prose_field_of_an_item_takes_a_pin_in_its_own_slot() {
 
     let reading = id_of(
         &w.ok(
-            "reading.add",
+            "measurement.add",
             json!({ "metric": "weight_kg", "at": "2026-03-04T07:00:00Z", "value": 72.4,
                     "context": "After a run with [[Lia]]", "mentions": pin }),
         ),

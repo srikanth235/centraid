@@ -432,7 +432,8 @@ pub(super) fn figure(
     days: Option<&Days>,
 ) -> Option<Told> {
     let person = owner(reads)?;
-    let (day, value) = if metric == "weight_kg" {
+    let spec = centraid_domain::chat::chat_metric(metric)?;
+    let (day, value) = if spec.timed {
         let mut args = Args::new().text("person", &person).text("metric", metric);
         if let Some(days) = days {
             let end = day_start(&cx.zone, &shift_day(&days.to, 1)?)?;
@@ -496,7 +497,15 @@ pub(super) fn figure(
             };
             fill(words::reply_weight(), &[("n", &weight), ("when", &when)])
         }
-        _ => return None,
+        _ => {
+            let title = super::super::said::Said::human_metric_title(metric);
+            let figure = if cx.imperial && spec.unit == "m" {
+                centraid_vault::commands::measurement::Units::Imperial.distance(value)
+            } else {
+                super::super::said::Said::figure(metric, value)
+            };
+            format!("{title} · {figure} {when}.")
+        }
     };
     let page = Page::Health {
         metric: metric.to_owned(),

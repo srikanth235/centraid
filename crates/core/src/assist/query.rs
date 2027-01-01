@@ -280,15 +280,7 @@ pub(super) fn eval_binding(
 }
 
 fn metric_unit_name(metric: &str) -> Option<&'static str> {
-    match metric {
-        "sleep_min" => Some("min"),
-        "steps" => Some("steps"),
-        "resting_hr_bpm" => Some("bpm"),
-        "active_energy_kcal" => Some("kcal"),
-        "exercise_min" => Some("min"),
-        "weight_kg" => Some("kg"),
-        _ => None,
-    }
+    centraid_domain::chat::chat_metric(metric).map(centraid_domain::chat::ChatMetric::display_unit)
 }
 
 fn metric_unit_for(pred: &Predicate) -> Option<&'static str> {
@@ -1234,18 +1226,9 @@ fn bound_value(
             })
         }
         ("measurement", "value") => {
-            if let Some(reading) = one(
-                conn,
-                &health::READING_BY_ID,
-                &Args::new().text("id", &id_str),
-            )? {
-                let dec = Decimal::from_f64(reading.value).ok_or("Reading value out of range.")?;
-                Some(quantity_from_unit(dec, metric_unit_name(&reading.metric)))
-            } else {
-                let raw_val = facts.rsplit_once(" · ").map_or("", |(_, v)| v.trim());
-                let v = raw_val.parse::<f64>().ok().and_then(Decimal::from_f64);
-                v.map(|dec| quantity_from_unit(dec, metric_unit_name(&title)))
-            }
+            let raw_val = facts.rsplit_once(" · ").map_or("", |(_, v)| v.trim());
+            let v = raw_val.parse::<f64>().ok().and_then(Decimal::from_f64);
+            v.map(|dec| quantity_from_unit(dec, metric_unit_name(&title)))
         }
         _ => None,
     };
@@ -1262,6 +1245,14 @@ fn bound_value(
 
 fn quantity_from_unit(value: Decimal, unit: Option<&str>) -> Quantity {
     match unit {
+        Some("hr") => Quantity::Physical {
+            value,
+            unit: DimUnit::Hr,
+        },
+        Some("ml") => Quantity::Physical {
+            value,
+            unit: DimUnit::Ml,
+        },
         Some("min") => Quantity::Physical {
             value,
             unit: DimUnit::Min,
@@ -7275,7 +7266,7 @@ mod tests {
             ("2026-03-20T20:00:00Z", 72.4),
         ] {
             run(
-                "reading.add",
+                "measurement.add",
                 serde_json::json!({"metric": "weight_kg", "at": at, "value": value}),
                 at,
             );
@@ -7360,22 +7351,40 @@ mod tests {
         assert_eq!(colleagues.cards.len(), 1);
         assert_eq!(colleagues.cards[0].title, "Bea Okafor");
 
-        for op in ["sum", "min"] {
-            let weight = ask(
-                "measurement",
-                &[("metric", "weight_kg")],
-                Some((op, "value")),
-            );
-            let said = weight.summary.unwrap();
-            assert!(said.contains("72.4 kg"), "{op}: {said}");
-            assert!(said.contains("21 Mar"), "{op}: {said}");
-        }
+        let weight = &[("metric", "weight_kg")];
+        assert!(
+            door.execute_scoped_query(
+                &ReadPlan {
+                    kind: "measurement".to_owned(),
+                    filters: BTreeMap::from([(
+                        "metric".to_owned(),
+                        SlotValue::Text("weight_kg".to_owned())
+                    )]),
+                    aggregate: Some("sum".to_owned()),
+                    agg_field: Some("value".to_owned()),
+                    ..Default::default()
+                },
+                &state,
+                "Asia/Kolkata",
+            )
+            .is_err()
+        );
+        let low = ask("measurement", weight, Some(("min", "value")))
+            .summary
+            .unwrap();
+        assert!(low.contains("72.4 kg"), "{low}");
+        assert!(low.contains("21 Mar"), "{low}");
+        let mean = ask("measurement", weight, Some(("avg", "value")))
+            .summary
+            .unwrap();
+        assert!(mean.contains("72.75 kg"), "{mean}");
         let early = ask(
             "measurement",
             &[("metric", "weight_kg"), ("day", "2026-03-01..2026-03-07")],
-            Some(("sum", "value")),
+            None,
         );
-        assert!(early.summary.unwrap().contains("73.1 kg"));
+        assert_eq!(early.cards.len(), 1);
+        assert!(early.cards[0].meta.contains("73.1 kg"));
         for (title, priority) in [("Water plants", 0), ("File taxes", 5), ("Renew visa", 1)] {
             run(
                 "task.add",
@@ -7471,7 +7480,7 @@ mod tests {
         let wt_preview = door
             .dry_run_savepoint(
                 &[ActCall {
-                    op: "reading.add".to_owned(),
+                    op: "measurement.add".to_owned(),
                     slots: BTreeMap::from([
                         ("metric".to_owned(), SlotValue::Text("weight_kg".to_owned())),
                         ("value".to_owned(), SlotValue::Text("71.8".to_owned())),

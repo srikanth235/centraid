@@ -312,6 +312,19 @@ fn render_lookups(db: &Connection) -> Result<String> {
             "SELECT code FROM health_metric WHERE cadence = 'total' ORDER BY rowid",
         )?,
     )?;
+    let mut metrics = db.prepare(
+        "SELECT code, unit, cadence = 'reading' FROM health_metric
+         WHERE has_value2 = 0 AND (cadence = 'total' OR code = 'weight_kg')
+         ORDER BY rowid",
+    )?;
+    let metrics = metrics
+        .query_map([], |row| row.try_into())?
+        .collect::<rusqlite::Result<Vec<(String, String, bool)>>>()?;
+    writeln!(out, "chat_metrics! {{ {};", metrics.len())?;
+    for (code, unit, timed) in metrics {
+        writeln!(out, "    ({code:?}, {unit:?}, {timed}),")?;
+    }
+    writeln!(out, "}}")?;
     codes(
         &mut out,
         "DeviceStore",

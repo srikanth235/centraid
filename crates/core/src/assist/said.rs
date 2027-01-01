@@ -385,6 +385,19 @@ impl Said {
             "resting_hr_bpm" => "Resting heart rate".to_owned(),
             "active_energy_kcal" => "Active calories".to_owned(),
             "weight_kg" => "Weight".to_owned(),
+            "sleep_core_min" => "Core sleep".to_owned(),
+            "sleep_deep_min" => "Deep sleep".to_owned(),
+            "sleep_rem_min" => "REM sleep".to_owned(),
+            "sleep_awake_min" => "Time awake".to_owned(),
+            "sleep_in_bed_min" => "Time in bed".to_owned(),
+            "basal_energy_kcal" => "Resting calories".to_owned(),
+            "exercise_min" => "Exercise".to_owned(),
+            "stand_hours" => "Standing".to_owned(),
+            "flights_climbed" => "Flights climbed".to_owned(),
+            "distance_walk_run_m" => "Walking and running distance".to_owned(),
+            "lowest_hr_bpm" => "Lowest heart rate".to_owned(),
+            "highest_hr_bpm" => "Highest heart rate".to_owned(),
+            "water_total_ml" => "Water".to_owned(),
             other => {
                 let spaced = other.replace('_', " ");
                 let mut chars = spaced.chars();
@@ -429,14 +442,11 @@ impl Said {
     }
 
     pub(super) fn figure(metric: &str, v: f64) -> String {
-        match metric {
-            "sleep_min" => Self::human_duration_s((v * 60.0).round() as i64)
+        match centraid_domain::chat::chat_metric(metric) {
+            Some(spec) if spec.unit == "min" => Self::human_duration_s((v * 60.0).round() as i64)
                 .unwrap_or_else(|| "0 min".to_owned()),
-            "steps" => format!("{} steps", Self::format_number_clean(v)),
-            "resting_hr_bpm" => format!("{} bpm", Self::format_number_clean(v)),
-            "active_energy_kcal" => format!("{} kcal", Self::format_number_clean(v)),
-            "weight_kg" => format!("{} kg", Self::format_number_clean(v)),
-            _ => Self::format_number_clean(v),
+            Some(spec) => format!("{} {}", Self::format_number_clean(v), spec.display_unit()),
+            None => Self::format_number_clean(v),
         }
     }
 

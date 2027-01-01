@@ -589,14 +589,7 @@ pub const KINDS: &[View] = &[
                 kind: "enum",
                 source: ("measurement", "metric"),
                 unit: None,
-                values: &[
-                    "steps",
-                    "active_energy_kcal",
-                    "exercise_min",
-                    "sleep_min",
-                    "resting_hr_bpm",
-                    "weight_kg",
-                ],
+                values: &crate::lookups::CHAT_HEALTH_METRICS,
             },
             ViewField {
                 name: "value",

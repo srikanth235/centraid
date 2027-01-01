@@ -184,6 +184,9 @@ fn render_kind(kind: &KindSchema, add: bool, edit: bool) -> String {
         line.push(':');
         line.push_str(&names.join(","));
     }
+    if kind.id == "measurement" {
+        line.push_str(" (weight_kg takes at, daily figures take day. Use ORDER BY day DESC LIMIT 1 for latest. No sum for kg or bpm.)");
+    }
     if add
         && let Some(action) = kind.add
         && let ArgumentRule::Standalone(key) = argument_rule(&action.op)
@@ -313,21 +316,30 @@ mod tests {
         assert!(schema.table("vault").is_some());
         assert!(schema.action("note.append").is_some());
         assert!(schema.action("reminder.remove").is_none());
-        let reading = schema.action("reading.add").unwrap();
-        assert_eq!(reading.app, "health");
+        let meas_log = schema.action("measurement.add").unwrap();
+        assert_eq!(meas_log.app, "health");
         assert_eq!(
-            reading
+            meas_log
                 .fields
                 .iter()
                 .map(|f| (f.name.as_str(), f.required))
                 .collect::<Vec<_>>(),
-            [("metric", true), ("value", true), ("at", false)]
+            [
+                ("metric", true),
+                ("value", true),
+                ("day", false),
+                ("at", false)
+            ]
         );
         assert_eq!(
-            reading.fields[0].field_type,
-            FieldType::Enum(vec!["weight_kg".to_owned()])
+            meas_log.fields[0].field_type,
+            FieldType::Enum(
+                centraid_domain::chat::CHAT_HEALTH_METRICS
+                    .map(str::to_owned)
+                    .to_vec()
+            )
         );
-        assert!(schema.action("reading.edit").is_none());
+        assert!(schema.action("measurement.edit").is_none());
         let note_edit = schema.action("note.edit").unwrap();
         assert!(!note_edit.fields.iter().any(|f| f.name == "body"));
         let df = schema.table("measurement").unwrap();
@@ -345,7 +357,6 @@ mod tests {
                 .iter()
                 .any(|f| f.name == "text" || f.name == "note_id")
         );
-        let meas_log = schema.action("measurement.add").unwrap();
         assert!(
             meas_log
                 .fields
@@ -487,7 +498,7 @@ mod tests {
     #[test]
     fn curated_actions_match_phase_2a_contract() {
         let schema = AssistSchema::compiled();
-        assert_eq!(schema.actions.len(), 63);
+        assert_eq!(schema.actions.len(), 62);
         for op in [
             "account.edit",
             "budget.set",

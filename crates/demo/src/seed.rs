@@ -431,7 +431,7 @@ impl Seeder {
             ) {
                 self.advance(None)?;
                 self.run(
-                    "reading.add",
+                    "measurement.add",
                     json!({"metric": metric, "at": format!("{day}T12:00:00.000Z"), "value": value}),
                 )?;
             }

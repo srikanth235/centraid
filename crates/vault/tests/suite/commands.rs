@@ -114,6 +114,7 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
         "measurement.record",
         "measurement.add",
         "measurement.clear",
+        "measurement.edit",
         "health.import",
         "medicine.add",
         "medicine.edit",

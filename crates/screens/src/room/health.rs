@@ -4609,10 +4609,10 @@ impl RoomScreen for ReadingForm {
                 return Outcome::refuse(&reminder_words::error_not_found(EN));
             };
             obj.insert("expected_rev".to_owned(), json!(rev));
-            Act::new("reading.edit", Value::Object(obj))
+            Act::new("measurement.edit", Value::Object(obj))
         } else {
             obj.insert("metric".to_owned(), Value::String(self.metric.clone()));
-            Act::new("reading.add", Value::Object(obj))
+            Act::new("measurement.add", Value::Object(obj))
         };
         match e.door.act(&act) {
             Ok(done) => {

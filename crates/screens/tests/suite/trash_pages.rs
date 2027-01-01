@@ -52,7 +52,7 @@ fn every_app_trash_says_how_long_it_keeps_things() {
         ("docs", "document.add", json!({ "title": "Lease" })),
         (
             "health",
-            "reading.add",
+            "measurement.add",
             json!({ "metric": "weight_kg", "at": "2026-11-26T08:00:00.000Z", "value": 61.0 }),
         ),
         (
@@ -104,7 +104,7 @@ fn every_app_trash_says_how_long_it_keeps_things() {
     assert!(health.contains("Weight · 61.0 kg"), "{health}");
     let pressure = command(
         &handle,
-        "reading.add",
+        "measurement.add",
         json!({ "metric": "blood_pressure", "at": "2026-11-26T09:00:00.000Z", "value": 121.0, "value2": 79.0 }),
         "pressure",
     )["id"]
@@ -543,7 +543,7 @@ fn empty_people_trash_counts_readings_deleted_with_the_person() {
     let person = seeded(&h, "person.add", json!({"title":"Ada"}), "contact");
     command(
         &h,
-        "reading.add",
+        "measurement.add",
         json!({"person_id":person,"metric":"weight_kg","at":"2026-11-26T08:00:00.000Z","value":61.0}),
         "reading",
     );

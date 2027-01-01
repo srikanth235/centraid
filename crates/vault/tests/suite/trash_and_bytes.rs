@@ -171,7 +171,7 @@ fn a_person_with_too_many_live_readings_purges_in_bounded_leaf_first_steps() {
     for minute in 0..4 {
         let at = format!("2026-03-04T07:{minute:02}:00Z");
         w.ok(
-            "reading.add",
+            "measurement.add",
             json!({"person_id": person, "metric": "weight_kg", "at": at, "value": 70 + minute}),
         );
     }

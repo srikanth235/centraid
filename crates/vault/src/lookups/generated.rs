@@ -247,6 +247,26 @@ pub const DAILY_HEALTH_METRICS: [&str; 17] = [
     "highest_hr_bpm",
     "water_total_ml",
 ];
+chat_metrics! { 18;
+    ("steps", "count", false),
+    ("sleep_min", "min", false),
+    ("sleep_core_min", "min", false),
+    ("sleep_deep_min", "min", false),
+    ("sleep_rem_min", "min", false),
+    ("sleep_awake_min", "min", false),
+    ("sleep_in_bed_min", "min", false),
+    ("active_energy_kcal", "kcal", false),
+    ("basal_energy_kcal", "kcal", false),
+    ("exercise_min", "min", false),
+    ("stand_hours", "hr", false),
+    ("flights_climbed", "count", false),
+    ("distance_walk_run_m", "m", false),
+    ("resting_hr_bpm", "bpm", false),
+    ("lowest_hr_bpm", "bpm", false),
+    ("highest_hr_bpm", "bpm", false),
+    ("weight_kg", "kg", true),
+    ("water_total_ml", "ml", false),
+}
 
 codes! { DeviceStore, 6;
     Contacts => "contacts",

@@ -220,7 +220,15 @@ fn record_writes_use_the_catalogued_name_and_primary_key() {
             if kind.pk == "id" {
                 assert!(has(kind.pk), "{}: missing {}", action.name(), kind.pk);
             }
-            if kind.name_source.0 == kind.table && kind.name_source.1 != kind.pk {
+            if action.command == "measurement.edit" {
+                assert!(
+                    action
+                        .input
+                        .iter()
+                        .any(|f| f.name == "id" && f.required && !f.minted)
+                );
+                assert!(has("at") && !has("metric") && !has("day"));
+            } else if kind.name_source.0 == kind.table && kind.name_source.1 != kind.pk {
                 assert!(
                     has(kind.name_source.1),
                     "{}: missing {}",

@@ -31,6 +31,43 @@ macro_rules! codes {
     };
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChatMetric {
+    pub code: &'static str,
+    pub unit: &'static str,
+    pub timed: bool,
+}
+
+impl ChatMetric {
+    #[must_use]
+    pub fn additive(self) -> bool {
+        !self.timed && matches!(self.unit, "count" | "min" | "hr" | "m" | "ml" | "kcal")
+    }
+
+    #[must_use]
+    pub fn display_unit(self) -> &'static str {
+        match self.code {
+            "steps" => "steps",
+            "flights_climbed" => "flights",
+            _ => self.unit,
+        }
+    }
+}
+
+macro_rules! chat_metrics {
+    ($count:literal; $(($code:literal, $unit:literal, $timed:literal),)+) => {
+        pub const CHAT_HEALTH_METRICS: [&str; $count] = [$($code,)+];
+
+        #[must_use]
+        pub fn chat_metric(code: &str) -> Option<super::ChatMetric> {
+            match code {
+                $($code => Some(super::ChatMetric {code: $code, unit: $unit, timed: $timed}),)+
+                _ => None,
+            }
+        }
+    };
+}
+
 mod generated;
 pub use generated::*;
 

@@ -257,13 +257,10 @@ pub(super) fn measurement_refusal(
                 "Only manually logged figures can be changed here.".into(),
             ));
         }
-        let named = input
-            .get("id")
-            .and_then(Value::as_str)
-            .and_then(|v| v.split_once(':'));
-        if let Some((day, metric)) =
-            named.or_else(|| Some((input.get("day")?.as_str()?, input.get("metric")?.as_str()?)))
-        {
+        if let (Some(day), Some(metric)) = (
+            input.get("day").and_then(Value::as_str),
+            input.get("metric").and_then(Value::as_str),
+        ) {
             return check(input.get("person_id").and_then(Value::as_str), day, metric);
         }
     }

@@ -589,9 +589,9 @@ fn step_phrase(
         "touch.add" => format!("log a catch-up with {title}"),
         "touch.edit" if title.is_empty() => "edit a catch-up".to_owned(),
         "touch.edit" => format!("edit the catch-up with {title}"),
-        "measurement.add" | "reading.add" => format!("log {figure}"),
+        "measurement.add" => format!("log {figure}"),
         "measurement.clear" => format!("clear {figure}"),
-        "reading.edit" => format!("edit {figure}"),
+        "measurement.edit" => format!("edit {figure}"),
         "person.save_contact_point" => format!("save contact details for {person}"),
         "person.remove_contact_point" => format!("remove contact details for {person}"),
         "person.prefer_contact_point" => format!("set preferred contact details for {person}"),
@@ -884,7 +884,7 @@ impl CoreDoor {
             }
 
             if matches!(mode, ExecutionMode::Commit { .. })
-                && command == "reading.add"
+                && command == "measurement.add"
                 && slot_text(&call.slots, "at").as_deref()
                     != input_map.get("at").and_then(Value::as_str)
             {
@@ -970,7 +970,8 @@ impl CoreDoor {
                 }
             }
 
-            let is_create = mints_id(&action_name);
+            let is_create = mints_id(&action_name)
+                && (command != "measurement.add" || input_map.contains_key("at"));
             if is_create && let Some(Value::String(title)) = input_map.get_mut("title") {
                 *title = super::reply::opening(title);
             }
@@ -996,7 +997,7 @@ impl CoreDoor {
                         .insert("expected_rev".to_owned(), SlotValue::Json(rev.clone()));
                     input_map.insert("expected_rev".to_owned(), rev);
                 }
-                if command == "reading.add"
+                if command == "measurement.add"
                     && let Some(at) = input_map.get("at").and_then(Value::as_str)
                 {
                     resolved_call
@@ -1583,10 +1584,10 @@ impl CoreDoor {
                     } else {
                         raw_kind.to_owned()
                     };
-                    let metric = (command.starts_with("measurement.")
-                        || command.starts_with("reading."))
-                    .then(|| input_map.get("metric").and_then(Value::as_str))
-                    .flatten();
+                    let metric = command
+                        .starts_with("measurement.")
+                        .then(|| input_map.get("metric").and_then(Value::as_str))
+                        .flatten();
                     let prioritize_pre_entity = occ_rewrite.is_some()
                         || matches!(
                             command.as_str(),
@@ -3092,7 +3093,7 @@ fn resolve_slots(
                 );
             }
         }
-        if matches!(action.kind, "reading" | "measurement") {
+        if action.kind == "measurement" {
             let fields = centraid_domain::chat::write_fields(action_name);
             let allowed = fields.iter().any(|field| {
                 field.name == "metric"
@@ -3111,24 +3112,36 @@ fn resolve_slots(
                 return Err(CheckError::OutOfScope);
             }
         }
-        if command == "reading.add" {
-            let at = reading_instant(out.get("at"), tz, now_ms)?;
-            out.insert("at".to_owned(), Value::String(at));
-        }
         if matches!(command, "measurement.add" | "measurement.clear") {
-            let day = match out.get("day") {
-                None => today_iso(tz, now_ms)?,
-                Some(raw) => raw
-                    .as_str()
-                    .filter(|raw| raw.len() == 10 || raw.as_bytes().get(10) == Some(&b'T'))
-                    .and_then(|raw| raw.get(..10))
-                    .filter(|day| centraid_vault::time::zone::parse_wall_iso(day).is_some())
-                    .ok_or_else(|| CheckError::NeedsDate {
-                        field: "day".into(),
-                    })?
-                    .to_owned(),
-            };
-            out.insert("day".to_owned(), Value::String(day));
+            let metric = out
+                .get("metric")
+                .and_then(Value::as_str)
+                .and_then(centraid_domain::chat::chat_metric)
+                .ok_or(CheckError::OutOfScope)?;
+            if metric.timed {
+                if out.contains_key("day") {
+                    return Err(CheckError::OutOfScope);
+                }
+                let at = reading_instant(out.get("at"), tz, now_ms)?;
+                out.insert("at".to_owned(), Value::String(at));
+            } else {
+                if out.contains_key("at") || out.contains_key("id") {
+                    return Err(CheckError::OutOfScope);
+                }
+                let day = match out.get("day") {
+                    None => today_iso(tz, now_ms)?,
+                    Some(raw) => raw
+                        .as_str()
+                        .filter(|raw| raw.len() == 10 || raw.as_bytes().get(10) == Some(&b'T'))
+                        .and_then(|raw| raw.get(..10))
+                        .filter(|day| centraid_vault::time::zone::parse_wall_iso(day).is_some())
+                        .ok_or_else(|| CheckError::NeedsDate {
+                            field: "day".into(),
+                        })?
+                        .to_owned(),
+                };
+                out.insert("day".to_owned(), Value::String(day));
+            }
         }
         if command == "transaction.categorize"
             && let Some(Value::String(id)) = out.get("ids").cloned()
@@ -3482,7 +3495,7 @@ mod tests {
         let (_dir, handle) = open_test_core();
         let door = handle.assist_door();
         let call = ActCall {
-            op: "reading.add".into(),
+            op: "measurement.add".into(),
             slots: BTreeMap::from([
                 ("metric".into(), SlotValue::Text("weight_kg".into())),
                 ("value".into(), SlotValue::Text("71.8".into())),
@@ -3500,7 +3513,7 @@ mod tests {
             "{details}"
         );
         let proposed = &preview.preview.proposal;
-        assert_eq!(proposed.op, "reading.add");
+        assert_eq!(proposed.op, "measurement.add");
         assert_eq!(
             proposed.calls[0].slots["at"],
             SlotValue::Text("2026-12-20T23:00:00.000Z".into())
@@ -3545,7 +3558,7 @@ mod tests {
         let (_dir, handle) = open_test_core();
         let door = handle.assist_door();
         let call = ActCall {
-            op: "reading.add".into(),
+            op: "measurement.add".into(),
             slots: BTreeMap::from([
                 ("metric".into(), SlotValue::Text("weight_kg".into())),
                 ("value".into(), SlotValue::Text("72".into())),
@@ -3590,12 +3603,15 @@ mod tests {
         }
 
         let mut steps = call;
-        steps.op = "measurement.add".into();
+        steps
+            .slots
+            .insert("day".into(), SlotValue::Text("2026-03-08".into()));
         assert_eq!(
             door.dry_run_savepoint(std::slice::from_ref(&steps), tz)
                 .unwrap_err(),
             CheckError::OutOfScope
         );
+        steps.slots.remove("day");
         steps
             .slots
             .insert("metric".into(), SlotValue::Text("steps".into()));
@@ -3629,7 +3645,7 @@ mod tests {
                 &door,
                 &mut SessionState::default(),
                 request,
-                &format!("do(reading.add(metric=weight_kg, value=71.8, at=at('{at}')))"),
+                &format!("do(measurement.add(metric=weight_kg, value=71.8, at=at('{at}')))"),
                 "Asia/Kolkata",
             )
         };
@@ -3641,11 +3657,34 @@ mod tests {
             panic!("{exact:?}")
         };
         assert!(p.ready);
-        assert_eq!(p.calls[0].op, "reading.add");
+        assert_eq!(p.calls[0].op, "measurement.add");
         assert!(
             matches!(&p.calls[0].slots["at"], SlotValue::Text(when) if when.ends_with("T23:00:00.000Z"))
         );
-        for when in ["today", "today morning"] {
+        for request in [
+            "log my weight as 71.8 kg yesterday",
+            "log my weight as 71.8 kg on 2026-03-10",
+        ] {
+            let dropped_date = run_scripted_turn(
+                &door,
+                &mut SessionState::default(),
+                request,
+                "do(measurement.add(metric=weight_kg, value=71.8))",
+                "Asia/Kolkata",
+            );
+            assert!(
+                matches!(&dropped_date, TurnOutcome::Answered { text, pending: None, .. }
+                if text == &CheckError::NeedsTime.member_message()),
+                "{request}: {dropped_date:?}"
+            );
+        }
+        let invented = run("log my weight as 71.8 kg yesterday", "yesterday 07:00");
+        assert!(
+            matches!(&invented, TurnOutcome::Answered { text, pending: None, .. }
+            if text == &CheckError::NeedsTime.member_message()),
+            "{invented:?}"
+        );
+        for when in ["today", "today morning", "yesterday"] {
             let dated = run(&format!("log my weight as 71.8 kg {when}"), when);
             assert!(
                 matches!(&dated, TurnOutcome::Answered { text, pending: None, .. }
@@ -3667,7 +3706,7 @@ mod tests {
         ] {
             let added = handle
                 .command(
-                    "reading.add",
+                    "measurement.add",
                     &serde_json::json!({"metric": "weight_kg", "at": at, "value": value}),
                     at,
                 )
@@ -3710,6 +3749,89 @@ mod tests {
                 .contains("71.8 kg")
         );
         assert!(answer(None).unwrap().contains("72.4 kg"));
+    }
+
+    #[test]
+    fn every_daily_measurement_can_be_previewed_saved_read_and_cleared() {
+        use crate::assist::reply::{self, Context, Days, On, Reply, View};
+        use centraid_domain::chat::{CHAT_HEALTH_METRICS, chat_metric};
+
+        let (_dir, handle) = open_test_core();
+        let door = handle.assist_door();
+        let tz = "UTC";
+        let day = "2026-12-21";
+        let now = centraid_vault::clock::parse_iso_ms("2026-12-23T10:00:00.000Z").unwrap();
+        let cx = Context::new(tz, now, false, false).unwrap();
+        let answer = |metric: &str| {
+            let request = Reply::Figure {
+                metric: metric.to_owned(),
+                days: Some(Days::new(day, day)),
+            };
+            handle
+                .with_vault(|vault| {
+                    Ok(vault.read(|conn| {
+                        Ok(
+                            reply::tell(&mut On(conn), &cx, &request, &[], &View::default())
+                                .map(|told| told.words()),
+                        )
+                    })?)
+                })
+                .unwrap()
+        };
+        for code in CHAT_HEALTH_METRICS {
+            let spec = chat_metric(code).unwrap();
+            if spec.timed {
+                continue;
+            }
+            let filters = BTreeMap::from([
+                ("metric".into(), SlotValue::Text(code.into())),
+                ("day".into(), SlotValue::Text(day.into())),
+            ]);
+            let query = ReadPlan {
+                kind: "measurement".into(),
+                filters: filters.clone(),
+                ..ReadPlan::default()
+            };
+            let mut call = ActCall {
+                op: "measurement.add".into(),
+                slots: filters,
+            };
+            call.slots
+                .insert("value".into(), SlotValue::Text("12".into()));
+            let pending = door
+                .dry_run_savepoint_detailed(std::slice::from_ref(&call), tz)
+                .unwrap();
+            let proposal = &pending.preview.proposal;
+            assert!(proposal.ready, "{code}");
+            assert!(!proposal.calls[0].slots.contains_key("id"), "{code}");
+            assert_eq!(proposal.calls[0].slots["day"], SlotValue::Text(day.into()));
+            assert!(door.execute_query(&query, tz).unwrap().cards.is_empty());
+            assert!(matches!(
+                door.commit_pending(proposal, tz).unwrap(),
+                CommitOutcome::Applied { .. }
+            ));
+            let result = door.execute_query(&query, tz).unwrap();
+            assert_eq!(result.cards.len(), 1, "{code}");
+            let card = &result.cards[0];
+            assert!(
+                card.meta.contains("12") && card.meta.contains(spec.display_unit()),
+                "{code}: {card:?}"
+            );
+            let text = answer(code).unwrap_or_else(|| panic!("missing reply for {code}"));
+            assert!(text.contains("12"), "{code}: {text}");
+            call.op = "measurement.clear".into();
+            call.slots.remove("value");
+            let pending = door.dry_run_savepoint(&[call], tz).unwrap();
+            assert!(matches!(
+                door.commit_pending(&pending.proposal, tz).unwrap(),
+                CommitOutcome::Applied { .. }
+            ));
+            assert!(door.execute_query(&query, tz).unwrap().cards.is_empty());
+            assert!(answer(code).is_none());
+        }
+        for code in ["blood_pressure", "water_ml", "spo2_pct"] {
+            assert!(answer(code).is_none());
+        }
     }
 
     #[test]

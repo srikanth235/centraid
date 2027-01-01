@@ -269,6 +269,14 @@ fn figures(
     filters: &Filters<'_>,
     read: &Read<'_>,
 ) -> Option<Reply> {
+    if matches!(
+        read.set.sort.as_str(),
+        "value_asc" | "value_desc" | "day_asc" | "day_desc" | "oldest"
+    ) || filters.0.iter().any(|filter| {
+        !matches!(filter.name.as_str(), "metric" | "day") || filter.value.contains(',')
+    }) {
+        return None;
+    }
     let days = filters.days(cx, "day");
     let one_day = days.as_ref().is_some_and(|days| days.from == days.to);
     let nothing = |days: Option<Days>| Reply::Nothing {
@@ -281,12 +289,25 @@ fn figures(
     };
     let mut reads = On(conn);
     let Some(metric) = filters.of("metric") else {
+        if read.reduced.is_some() {
+            return None;
+        }
         let days = days.unwrap_or_else(|| Days::new(&cx.today, &cx.today));
         return Some(match facts::totals(&mut reads, cx, &days) {
             Some(_) => Reply::Totals { days },
             None => nothing(Some(days)),
         });
     };
+    let spec = centraid_domain::chat::chat_metric(metric)?;
+    if let Some(reduced) = read.reduced {
+        let matching = match metric {
+            "sleep_min" => reduced.op == "avg",
+            _ => DRAWN.contains(&metric) && reduced.op == "sum" && spec.additive(),
+        };
+        if !matching || days.is_none() {
+            return None;
+        }
+    }
     if DRAWN.contains(&metric) && !one_day {
         let days = graph::health_days(cx, metric, days)?;
         return Some(match graph::health(&mut reads, cx, metric, &days) {
@@ -297,11 +318,19 @@ fn figures(
             _ => nothing(Some(days)),
         });
     }
+    if !spec.timed
+        && days.as_ref().is_some_and(|range| {
+            range.count() > centraid_domain::apps::health::METRIC_TREND.decl.bound as i64
+        })
+    {
+        return None;
+    }
     Some(match facts::figure(&mut reads, cx, metric, days.as_ref()) {
         Some(_) => Reply::Figure {
             metric: metric.to_owned(),
             days,
         },
+        None if read.set.total_count > 0 => return None,
         None => nothing(days),
     })
 }

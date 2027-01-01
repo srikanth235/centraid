@@ -96,7 +96,7 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
         }
     };
     (ctx.apply)(
-        "reading.add",
+        "measurement.add",
         json!({
             "id":drink.id,"metric":MANUAL,"at":drink.at,"offset_min":drink.offset_min,
             "value":ml,"context":drink.size

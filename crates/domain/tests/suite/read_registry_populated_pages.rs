@@ -1022,7 +1022,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
     );
     world.ok("entity.trash", json!({ "id": trashed_txn }));
     let trashed_reading = world.made(
-        "reading.add",
+        "measurement.add",
         json!({ "metric": "weight_kg", "at": "2026-06-20T08:00:00.000Z", "value": 61.0 }),
     );
     world.ok("entity.trash", json!({ "id": trashed_reading }));

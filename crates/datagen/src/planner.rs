@@ -5387,28 +5387,23 @@ pub fn generate_split(
             let (when_txt, when_ir) =
                 *pick(&[("today", "today"), ("yesterday", "yesterday")], &mut rng);
             let tmpl = pick_tmpl(bank, fam, split, &mut rng);
-            let (op, field) = if metric == "weight_kg" {
-                ("reading.add", "at")
-            } else {
-                ("measurement.add", "day")
-            };
+            let op = "measurement.add";
             let mut args = vec![
                 ArgSpec::Raw("metric", metric.to_owned()),
                 ArgSpec::Raw("value", val.to_string()),
             ];
-            let date = if metric == "weight_kg" {
-                None
-            } else if tmpl.contains("{when}") {
-                Some(when_ir)
-            } else if tmpl.contains("yesterday") {
-                Some("yesterday")
-            } else if field == "day" || tmpl.contains("today") {
-                Some(default_day)
-            } else {
-                None
-            };
-            if let Some(date) = date {
-                args.push(ArgSpec::Raw(field, format!("at('{date}')")));
+            if !centraid_domain::chat::chat_metric(metric)
+                .expect("curated metric")
+                .timed
+            {
+                let day = if tmpl.contains("{when}") {
+                    when_ir
+                } else if tmpl.contains("yesterday") {
+                    "yesterday"
+                } else {
+                    default_day
+                };
+                args.push(ArgSpec::Raw("day", format!("at('{day}')")));
             }
             let text = fill(tmpl, &[("num", &val.to_string()), ("when", when_txt)]);
             push_s(
@@ -5437,7 +5432,7 @@ pub fn generate_split(
                 wi,
                 text,
                 TargetSpec::Do {
-                    op: "reading.add",
+                    op: "measurement.add",
                     args: vec![
                         ArgSpec::Raw("metric", "weight_kg".to_owned()),
                         ArgSpec::Raw("value", val.to_string()),
@@ -7293,6 +7288,18 @@ pub fn generate_split(
         ("exercise minutes", "exercise_min"),
         ("resting heart rate", "resting_hr_bpm"),
         ("weight", "weight_kg"),
+        ("core sleep", "sleep_core_min"),
+        ("deep sleep", "sleep_deep_min"),
+        ("REM sleep", "sleep_rem_min"),
+        ("time awake", "sleep_awake_min"),
+        ("time in bed", "sleep_in_bed_min"),
+        ("resting calories", "basal_energy_kcal"),
+        ("standing hours", "stand_hours"),
+        ("flights climbed", "flights_climbed"),
+        ("walking and running distance", "distance_walk_run_m"),
+        ("lowest heart rate", "lowest_hr_bpm"),
+        ("highest heart rate", "highest_hr_bpm"),
+        ("water total", "water_total_ml"),
     ];
     let wkinds: &[&str] = &["run", "walk", "ride", "swim", "strength"];
     let acct_types: &[(&str, &str)] = &[

@@ -48,7 +48,7 @@ fn every_caller_minted_create_id_refuses_as_a_sentence() {
         ("cycle_day.add", "id", json!({"id": "x"})),
         ("food_entry.add", "id", json!({"id": "x"})),
         ("water.add", "id", json!({"id": "x"})),
-        ("reading.add", "id", json!({"id": "x"})),
+        ("measurement.add", "id", json!({"id": "x"})),
         ("transaction.add_repeat", "id", json!({"id": "x"})),
         ("rule.add", "id", json!({"id": "x"})),
         ("task.add", "id", json!({"id": "x"})),
@@ -88,7 +88,7 @@ fn every_caller_minted_create_id_refuses_as_a_sentence() {
 }
 
 #[test]
-fn measurement_log_keeps_its_composite_day_metric_id() {
+fn daily_measurements_accept_only_a_day_and_metric_as_the_key() {
     let scratch = common::Scratch::founded("measurement-composite-id").expect("a founded vault");
     let registry = Registry::with_system_commands().expect("the registry");
     let outcome = run(
@@ -98,6 +98,22 @@ fn measurement_log_keeps_its_composite_day_metric_id() {
         json!({"id": "2026-03-04:steps", "value": 70.0}),
     );
 
-    assert_eq!(outcome.status, CommandStatus::Executed, "{outcome:?}");
-    assert_ne!(outcome.predicate.as_deref(), Some("caller_minted_id"));
+    assert_eq!(outcome.status, CommandStatus::Failed, "{outcome:?}");
+    assert_eq!(outcome.predicate.as_deref(), Some("caller_minted_id"));
+    let id = scratch.vault.ids().next();
+    for (command, input) in [
+        (
+            "measurement.add",
+            json!({"id":id, "metric":"steps", "day":"2026-03-04", "value":70}),
+        ),
+        ("measurement.clear", json!({"id":"2026-03-04:steps"})),
+        (
+            "measurement.clear",
+            json!({"id":id, "metric":"steps", "day":"2026-03-04"}),
+        ),
+    ] {
+        let refused = run(&scratch.vault, &registry, command, input);
+        assert_eq!(refused.status, CommandStatus::Failed, "{refused:?}");
+        assert!(refused.tables.is_empty());
+    }
 }

@@ -222,6 +222,12 @@ pub fn compile_gbnf_with_prev(
 
     for table in &schema.tables {
         let tid = &table.name;
+        if tid == "measurement" {
+            push_measurement_select_rules(table, lexed, &mut rules);
+            table_select_alts.push("select-measurement".to_owned());
+            bind_select_alts.push("bselect-measurement".to_owned());
+            continue;
+        }
         let rid = gbnf_rule_id(tid);
         let sel_cols = build_select_cols_rule(table);
         let where_rules = build_where_rules(
@@ -348,6 +354,9 @@ pub fn compile_gbnf_with_prev(
         let mut s2_alts = Vec::new();
         let mut s3_alts = Vec::new();
         for (idx, card) in all_actions.iter().enumerate() {
+            if card.op == "measurement.add" {
+                continue;
+            }
             for (f_idx, f) in card.fields.iter().enumerate() {
                 if let FieldType::Enum(vals) = &f.field_type
                     && !vals.is_empty()
@@ -604,6 +613,49 @@ fn field_numbers(lexed: &LexedTurn, name: &str) -> String {
     }
 }
 
+fn push_measurement_select_rules(
+    table: &crate::schema::TableDef,
+    lexed: &LexedTurn,
+    rules: &mut Vec<String>,
+) {
+    let prefix = gbnf_str(centraid_domain::chat_dialect::SELECT_PREFIX);
+    let choices = |sum: bool| {
+        centraid_domain::chat::CHAT_HEALTH_METRICS
+            .iter()
+            .filter(|code| {
+                !sum || centraid_domain::chat::chat_metric(code)
+                    .is_some_and(|metric| metric.additive())
+            })
+            .map(|code| gbnf_str(&format!("'{code}'")))
+            .collect::<Vec<_>>()
+            .join(" | ")
+    };
+    let columns = table
+        .columns
+        .iter()
+        .map(|column| gbnf_str(&column.name))
+        .collect::<Vec<_>>()
+        .join(" | ");
+    let number = field_numbers(lexed, "value");
+    rules.extend([
+        format!("cols-measurement ::= \"*\" | ({columns}) (\", \" ({columns}))?"),
+        format!("measurement-code ::= {}", choices(false)),
+        format!("measurement-additive ::= {}", choices(true)),
+        r#"order-measurement ::= "day" | "value""#.to_owned(),
+        r#"measurement-during ::= "during(" during-lit ")""#.to_owned(),
+        r#"measurement-days ::= measurement-during | "(" measurement-during " OR " measurement-during (" OR " measurement-during)? ")""#.to_owned(),
+        format!(r#"atom-measurement ::= "metric" " = " measurement-code | "day" cmp-ord at-expr | "value" cmp-ord {number} | measurement-days"#),
+        format!(r#"measurement-filter ::= "day" cmp-ord at-expr | "value" cmp-ord {number} | measurement-days"#),
+        r#"measurement-rest ::= (" AND " measurement-filter (" AND " measurement-filter (" AND " measurement-filter)?)?)?"#.to_owned(),
+        r#"measurement-scope ::= " WHERE " "metric" " = " measurement-code measurement-rest"#.to_owned(),
+        r#"measurement-where ::= (" WHERE " atom-measurement measurement-rest)?"#.to_owned(),
+        r#"measurement-rows ::= (measurement-scope (" ORDER BY " order-measurement (" ASC" | " DESC"))? | measurement-where (" ORDER BY day " ("ASC" | "DESC"))?) (" LIMIT " limit-lit)?"#.to_owned(),
+        r#"measurement-agg ::= "count(*)" " FROM measurement" measurement-where | ("min(value)" | "max(value)" | "avg(value)") " FROM measurement" measurement-scope | "sum(value)" " FROM measurement" " WHERE " "metric" " = " measurement-additive measurement-rest"#.to_owned(),
+        format!(r#"select-measurement ::= {prefix} (cols-measurement " FROM measurement" measurement-rows | measurement-agg)"#),
+        format!(r#"bselect-measurement ::= {prefix} ("value" " FROM measurement" measurement-rows | measurement-agg)"#),
+    ]);
+}
+
 fn build_where_rules(
     table: &crate::schema::TableDef,
     lexed: &LexedTurn,
@@ -712,6 +764,31 @@ fn build_do_rule_indexed(
         rules.push(format!(
             "{rule_name} ::= {}",
             gbnf_str(&format!("{}()", card.op))
+        ));
+        return;
+    }
+
+    if card.op == "measurement.add" {
+        let choices = |timed| {
+            centraid_domain::chat::CHAT_HEALTH_METRICS
+                .iter()
+                .filter(|code| {
+                    centraid_domain::chat::chat_metric(code)
+                        .is_some_and(|metric| metric.timed == timed)
+                })
+                .map(|code| gbnf_str(code))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        };
+        for (timed, field) in [(false, "day"), (true, "at")] {
+            rules.push(format!(
+                r#"{rule_name}-{field} ::= ({}) ", " "value" "=" {} (", " "{field}" "=" at-expr)?"#,
+                choices(timed),
+                field_numbers(lexed, "value")
+            ));
+        }
+        rules.push(format!(
+            r#"{rule_name} ::= "measurement.add(" "metric" "=" ({rule_name}-day | {rule_name}-at) ")""#
         ));
         return;
     }

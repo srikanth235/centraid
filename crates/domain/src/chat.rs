@@ -9,6 +9,7 @@ pub use write::{
     write_field, write_fields, writes,
 };
 
+pub use centraid_vault::lookups::{CHAT_HEALTH_METRICS, ChatMetric, chat_metric};
 pub use centraid_vault::views::{
     KINDS, Source, View as ChatKind, ViewField as ChatField, ViewLink as ChatLink,
 };

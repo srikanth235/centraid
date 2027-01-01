@@ -649,6 +649,9 @@ fn validate_table_select(sel: &TableSelect, schema: &AssistSchema) -> Result<(),
     if let Some(cond) = &sel.filter {
         validate_bool_expr(cond, table)?;
     }
+    if table.name == "measurement" {
+        validate_measurement_select(sel)?;
+    }
 
     if let Some(g) = &sel.group_by {
         let cdef = table.columns.iter().find(|c| c.name == *g).ok_or_else(|| {
@@ -681,6 +684,56 @@ fn validate_table_select(sel: &TableSelect, schema: &AssistSchema) -> Result<(),
         }
     }
 
+    Ok(())
+}
+
+fn validate_measurement_select(sel: &TableSelect) -> Result<(), ParseError> {
+    use centraid_domain::chat::{ChatMetric, chat_metric};
+
+    fn metric(expr: &BoolExpr) -> Result<Option<ChatMetric>, ParseError> {
+        let invalid = || ParseError::Schema("Choose a single health metric.".into());
+        match expr {
+            BoolExpr::Cmp { column, op, value } if column == "metric" => {
+                let (CmpOp::Eq, PredValue::Str(code)) = (op, value) else {
+                    return Err(invalid());
+                };
+                chat_metric(code).map(Some).ok_or_else(invalid)
+            }
+            BoolExpr::And(left, right) => match (metric(left)?, metric(right)?) {
+                (Some(_), Some(_)) => Err(invalid()),
+                (left, right) => Ok(left.or(right)),
+            },
+            BoolExpr::Or(left, right) if metric(left)?.is_some() || metric(right)?.is_some() => {
+                Err(invalid())
+            }
+            _ => Ok(None),
+        }
+    }
+
+    let metric = sel.filter.as_ref().map(metric).transpose()?.flatten();
+    let need_metric = || {
+        metric.ok_or_else(|| {
+            ParseError::Schema("Choose a health metric before comparing values.".into())
+        })
+    };
+    if sel
+        .order_by
+        .as_ref()
+        .is_some_and(|order| order.column == "value")
+    {
+        need_metric()?;
+    }
+    for item in &sel.columns {
+        if let SelectItem::Agg { func, column } = item {
+            let metric = need_metric()?;
+            if column != "value" || (*func == AggFunc::Sum && !metric.additive()) {
+                return Err(ParseError::Schema(format!(
+                    "Unsupported reduction for {}.",
+                    metric.code
+                )));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -940,6 +993,33 @@ fn validate_do_step(
         }
     }
 
+    if matches!(card.op.as_str(), "measurement.add" | "measurement.clear") {
+        let metric = step
+            .args
+            .iter()
+            .find_map(|(name, value)| match value {
+                DoValue::Ident(code) if name == "metric" => {
+                    centraid_domain::chat::chat_metric(code)
+                }
+                _ => None,
+            })
+            .ok_or_else(|| ParseError::Schema("Choose a health metric.".into()))?;
+        for (name, value) in &step.args {
+            let valid = match name.as_str() {
+                "day" => !metric.timed && matches!(value, DoValue::At(_)),
+                "at" => metric.timed && matches!(value, DoValue::At(_)),
+                "value" => matches!(value, DoValue::Number(_)),
+                "metric" => true,
+                _ => false,
+            };
+            if !valid {
+                return Err(ParseError::Schema(format!(
+                    "Invalid {name} for {}.",
+                    metric.code
+                )));
+            }
+        }
+    }
     crate::schema::validate_arguments(card, &seen_keys).map_err(ParseError::Schema)
 }
 
@@ -2050,6 +2130,73 @@ mod tests {
     }
 
     #[test]
+    fn measurement_commands_and_aggregates_have_the_same_metric_scope() {
+        use centraid_domain::chat::CHAT_HEALTH_METRICS;
+
+        let accepts = |raw: &str| {
+            let parsed = parse_statement(raw).expect("measurement statement");
+            validate_statement(&parsed, AssistSchema::compiled()).is_ok()
+        };
+        assert_eq!(CHAT_HEALTH_METRICS.len(), 18);
+        for code in CHAT_HEALTH_METRICS {
+            let timed = code == "weight_kg";
+            let field = if timed { "at" } else { "day" };
+            let other = if timed { "day" } else { "at" };
+            assert!(accepts(&format!(
+                "do(measurement.add(metric={code}, value=72))"
+            )));
+            assert!(accepts(&format!(
+                "do(measurement.add(metric={code}, value=72, {field}=at('today 06:00')))"
+            )));
+            assert!(!accepts(&format!(
+                "do(measurement.add(metric={code}, value=72, {other}=at('today')))"
+            )));
+            assert_eq!(
+                accepts(&format!("do(measurement.clear(metric={code}))")),
+                !timed
+            );
+            for op in ["sum", "min", "max", "avg"] {
+                let query = dialect::select_where(
+                    &format!("{op}(value)"),
+                    "measurement",
+                    &format!("metric = '{code}'"),
+                );
+                let allowed = op != "sum" || !(timed || code.ends_with("_bpm"));
+                assert_eq!(accepts(&query), allowed, "{query}");
+                assert_eq!(
+                    accepts(&dialect::eval_with(&[&query], "$1 + 1")),
+                    allowed,
+                    "{query}"
+                );
+            }
+        }
+        for code in [
+            "blood_pressure",
+            "glucose_mmol",
+            "water_ml",
+            "body_fat_pct",
+            "spo2_pct",
+            "hrv_sdnn_ms",
+            "respiratory_rate_bpm",
+            "vo2_max",
+            "bmi",
+            "height_cm",
+            "lean_body_mass_kg",
+            "body_temp_c",
+        ] {
+            assert!(!accepts(&format!(
+                "do(measurement.add(metric={code}, value=72))"
+            )));
+            assert!(!accepts(&format!("do(measurement.clear(metric={code}))")));
+            assert!(!accepts(&dialect::select_where(
+                "*",
+                "measurement",
+                &format!("metric = '{code}'")
+            )));
+        }
+    }
+
+    #[test]
     fn invented_columns_and_trap_ops_fail_validation() {
         let schema = AssistSchema::compiled();
         for bad in [
@@ -2061,15 +2208,24 @@ mod tests {
             "do(transaction.add(title='Blue Bottle Coffee', amount=42))".to_owned(),
             "do(reminder.remove(id=ref('dry cleaning')))".to_owned(),
             "do(measurement.add(value=3))".to_owned(),
-            "do(measurement.add(metric=weight_kg, value=70))".to_owned(),
+            "do(measurement.add(metric=steps, value=70, at=at('06:00')))".to_owned(),
+            "do(measurement.add(metric=steps, value=70, day=at('today'), at=at('06:00')))"
+                .to_owned(),
+            "do(measurement.add(metric=steps, value='70'))".to_owned(),
+            "do(measurement.add(metric=weight_kg, value=70, at='yesterday'))".to_owned(),
+            "SELECT sum(value) FROM measurement".to_owned(),
+            "SELECT avg(value) FROM measurement WHERE metric != 'steps'".to_owned(),
+            "SELECT avg(value) FROM measurement WHERE metric = 'steps' OR metric = 'weight_kg'"
+                .to_owned(),
+            "SELECT * FROM measurement ORDER BY value DESC".to_owned(),
             "do(measurement.add(metric='weight_kg', value=70))".to_owned(),
             "do(measurement.clear(metric=weight_kg))".to_owned(),
-            "do(reading.add(metric=water_ml, value=250))".to_owned(),
-            "do(reading.add(metric='blood_pressure', value=120))".to_owned(),
-            "do(reading.add(metric=weight_kg, value=70, person_id=ref('Alice')))".to_owned(),
-            "do(reading.add(metric=weight_kg, value=70, day=at('today')))".to_owned(),
-            "do(reading.add(metric=weight_kg, value=70, value2=30))".to_owned(),
-            "do(reading.add(at=at('06:00')))".to_owned(),
+            "do(measurement.add(metric=water_ml, value=250))".to_owned(),
+            "do(measurement.add(metric='blood_pressure', value=120))".to_owned(),
+            "do(measurement.add(metric=weight_kg, value=70, person_id=ref('Alice')))".to_owned(),
+            "do(measurement.add(metric=weight_kg, value=70, day=at('today')))".to_owned(),
+            "do(measurement.add(metric=weight_kg, value=70, value2=30))".to_owned(),
+            "do(measurement.add(at=at('06:00')))".to_owned(),
             "do(note.edit(id=ref('lisbon'), body='new body'))".to_owned(),
             dialect::select_where("*", "transaction", "flow = 'expense'"),
             "do(entity.empty_trash(due_only=true, due_only=true))".to_owned(),

@@ -183,7 +183,11 @@ pub(crate) fn act(ctx: &Ctx<'_>, request: &wire::ActRequest) -> Result<wire::Act
         }
     }
 
-    let input = mint_declared_ids(ctx, &entry.minted, input);
+    let input = if command == "measurement.add" && input.get("at").is_none() {
+        input
+    } else {
+        mint_declared_ids(ctx, &entry.minted, input)
+    };
     let command_request = crate::api::Invocation {
         name: command.to_owned(),
         input: serde_json::to_vec(&input).map_err(|error| CoreError::Invariant {

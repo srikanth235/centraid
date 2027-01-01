@@ -77,7 +77,7 @@ fn a_weight_far_from_the_last_is_asked_about_and_saved_when_the_member_says_so()
     let handle = phone(dir.path(), "odd-weight");
     command(
         &handle,
-        "reading.add",
+        "measurement.add",
         json!({ "metric": "weight_kg", "at": "2026-11-20T07:00:00.000Z", "value": 72.4 }),
         "first",
     );

@@ -1,4 +1,4 @@
-//! `measurement.*`: a person's DAILY TOTALS (F1): steps, sleep, energy, exercise minutes, resting,
+//! Daily totals and dispatch to timed readings (F1): steps, sleep, energy, exercise minutes, resting,
 //! lowest and highest heart rate. One figure per person, day and metric; **a day's total is not an
 //! item** (no trash, no title, no earlier versions), a correction overwrites it, and `origin_id`
 //! says which health store it came from (NULL: typed by hand).
@@ -105,21 +105,43 @@ fn number(value: f64) -> String {
 // the metrics the file knows
 // ---------------------------------------------------------------------------------------------
 
-/// What `health_metric` says of one metric.
-struct Metric {
-    cadence: String,
+pub(super) struct Metric {
+    pub(super) timed: bool,
+    has_value2: bool,
+    min: Option<f64>,
+    max: Option<f64>,
 }
 
-fn metric_row(connection: &rusqlite::Connection, code: &str) -> Result<Option<Metric>> {
+impl Metric {
+    pub(super) fn refusal(&self, code: &str, value: Option<f64>, second: bool) -> Option<String> {
+        if value.is_some_and(|v| {
+            self.min.is_some_and(|min| v < min) || self.max.is_some_and(|max| v > max)
+        }) {
+            return Some(
+                "That number looks too high or too low. Check it and try again.".to_owned(),
+            );
+        }
+        (second != self.has_value2).then(|| {
+            if self.has_value2 {
+                "Enter both numbers.".to_owned()
+            } else {
+                format!("A `{code}` measurement has one figure.")
+            }
+        })
+    }
+}
+
+pub(super) fn metric_row(connection: &rusqlite::Connection, code: &str) -> Result<Option<Metric>> {
     Ok(connection
         .query_row(
-            "SELECT cadence FROM health_metric WHERE code = ?1",
+            "SELECT cadence = 'reading', has_value2, min_value, max_value FROM health_metric WHERE code = ?1",
             [code],
-            |row| {
-                Ok(Metric {
-                    cadence: row.get(0)?,
-                })
-            },
+            |row| Ok(Metric {
+                timed: row.get(0)?,
+                has_value2: row.get(1)?,
+                min: row.get(2)?,
+                max: row.get(3)?,
+            }),
         )
         .optional()?)
 }
@@ -128,8 +150,8 @@ fn metric_row(connection: &rusqlite::Connection, code: &str) -> Result<Option<Me
 fn total_refusal(connection: &rusqlite::Connection, code: &str) -> Result<Option<String>> {
     Ok(match metric_row(connection, code)? {
         None => Some(format!("`{code}` is not a figure Health keeps.")),
-        Some(metric) if metric.cadence != "total" => Some(format!(
-            "`{code}` is a reading, taken at a moment, not a daily total; add it as a reading."
+        Some(metric) if metric.timed => Some(format!(
+            "`{code}` is a timed measurement. Use its sample ID to change it."
         )),
         Some(_) => None,
     })
@@ -156,7 +178,7 @@ fn is_live_person(connection: &rusqlite::Connection, id: &str) -> Result<bool> {
 }
 
 /// The subject a command is about: the person it names, else the vault's owner.
-fn subject(ctx: &CommandCtx<'_, '_>) -> Result<String> {
+pub(super) fn subject(ctx: &CommandCtx<'_, '_>) -> Result<String> {
     Ok(match ctx.optional_str("person_id") {
         Some(person) => person.to_owned(),
         None => ctx
@@ -364,40 +386,48 @@ fn record(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 // written by hand
 // ---------------------------------------------------------------------------------------------
 
-/// The `(day, metric)` a command names: `day` and `metric`, or the `id` chat reads a figure's row
-/// by, `<day>:<metric>`.
-fn named(ctx: &CommandCtx<'_, '_>) -> Option<(String, String)> {
-    named_parts(
-        ctx.optional_str("id"),
-        ctx.optional_str("day"),
-        ctx.optional_str("metric"),
-    )
-}
-
-fn named_parts(
-    id: Option<&str>,
-    day: Option<&str>,
-    metric: Option<&str>,
-) -> Option<(String, String)> {
-    if let (Some(day), Some(metric)) = (day, metric) {
-        return Some((day.to_owned(), metric.to_owned()));
-    }
-    let (day, metric) = id?.split_once(':')?;
-    Some((day.to_owned(), metric.to_owned()))
-}
-
 fn pre_log(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let connection = ctx.connection();
-    let Some((day, metric)) = named(ctx) else {
-        return Ok(Some("Name the `day` and the `metric`.".to_owned()));
+    let code = ctx.required_str("metric")?;
+    let Some(metric) = metric_row(connection, code)? else {
+        return Ok(Some(format!("`{code}` is not a figure Health keeps.")));
     };
-    if let Some(sentence) = total_refusal(connection, &metric)? {
-        return Ok(Some(sentence));
+    let second = ctx
+        .input
+        .get("value2")
+        .is_some_and(|value| !value.is_null());
+    if let Some(reason) = metric.refusal(code, ctx.input["value"].as_f64(), second) {
+        return Ok(Some(reason));
     }
-    if !is_day(connection, &day)? {
+    if metric.timed {
+        if ctx.input.get("day").is_some() || ctx.input.get("at").is_none() {
+            return Ok(Some("A reading needs a time instead of a day.".to_owned()));
+        }
+        return super::reading::pre_add(ctx);
+    }
+    if [
+        "at",
+        "id",
+        "offset_min",
+        "sleep_on",
+        "value2",
+        "context",
+        "mentions",
+    ]
+    .iter()
+    .any(|&field| ctx.input.get(field).is_some())
+        || ctx.input.get("day").is_none()
+    {
+        return Ok(Some("A daily total takes a day and one value.".to_owned()));
+    }
+    daily_subject_refusal(ctx)
+}
+
+fn daily_subject_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    if !is_day(ctx.connection(), ctx.required_str("day")?)? {
         return Ok(Some("Enter a real date.".to_string()));
     }
-    if !is_live_person(connection, &subject(ctx)?)? {
+    if !is_live_person(ctx.connection(), &subject(ctx)?)? {
         return Ok(Some("That person is no longer here.".to_owned()));
     }
     Ok(None)
@@ -405,27 +435,20 @@ fn pre_log(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 
 #[derive(serde::Deserialize)]
 struct LogMeasurementInput {
-    person_id: Option<String>,
-    id: Option<String>,
-    day: Option<String>,
-    metric: Option<String>,
+    day: String,
+    metric: String,
     value: f64,
 }
 
 /// A figure typed by hand: it is the day's figure of the metric. Over a store's day it becomes an
 /// override and the store's statement stays beside it; a hand-only day keeps no origin.
 fn log(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
+    if ctx.input.get("at").is_some() {
+        return super::reading::add(ctx);
+    }
     let input: LogMeasurementInput = ctx.parse_input()?;
-    let (day, metric) = named_parts(
-        input.id.as_deref(),
-        input.day.as_deref(),
-        input.metric.as_deref(),
-    )
-    .unwrap_or_default();
-    let person = match input.person_id {
-        Some(person) => person,
-        None => subject(ctx)?,
-    };
+    let (day, metric) = (input.day, input.metric);
+    let person = subject(ctx)?;
     let person_bytes = crate::id::parse_id_bytes(&person)?;
     let connection = ctx.connection();
     let before: Option<(Option<f64>, Option<f64>, Option<String>)> = connection
@@ -460,7 +483,7 @@ fn log(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     // `replaced` is the figure this one took the place of, `null` when the day held none: a
     // measurement is outside the history, so the answer is how an Undo puts it back.
     Ok(json!({
-        "id": format!("{day}:{metric}"), "day": day, "metric": metric, "value": input.value,
+        "day": day, "metric": metric, "value": input.value,
         "changed": changed,
         "replaced": replaced,
         "measurement_undo": changed.then(|| json!({
@@ -475,9 +498,14 @@ fn log(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 
 fn pre_clear(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let connection = ctx.connection();
-    let Some((day, metric)) = named(ctx) else {
-        return Ok(Some("Name the `day` and the `metric`.".to_owned()));
-    };
+    let day = ctx.required_str("day")?;
+    let metric = ctx.required_str("metric")?;
+    if let Some(reason) = total_refusal(connection, metric)? {
+        return Ok(Some(reason));
+    }
+    if let Some(reason) = daily_subject_refusal(ctx)? {
+        return Ok(Some(reason));
+    }
     let held: bool = connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3)",
         rusqlite::params![crate::id::parse_id_bytes(&subject(ctx)?)?, day, metric],
@@ -486,28 +514,12 @@ fn pre_clear(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     Ok((!held).then(|| "Nothing is recorded for that day.".to_string()))
 }
 
-#[derive(serde::Deserialize)]
-struct ClearMeasurementInput {
-    person_id: Option<String>,
-    id: Option<String>,
-    day: Option<String>,
-    metric: Option<String>,
-}
-
 /// Take back a figure: a store's day clears `manual_value` ("Use phone's value"), a hand-only
 /// figure goes.
 fn clear(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
-    let input: ClearMeasurementInput = ctx.parse_input()?;
-    let (day, metric) = named_parts(
-        input.id.as_deref(),
-        input.day.as_deref(),
-        input.metric.as_deref(),
-    )
-    .unwrap_or_default();
-    let person = match input.person_id {
-        Some(person) => person,
-        None => subject(ctx)?,
-    };
+    let day = ctx.required_str("day")?;
+    let metric = ctx.required_str("metric")?;
+    let person = subject(ctx)?;
     let person_bytes = crate::id::parse_id_bytes(&person)?;
     let before: Option<(Option<f64>, Option<f64>, Option<String>)> = ctx
         .connection()
@@ -547,7 +559,7 @@ fn clear(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         .optional()?;
     // The figure that went, so taking the clearing back logs it again.
     Ok(json!({
-        "id": format!("{day}:{metric}"), "day": day, "metric": metric, "changed": changed, "replaced": replaced,
+        "day": day, "metric": metric, "changed": changed, "replaced": replaced,
         "measurement_undo": changed.then(|| json!({
             "person_id": person,
             "day": day,
@@ -673,7 +685,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
         check: pre_clear,
     }];
     const LOG: &[CommandCondition] = &[CommandCondition {
-        predicate: "a_figure_names_a_day_and_a_daily_metric",
+        predicate: "a_measurement_matches_the_cadence_and_figures_of_its_metric",
         check: pre_log,
     }];
     const RECORD: &[CommandCondition] = &[CommandCondition {
@@ -686,10 +698,10 @@ pub fn definitions() -> Vec<CommandDefinition> {
             "measurement",
             r#"{
           "type": "object",
+          "required": ["day", "metric"],
           "additionalProperties": false,
           "properties": {
             "person_id": { "type": "string", "minLength": 1 },
-            "id": { "type": "string", "minLength": 1 },
             "day": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
             "metric": { "type": "string", "minLength": 1 }
           }
@@ -701,19 +713,29 @@ pub fn definitions() -> Vec<CommandDefinition> {
         CommandDefinition::plain(
             "measurement.add",
             "measurement",
-            r#"{
-          "type": "object",
-          "required": ["value"],
-          "additionalProperties": false,
-          "properties": {
-            "person_id": { "type": "string", "minLength": 1 },
-            "id": { "type": "string", "minLength": 1 },
-            "day": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
-            "metric": { "type": "string", "minLength": 1 },
-            "value": { "type": "number", "minimum": 0 }
-          }
-        }"#,
-            Idempotency::Idempotent,
+            concat!(
+                r#"{
+              "type": "object",
+              "required": ["metric", "value"],
+              "additionalProperties": false,
+              "properties": {
+                "id": { "type": "string", "minLength": 1 },
+                "person_id": { "type": "string", "minLength": 1 },
+                "metric": { "type": "string", "minLength": 1 },
+                "day": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+                "at": { "type": "string", "minLength": 1 },
+                "offset_min": { "type": ["integer", "null"], "minimum": -1080, "maximum": 1080 },
+                "sleep_on": { "type": ["string", "null"], "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+                "value": { "type": "number" },
+                "value2": { "type": ["number", "null"] },
+                "context": { "type": "string", "minLength": 1 },
+                "#,
+                crate::commands::mention::pins_property!(),
+                r#"
+              }
+            }"#
+            ),
+            Idempotency::Once,
             LOG,
             log,
         ),

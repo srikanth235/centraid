@@ -2554,7 +2554,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         ],
     )
     .pair("entity.trash")
-    .with(&["reading.add"])
+    .with(&["measurement.add"])
     .hand(Handoff::Open),
     act(
         InApp,
@@ -2656,12 +2656,13 @@ pub const ACTIONS: &[ActionDecl] = &[
     .hand(Handoff::Open),
     act(
         Write,
-        "reading",
+        "measurement",
         "add",
-        "reading.add",
+        "measurement.add",
         &[
-            req("at", Ty::Text),
+            opt("at", Ty::Text),
             opt("context", Ty::Text),
+            opt("day", Ty::Text),
             mint("id"),
             req("metric", Ty::Text),
             opt("offset_min", Ty::Int),
@@ -2672,13 +2673,13 @@ pub const ACTIONS: &[ActionDecl] = &[
         ],
     )
     .here(&[Scope::Day])
-    .pair("entity.trash")
-    .say_q("create", &["measurement"], "weight"),
+    .pair("measurement.clear")
+    .say("create", &["measurement"]),
     act(
         InApp,
-        "reading",
+        "measurement",
         "edit",
-        "reading.edit",
+        "measurement.edit",
         &[
             opt("at", Ty::Text),
             opt("context", Ty::NullableText),
@@ -2694,28 +2695,11 @@ pub const ACTIONS: &[ActionDecl] = &[
     act(
         Write,
         "measurement",
-        "add",
-        "measurement.add",
-        &[
-            opt("day", Ty::Text),
-            opt("id", Ty::Text),
-            opt("metric", Ty::Text),
-            opt("person_id", Ty::Text),
-            req("value", Ty::Num),
-        ],
-    )
-    .here(&[Scope::Day])
-    .pair("measurement.clear")
-    .say("create", &["measurement"]),
-    act(
-        Write,
-        "measurement",
         "clear",
         "measurement.clear",
         &[
-            opt("day", Ty::Text),
-            opt("id", Ty::Text),
-            opt("metric", Ty::Text),
+            req("day", Ty::Text),
+            req("metric", Ty::Text),
             opt("person_id", Ty::Text),
         ],
     )

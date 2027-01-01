@@ -551,6 +551,57 @@ mod tests {
     }
 
     #[test]
+    fn measurement_grammar_pairs_the_date_and_reductions_with_the_metric() {
+        use centraid_domain::chat::{CHAT_HEALTH_METRICS, chat_metric};
+
+        let schema = AssistSchema::compiled();
+        let lexed = LexedTurn::extract("72 today at 07:30", &[], None);
+        let grammar = compile_gbnf(schema, &lexed, &[], None, &[]);
+        let check = |statement: &str, expected| {
+            let parsed = parse_statement(statement).unwrap();
+            assert_eq!(
+                validate_statement(&parsed, schema).is_ok(),
+                expected,
+                "{statement}"
+            );
+            assert_eq!(gbnf_accepts(&grammar, statement), expected, "{statement}");
+        };
+        for code in CHAT_HEALTH_METRICS {
+            let spec = chat_metric(code).unwrap();
+            for (field, time, timed) in [("at", "today 07:30", true), ("day", "today", false)] {
+                check(
+                    &format!("do(measurement.add(metric={code}, value=72, {field}=at('{time}')))"),
+                    timed == spec.timed,
+                );
+            }
+            check(
+                &format!("do(measurement.clear(metric={code}))"),
+                !spec.timed,
+            );
+            let from = format!("FROM measurement WHERE metric = '{code}'");
+            check(&format!("SELECT sum(value) {from}"), spec.additive());
+            check(
+                &format!("SELECT avg(value) {from} AND during('today')"),
+                true,
+            );
+            check(
+                &format!("SELECT * {from} ORDER BY value DESC LIMIT 1"),
+                true,
+            );
+            check(&format!("SELECT day, value {from} ORDER BY day ASC"), true);
+        }
+        for invalid in [
+            "SELECT sum(value) FROM measurement",
+            "SELECT * FROM measurement ORDER BY value ASC",
+            "SELECT * FROM measurement WHERE metric = 'blood_pressure'",
+            "do(measurement.add(metric=water_ml, value=72))",
+            "do(measurement.add(metric=weight_kg, value=72, day=at('today'), at=at('today 07:30')))",
+        ] {
+            check(invalid, false);
+        }
+    }
+
+    #[test]
     fn weight_readings_ground_undated_and_clock_timed_targets() {
         use centraid_assist::exec::SlotValue;
         use centraid_assist::model::CancelFlag;
@@ -586,7 +637,7 @@ mod tests {
                 panic!("no preview for {query} ({ir}): {outcome:?}");
             };
             assert!(proposal.ready, "{proposal:?}");
-            assert_eq!(proposal.calls[0].op, "reading.add");
+            assert_eq!(proposal.calls[0].op, "measurement.add");
             if expect_at {
                 assert!(
                     matches!(proposal.calls[0].slots.get("at"), Some(SlotValue::Text(s)) if s.ends_with('Z')),
@@ -598,7 +649,7 @@ mod tests {
 
         let undated_ir = write(
             schema,
-            "reading.add",
+            "measurement.add",
             [("metric", "weight_kg".into()), ("value", "71.8".into())],
         )
         .expect("undated weight");
@@ -608,7 +659,7 @@ mod tests {
             let query = format!("Record my weight as 72 kg {when_txt}.");
             let timed_ir = write(
                 schema,
-                "reading.add",
+                "measurement.add",
                 [
                     ("metric", "weight_kg".into()),
                     ("value", "72".into()),

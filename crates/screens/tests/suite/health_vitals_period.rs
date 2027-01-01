@@ -9,7 +9,7 @@ use super::room_support::{change_moment, change_option, change_text, room_call, 
 fn weigh(handle: &centraid_core::Handle, at: &str, kilos: f64, key: &str) {
     command(
         handle,
-        "reading.add",
+        "measurement.add",
         json!({"metric": "weight_kg", "at": at, "value": kilos}),
         key,
     );
@@ -126,7 +126,7 @@ fn one_reading_or_one_workout_is_shown_on_home_and_summary_in_place_of_connect()
 
     command(
         &handle,
-        "reading.add",
+        "measurement.add",
         json!({"metric": "blood_pressure", "at": "2026-09-01T07:00:00Z", "value": 118, "value2": 76}),
         "pressure",
     );

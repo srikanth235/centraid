@@ -558,12 +558,13 @@ mod tests {
                             "budget.set" if has("carry") => {
                                 folded.insert("carry alone");
                             }
-                            "reading.add" if has("at") => {
-                                folded.insert("weight timed");
+                            "measurement.add" if s.args.iter().any(|(name, value)| {
+                                name == "metric" && matches!(value, DoValue::Ident(metric) if metric == "weight_kg")
+                            }) => {
+                                assert!(!has("day"));
+                                folded.insert(if has("at") { "weight timed" } else { "weight undated" });
                             }
-                            "reading.add" => {
-                                folded.insert("weight undated");
-                            }
+                            "measurement.add" => assert!(!has("at")),
                             _ => {}
                         }
                         actions.insert(s.op);

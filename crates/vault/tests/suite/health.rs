@@ -8,6 +8,9 @@ use centraid_vault::commands::follow::differences;
 use centraid_vault::commands::measurement::{self, Units};
 use centraid_vault::commands::{reading, workout};
 use centraid_vault::value::Value;
+use centraid_vault::views::query::{
+    self, Aggregate, Bind, Boundary, Filter, Predicate, Stamp, Window,
+};
 use common::world::World;
 use rusqlite::OptionalExtension as _;
 use serde_json::{Value as Json, json};
@@ -370,8 +373,8 @@ fn what_happened_on_a_day_spans_workouts_and_touches_by_an_index_walk() {
 fn a_reading_is_added_edited_trashed_restored_and_deleted_forever() {
     let w = World::new("health_reading");
     let id = id_of(
-        &w.ok("reading.add", json!({"metric": "weight_kg", "at": "2026-03-04T07:00:00Z", "value": 72.4, "context": "fasting"})),
-        "reading_id",
+        &w.ok("measurement.add", json!({"metric": "weight_kg", "at": "2026-03-04T07:00:00Z", "value": 72.4, "context": "fasting"})),
+        "id",
     );
     assert_eq!(
         w.one::<String>(
@@ -384,57 +387,57 @@ fn a_reading_is_added_edited_trashed_restored_and_deleted_forever() {
     );
     // the second figure only where the metric has one; a total's metric is no reading
     let bp = id_of(
-        &w.ok("reading.add", json!({"metric": "blood_pressure", "at": "2026-03-04T07:01:00Z", "value": 120, "value2": 80})),
+        &w.ok("measurement.add", json!({"metric": "blood_pressure", "at": "2026-03-04T07:01:00Z", "value": 120, "value2": 80})),
         "id",
     );
     assert!(
         w.refused(
-            "reading.add",
+            "measurement.add",
             json!({"metric": "blood_pressure", "at": "2026-03-04T07:01:00Z", "value": 120})
         )
         .contains("Enter both numbers.")
     );
     assert!(
         w.refused(
-            "reading.add",
+            "measurement.add",
             json!({"metric": "weight_kg", "at": "2026-03-04T07:01:00Z", "value": 70, "value2": 1})
         )
         .contains("one figure")
     );
     assert!(
         w.refused(
-            "reading.add",
+            "measurement.add",
             json!({"metric": "steps", "at": "2026-03-04T07:01:00Z", "value": 70})
         )
         .contains("daily total")
     );
     assert!(
         w.refused(
-            "reading.add",
+            "measurement.add",
             json!({"metric": "mood", "at": "2026-03-04T07:01:00Z", "value": 1})
         )
         .contains("not a figure")
     );
     assert!(
         w.refused(
-            "reading.add",
+            "measurement.add",
             json!({"metric": "weight_kg", "at": "yesterday", "value": 1})
         )
-        .contains("not a day")
+        .contains("date and time")
     );
     // a negative value is a reading too
     w.ok(
-        "reading.add",
+        "measurement.add",
         json!({"metric": "glucose_mmol", "at": "2026-03-04T07:02:00Z", "value": -1.5}),
     );
     // edit: the figure, the moment, the context
     w.ok(
-        "reading.edit",
+        "measurement.edit",
         json!({"id": id, "value": 72.0, "context": null}),
     );
-    w.ok("reading.edit", json!({"id": bp, "value2": 85}));
+    w.ok("measurement.edit", json!({"id": bp, "value2": 85}));
     assert!(
-        w.refused("reading.edit", json!({"id": bp, "value2": null}))
+        w.refused("measurement.edit", json!({"id": bp, "value2": null}))
             .contains("Enter both numbers.")
     );
     assert_eq!(
@@ -461,7 +464,7 @@ fn a_reading_is_added_edited_trashed_restored_and_deleted_forever() {
     // trash, restore, delete forever
     w.ok("entity.trash", json!({"id": id}));
     assert!(
-        w.refused("reading.edit", json!({"id": id, "value": 1}))
+        w.refused("measurement.edit", json!({"id": id, "value": 1}))
             .contains("Restore this reading from Trash first.")
     );
     w.ok("entity.restore", json!({"id": id}));
@@ -474,11 +477,234 @@ fn a_reading_is_added_edited_trashed_restored_and_deleted_forever() {
 }
 
 #[test]
+fn the_metric_requires_one_record_shape_and_an_instant_for_timed_samples() {
+    let w = World::new("measurement_shapes");
+    let day = "2026-03-04";
+    let at = "2026-03-04T05:30:00+05:30";
+    for input in [
+        json!({"metric":"steps","value":70}),
+        json!({"metric":"steps","value":70,"day":day,"at":at}),
+        json!({"metric":"steps","value":70,"day":day,"offset_min":60}),
+        json!({"metric":"steps","value":70,"day":day,"value2":6}),
+        json!({"metric":"steps","value":70,"day":day,"context":"glass"}),
+        json!({"metric":"steps","value":-1,"day":day}),
+        json!({"metric":"weight_kg","value":70}),
+        json!({"metric":"weight_kg","value":70,"at":day}),
+        json!({"metric":"weight_kg","value":70,"day":day,"at":at}),
+        json!({"metric":"weight_kg","value":70,"at":"2026-02-29T00:01:00Z"}),
+    ] {
+        assert!(!w.refused("measurement.add", input).is_empty());
+    }
+    assert_eq!(w.count("SELECT COUNT(*) FROM reading"), 0);
+    assert_eq!(w.count("SELECT COUNT(*) FROM measurement"), 0);
+    let sample = json!({"metric":"weight_kg","value":70,"at":at});
+    let first = id_of(&w.ok("measurement.add", sample.clone()), "id");
+    let second = id_of(&w.ok("measurement.add", sample), "id");
+    assert_ne!(first, second);
+    assert!(
+        !w.refused("measurement.edit", json!({"id":first,"at":day}))
+            .is_empty()
+    );
+    assert!(
+        !w.refused("measurement.clear", json!({"metric":"weight_kg","day":day}))
+            .is_empty()
+    );
+    assert_eq!(
+        w.count("SELECT COUNT(*) FROM reading WHERE at = unixepoch('2026-03-04')*1000"),
+        2
+    );
+}
+
+fn measurement_query(metric: &str) -> Predicate {
+    Predicate {
+        kind: "measurement".into(),
+        fields: vec![Filter {
+            name: "metric".into(),
+            value: metric.into(),
+            zone: "Asia/Kolkata".into(),
+        }],
+        ..Default::default()
+    }
+}
+
+fn measurement_page(w: &World, page: &query::Compiled) -> Vec<(Boundary, String)> {
+    let args = page.binds.iter().map(|bind| match bind {
+        Bind::Text(t) => rusqlite::types::Value::Text(t.clone()),
+        Bind::Int(n) => rusqlite::types::Value::Integer(*n),
+        Bind::Real(n) => rusqlite::types::Value::Real(*n),
+        Bind::Blob(b) => rusqlite::types::Value::Blob(b.clone()),
+    });
+    w.vault()
+        .read(|c| {
+            let result = c
+                .prepare(&page.sql)?
+                .query_map(rusqlite::params_from_iter(args), |row| {
+                    let key = row.get(0)?;
+                    let stamp = Stamp::Text(row.get(1)?);
+                    Ok((Boundary { key, stamp }, row.get(3)?))
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok(result)
+        })
+        .expect("measurement page")
+}
+
+#[test]
+fn weight_ranking_keeps_ties_samples_and_local_days_in_both_directions() {
+    let w = World::new("measurement_ranking");
+    let add = |at: &str, value: f64| {
+        id_of(
+            &w.ok(
+                "measurement.add",
+                json!({"metric":"weight_kg","at":at,"value":value}),
+            ),
+            "id",
+        )
+    };
+    add("2026-03-03T18:29:59Z", 5.0);
+    let low = add("2026-03-03T18:30:00Z", 69.7);
+    let a = add("2026-03-04T02:00:00Z", 72.4);
+    let b = add("2026-03-04T02:00:00Z", 72.4);
+    let high = add("2026-03-04T04:00:00Z", 73.2);
+    let later = add("2026-03-04T18:29:59Z", 72.4);
+    add("2026-03-04T18:30:00Z", 99.0);
+    let gone = add("2026-03-04T12:00:00Z", 98.0);
+    w.ok("entity.trash", json!({"id":gone}));
+    let mut pred = measurement_query("weight_kg");
+    pred.fields.push(Filter {
+        name: "day".into(),
+        value: "2026-03-04".into(),
+        zone: "Asia/Kolkata".into(),
+    });
+    let m = query::matched(&pred).unwrap();
+    let newest = if a > b { &a } else { &b };
+    let oldest = if a < b { &a } else { &b };
+    for (desc, first, last) in [(true, &high, &low), (false, &low, &high)] {
+        let page = |after: Option<&Boundary>, back| {
+            measurement_page(&w, &m.ranked_measurement(after, desc, back, 2).unwrap())
+        };
+        let one = page(None, false);
+        let two = page(Some(&one[1].0), false);
+        let three = page(Some(&two[1].0), false);
+        let names: Vec<_> = one
+            .iter()
+            .chain(&two)
+            .chain(&three)
+            .map(|(b, _)| String::from_utf8(b.key.clone()).unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [first, &later, newest, oldest, last]
+                .map(|id| format!("{}:weight_kg", common::hex_id(id)))
+        );
+        assert!(page(Some(&three[0].0), false).is_empty());
+        assert_eq!(
+            page(Some(&two[0].0), true),
+            one.into_iter().rev().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            page(Some(&three[0].0), true),
+            two.into_iter().rev().collect::<Vec<_>>()
+        );
+    }
+    for (day, value) in [("2026-03-01", 1), ("2026-03-02", 2), ("2026-03-03", 2)] {
+        w.ok(
+            "measurement.add",
+            json!({"metric":"steps","day":day,"value":value}),
+        );
+    }
+    let m = query::matched(&measurement_query("steps")).unwrap();
+    for (desc, days) in [(true, ["03", "02", "01"]), (false, ["01", "03", "02"])] {
+        let first = measurement_page(&w, &m.ranked_measurement(None, desc, false, 1).unwrap());
+        let rest = measurement_page(
+            &w,
+            &m.ranked_measurement(Some(&first[0].0), desc, false, 2)
+                .unwrap(),
+        );
+        let names: Vec<_> = first
+            .iter()
+            .chain(&rest)
+            .map(|(b, _)| String::from_utf8(b.key.clone()).unwrap())
+            .collect();
+        assert_eq!(names, days.map(|d| format!("2026-03-{d}:steps")));
+    }
+}
+
+#[test]
+fn chat_readback_and_reductions_follow_the_approved_metric_registry() {
+    let w = World::new("measurement_registry");
+    let window = Window {
+        month: "2026-03".into(),
+        next_month: "2026-04".into(),
+        since_ms: 0,
+    };
+    let rows = w
+        .vault()
+        .read(|c| {
+            Ok(
+                c.prepare("SELECT code, cadence, unit FROM health_metric ORDER BY code")?
+                    .query_map([], |row| row.try_into())?
+                    .collect::<rusqlite::Result<Vec<(String, String, String)>>>()?,
+            )
+        })
+        .unwrap();
+    assert_eq!(rows.len(), 30);
+    for (code, cadence, unit) in rows {
+        let metric = centraid_vault::lookups::chat_metric(&code);
+        let query = query::matched(&measurement_query(&code));
+        if cadence == "reading" && code != "weight_kg" {
+            assert!(metric.is_none() && query.is_err(), "{code}");
+            assert!(
+                query::card(
+                    "measurement",
+                    format!("{}:{code}", "a".repeat(32)).into_bytes()
+                )
+                .is_err()
+            );
+            continue;
+        }
+        let (metric, m) = (metric.unwrap(), query.unwrap());
+        assert_eq!(metric.unit, unit);
+        assert_eq!(metric.timed, cadence == "reading");
+        let mut input = json!({"metric":code,"value":72.4});
+        if metric.timed {
+            input["at"] = json!("2026-03-04T10:00:00Z");
+        } else {
+            input["day"] = json!("2026-03-04");
+        }
+        let saved = w.ok("measurement.add", input);
+        assert_eq!(saved.get("id").is_some(), metric.timed);
+        let page = measurement_page(&w, &m.ranked_measurement(None, false, false, 10).unwrap());
+        assert_eq!(page.len(), 1);
+        assert!(page[0].1.ends_with(" · 72.4"), "{code}: {page:?}");
+        for op in [
+            Aggregate::Avg("value".into()),
+            Aggregate::Min("value".into()),
+            Aggregate::Max("value".into()),
+            Aggregate::Sum("value".into()),
+        ] {
+            let allowed = !matches!(op, Aggregate::Sum(_)) || (cadence == "total" && unit != "bpm");
+            assert_eq!(m.aggregate(&op, &window).is_ok(), allowed, "{code} {op:?}");
+        }
+    }
+    let all = query::matched(&Predicate {
+        kind: "measurement".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(all.ranked_measurement(None, false, false, 10).is_err());
+    assert!(
+        all.aggregate(&Aggregate::Avg("value".into()), &window)
+            .is_err()
+    );
+}
+
+#[test]
 fn a_reading_has_no_title_cannot_be_linked_or_tagged_or_found() {
     let w = World::new("health_guards");
     let id = id_of(
         &w.ok(
-            "reading.add",
+            "measurement.add",
             json!({"metric": "weight_kg", "at": "2026-03-04T07:00:00Z", "value": 72.4}),
         ),
         "id",
@@ -543,7 +769,7 @@ fn a_reading_has_no_title_cannot_be_linked_or_tagged_or_found() {
         ),
         0
     );
-    w.ok("reading.edit", json!({"id": id, "value": 73}));
+    w.ok("measurement.edit", json!({"id": id, "value": 73}));
     assert_eq!(
         w.one::<i64>(
             "SELECT COUNT(*) FROM search_owed WHERE n = ?1",
@@ -580,7 +806,7 @@ fn a_day_has_one_total_set_by_hand_corrected_or_taken_back() {
     );
     w.ok(
         "measurement.add",
-        json!({"id": "2026-03-04:steps", "value": 9000}),
+        json!({"day": "2026-03-04", "metric":"steps", "value": 9000}),
     );
     assert_eq!(w.count_where("SELECT COUNT(*) FROM measurement", ""), 1);
     assert_eq!(
@@ -613,8 +839,13 @@ fn a_day_has_one_total_set_by_hand_corrected_or_taken_back() {
         )
         .contains("not a figure")
     );
-    let cleared = w.ok("measurement.clear", json!({"id": "2026-03-04:steps"}));
-    assert_eq!(cleared["id"], "2026-03-04:steps");
+    let cleared = w.ok(
+        "measurement.clear",
+        json!({"day": "2026-03-04", "metric": "steps"}),
+    );
+    assert_eq!(cleared["day"], "2026-03-04");
+    assert_eq!(cleared["metric"], "steps");
+    assert!(cleared.get("id").is_none());
     assert_eq!(w.count_where("SELECT COUNT(*) FROM measurement", ""), 0);
     assert_eq!(
         w.refused(
@@ -729,7 +960,10 @@ fn a_health_store_writes_totals_once_and_a_hand_figure_over_it_is_an_override() 
         ),
         4321
     );
-    w.ok("measurement.clear", json!({"id": "2026-03-02:steps"}));
+    w.ok(
+        "measurement.clear",
+        json!({"day": "2026-03-02", "metric": "steps"}),
+    );
     assert_eq!(held("2026-03-02"), 4321);
     w.ok(
         "follow.stop",
@@ -976,7 +1210,7 @@ fn a_member_edit_of_a_followed_workout_and_reading_is_kept_and_the_phone_says_it
         "workout.edit",
         json!({"id": workout_id, "title": "Mine", "distance_m": 4_000}),
     );
-    w.ok("reading.edit", json!({"id": reading_id, "value": 73.0}));
+    w.ok("measurement.edit", json!({"id": reading_id, "value": 73.0}));
     let says = w
         .vault()
         .read(|c| differences(c, &workout_id))
@@ -1212,18 +1446,18 @@ fn the_reads_are_bounded_index_walks_formatted_in_the_members_units() {
         ("2026-03-03T07:00:00Z", 71.0),
     ] {
         w.ok(
-            "reading.add",
+            "measurement.add",
             json!({"metric": "weight_kg", "at": at, "value": kilos}),
         );
     }
     let newest = id_of(
         &w.ok(
-            "reading.add",
+            "measurement.add",
             json!({"metric": "weight_kg", "at": "2026-03-05T07:00:00Z", "value": 70.0}),
         ),
         "id",
     );
-    w.ok("reading.add", json!({"metric": "blood_pressure", "at": "2026-03-05T07:00:00Z", "value": 120, "value2": 80}));
+    w.ok("measurement.add", json!({"metric": "blood_pressure", "at": "2026-03-05T07:00:00Z", "value": 120, "value2": 80}));
     w.ok("entity.trash", json!({"id": newest}));
     let latest = w
         .vault()
@@ -1292,10 +1526,10 @@ fn health_exports_totals_readings_and_workouts_as_csv_and_leaves_the_trash_out()
     );
     let (out, _) = file(&w, json!({"what": "measurements", "metric": "steps"}));
     assert_eq!(out["name"], "Steps by day.csv");
-    let kept = id_of(&w.ok("reading.add", json!({"metric": "blood_pressure", "at": "2026-03-04T07:00:00Z", "value": 120, "value2": 80, "context": "after a meal, seated"})), "id");
+    let kept = id_of(&w.ok("measurement.add", json!({"metric": "blood_pressure", "at": "2026-03-04T07:00:00Z", "value": 120, "value2": 80, "context": "after a meal, seated"})), "id");
     let dropped = id_of(
         &w.ok(
-            "reading.add",
+            "measurement.add",
             json!({"metric": "weight_kg", "at": "2026-03-04T08:00:00Z", "value": 70}),
         ),
         "id",
@@ -1793,7 +2027,7 @@ fn offset_min_and_sleep_on_persist_and_csv_uses_stored_offset() {
     let ada = person(&w, "Ada");
     let r = id_of(
         &w.ok(
-            "reading.add",
+            "measurement.add",
             json!({
                 "metric": "weight_kg",
                 "at": "2026-03-04T07:00:00Z",

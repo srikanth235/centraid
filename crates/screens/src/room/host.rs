@@ -380,8 +380,9 @@ fn inverse_decl(
     inverse_name: &str,
     output: &serde_json::Value,
 ) -> Option<&'static ActionDecl> {
-    // A logged measurement replaces an existing daily figure without creating history rows.
-    // Restore that value with another log; clear is correct only for a newly created figure.
+    if decl.command == "measurement.add" && output["id"].is_string() {
+        return decl_of("entity.trash");
+    }
     if decl.command == "measurement.add"
         && output
             .get("replaced")
@@ -2053,6 +2054,23 @@ mod inverse_tests {
             serde_json::json!({
                 "category_id": "food", "month": "2026-11", "amount": "2.50", "carry": true
             })
+        );
+    }
+
+    #[test]
+    fn a_timed_measurement_undo_trashes_only_its_sample() {
+        let forward = decl_of("measurement.add").expect("log is declared");
+        let output = serde_json::json!({"id": "sample"});
+        let inverse =
+            inverse_decl(forward, "measurement.clear", &output).expect("sample trash is declared");
+        assert_eq!(inverse.command, "entity.trash");
+        assert_eq!(
+            inverse_input(
+                inverse,
+                &serde_json::json!({"metric":"weight_kg","value":75}),
+                &output
+            ),
+            serde_json::json!({"ids":["sample"]})
         );
     }
 

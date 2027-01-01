@@ -2067,7 +2067,7 @@ pub fn seed_world(world_idx: usize) -> Result<SeededWorld, String> {
             if offset % 5 == 0 {
                 let wt = 68.5 + (offset as f64 * 0.1);
                 run(
-                    "reading.add",
+                    "measurement.add",
                     json!({"metric": "weight_kg", "at": format!("{day}T08:00:00.000Z"), "value": wt}),
                 )?;
             }

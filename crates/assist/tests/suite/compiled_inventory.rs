@@ -118,6 +118,16 @@ fn every_write_validates_with_its_exact_command_and_field_names() {
             };
             args.push(format!("{}={example}", field.name));
         }
+        if card.op == "measurement.add" {
+            let mixed = format!("do({}({}))", card.op, args.join(", "));
+            assert!(!accepted(&mixed), "{mixed}");
+            let timed = mixed
+                .replace("metric=steps", "metric=weight_kg")
+                .replace(", day=at('today')", "");
+            assert!(accepted(&timed), "{timed}");
+            assert!(!accepted(&timed.replace("at=at(", "bogus_at=at(")));
+            args.retain(|arg| !arg.starts_with("at="));
+        }
         let call = format!("do({}({}))", card.op, args.join(", "));
         assert!(accepted(&call), "{call}");
         assert!(!accepted(&call.replacen("do(", "do(bogus_", 1)));
@@ -277,7 +287,7 @@ fn every_grammar_branch_respects_its_own_capabilities() {
                 .iter()
                 .filter(|col| match part {
                     "order" => col.ty.is_sortable(),
-                    "group" => col.ty.is_groupable(),
+                    "group" => table.name != "measurement" && col.ty.is_groupable(),
                     _ => col.name != "id",
                 })
                 .map(|col| col.name.as_str())

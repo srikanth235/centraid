@@ -686,7 +686,7 @@ fn round5_gbnf_and_parser_validate_clean_dialect_and_reject_invented_ops() {
     let bad_tag = select_where("*", "task", "tag = 'passport'");
     for invalid in [
         "do(reminder.remove(id=ref('clean')))",
-        "do(reading.add(at=at('6am')))",
+        "do(measurement.add(at=at('6am')))",
         "do(task.edit(id=ref('dentist'), due=at('today'), due=interval '2 days'))",
         "do(transaction.add(title='Refund', amount=12.50))",
         "do(checkpoint.add(account_id=ref('Cash'), amount=40.25))",
@@ -4200,24 +4200,33 @@ fn round15_step1_harness_guards_dates_and_clarify_rescue() {
     }
 
     let wt_door = RecordDoor::new(Vec::new());
-    let _ = engine
-        .run_turn(
-            &ScriptedModel::stmt(
-                "do(reading.add(metric=weight_kg, value=71.8, at=at('today morning')))",
-            ),
-            &wt_door,
-            &mut SessionState::default(),
-            "i weighed 71.8 this morning",
-            &[],
-            None,
-            "UTC",
-            CancelFlag::new(),
-            &mut |_| {},
-        )
-        .unwrap();
+    let weigh = |time: &str, request: &str| {
+        engine
+            .run_turn(
+                &ScriptedModel::stmt(format!(
+                    "do(measurement.add(metric=weight_kg, value=71.8, at=at('{time}')))"
+                )),
+                &wt_door,
+                &mut SessionState::default(),
+                request,
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .unwrap()
+    };
+    let broad = weigh("today morning", "i weighed 71.8 this morning");
+    assert!(
+        matches!(broad, TurnOutcome::Answered {text, pending: None, ..}
+        if text == CheckError::NeedsTime.member_message())
+    );
+    assert!(wt_door.previewed.lock().unwrap().is_empty());
+    let _ = weigh("today 07:30", "i weighed 71.8 today at 7:30 am");
     let wt_calls = wt_door.previewed.lock().unwrap();
     assert_eq!(wt_calls.len(), 1);
-    assert_eq!(wt_calls[0][0].op, "reading.add");
+    assert_eq!(wt_calls[0][0].op, "measurement.add");
     assert!(wt_calls[0][0].slots.contains_key("at"));
     assert!(!wt_calls[0][0].slots.contains_key("day"));
 
@@ -4592,7 +4601,7 @@ fn v2_vault_first_guards_links_and_match_conservation() {
     let mut s_wt = SessionState::default();
     let out_wt = engine
         .run_turn(
-            &ScriptedModel::stmt("do(reading.add(metric=weight_kg, value=71.6, at=at('today')))"),
+            &ScriptedModel::stmt("do(measurement.add(metric=weight_kg, value=71.6))"),
             &MatchesDoor {
                 inner: Round5Door::new(),
                 matches: Vec::new(),

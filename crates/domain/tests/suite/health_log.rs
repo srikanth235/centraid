@@ -571,7 +571,7 @@ fn water_respects_each_local_day_and_keeps_missing_days_empty() {
     );
     assert_eq!(week()[1].ml, 1075);
     let weight = world.made(
-        "reading.add",
+        "measurement.add",
         json!({"metric":"weight_kg","at":"2026-06-15T09:00:00Z","value":70}),
     );
     refused(
@@ -581,7 +581,7 @@ fn water_respects_each_local_day_and_keeps_missing_days_empty() {
     );
     refused(
         &world,
-        "reading.add",
+        "measurement.add",
         json!({"metric":"water_ml","at":"2026-06-15T09:00:00Z","value":25}),
     );
     assert_eq!(today().len(), 3);
@@ -653,6 +653,23 @@ fn water_drinks_and_corrected_store_totals_never_merge() {
     world.ok("measurement.clear", json!({"metric":metric,"day":day}));
     assert_eq!(total().value, Some(1800.));
     assert_eq!(drinks()[0].ml, 250);
+    let second = world.ok("water.add", json!({
+        "id":world.vault.ids().next(), "size":"glass", "at":"2026-06-16T02:00:00Z", "offset_min":-240
+    }));
+    assert_eq!(drinks()[0].day, day);
+    assert_eq!((drinks()[0].ml, drinks()[0].drinks), (500, 2));
+    let removed = world.ok(
+        "water.remove",
+        json!({"id":second["id"], "expected_rev":second["rev"]}),
+    );
+    assert_eq!(drinks()[0].ml, 250);
+    world.ok(
+        "water.restore",
+        json!({"id":second["id"], "expected_rev":removed["rev"]}),
+    );
+    phone(2000);
+    assert_eq!((total().value, total().manual_value), (Some(2000.), None));
+    assert_eq!((drinks()[0].ml, drinks()[0].drinks), (500, 2));
 }
 
 #[test]

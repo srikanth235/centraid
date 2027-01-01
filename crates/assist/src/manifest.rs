@@ -194,7 +194,7 @@ mod tests {
     #[test]
     fn compiled_manifest_renders_full_static_catalog_and_delta() {
         let catalog = compiled_manifest();
-        assert_eq!(catalog.actions.len(), 63);
+        assert_eq!(catalog.actions.len(), 62);
         assert_eq!(catalog.reads.len(), 17);
         assert_eq!(catalog.guides.len(), 8);
         for excluded in [

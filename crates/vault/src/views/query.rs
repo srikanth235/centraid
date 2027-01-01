@@ -164,8 +164,6 @@ struct Source {
     readings: bool,
 }
 
-pub const READING_METRICS: &[&str] = &["weight_kg"];
-
 impl Source {
     fn of(kind: &View) -> Self {
         let facts = match kind.id {
@@ -215,19 +213,6 @@ impl Source {
             facts: "t.at || ' · ' || t.value",
             entity: false,
             readings: true,
-        }
-    }
-
-    fn reads(predicate: &Predicate, kind: &View) -> Self {
-        let by_reading = kind.id == "measurement"
-            && predicate
-                .fields
-                .iter()
-                .any(|f| f.name == "metric" && READING_METRICS.contains(&f.value.as_str()));
-        if by_reading {
-            Self::readings()
-        } else {
-            Self::of(kind)
         }
     }
 }
@@ -1306,7 +1291,7 @@ fn predicate_sql(
                     && pred
                         .fields
                         .iter()
-                        .any(|pf| pf.name == "metric" && pf.value == "sleep_min")
+                        .any(|pf| pf.name == "metric" && pf.value.starts_with("sleep_"))
                     && mapped.len() >= 16
                     && mapped.as_bytes()[10] == b'T'
                     && mapped
@@ -1518,6 +1503,7 @@ pub struct Matched {
     binds: Vec<Bind>,
     prefers_oldest_first: bool,
     split_category_ids: Vec<Vec<u8>>,
+    metric: Option<crate::lookups::ChatMetric>,
 }
 
 /// Compile a predicate to the rows it matches.
@@ -1526,7 +1512,25 @@ pub struct Matched {
 /// The sentence for an unknown kind or filter, a malformed value, or a search too complex.
 pub fn matched(predicate: &Predicate) -> Result<Matched> {
     let kind = kind(&predicate.kind)?;
-    let mut source = Source::reads(predicate, kind);
+    let mut metric = None;
+    if kind.id == "measurement" {
+        for field in &predicate.fields {
+            if field.name == "metric" {
+                if metric.is_some() {
+                    return Err("Choose a single health metric.".into());
+                }
+                metric = Some(
+                    crate::lookups::chat_metric(&field.value)
+                        .ok_or("That health metric is unavailable in Chat.")?,
+                );
+            }
+        }
+    }
+    let mut source = if metric.is_some_and(|m| m.timed) {
+        Source::readings()
+    } else {
+        Source::of(kind)
+    };
     let named = |name: &str| predicate.fields.iter().any(|f| f.name == name);
     let by_due = kind.id == "task" && named("status") && named("due_before");
     let by_start = kind.id == "event"
@@ -1599,6 +1603,7 @@ pub fn matched(predicate: &Predicate) -> Result<Matched> {
         binds,
         prefers_oldest_first: by_start,
         split_category_ids,
+        metric,
     })
 }
 
@@ -1683,8 +1688,9 @@ impl Matched {
         let order_expr = match (self.kind.id, sort) {
             ("transaction", Sort::AmountDesc) => "ABS(t.amount_minor) DESC, t.posted_on DESC",
             ("transaction", Sort::AmountAsc) => "ABS(t.amount_minor) ASC, t.posted_on DESC",
-            ("measurement", Sort::ValueDesc) => "t.value DESC, t.day DESC",
-            ("measurement", Sort::ValueAsc) => "t.value ASC, t.day DESC",
+            ("measurement", Sort::ValueDesc | Sort::ValueAsc) => {
+                return self.ranked_measurement(None, sort == Sort::ValueDesc, false, lim);
+            }
             ("task", Sort::DueAsc) => "(t.due IS NULL) ASC, t.due ASC",
             ("task", Sort::DueDesc) => "(t.due IS NULL) ASC, t.due DESC",
             ("document", Sort::DueAsc) => "(t.expires_on IS NULL) ASC, t.expires_on ASC",
@@ -1705,6 +1711,62 @@ impl Matched {
                 src.key, src.stamp, src.title, src.facts, self.from
             ),
             binds: self.binds.clone(),
+        })
+    }
+
+    /// Rank a single metric by value, breaking ties by the observation time and key.
+    ///
+    /// # Errors
+    /// Returns an error for an ambiguous metric or malformed cursor.
+    pub fn ranked_measurement(
+        &self,
+        after: Option<&Boundary>,
+        descending: bool,
+        back: bool,
+        limit: usize,
+    ) -> Result<Compiled> {
+        let metric = self
+            .metric
+            .ok_or("Choose a single health metric to compare values.")?;
+        let src = &self.source;
+        let mut binds = self.binds.clone();
+        let mut tail = String::new();
+        let lower = descending != back;
+        if let Some(at) = after {
+            let bad = || QueryError::from("Invalid saved measurement cursor");
+            let Stamp::Text(stamp) = &at.stamp else {
+                return Err(bad());
+            };
+            let (value, when) = stamp.split_once('|').ok_or_else(bad)?;
+            let value = value
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite())
+                .ok_or_else(bad)?;
+            let when = if metric.timed {
+                Bind::Int(when.parse().map_err(|_| bad())?)
+            } else {
+                Bind::Text(when.to_owned())
+            };
+            let tie = tie_of(self.kind, &at.key)?;
+            let value = bind(&mut binds, Bind::Real(value));
+            let when = bind(&mut binds, when);
+            let tie = bind(&mut binds, tie);
+            let compare = if lower { "<" } else { ">" };
+            let then = if back { ">" } else { "<" };
+            tail = format!(
+                " AND (t.value {compare} {value} OR (t.value={value} AND ({},{}) {then} ({when},{tie})))",
+                src.stamp, src.tie
+            );
+        }
+        let order = if lower { "DESC" } else { "ASC" };
+        let then = if back { "ASC" } else { "DESC" };
+        Ok(Compiled {
+            sql: format!(
+                "SELECT {},printf('%!.26g',t.value) || '|' || {},{},{} {}{tail} ORDER BY t.value {order},{} {then},{} {then} LIMIT {limit}",
+                src.key, src.stamp, src.title, src.facts, self.from, src.stamp, src.tie
+            ),
+            binds,
         })
     }
 
@@ -1808,12 +1870,19 @@ impl Matched {
             Aggregate::Max(name) => ("MAX", name, Some("DESC")),
             Aggregate::Min(name) => ("MIN", name, Some("ASC")),
         };
-        let f = field(self.kind, name, &self.source)?;
+        let mut f = field(self.kind, name, &self.source)?;
+        if self.kind.id == "measurement" {
+            let metric = self
+                .metric
+                .ok_or("Choose a single health metric to compare values.")?;
+            if matches!(op, Aggregate::Sum(_)) && !metric.additive() {
+                return Err("This health figure cannot be added up.".into());
+            }
+            f.unit = Some(metric.display_unit());
+        }
         if !matches!(f.ty, "money" | "number") {
             return Err(format!("{name} is not numeric.").into());
         }
-        let latest = self.source.readings && matches!(op, Aggregate::Sum(_));
-        let extreme_dir = if latest { Some("DESC") } else { extreme_dir };
         let mut binds = self.binds.clone();
         let mut from = self.from.clone();
         let mut window = None;
@@ -1885,13 +1954,16 @@ impl Matched {
             } else {
                 src.title
             };
+            let tie = if self.metric.is_some() {
+                format!(", {} DESC, {} DESC", src.stamp, src.tie)
+            } else {
+                String::new()
+            };
             return Ok(AggregateQuery {
                 compiled: Compiled {
                     sql: format!(
-                        "SELECT {}, {}, '', {expr} {from} ORDER BY {} {dir} LIMIT 1",
-                        src.key,
-                        extreme_title,
-                        if latest { src.stamp } else { &expr }
+                        "SELECT {}, {}, '', {expr} {from} ORDER BY {expr} {dir}{tie} LIMIT 1",
+                        src.key, extreme_title
                     ),
                     binds,
                 },
@@ -2077,6 +2149,16 @@ pub fn child_rows(predicate: &Predicate, limit: usize) -> Result<Compiled> {
 pub fn card(name: &str, key: Vec<u8>, as_of_ms: Option<i64>) -> Result<(&'static View, Compiled)> {
     let kind = kind(name)?;
     let src = if kind.id == "measurement" && reading_id(&key).is_some() {
+        let code = std::str::from_utf8(&key)
+            .ok()
+            .and_then(|text| text.split_once(':'))
+            .map(|(_, code)| code);
+        if !code
+            .and_then(crate::lookups::chat_metric)
+            .is_some_and(|metric| metric.timed)
+        {
+            return Err("That health metric is unavailable in Chat.".into());
+        }
         Source::readings()
     } else {
         Source::of(kind)

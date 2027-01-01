@@ -63,7 +63,7 @@ fn workout(handle: &Handle, title: &str, kind: &str, starts: &str) -> String {
 fn reading(handle: &Handle, metric: &str, at: &str, value: f64) {
     command(
         handle,
-        "reading.add",
+        "measurement.add",
         json!({ "metric": metric, "at": at, "value": value }),
         &format!("{metric}-{at}"),
     );
@@ -592,7 +592,7 @@ fn only_visible_store_totals_carry_the_freshness_notice() {
     command(
         &handle,
         "measurement.clear",
-        json!({"id":format!("{TODAY}:steps")}),
+        json!({"day":TODAY,"metric":"steps"}),
         "manual-clear",
     );
     let shown = page("week");

@@ -1045,7 +1045,7 @@ fn unseeded(phone: &Phone, routes: &[String]) -> Vec<String> {
             json!({ "metric": "steps", "day": "2026-11-26", "value": 8500 }),
         ),
         (
-            "reading.add",
+            "measurement.add",
             json!({ "metric": "weight_kg", "at": "2026-11-25T08:00:00.000Z", "value": 62.0 }),
         ),
         ("tag.add", json!({ "ids": [note["id"]], "label": "trip" })),
@@ -1107,7 +1107,7 @@ fn trashed(phone: &Phone, account: &str) {
         ),
         ("document.add", json!({ "title": "Binned" })),
         (
-            "reading.add",
+            "measurement.add",
             json!({ "metric": "weight_kg", "at": "2026-11-26T08:00:00.000Z", "value": 61.0 }),
         ),
         (
