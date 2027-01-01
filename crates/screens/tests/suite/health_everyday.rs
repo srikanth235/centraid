@@ -573,7 +573,12 @@ fn only_visible_store_totals_carry_the_freshness_notice() {
         );
         assert!(!shown.contains("#health/access"));
     }
-    for value in [200, 600] {
+    for (value, displayed, follows) in [
+        (100, 200, false),
+        (300, 200, false),
+        (200, 200, true),
+        (600, 600, true),
+    ] {
         command(
             &handle,
             "measurement.record",
@@ -585,10 +590,21 @@ fn only_visible_store_totals_carry_the_freshness_notice() {
         );
         let shown = page("week");
         assert!(
-            shown.contains("200 steps") && !shown.contains(notice),
+            shown.contains(&format!("{displayed} steps")) && shown.contains(notice) == follows,
             "{shown}"
         );
     }
+    command(
+        &handle,
+        "measurement.add",
+        json!({"day":TODAY,"metric":"steps","value":450}),
+        "correct-again",
+    );
+    let shown = page("week");
+    assert!(
+        shown.contains("450 steps") && !shown.contains(notice),
+        "{shown}"
+    );
     command(
         &handle,
         "measurement.clear",

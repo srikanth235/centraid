@@ -6,7 +6,6 @@ pub mod gym;
 pub mod medicine;
 pub mod water;
 
-use centraid_vault::commands::follow::SourceValue;
 use centraid_vault::commands::measurement::{MeasurementState, STATE_SQL};
 use rusqlite::Row;
 
@@ -21,18 +20,22 @@ pub struct DayTotalRow {
     pub metric: String,
     pub value: f64,
     pub origin_id: Option<String>,
-    pub source: SourceValue<f64>,
+    pub stated_value: Option<f64>,
     pub unit: String,
 }
 
 impl DayTotalRow {
+    pub fn follows_source(&self) -> bool {
+        self.stated_value == Some(self.value)
+    }
+
     fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             day: row.get("day")?,
             metric: row.get("metric")?,
             value: row.get("value")?,
             origin_id: opt_id(row, "origin_id")?,
-            source: SourceValue::of(row)?,
+            stated_value: row.get("stated_value")?,
             unit: row.get("unit")?,
         })
     }
@@ -277,7 +280,7 @@ pub const DAY_TOTALS: Read<DayTotalRow> = read(
     ReadDecl {
         name: "health.day_totals",
         shape: Shape::BoundedChild,
-        sql: "SELECT m.day, m.metric, m.value, m.origin_id, m.stated_value, m.manual_value, hm.unit \
+        sql: "SELECT m.day, m.metric, m.value, m.origin_id, m.stated_value, hm.unit \
               FROM measurement m JOIN health_metric hm ON hm.code = m.metric \
               WHERE m.person_id = :person AND m.day = :day \
               ORDER BY m.metric ASC LIMIT 21",
@@ -294,7 +297,7 @@ pub const METRIC_TREND: Read<DayTotalRow> = read(
     ReadDecl {
         name: "health.metric_trend",
         shape: Shape::BoundedChild,
-        sql: "SELECT m.day, m.metric, m.value, m.origin_id, m.stated_value, m.manual_value, hm.unit \
+        sql: "SELECT m.day, m.metric, m.value, m.origin_id, m.stated_value, hm.unit \
               FROM measurement m INDEXED BY measurement_by_metric \
               JOIN health_metric hm ON hm.code = m.metric \
               WHERE m.metric = :metric AND m.person_id = :person \
@@ -328,7 +331,7 @@ pub const METRIC_SPAN: Read<MetricSpan> = read(
         name: "health.metric_span",
         shape: Shape::Aggregate,
         sql: "SELECT coalesce(sum(m.value), 0.0) AS total, count(*) AS days, \
-                     coalesce(max(m.manual_value IS NULL AND m.stated_value IS NOT NULL), 0) AS includes_store \
+                     coalesce(max(m.value = m.stated_value), 0) AS includes_store \
               FROM measurement m INDEXED BY measurement_by_metric \
               WHERE m.metric = :metric AND m.person_id = :person \
                 AND m.day >= :from_day AND m.day <= :to_day",

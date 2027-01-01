@@ -3265,7 +3265,7 @@ fn grants_alone_do_not_reconnect_and_a_late_reply_cannot_undo_disconnection() {
 }
 
 #[test]
-fn a_health_correction_stands_until_cleared_even_if_the_source_once_agreed() {
+fn a_health_correction_stands_until_the_phone_agrees_then_follows_again() {
     use super::promise_support::command;
     use centraid_domain::apps::{entity, health};
     use wire::FollowGrant::Granted;
@@ -3284,7 +3284,10 @@ fn a_health_correction_stands_until_cleared_even_if_the_source_once_agreed() {
         )
         .remove(0)
     };
-    for (index, value) in [1000, 1200, 1300, 1400].into_iter().enumerate() {
+    for (index, value) in [1000, 1100, 1250, 1200, 1300, 1400, 1450]
+        .into_iter()
+        .enumerate()
+    {
         if index == 0 {
             shell.verb(wire::FollowVerb::Enrol, "health");
         } else {
@@ -3296,7 +3299,7 @@ fn a_health_correction_stands_until_cleared_even_if_the_source_once_agreed() {
         assert!(!result.stale && !result.declined);
         assert!(shell.pump().is_empty());
         let total = latest();
-        assert_eq!(total.source.stated_value, Some(f64::from(value)));
+        assert_eq!(total.stated_value, Some(f64::from(value)));
         if index == 0 {
             command(
                 &handle,
@@ -3306,19 +3309,27 @@ fn a_health_correction_stands_until_cleared_even_if_the_source_once_agreed() {
             );
         } else if index <= 2 {
             assert_eq!(total.value, 1200.0);
-            assert!(!total.source.follows_source());
-            if index == 2 {
+            assert!(!total.follows_source());
+        } else {
+            assert!(total.follows_source());
+            assert_eq!(total.value, f64::from(value));
+            if value == 1400 {
+                command(
+                    &handle,
+                    "measurement.add",
+                    json!({"day":day,"metric":"steps","value":1350}),
+                    "correct-again",
+                );
+                assert!(!latest().follows_source());
                 command(
                     &handle,
                     "measurement.clear",
                     json!({"day":day,"metric":"steps"}),
                     "take",
                 );
-                assert_eq!(latest().value, 1300.0);
+                assert_eq!(latest().value, 1400.);
+                assert!(latest().follows_source());
             }
-        } else {
-            assert!(total.source.follows_source());
-            assert_eq!(total.value, 1400.0);
         }
     }
 }

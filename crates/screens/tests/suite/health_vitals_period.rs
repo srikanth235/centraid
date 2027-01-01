@@ -228,7 +228,7 @@ fn a_workout_the_member_changed_says_what_the_phone_holds_and_offers_it_back() {
 }
 
 #[test]
-fn a_daily_correction_can_be_released_while_the_phone_agrees_and_undone() {
+fn a_daily_correction_can_be_released_and_undone_then_follows_after_a_match() {
     let dir = tempfile::tempdir().unwrap();
     let handle = phone(dir.path(), "total-ownership");
     let day = "2026-11-26";
@@ -267,21 +267,65 @@ fn a_daily_correction_can_be_released_while_the_phone_agrees_and_undone() {
         json!({"metric":"steps","day":day,"value":1200}),
         "manual",
     );
-    sync(1200);
+    sync(1100);
     let shown = open(&handle, "health");
-    assert!(!total().source.follows_source());
+    assert!(!total().follows_source());
     assert!(rendered(&shown).contains(take));
-    assert!(rendered(&shown).contains("Set manually"));
+    assert!(rendered(&shown).contains("1,100 steps"));
+    assert!(rendered(&shown).contains("1,200 steps"));
     tap(&handle, shown.instance, take);
-    assert!(total().source.follows_source());
+    assert!(total().follows_source());
+    assert_eq!(total().value, 1100.0);
     tap(&handle, shown.instance, "status/undo");
-    assert!(!total().source.follows_source());
+    assert!(!total().follows_source());
     sync(1300);
     assert_eq!(total().value, 1200.0);
     let shown = open(&handle, "health");
-    tap(&handle, shown.instance, take);
-    assert_eq!(total().value, 1300.0);
-    assert!(total().source.follows_source());
+    assert!(rendered(&shown).contains(take));
+    sync(1200);
+    assert_eq!(total().value, 1200.0);
+    assert!(total().follows_source());
+    assert!(!rendered(&open(&handle, "health")).contains(take));
+    sync(1400);
+    assert_eq!(total().value, 1400.0);
+    assert!(total().follows_source());
+    assert!(!rendered(&open(&handle, "health")).contains(take));
+}
+
+#[test]
+fn matching_rounded_figures_still_offer_the_phone_until_the_actual_values_agree() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path(), "total-rounding");
+    let metric = "active_energy_kcal";
+    let day = "2026-11-26";
+    let sync = |energy| {
+        command(
+            &handle,
+            "measurement.record",
+            json!({
+                "origin":{"system":"health","ref":"store:seed","device_id":"phone","cursor":format!("energy-{energy}")},
+                "days":[{"day":day,"metric":metric,"value":energy}]
+            }),
+            &format!("sync-{energy}"),
+        );
+    };
+    let take = "says/clear/active_energy_kcal";
+    sync(210.1);
+    command(
+        &handle,
+        "measurement.add",
+        json!({"metric":metric,"day":day,"value":210.4}),
+        "manual",
+    );
+    sync(210.2);
+    let shown = rendered(&open(&handle, "health"));
+    assert!(shown.contains("Set manually"), "{shown}");
+    assert!(shown.contains(take));
+    sync(210.4);
+    let matched = rendered(&open(&handle, "health"));
+    assert!(!matched.contains("Set manually"));
+    assert!(!matched.contains(take));
+    sync(215.0);
     assert!(!rendered(&open(&handle, "health")).contains(take));
 }
 

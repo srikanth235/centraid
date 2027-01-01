@@ -187,17 +187,17 @@ struct MeasurementUndo {
 
 impl MeasurementUndo {
     fn matches(&self, held: Option<&MeasurementState>) -> bool {
+        fn source(row: Option<&MeasurementState>) -> (Option<u64>, Option<&str>) {
+            (
+                row.and_then(|s| s.stated_value.map(f64::to_bits)),
+                row.and_then(|s| s.origin_id.as_deref()),
+            )
+        }
         let expected = self.expected_current.as_ref();
-        let restore = self.restore.as_ref();
-        let manual = |row: &MeasurementState| row.source.manual_value.map(f64::to_bits);
-        let store = |row: &MeasurementState| row.source.stated_value.map(f64::to_bits);
-        held == expected
-            && held.and_then(manual) == expected.and_then(manual)
-            && held.and_then(store) == expected.and_then(store)
-            && held.and_then(store) == restore.and_then(store)
-            && held.and_then(|row| row.origin_id.as_ref())
-                == restore.and_then(|row| row.origin_id.as_ref())
-            && restore.is_none_or(|row| manual(row).or(store(row)) == Some(row.value.to_bits()))
+        let value = |row: &MeasurementState| row.value.to_bits();
+        held.map(value) == expected.map(value)
+            && source(held) == source(expected)
+            && source(held) == source(self.restore.as_ref())
     }
 }
 
@@ -719,14 +719,12 @@ fn restore_many(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     }
     for item in &input.measurements {
         let person_bytes = crate::id::parse_id_bytes(&item.person_id)?;
-        measurement::set_manual(
+        measurement::set_value(
             ctx.connection(),
             &person_bytes,
             &item.day,
             &item.metric,
-            item.restore
-                .as_ref()
-                .and_then(|row| row.source.manual_value),
+            item.restore.as_ref().map(|row| row.value),
         )?;
     }
     for item in &input.budgets {
@@ -1022,11 +1020,10 @@ pub fn definitions() -> Vec<CommandDefinition> {
                   "oneOf": [
                     { "type": "null" },
                     {
-                      "type": "object", "required": ["value", "manual_value", "stated_value", "origin_id"],
+                      "type": "object", "required": ["value", "stated_value", "origin_id"],
                       "additionalProperties": false,
                       "properties": {
                         "value": { "type": "number", "minimum": 0 },
-                        "manual_value": { "type": ["number", "null"], "minimum": 0 },
                         "stated_value": { "type": ["number", "null"], "minimum": 0 },
                         "origin_id": { "type": ["string", "null"], "minLength": 1 }
                       }

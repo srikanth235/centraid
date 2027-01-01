@@ -1171,7 +1171,7 @@ fn import_apple_xml(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 
     let mut measurements_written = 0usize;
     let mut upsert_day = ctx.connection().prepare_cached(
-        "INSERT OR IGNORE INTO measurement (person_id, day, metric, manual_value)
+        "INSERT OR IGNORE INTO measurement (person_id, day, metric, value)
          VALUES (?1, ?2, ?3, ?4)",
     )?;
     for ((day, metric), val) in daily_sums {

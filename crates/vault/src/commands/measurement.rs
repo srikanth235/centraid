@@ -13,13 +13,13 @@
 //! `cadence` (a `total` is a figure here, a `reading` is an entity), whether a reading has a second
 //! figure and the unit it is kept in. No list of metrics, and no match on one, decides a shape here;
 //! the table's own key refuses a metric that is not a daily total.
-//!
-use std::collections::{BTreeMap, BTreeSet};
+
+use std::collections::BTreeSet;
 
 use rusqlite::OptionalExtension;
 use serde_json::{Value as Json, json};
 
-use crate::commands::follow::{SourceValue, write_day_totals};
+use crate::commands::follow::write_day_totals;
 use crate::commands::{
     CommandCondition, CommandCtx, CommandDefinition, Idempotency, origin_cursor,
 };
@@ -328,41 +328,17 @@ fn record(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         Some(person) => person,
         None => subject(ctx)?,
     };
-    let person_bytes = crate::id::parse_id_bytes(&person)?;
-    let mut held = connection.prepare_cached(
-        "SELECT stated_value, origin_id FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3",
-    )?;
-    let (mut changed, mut unchanged) = (0_u64, 0_u64);
-    let mut by_day: BTreeMap<String, Vec<(String, f64)>> = BTreeMap::new();
-    for entry in input.days {
-        let was: Option<(Option<f64>, Option<String>)> = held
-            .query_row(
-                rusqlite::params![person_bytes, entry.day, entry.metric],
-                |row| Ok((row.get(0)?, crate::id::get_opt_id(row, 1)?)),
-            )
-            .optional()?;
-        if was.is_some_and(|(stated, by)| {
-            stated.is_some_and(|stated| stated.to_bits() == entry.value.to_bits())
-                && by.as_deref() == Some(origin.as_str())
-        }) {
-            unchanged += 1;
-        } else {
-            changed += 1;
-            by_day
-                .entry(entry.day)
-                .or_default()
-                .push((entry.metric, entry.value));
-        }
-    }
-    let mut written = 0;
-    for (day, totals) in &by_day {
-        let totals: Vec<(&str, f64)> = totals
+    let written = write_day_totals(
+        connection,
+        &origin,
+        &person,
+        input
+            .days
             .iter()
-            .map(|(metric, value)| (metric.as_str(), *value))
-            .collect();
-        written += write_day_totals(connection, &origin, &person, day, &totals)?;
-    }
-    if changed > 0 {
+            .map(|row| (row.day.as_str(), row.metric.as_str(), row.value)),
+    )?;
+    let unchanged = input.days.len() - written;
+    if written > 0 {
         ctx.touch(&person)?;
     }
     Ok(json!({ "written": written, "unchanged": unchanged }))
@@ -422,19 +398,18 @@ fn daily_subject_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MeasurementState {
     pub value: f64,
-    #[serde(flatten)]
-    pub source: SourceValue<f64>,
+    pub stated_value: Option<f64>,
     pub origin_id: Option<String>,
 }
 
-pub const STATE_SQL: &str = "SELECT value, manual_value, stated_value, origin_id FROM measurement
+pub const STATE_SQL: &str = "SELECT value, stated_value, origin_id FROM measurement
       WHERE person_id = :person AND day = :day AND metric = :metric";
 
 impl MeasurementState {
     pub fn of(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             value: row.get("value")?,
-            source: SourceValue::of(row)?,
+            stated_value: row.get("stated_value")?,
             origin_id: crate::id::get_opt_id_by_name(row, "origin_id")?,
         })
     }
@@ -455,34 +430,25 @@ pub(super) fn state(
         .optional()?)
 }
 
-pub(super) fn set_manual(
+pub(super) fn set_value(
     connection: &rusqlite::Connection,
     person: &[u8; 16],
     day: &str,
     metric: &str,
-    manual: Option<f64>,
+    value: Option<f64>,
 ) -> Result<()> {
-    if let Some(value) = manual {
+    if let Some(value) = value {
         connection.execute(
-            "INSERT INTO measurement (person_id, day, metric, manual_value)
+            "INSERT INTO measurement (person_id, day, metric, value)
              VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT (person_id, day, metric) DO UPDATE SET manual_value = excluded.manual_value",
+             ON CONFLICT (person_id, day, metric) DO UPDATE SET value = excluded.value",
             rusqlite::params![person, day, metric, value],
         )?;
     } else {
-        let key = rusqlite::params![person, day, metric];
-        if connection.execute(
-            "UPDATE measurement SET manual_value = NULL
-              WHERE person_id = ?1 AND day = ?2 AND metric = ?3 AND origin_id IS NOT NULL",
-            key,
-        )? == 0
-        {
-            connection.execute(
-                "DELETE FROM measurement
-                  WHERE person_id = ?1 AND day = ?2 AND metric = ?3 AND origin_id IS NULL",
-                key,
-            )?;
-        }
+        connection.execute(
+            "DELETE FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3 AND origin_id IS NULL",
+            rusqlite::params![person, day, metric],
+        )?;
     }
     Ok(())
 }
@@ -494,18 +460,19 @@ fn change_daily(ctx: &CommandCtx<'_, '_>, manual: Option<f64>) -> Result<Json> {
     let id = crate::id::parse_id_bytes(&person)?;
     let connection = ctx.connection();
     let before = state(connection, &id, day, metric)?;
-    let previous = before.as_ref().and_then(|row| row.source.manual_value);
-    let changed = previous.map(f64::to_bits) != manual.map(f64::to_bits);
+    let previous = before.as_ref().map(|row| row.value);
+    let value = manual.or_else(|| before.as_ref().and_then(|row| row.stated_value));
+    let changed = previous != value;
     let mut output = json!({
         "day": day, "metric": metric, "changed": changed,
-        "replaced": before.as_ref().map(|row| row.value),
+        "replaced": previous,
         "measurement_undo": null
     });
     if let Some(value) = manual {
         output["value"] = json!(value);
     }
     if changed {
-        set_manual(connection, &id, day, metric, manual)?;
+        set_value(connection, &id, day, metric, value)?;
         ctx.touch(&person)?;
         output["measurement_undo"] = json!({
             "person_id": person, "day": day, "metric": metric,
@@ -577,16 +544,15 @@ fn point(row: &rusqlite::Row<'_>, units: Units) -> rusqlite::Result<Point> {
         shown: units.show(&unit, state.value, None),
         origin_id: state.origin_id,
         stated: state
-            .source
-            .correction()
-            .map(|(stated, _)| units.show(&unit, stated, None)),
+            .stated_value
+            .filter(|v| *v != state.value)
+            .map(|stated| units.show(&unit, stated, None)),
     })
 }
 
 /// One metric of one person across `[from, to]` (days), oldest first: a walk of
 /// `measurement_by_metric` (or the key), stopping at the limit.
-pub const TREND_SQL: &str =
-    "SELECT m.day, m.metric, m.value, h.unit, m.origin_id, m.stated_value, m.manual_value
+pub const TREND_SQL: &str = "SELECT m.day, m.metric, m.value, h.unit, m.origin_id, m.stated_value
        FROM measurement m JOIN health_metric h ON h.code = m.metric
       WHERE m.metric = ?1 AND m.person_id = ?2 AND m.day >= ?3 AND m.day <= ?4
       ORDER BY m.day
@@ -618,7 +584,7 @@ pub fn trend(
 
 /// Every figure of one person's day (at most one per metric): a walk of the key's prefix.
 pub const TOTALS_ON_SQL: &str =
-    "SELECT m.day, m.metric, m.value, h.unit, m.origin_id, m.stated_value, m.manual_value
+    "SELECT m.day, m.metric, m.value, h.unit, m.origin_id, m.stated_value
        FROM measurement m JOIN health_metric h ON h.code = m.metric
       WHERE m.person_id = ?1 AND m.day = ?2
       ORDER BY m.metric";

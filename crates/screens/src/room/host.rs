@@ -2111,7 +2111,7 @@ mod inverse_tests {
         let (measurements, budgets, checkpoints) = restore_many_receipts(&serde_json::json!({
             "measurement_undo": {
                 "person_id":"self", "day":"2026-11-28", "metric":"steps",
-                "expected_current":{"value":9000.0,"manual_value":9000.0,"stated_value":null,"origin_id":null}, "restore":null
+                "expected_current":{"value":9000.0,"stated_value":null,"origin_id":null}, "restore":null
             },
             "budget_undo": {
                 "category_id":"food", "month":"2026-11", "expected_current":{

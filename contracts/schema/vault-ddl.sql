@@ -1096,12 +1096,10 @@ CREATE TABLE measurement (
   day          TEXT NOT NULL CHECK (date(day) IS day),
   metric       TEXT NOT NULL,
   cadence      TEXT GENERATED ALWAYS AS ('total') VIRTUAL,
-  manual_value REAL,
+  value        REAL NOT NULL,
   stated_value REAL,
-  value        REAL GENERATED ALWAYS AS (COALESCE(manual_value, stated_value)) VIRTUAL,
   origin_id    BLOB REFERENCES origin(id) ON DELETE NO ACTION CHECK (origin_id IS NULL OR length(origin_id) = 16),
   PRIMARY KEY (person_id, day, metric),
-  CHECK (manual_value IS NOT NULL OR stated_value IS NOT NULL),
   CHECK ((origin_id IS NULL) = (stated_value IS NULL)),
   FOREIGN KEY (metric, cadence) REFERENCES health_metric(code, cadence) ON DELETE NO ACTION
 ) STRICT, WITHOUT ROWID;
@@ -2079,18 +2077,18 @@ CREATE TRIGGER measurement_bounds_on_insert BEFORE INSERT ON measurement
   WHEN EXISTS (
     SELECT 1 FROM health_metric m
      WHERE m.code = new.metric
-       AND ((m.min_value IS NOT NULL AND (new.manual_value < m.min_value OR new.stated_value < m.min_value))
-         OR (m.max_value IS NOT NULL AND (new.manual_value > m.max_value OR new.stated_value > m.max_value)))
+       AND ((m.min_value IS NOT NULL AND (new.value < m.min_value OR new.stated_value < m.min_value))
+         OR (m.max_value IS NOT NULL AND (new.value > m.max_value OR new.stated_value > m.max_value)))
   )
   BEGIN SELECT RAISE(ABORT, 'a daily total is outside its metric bounds'); END;
 
 -- trigger measurement_bounds_on_update on measurement
-CREATE TRIGGER measurement_bounds_on_update BEFORE UPDATE OF metric, manual_value, stated_value ON measurement
+CREATE TRIGGER measurement_bounds_on_update BEFORE UPDATE OF metric, value, stated_value ON measurement
   WHEN EXISTS (
     SELECT 1 FROM health_metric m
      WHERE m.code = new.metric
-       AND ((m.min_value IS NOT NULL AND (new.manual_value < m.min_value OR new.stated_value < m.min_value))
-         OR (m.max_value IS NOT NULL AND (new.manual_value > m.max_value OR new.stated_value > m.max_value)))
+       AND ((m.min_value IS NOT NULL AND (new.value < m.min_value OR new.stated_value < m.min_value))
+         OR (m.max_value IS NOT NULL AND (new.value > m.max_value OR new.stated_value > m.max_value)))
   )
   BEGIN SELECT RAISE(ABORT, 'a daily total is outside its metric bounds'); END;
 

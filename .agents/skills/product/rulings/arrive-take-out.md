@@ -5,7 +5,7 @@
 **Connect** follows a phone store one way. Preserve the original facts alongside the member’s corrections. **Import** brings in a file once. Record how it arrived and the file or device name, without copying contents into provenance. Merging people retains every source.
 
 - Read only after opt-in. Report the last completed read and any limitations. Background work depends on the OS. Only Android offers background Health permission. Never imply continuous access.
-- Preserve edits field by field and list entry by list entry. A field follows again when the values agree, except for [Health daily overrides](records.md#health). Show the source value on detail with one action to take it back. Elsewhere show the member’s value.
+- Preserve edits field by field and list entry by list entry. A field follows again when its value and the source value agree, whether the member or the source made the last change. Compare the stored values before rounding for display. While they differ, show the source value on detail with one action to take it back. Elsewhere show the member’s value.
 - [Resume safely](../../change/following.md) after interruption or a change of phone (#1183). Disconnect stops following and keeps data. Reconnecting reuses the same records and containers.
 - Refused, partial, failed or suspiciously incomplete reads cannot prove deletion. After reliable disappearance, normally trash untouched records and detach edited ones. Keep workouts and [camera-roll photos](photos.md). Never resurrect the member’s trash.
 

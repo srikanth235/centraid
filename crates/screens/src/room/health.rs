@@ -755,8 +755,9 @@ impl RoomScreen for SummaryRoom {
             blocks_out.push(blocks::action_stack(vec![add]));
             let mut says_fields = Vec::new();
             for row in &totals {
-                if let Some((stated, manual)) = row.source.correction() {
-                    let value_text = fmt_metric_value(units, &row.metric, &row.unit, manual, None);
+                if let Some(stated) = row.stated_value.filter(|s| *s != row.value) {
+                    let value_text =
+                        fmt_metric_value(units, &row.metric, &row.unit, row.value, None);
                     let stated_text = fmt_metric_value(units, &row.metric, &row.unit, stated, None);
                     let mine = if value_text == stated_text {
                         words::set_manually(EN)
@@ -1917,7 +1918,7 @@ impl RoomScreen for MetricRoom {
         let unfinished = last_finished(&metric, &today) < today && end == today;
         let current = rows.iter().find(|row| row.day == today && unfinished);
         let so_far = current.map(|row| row.value);
-        let mut includes_store = current.is_some_and(|row| row.source.follows_source());
+        let mut includes_store = current.is_some_and(|row| row.follows_source());
         let mut bars = Vec::new();
         let mut total = 0.0;
         let mut days = 0_i64;
@@ -2013,7 +2014,7 @@ impl RoomScreen for MetricRoom {
             };
             let shown = older.as_deref().unwrap_or(&rows);
             for row in shown.iter().filter(|row| row.day >= first) {
-                includes_store |= row.source.follows_source();
+                includes_store |= row.follows_source();
                 let day = &row.day;
                 if *day <= last {
                     total += row.value;

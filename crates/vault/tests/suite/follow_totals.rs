@@ -26,7 +26,14 @@ fn origin(f: &Follow, system: &str, reference: &str) -> String {
 fn write(f: &Follow, origin: &str, totals: &[(&str, f64)]) -> Result<usize, String> {
     let person: String = f.one("SELECT self_id FROM vault", &[]);
     f.vault()
-        .commit(|tx| write_day_totals(tx.connection(), origin, &person, DAY, totals))
+        .commit(|tx| {
+            write_day_totals(
+                tx.connection(),
+                origin,
+                &person,
+                totals.iter().map(|&(metric, value)| (DAY, metric, value)),
+            )
+        })
         .map(|done| done.value)
         .map_err(|error| error.to_string())
 }
@@ -90,7 +97,7 @@ fn only_a_followed_health_store_writes_totals_and_the_table_refuses_the_rest() {
     // why the writer above is the one rule that a health store wrote it.
     let person: String = f.one("SELECT self_id FROM vault", &[]);
     f.raw(&format!(
-        "INSERT INTO measurement (person_id, day, metric, manual_value, origin_id, stated_value)
+        "INSERT INTO measurement (person_id, day, metric, value, origin_id, stated_value)
          VALUES ({}, '{DAY}', 'steps', 1, {}, 1)",
         common::sql_id(&person),
         common::sql_id(&roll)
@@ -154,7 +161,7 @@ fn a_figure_the_member_overrode_survives_the_next_read_and_clear_gives_the_store
 }
 
 #[test]
-fn an_override_survives_a_disconnect_and_a_second_store_correcting_the_same_day() {
+fn a_correction_survives_a_disconnect_and_follows_the_second_store_after_a_match() {
     let f = Follow::new("totals_reconnect");
     let phone = origin(&f, "health", "Phone");
     assert_eq!(
@@ -177,9 +184,14 @@ fn an_override_survives_a_disconnect_and_a_second_store_correcting_the_same_day(
     assert_eq!(sleep(), 400.0);
 
     let watch = origin(&f, "health", "Watch");
-    for (steps, minutes) in [(1250.0, 410.0), (1300.0, 425.0), (1300.0, 425.0)] {
+    for (steps, minutes, displayed) in [
+        (1290.0, 402.0, 1250.0),
+        (1250.0, 410.0, 1250.0),
+        (1300.0, 425.0, 1300.0),
+        (1300.0, 425.0, 1300.0),
+    ] {
         write(&f, &watch, &[("steps", steps), ("sleep_min", minutes)]).expect("watch pass");
-        assert_eq!(figure(&f), (1250.0, Some(steps), Some(watch.clone())));
+        assert_eq!(figure(&f), (displayed, Some(steps), Some(watch.clone())));
         assert_eq!(sleep(), minutes);
     }
     assert_eq!(f.count("SELECT COUNT(*) FROM measurement", &[]), 2);
@@ -188,6 +200,35 @@ fn an_override_survives_a_disconnect_and_a_second_store_correcting_the_same_day(
         json!({ "day": DAY, "metric": "steps" }),
     );
     assert_eq!(figure(&f), (1300.0, Some(1300.0), Some(watch)));
+}
+
+#[test]
+fn editing_back_to_the_source_resumes_sync_and_equal_edits_are_noops() {
+    let f = Follow::new("totals-agree");
+    let phone = origin(&f, "health", "Phone");
+    let set = |value| {
+        f.ok(
+            "measurement.add",
+            json!({"day":DAY,"metric":"steps","value":value}),
+        )
+    };
+    set(0);
+    write(&f, &phone, &[("steps", 25.0)]).unwrap();
+    assert_eq!(figure(&f), (0.0, Some(25.0), Some(phone.clone())));
+    assert_eq!(set(25)["changed"], true);
+    let same = set(25);
+    assert_eq!(same["changed"], false);
+    assert!(same["measurement_undo"].is_null());
+    write(&f, &phone, &[("steps", 50.0)]).unwrap();
+    assert_eq!(figure(&f), (50.0, Some(50.0), Some(phone.clone())));
+    let same = set(50);
+    assert_eq!(same["changed"], false);
+    assert!(same["measurement_undo"].is_null());
+    assert_eq!(set(0)["changed"], true);
+    for (incoming, displayed) in [(55.0, 0.0), (0.0, 0.0), (1.0, 1.0)] {
+        write(&f, &phone, &[("steps", incoming)]).unwrap();
+        assert_eq!(figure(&f), (displayed, Some(incoming), Some(phone.clone())));
+    }
 }
 
 #[test]

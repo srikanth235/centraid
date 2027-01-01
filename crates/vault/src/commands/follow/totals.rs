@@ -9,10 +9,9 @@
 
 use rusqlite::{Connection, OptionalExtension};
 
+use crate::commands::measurement::STATE_SQL;
 use crate::error::{Result, VaultError};
 
-/// Refresh the store's totals without changing any manual figure, even when the numbers agree.
-///
 /// A metric the file does not know, one whose cadence is not a daily total (a reading), and a
 /// value below zero or a day that is not a date are refused by the table's own keys; what only
 /// this writer can say is refused here first, with a sentence: the origin is not a store the
@@ -21,12 +20,11 @@ use crate::error::{Result, VaultError};
 /// # Errors
 ///
 /// [`VaultError::InvalidInput`] with a sentence for the refusals above; a database error.
-pub fn write_day_totals(
+pub fn write_day_totals<'a>(
     connection: &Connection,
     origin: &str,
     person: &str,
-    day: &str,
-    totals: &[(&str, f64)],
+    totals: impl IntoIterator<Item = (&'a str, &'a str, f64)>,
 ) -> Result<usize> {
     let invalid = |name: &str, detail: String| VaultError::InvalidInput {
         name: name.to_owned(),
@@ -63,19 +61,41 @@ pub fn write_day_totals(
         ));
     }
     let person_bytes = crate::id::parse_id_bytes(person)?;
+    let mut previous = connection.prepare_cached(STATE_SQL)?;
     let mut statement = connection.prepare_cached(
-        "INSERT INTO measurement (person_id, day, metric, stated_value, origin_id)
-         VALUES (?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT (person_id, day, metric) DO UPDATE
-            SET stated_value = excluded.stated_value, origin_id = excluded.origin_id",
+        "INSERT INTO measurement (person_id, day, metric, value, stated_value, origin_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (person_id, day, metric) DO UPDATE SET
+           value = excluded.value, stated_value = excluded.stated_value, origin_id = excluded.origin_id",
     )?;
     let mut written = 0;
-    for (metric, value) in totals {
+    for (day, metric, reported) in totals {
+        let prior = previous
+            .query_row(
+                rusqlite::named_params! {":person":person_bytes, ":day":day, ":metric":metric},
+                |row| {
+                    Ok((
+                        row.get::<_, f64>("value")?,
+                        row.get::<_, Option<f64>>("stated_value")?,
+                        row.get::<_, Option<[u8; 16]>>("origin_id")?,
+                    ))
+                },
+            )
+            .optional()?;
+        let value = if let Some((held, stated, source)) = prior {
+            if stated == Some(reported) && source == Some(origin_bytes) {
+                continue;
+            }
+            super::merge::scalar_update(Some(held), stated, reported, |a, b| a == b).unwrap_or(held)
+        } else {
+            reported
+        };
         written += statement.execute(rusqlite::params![
             person_bytes,
             day,
             metric,
             value,
+            reported,
             origin_bytes
         ])?;
     }

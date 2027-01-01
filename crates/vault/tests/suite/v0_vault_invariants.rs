@@ -44,8 +44,7 @@ fn true_member_override_survives_sensor_crossing_and_clears_explicitly() {
                     tx.connection(),
                     &health,
                     &person,
-                    day,
-                    &[("steps", v)],
+                    [(day, "steps", v)],
                 )
             })
             .unwrap()
@@ -56,7 +55,7 @@ fn true_member_override_survives_sensor_crossing_and_clears_explicitly() {
         "measurement.add",
         json!({"metric":"steps","day":day,"value":10000}),
     );
-    for value in [10000.0, 11000.0] {
+    for value in [9999.0, 10001.0, 11000.0] {
         write(value);
         assert_eq!(figure(), 10000.0);
     }

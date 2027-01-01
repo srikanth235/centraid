@@ -3,7 +3,7 @@
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::entity::PhoneDifferenceRow;
-use centraid_vault::commands::follow::SourceValue;
+use centraid_vault::commands::follow::same_field;
 
 use super::blocks::{self, Confirm};
 use super::door::Door;
@@ -54,7 +54,7 @@ pub fn phone_says(
         }) else {
             continue;
         };
-        if SourceValue::compared(Some(mine), Some(value)).follows_source()
+        if same_field(Some(mine), Some(value))
             || (value.is_array() && mine.is_array() && comparable(value) == comparable(mine))
         {
             continue;

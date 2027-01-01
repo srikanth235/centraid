@@ -807,7 +807,7 @@ fn readings_and_daily_figures_are_the_survivors_and_a_day_both_have_is_the_survi
         )?;
         for (person, day, value) in [(&ada, "2027-01-01", 1000), (&bea, "2027-01-01", 2000), (&bea, "2027-01-02", 3000)] {
             tx.connection().execute(
-                "INSERT INTO measurement (person_id, day, metric, manual_value) VALUES (?1, ?2, 'steps', ?3)",
+                "INSERT INTO measurement (person_id, day, metric, value) VALUES (?1, ?2, 'steps', ?3)",
                 rusqlite::params![common::bind_param(person), day, value],
             )?;
         }

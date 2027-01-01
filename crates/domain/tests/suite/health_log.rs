@@ -591,7 +591,7 @@ fn water_respects_each_local_day_and_keeps_missing_days_empty() {
 fn water_drinks_and_corrected_store_totals_never_merge() {
     use centraid_domain::apps::{
         entity,
-        health::{MEASUREMENT_STATE, water::WEEK},
+        health::{MEASUREMENT_STATE, METRIC_SPAN, METRIC_TREND, water::WEEK},
     };
     let world = World::new("water-store");
     let reader = world.reader();
@@ -603,6 +603,20 @@ fn water_drinks_and_corrected_store_totals_never_merge() {
         .self_id;
     let day = "2026-06-15";
     let metric = "water_total_ml";
+    let range = Args::new()
+        .text("person", &owner)
+        .text("metric", metric)
+        .day("from_day", day)
+        .day("to_day", day);
+    let check_range = |expected, follows| {
+        let span = reader.run(&METRIC_SPAN, &range).unwrap().rows.remove(0);
+        assert_eq!(
+            (span.total, span.days, span.includes_store),
+            (expected, 1, follows)
+        );
+        let point = reader.run(&METRIC_TREND, &range).unwrap().rows.remove(0);
+        assert_eq!((point.value, point.follows_source()), (expected, follows));
+    };
     let args = Args::new()
         .text("person", owner)
         .day("day", day)
@@ -640,19 +654,30 @@ fn water_drinks_and_corrected_store_totals_never_merge() {
     assert!(drinks().is_empty());
     world.ok("water.add",json!({"id":world.vault.ids().next(),"size":"glass","at":"2026-06-15T12:00:00Z","offset_min":0}));
     assert_eq!(total().value, 1400.);
-    assert!(total().source.follows_source());
+    assert_eq!(total().stated_value, Some(1400.));
+    check_range(1400., true);
     world.ok(
         "measurement.add",
         json!({"metric":metric,"day":day,"value":1500}),
     );
-    phone(1500);
-    phone(1800);
-    assert_eq!(total().source.manual_value, Some(1500.));
-    assert_eq!(total().source.stated_value, Some(1800.));
+    phone(1600);
+    assert_eq!(total().stated_value, Some(1600.));
     assert_eq!(total().value, 1500.);
+    check_range(1500., false);
+    phone(1500);
+    check_range(1500., true);
+    phone(1800);
+    check_range(1800., true);
+    assert_eq!(total().stated_value, Some(1800.));
+    assert_eq!(total().value, 1800.);
     assert_eq!(drinks()[0].ml, 250);
+    world.ok(
+        "measurement.add",
+        json!({"metric":metric,"day":day,"value":1750}),
+    );
     world.ok("measurement.clear", json!({"metric":metric,"day":day}));
     assert_eq!(total().value, 1800.);
+    check_range(1800., true);
     assert_eq!(drinks()[0].ml, 250);
     let second = world.ok("water.add", json!({
         "id":world.vault.ids().next(), "size":"glass", "at":"2026-06-16T02:00:00Z", "offset_min":-240
@@ -669,7 +694,7 @@ fn water_drinks_and_corrected_store_totals_never_merge() {
         json!({"id":second["id"], "expected_rev":removed["rev"]}),
     );
     phone(2000);
-    assert_eq!((total().value, total().source.manual_value), (2000., None));
+    assert_eq!((total().value, total().stated_value), (2000., Some(2000.)));
     assert_eq!((drinks()[0].ml, drinks()[0].drinks), (500, 2));
 }
 

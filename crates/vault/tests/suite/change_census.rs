@@ -157,7 +157,7 @@ fn a_commit_that_writes_a_without_rowid_table_reports_it() {
         .vault
         .commit(|tx| {
             tx.connection().execute(
-                "INSERT INTO measurement (person_id, day, metric, manual_value)
+                "INSERT INTO measurement (person_id, day, metric, value)
                  VALUES (?1, '2026-01-01', 'steps', 8000)",
                 [common::bind_param(&days)],
             )?;
@@ -172,7 +172,7 @@ fn a_commit_that_writes_a_without_rowid_table_reports_it() {
         .vault
         .commit(|tx| {
             tx.connection().execute(
-                "UPDATE measurement SET manual_value = 9000 WHERE person_id = ?1",
+                "UPDATE measurement SET value = 9000 WHERE person_id = ?1",
                 [common::bind_param(&days)],
             )?;
             tx.connection().execute(
@@ -188,7 +188,7 @@ fn a_commit_that_writes_a_without_rowid_table_reports_it() {
     // A rollback leaves nothing for the next commit to report.
     let refusal = scratch.vault.commit(|tx| {
         tx.connection().execute(
-            "INSERT INTO measurement (person_id, day, metric, manual_value)
+            "INSERT INTO measurement (person_id, day, metric, value)
              VALUES (?1, '2026-01-02', 'steps', 1)",
             [common::bind_param(&days)],
         )?;

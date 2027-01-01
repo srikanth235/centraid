@@ -14,7 +14,7 @@ use crate::history::Actor;
 
 use super::commands::{SystemRow, system_row};
 use super::systems::stated_title;
-use super::{DOUBTED_AT_LEAST, Gone, Home, Match, OriginRow, SourceValue, SystemMap};
+use super::{DOUBTED_AT_LEAST, Gone, Home, Match, OriginRow, SystemMap};
 
 // ---------------------------------------------------------------------------
 // Values
@@ -80,7 +80,7 @@ fn to_sql_for(table: &str, column: &str, value: &Json) -> rusqlite::types::Value
 
 /// Whether two values say the same thing: a number is a number however it was
 /// spelled, and a missing value is a null.
-pub(super) fn same(left: Option<&Json>, right: Option<&Json>) -> bool {
+pub fn same(left: Option<&Json>, right: Option<&Json>) -> bool {
     match (left.unwrap_or(&Json::Null), right.unwrap_or(&Json::Null)) {
         (Json::Number(a), Json::Number(b)) => a.as_f64() == b.as_f64(),
         (Json::Bool(a), Json::Number(b)) | (Json::Number(b), Json::Bool(a)) => {
@@ -88,6 +88,15 @@ pub(super) fn same(left: Option<&Json>, right: Option<&Json>) -> bool {
         }
         (a, b) => a == b,
     }
+}
+
+pub(super) fn scalar_update<T: Copy>(
+    held: Option<T>,
+    previous: Option<T>,
+    incoming: T,
+    agrees: impl Fn(Option<T>, Option<T>) -> bool,
+) -> Option<T> {
+    (agrees(held, previous) && !agrees(held, Some(incoming))).then_some(incoming)
 }
 
 /// The columns a row holds now, for the fields named, as JSON.
@@ -1572,10 +1581,10 @@ fn merge_record(
         .iter()
         .filter(|(name, _)| map.child(name).is_none() && !map.fixed.contains(&name.as_str()))
     {
-        let mine = now.get(name.as_str());
-        let previous = SourceValue::compared(mine, stated.get(name.as_str()));
-        if previous.manual_value.is_none() && !same(mine, Some(new)) {
-            writes.push((name.as_str(), new));
+        if let Some(value) =
+            scalar_update(now.get(name.as_str()), stated.get(name.as_str()), new, same)
+        {
+            writes.push((name.as_str(), value));
         }
     }
     write_fields(ctx, map, &entity_id, &writes)?;

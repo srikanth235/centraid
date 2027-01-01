@@ -19,7 +19,7 @@ use crate::error::Result;
 use crate::model::Kind;
 
 use super::merge::same;
-use super::{Child, Gone, Maps, Match, OriginRow, SourceValue, SystemMap};
+use super::{Child, Gone, Maps, Match, OriginRow, SystemMap};
 use crate::error::VaultError;
 
 fn no_defaults(
@@ -63,7 +63,7 @@ impl SystemMap {
                 left.map(child.canon).as_ref(),
                 right.map(child.canon).as_ref(),
             ),
-            None => SourceValue::compared(left, right).manual_value.is_none(),
+            None => same(left, right),
         }
     }
 }
