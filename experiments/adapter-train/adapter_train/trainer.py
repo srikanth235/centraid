@@ -24,7 +24,7 @@ import shutil
 import tempfile
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from adapter_train import checkpoints, config, datagen, hf, record, storage, vision
 
@@ -52,12 +52,62 @@ def batch_for_step(n: int, bs: int, seed: int, step: int) -> list[int]:
 
 
 def lr_at(job: config.Job, step: int) -> float:
-    """Linear warmup, then cosine down to a tenth of the learning rate."""
+    """Linear warmup, then cosine down to `lr_min_ratio * lr`."""
     s = job.schedule
     if step < s.warmup:
         return s.lr * (step + 1) / s.warmup
     t = (step - s.warmup) / max(1, s.steps - s.warmup)
-    return s.lr * (0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * min(1.0, t))))
+    floor = s.lr_min_ratio
+    return s.lr * (floor + (1.0 - floor) * 0.5 * (1 + math.cos(math.pi * min(1.0, t))))
+
+
+def example_risk_weight(rec: dict[str, Any], schedule: config.Schedule) -> float:
+    head = rec.get("head") or datagen.head_of(rec)
+    if head == "CLARIFY":
+        return float(schedule.clarify_weight)
+    if head == "OPEN":
+        return float(schedule.open_weight)
+    return 1.0
+
+
+def record_normalizer(weight_sum: float, loss_norm: str) -> float:
+    if loss_norm == "example":
+        return weight_sum
+    if loss_norm == "sqrt":
+        return math.sqrt(weight_sum)
+    if loss_norm == "token":
+        return 1.0
+    raise config.ConfigError(f"unknown loss_norm {loss_norm!r}")
+
+
+def _effective_mass(rec: dict[str, Any], risk_weight: float, loss_norm: str) -> float:
+    w_sum = float(sum(rec["weights"][1:]))
+    return risk_weight * (w_sum / record_normalizer(w_sum, loss_norm))
+
+
+def _record_stats(
+    rec: dict[str, Any],
+    pred_logits: torch.Tensor,
+    tgt: torch.Tensor,
+    w: torch.Tensor,
+    ce: torch.Tensor,
+) -> dict[str, Any]:
+    import torch
+
+    with torch.no_grad():
+        hits = pred_logits.argmax(-1) == tgt
+        probs = torch.softmax(pred_logits, dim=-1).max(-1).values
+        return {
+            "slice": str(rec.get("slice", "")),
+            "head": str(rec.get("head") or datagen.head_of(rec)),
+            "loss": float((ce * w).sum().detach()),
+            "mass": float(w.sum().detach()),
+            "n": int(tgt.numel()),
+            "hits": int(hits.sum().detach()),
+            "tok0_hit": int(hits[0].item()),
+            "exact": int(hits.all().item()),
+            "min_prob": float(probs.min().detach()),
+        }
 
 
 def load_base(job: config.Job, device: str, gguf_path: Path | None) -> transformers.PreTrainedModel:
@@ -112,6 +162,9 @@ def record_loss(
     model: torch.nn.Module, rec: dict, device: str,
     processor: transformers.ProcessorMixin | None = None,
     label_smoothing: float = 0.0,
+    loss_norm: str = "token",
+    risk_weight: float = 1.0,
+    stats_out: list[dict[str, Any]] | None = None,
 ) -> tuple[torch.Tensor, int, int]:
     """Return the weighted causal loss, label count and correct-token count."""
     import torch
@@ -127,7 +180,10 @@ def record_loss(
     tgt = y[pos]
     w = torch.tensor(weights[1:], dtype=torch.float32, device=device)[pos]
     ce = torch.nn.functional.cross_entropy(logits, tgt, reduction="none", label_smoothing=float(label_smoothing))
-    return (ce * w).sum(), int(pos.numel()), int((logits.argmax(-1) == tgt).sum())
+    if stats_out is not None:
+        stats_out.append(_record_stats(rec, logits, tgt, w, ce))
+    scale = float(risk_weight) / record_normalizer(float(w.sum().detach()), loss_norm)
+    return (ce * w).sum() * scale, int(pos.numel()), int((logits.argmax(-1) == tgt).sum())
 
 
 _MIN_SHARED_PREFIX = 64
@@ -278,6 +334,24 @@ def _cache_kwarg(model: torch.nn.Module) -> str:
     return "cache" if "cache" in params else "past_key_values"
 
 
+def _row_scales(
+    recs: Sequence[dict[str, Any]],
+    loss_norm: str,
+    risk_weights: Sequence[float] | None,
+    device: str,
+) -> tuple[torch.Tensor, bool]:
+    import torch
+
+    if loss_norm == "token" and risk_weights is None:
+        return torch.ones(len(recs), dtype=torch.float32, device=device), False
+    scales: list[float] = []
+    for i, rec in enumerate(recs):
+        rw = float(risk_weights[i]) if risk_weights is not None else 1.0
+        w_sum = float(sum(rec["weights"][1:]))
+        scales.append(rw / record_normalizer(w_sum, loss_norm))
+    return torch.tensor(scales, dtype=torch.float32, device=device), True
+
+
 def _score_with_prefix_cache(
     model: torch.nn.Module,
     recs: Sequence[dict],
@@ -286,6 +360,9 @@ def _score_with_prefix_cache(
     prefix_cache,
     oop_cls,
     label_smoothing: float = 0.0,
+    loss_norm: str = "token",
+    risk_weights: Sequence[float] | None = None,
+    stats_out: list[dict[str, Any]] | None = None,
 ) -> tuple[torch.Tensor, int, int]:
     import torch
 
@@ -329,23 +406,43 @@ def _score_with_prefix_cache(
     valid = y_tail != ignore
     tgt = y_tail[valid]
     pred_logits = logits_pred[valid]
+    w_valid = w_tail[valid]
     ce = torch.nn.functional.cross_entropy(
         pred_logits, tgt, reduction="none", label_smoothing=float(label_smoothing)
     )
-    loss = (ce * w_tail[valid]).sum()
+    row_scales, use_scales = _row_scales(recs, loss_norm, risk_weights, device)
+    if use_scales or stats_out is not None:
+        row_idx = torch.nonzero(valid, as_tuple=False)[:, 0]
+        if stats_out is not None:
+            for b, rec in enumerate(recs):
+                m = row_idx == b
+                if bool(m.any().item()):
+                    stats_out.append(_record_stats(rec, pred_logits[m], tgt[m], w_valid[m], ce[m]))
+        loss = (ce * w_valid * row_scales[row_idx]).sum() if use_scales else (ce * w_valid).sum()
+    else:
+        loss = (ce * w_valid).sum()
     return loss, int(valid.sum()), int((pred_logits.argmax(-1) == tgt).sum())
 
 
 def _batch_text_loss_full(
     model: torch.nn.Module, recs: Sequence[dict], device: str,
     label_smoothing: float = 0.0,
+    loss_norm: str = "token",
+    risk_weights: Sequence[float] | None = None,
+    stats_out: list[dict[str, Any]] | None = None,
 ) -> tuple[torch.Tensor | None, int, int]:
     import torch
 
     ignore = datagen.IGNORE
-    active = [r for r in recs if any(lab != ignore for lab in r["labels"][1:])]
-    if not active:
+    pairs = [
+        (r, float(risk_weights[i]) if risk_weights is not None else 1.0)
+        for i, r in enumerate(recs)
+        if any(lab != ignore for lab in r["labels"][1:])
+    ]
+    if not pairs:
         return None, 0, 0
+    active = [r for r, _ in pairs]
+    active_rw = [rw for _, rw in pairs] if risk_weights is not None else None
     max_len = max(len(r["input_ids"]) for r in active)
     min_pos = min(min(j for j, lab in enumerate(r["labels"][1:]) if lab != ignore) for r in active)
     tail_k = max_len - min_pos
@@ -375,10 +472,21 @@ def _batch_text_loss_full(
     valid = y_tail != ignore
     tgt = y_tail[valid]
     pred_logits = logits_pred[valid]
+    w_valid = w_tail[valid]
     ce = torch.nn.functional.cross_entropy(
         pred_logits, tgt, reduction="none", label_smoothing=float(label_smoothing)
     )
-    loss = (ce * w_tail[valid]).sum()
+    row_scales, use_scales = _row_scales(active, loss_norm, active_rw, device)
+    if use_scales or stats_out is not None:
+        row_idx = torch.nonzero(valid, as_tuple=False)[:, 0]
+        if stats_out is not None:
+            for b, rec in enumerate(active):
+                m = row_idx == b
+                if bool(m.any().item()):
+                    stats_out.append(_record_stats(rec, pred_logits[m], tgt[m], w_valid[m], ce[m]))
+        loss = (ce * w_valid * row_scales[row_idx]).sum() if use_scales else (ce * w_valid).sum()
+    else:
+        loss = (ce * w_valid).sum()
     return loss, int(valid.sum()), int((pred_logits.argmax(-1) == tgt).sum())
 
 
@@ -397,14 +505,23 @@ def batch_text_loss(
     model: torch.nn.Module, recs: Sequence[dict], device: str,
     label_smoothing: float = 0.0,
     min_prefix: int = _MIN_SHARED_PREFIX,
+    loss_norm: str = "token",
+    risk_weights: Sequence[float] | None = None,
+    stats_out: list[dict[str, Any]] | None = None,
 ) -> tuple[torch.Tensor | None, int, int]:
     """Return the combined weighted causal loss, label count and correct-token count for a batch of text-only records."""
     import torch
 
     ignore = datagen.IGNORE
-    active = [r for r in recs if any(lab != ignore for lab in r["labels"][1:])]
-    if not active:
+    pairs = [
+        (r, float(risk_weights[i]) if risk_weights is not None else 1.0)
+        for i, r in enumerate(recs)
+        if any(lab != ignore for lab in r["labels"][1:])
+    ]
+    if not pairs:
         return None, 0, 0
+    active = [r for r, _ in pairs]
+    active_rw = [rw for _, rw in pairs] if risk_weights is not None else None
     if len(active) >= 2:
         prefix_len = _common_prefix_len(active)
         if prefix_len >= min_prefix:
@@ -423,20 +540,53 @@ def batch_text_loss(
                 )
                 if all(_layer_populated(layer) for layer in pcache.layers):
                     return _score_with_prefix_cache(
-                        model, active, device, prefix_len, pcache, oop_cls, label_smoothing=label_smoothing
+                        model,
+                        active,
+                        device,
+                        prefix_len,
+                        pcache,
+                        oop_cls,
+                        label_smoothing=label_smoothing,
+                        loss_norm=loss_norm,
+                        risk_weights=active_rw,
+                        stats_out=stats_out,
                     )
-    return _batch_text_loss_full(model, active, device, label_smoothing=label_smoothing)
+    return _batch_text_loss_full(
+        model,
+        active,
+        device,
+        label_smoothing=label_smoothing,
+        loss_norm=loss_norm,
+        risk_weights=active_rw,
+        stats_out=stats_out,
+    )
+
+
+def _aggregate_group(rows: Sequence[dict[str, Any]]) -> dict[str, float | int | None]:
+    count = len(rows)
+    mass = sum(float(r["mass"]) for r in rows)
+    loss_sum = sum(float(r["loss"]) for r in rows)
+    n_tok = sum(int(r["n"]) for r in rows)
+    n_hit = sum(int(r["hits"]) for r in rows)
+    return {
+        "records": count,
+        "loss": loss_sum / mass if mass else None,
+        "token_accuracy": n_hit / n_tok if n_tok else None,
+        "tok0_accuracy": sum(int(r["tok0_hit"]) for r in rows) / count if count else None,
+        "exact_match": sum(int(r["exact"]) for r in rows) / count if count else None,
+    }
 
 
 def evaluate(
     model: torch.nn.Module, records: Sequence[dict], device: str,
     processor: transformers.ProcessorMixin | None = None, batch_size: int = 32,
     min_prefix: int = _MIN_SHARED_PREFIX,
-) -> dict[str, float | int | None]:
+) -> dict[str, Any]:
     import torch
 
     model.eval()
     tot = mass = n = hit = 0.0
+    per_record: list[dict[str, Any]] = []
     text_recs = [r for r in records if not (r.get("image_png") or r.get("image_path"))]
     img_recs = [r for r in records if r.get("image_png") or r.get("image_path")]
     ignore = datagen.IGNORE
@@ -474,7 +624,9 @@ def evaluate(
                 continue
             for start in range(0, len(bucket), batch_size):
                 chunk = bucket[start:start + batch_size]
-                s, k, c = _score_with_prefix_cache(model, chunk, device, prefix_len, pcache, oop_cls)
+                s, k, c = _score_with_prefix_cache(
+                    model, chunk, device, prefix_len, pcache, oop_cls, stats_out=per_record
+                )
                 tot += float(s.detach())
                 mass += float(sum(sum(r["weights"][1:]) for r in chunk))
                 n += k
@@ -482,35 +634,84 @@ def evaluate(
 
         for start in range(0, len(fallback), batch_size):
             chunk = fallback[start:start + batch_size]
-            s, k, c = batch_text_loss(model, chunk, device)
+            s, k, c = batch_text_loss(model, chunk, device, stats_out=per_record)
             if s is not None:
                 tot += float(s.detach())
             mass += float(sum(sum(r["weights"][1:]) for r in chunk))
             n += k
             hit += c
         for rec in img_recs:
-            s, k, c = record_loss(model, rec, device, processor)
+            s, k, c = record_loss(model, rec, device, processor, stats_out=per_record)
             tot += float(s.detach())
             mass += float(sum(rec["weights"][1:]))
             n += k
             hit += c
     model.train()
-    return {"val_loss": tot / mass if mass else None, "val_token_accuracy": hit / n if n else None, "val_records": len(records)}
+
+    by_slice_rows: dict[str, list[dict[str, Any]]] = {}
+    by_head_rows: dict[str, list[dict[str, Any]]] = {}
+    hit_probs: list[float] = []
+    miss_probs: list[float] = []
+    for row in per_record:
+        if row["slice"]:
+            by_slice_rows.setdefault(row["slice"], []).append(row)
+        by_head_rows.setdefault(row["head"], []).append(row)
+        if row["exact"]:
+            hit_probs.append(float(row["min_prob"]))
+        else:
+            miss_probs.append(float(row["min_prob"]))
+
+    rcount = len(per_record)
+    return {
+        "val_loss": tot / mass if mass else None,
+        "val_token_accuracy": hit / n if n else None,
+        "val_records": len(records),
+        "val_tok0_accuracy": sum(int(r["tok0_hit"]) for r in per_record) / rcount if rcount else None,
+        "val_exact_match": sum(int(r["exact"]) for r in per_record) / rcount if rcount else None,
+        "val_by_slice": {k: _aggregate_group(v) for k, v in sorted(by_slice_rows.items())},
+        "val_by_head": {k: _aggregate_group(v) for k, v in sorted(by_head_rows.items())},
+        "val_min_prob_hit": sum(hit_probs) / len(hit_probs) if hit_probs else None,
+        "val_min_prob_miss": sum(miss_probs) / len(miss_probs) if miss_probs else None,
+    }
 
 
-def _save_checkpoint(peft_model, opt, step, job, work, inputs, device) -> Path:
+def _swap_ema(peft_model: torch.nn.Module, ema: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
+    import torch
+
+    backup: dict[str, torch.Tensor] = {}
+    with torch.no_grad():
+        for name, param in peft_model.named_parameters():
+            if name in ema:
+                backup[name] = param.detach().clone()
+                param.copy_(ema[name].to(device=param.device, dtype=param.dtype))
+    return backup
+
+
+def _restore_params(peft_model: torch.nn.Module, backup: dict[str, torch.Tensor]) -> None:
+    import torch
+
+    with torch.no_grad():
+        for name, param in peft_model.named_parameters():
+            if name in backup:
+                param.copy_(backup[name])
+
+
+def _save_checkpoint(peft_model, opt, step, job, work, inputs, device, ema=None) -> Path:
     import torch
 
     d = Path(tempfile.mkdtemp(prefix="ckpt-", dir=work))
     peft_model.save_pretrained(d / "adapter")
     cuda_rng = torch.cuda.get_rng_state(device) if torch.device(device).type == "cuda" else None
-    torch.save({"optimizer": opt.state_dict(), "rng": torch.get_rng_state(), "cuda_rng": cuda_rng}, d / "optimizer.pt")
+    payload: dict[str, Any] = {"optimizer": opt.state_dict(), "rng": torch.get_rng_state(), "cuda_rng": cuda_rng}
+    if ema is not None:
+        payload["ema"] = {k: v.detach().cpu() for k, v in ema.items()}
+    torch.save(payload, d / "optimizer.pt")
     state = {"step": step, "job_sha256": job.digest(), "inputs": inputs}
     (d / "state.json").write_text(json.dumps(state), encoding="utf-8")
     return d
 
 
-def _load_checkpoint(peft_model, opt, d, device) -> None:
+def _load_checkpoint(peft_model, opt, d, device) -> dict[str, torch.Tensor] | None:
     import torch
     from peft import set_peft_model_state_dict
     from safetensors.torch import load_file
@@ -521,6 +722,10 @@ def _load_checkpoint(peft_model, opt, d, device) -> None:
     torch.set_rng_state(saved["rng"])
     if saved["cuda_rng"] is not None and torch.device(device).type == "cuda":
         torch.cuda.set_rng_state(saved["cuda_rng"], device)
+    raw_ema = saved.get("ema")
+    if isinstance(raw_ema, dict):
+        return {k: v.to(device=device, dtype=torch.float32) for k, v in raw_ema.items()}
+    return None
 
 
 def run(
@@ -600,53 +805,104 @@ def run(
     peft_model, adapted = wrap(base, job)
     peft_model.train()
     params = [p for p in peft_model.parameters() if p.requires_grad]
-    opt = torch.optim.AdamW(params, lr=job.schedule.lr, weight_decay=0.0)
+    opt = torch.optim.AdamW(params, lr=job.schedule.lr, weight_decay=job.schedule.weight_decay)
 
+    s = job.schedule
+    ema: dict[str, torch.Tensor] | None = None
     if found:
-        _load_checkpoint(peft_model, opt, found[1], device)
+        loaded_ema = _load_checkpoint(peft_model, opt, found[1], device)
+        if s.ema_decay > 0.0:
+            ema = loaded_ema if loaded_ema is not None else {
+                n: p.detach().float().clone() for n, p in peft_model.named_parameters() if p.requires_grad
+            }
         log("resumed from step %d" % resumed)
+    elif s.ema_decay > 0.0:
+        ema = {
+            n: p.detach().float().clone() for n, p in peft_model.named_parameters() if p.requires_grad
+        }
     rec0 = record.build(job, data=entries, resumed_from=resumed, device=device, data_source=source,
                         gguf_sha256=inputs.get("gguf"))
 
-    s = job.schedule
     step = resumed or 0
     while step < s.steps:
         idx = batch_for_step(len(train), s.bs, s.seed, step)
         step_recs = [train[i] for i in idx]
-        mass = sum(sum(r["weights"][1:]) for r in step_recs)
+        step_rw = [example_risk_weight(r, s) for r in step_recs]
+        denom = sum(_effective_mass(r, rw, s.loss_norm) for r, rw in zip(step_recs, step_rw, strict=True))
         for g in opt.param_groups:
             g["lr"] = lr_at(job, step)
         opt.zero_grad(set_to_none=True)
         total = 0.0
-        text_recs = [r for r in step_recs if not (r.get("image_png") or r.get("image_path"))]
-        img_recs = [r for r in step_recs if r.get("image_png") or r.get("image_path")]
-        if text_recs:
-            loss, _, _ = batch_text_loss(peft_model, text_recs, device, label_smoothing=s.label_smoothing)
+        text_pairs = [
+            (r, rw) for r, rw in zip(step_recs, step_rw, strict=True) if not (r.get("image_png") or r.get("image_path"))
+        ]
+        img_pairs = [
+            (r, rw) for r, rw in zip(step_recs, step_rw, strict=True) if r.get("image_png") or r.get("image_path")
+        ]
+        if text_pairs:
+            loss, _, _ = batch_text_loss(
+                peft_model,
+                [r for r, _ in text_pairs],
+                device,
+                label_smoothing=s.label_smoothing,
+                loss_norm=s.loss_norm,
+                risk_weights=[rw for _, rw in text_pairs],
+            )
             if loss is not None:
-                (loss / mass).backward()
-                total += float(loss.detach()) / mass
-        for rec in img_recs:
-            loss, _, _ = record_loss(peft_model, rec, device, processor, label_smoothing=s.label_smoothing)
-            (loss / mass).backward()
-            total += float(loss.detach()) / mass
+                (loss / denom).backward()
+                total += float(loss.detach()) / denom
+        for rec, rw in img_pairs:
+            loss, _, _ = record_loss(
+                peft_model,
+                rec,
+                device,
+                processor,
+                label_smoothing=s.label_smoothing,
+                loss_norm=s.loss_norm,
+                risk_weight=rw,
+            )
+            (loss / denom).backward()
+            total += float(loss.detach()) / denom
         torch.nn.utils.clip_grad_norm_(params, s.grad_clip)
         opt.step()
+        if ema is not None:
+            d_ema = float(s.ema_decay)
+            with torch.no_grad():
+                for name, param in peft_model.named_parameters():
+                    if name in ema:
+                        ema[name].mul_(d_ema).add_(param.detach().float(), alpha=1.0 - d_ema)
         step += 1
         log("step %d/%d loss %.4f" % (step, s.steps, total))
         halted = stop()
         if step % s.checkpoint_every == 0 or halted or step == s.steps:
-            d = _save_checkpoint(peft_model, opt, step, job, work, inputs, device)
+            d = _save_checkpoint(peft_model, opt, step, job, work, inputs, device, ema=ema)
             checkpoints.publish(d, job.checkpoints, step, s.keep_checkpoints)
             shutil.rmtree(d, ignore_errors=True)
         if halted and step < s.steps:
             return {"done": False, "step": step, "metrics": {}}
 
         if s.eval_every and step < s.steps and step % s.eval_every == 0:
-            log("validation step %d: %s" % (step, evaluate(peft_model, val, device, processor)))
+            if ema is not None:
+                backup = _swap_ema(peft_model, ema)
+                try:
+                    val_metrics = evaluate(peft_model, val, device, processor)
+                finally:
+                    _restore_params(peft_model, backup)
+            else:
+                val_metrics = evaluate(peft_model, val, device, processor)
+            log("validation step %d: %s" % (step, val_metrics))
 
-    metrics = evaluate(peft_model, val, device, processor) if val else {}
     out = work / "out"
-    peft_model.save_pretrained(out / "adapter")
+    if ema is not None:
+        backup = _swap_ema(peft_model, ema)
+        try:
+            metrics = evaluate(peft_model, val, device, processor) if val else {}
+            peft_model.save_pretrained(out / "adapter")
+        finally:
+            _restore_params(peft_model, backup)
+    else:
+        metrics = evaluate(peft_model, val, device, processor) if val else {}
+        peft_model.save_pretrained(out / "adapter")
     files = {p.relative_to(out).as_posix(): record.sha256_file(p) for p in sorted((out / "adapter").rglob("*")) if p.is_file()}
     (out / "run.json").write_text(record.dumps(record.finish(rec0, steps=step, metrics=metrics, adapter_files=files)), encoding="utf-8")
     storage.put_tree(out, job.outputs)

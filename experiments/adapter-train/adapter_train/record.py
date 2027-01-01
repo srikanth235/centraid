@@ -8,7 +8,7 @@ import platform
 import subprocess
 from importlib import metadata
 from pathlib import Path
-from typing import NotRequired, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 from adapter_train import config, hf
 
@@ -37,7 +37,7 @@ class RunRecord(TypedDict):
     packages: dict[str, str | None]
     resumed_from_step: int | None
     steps_done: NotRequired[int]
-    metrics: NotRequired[dict[str, float | int | None]]
+    metrics: NotRequired[dict[str, Any]]
     adapter_files: NotRequired[dict[str, str]]
 
 
@@ -102,7 +102,7 @@ def build(
 
 
 def finish(
-    record: RunRecord, *, steps: int, metrics: dict[str, float | int | None], adapter_files: dict[str, str],
+    record: RunRecord, *, steps: int, metrics: dict[str, Any], adapter_files: dict[str, str],
 ) -> RunRecord:
     """The record at the end: the steps done, the held-out numbers, and the hash of each file the run wrote."""
     return {**record, "steps_done": steps, "metrics": metrics, "adapter_files": adapter_files}

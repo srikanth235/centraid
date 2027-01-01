@@ -86,13 +86,16 @@ class StepsTest(unittest.TestCase):
         e0 = trainer.batch_for_step(5, 5, 2, 0)
         self.assertEqual(got[:2], e0[3:5])
 
-    def test_the_learning_rate_warms_up_and_decays_to_a_tenth(self):
+    def test_the_learning_rate_warms_up_and_decays_to_configured_floor(self):
         j = config.parse({"name": "n", "base": {"model": "m", "revision": "a" * 40}, "data": {"train": "x"}, "checkpoints": "c", "outputs": "o",
                           "train": {"lr": 1.0, "warmup": 4, "steps": 14}})
         self.assertAlmostEqual(trainer.lr_at(j, 0), 0.25)
         self.assertAlmostEqual(trainer.lr_at(j, 3), 1.0)
-        self.assertAlmostEqual(trainer.lr_at(j, 14), 0.1)
+        self.assertAlmostEqual(trainer.lr_at(j, 14), 0.02)
         self.assertTrue(all(trainer.lr_at(j, s) >= trainer.lr_at(j, s + 1) for s in range(4, 14)))
+        j_custom = config.parse({"name": "n", "base": {"model": "m", "revision": "a" * 40}, "data": {"train": "x"}, "checkpoints": "c", "outputs": "o",
+                                 "train": {"lr": 1.0, "warmup": 4, "steps": 14, "lr_min_ratio": 0.1}})
+        self.assertAlmostEqual(trainer.lr_at(j_custom, 14), 0.1)
 
 
 class VisionLossTest(unittest.TestCase):
@@ -410,6 +413,54 @@ class RunTest(Base):
         self.assertEqual(cached["val_records"], uncached["val_records"])
         self.assertAlmostEqual(cached["val_loss"], uncached["val_loss"], places=4)
         self.assertAlmostEqual(cached["val_token_accuracy"], uncached["val_token_accuracy"], places=4)
+
+    def test_example_and_sqrt_loss_norm_and_risk_weights_match_sequential(self):
+        recs = [
+            {"input_ids": [5, 6, 7, 8, 9, 10, 11, 12], "labels": [-100] * 5 + [10, 11, 12], "weights": [0.0] * 5 + [1.0, 3.0, 1.0], "head": "CLARIFY"},
+            {"input_ids": [5, 6, 7, 8, 9, 13, 14, 15, 16, 17, 18], "labels": [-100] * 7 + [15, 16, 17, 18], "weights": [0.0] * 7 + [1.0, 1.0, 3.0, 1.0], "head": "SELECT"},
+            {"input_ids": [5, 6, 7, 8, 9, 19, 20, 21, 22], "labels": [-100] * 6 + [20, 21, 22], "weights": [0.0] * 6 + [2.0, 1.0, 1.0], "head": "OPEN"},
+        ]
+        s = self.job().schedule
+        rws = [trainer.example_risk_weight(r, s) for r in recs]
+        self.assertEqual(rws, [1.3, 1.0, 1.2])
+        for mode in ("example", "sqrt"):
+            denom = sum(trainer._effective_mass(r, rw, mode) for r, rw in zip(recs, rws, strict=True))
+            m1, _ = trainer.wrap(tiny_model(dtype=torch.float64), self.job())
+            m1.zero_grad()
+            tot1 = 0.0
+            for rec, rw in zip(recs, rws, strict=True):
+                loss, _, _ = trainer.record_loss(m1, rec, "cpu", loss_norm=mode, risk_weight=rw)
+                (loss / denom).backward()
+                tot1 += float(loss.detach()) / denom
+            g1 = {n: p.grad.clone() for n, p in m1.named_parameters() if p.grad is not None}
+
+            m2, _ = trainer.wrap(tiny_model(dtype=torch.float64), self.job())
+            m2.zero_grad()
+            loss2, _, _ = trainer.batch_text_loss(m2, recs, "cpu", loss_norm=mode, risk_weights=rws)
+            (loss2 / denom).backward()
+            tot2 = float(loss2.detach()) / denom
+            max_gdiff = max((p.grad - g1[n]).abs().max().item() for n, p in m2.named_parameters() if p.grad is not None)
+            self.assertLess(abs(tot1 - tot2), 1e-5, mode)
+            self.assertLess(max_gdiff, 1e-5, mode)
+
+    def test_ema_resume_matches_straight_run_and_evaluate_reports_aggregates(self):
+        straight = self.job("ema-s", ema_decay=0.5)
+        res_s = self.go(straight, "ws-ema")
+        metrics = res_s["metrics"]
+        for key in ("val_tok0_accuracy", "val_exact_match", "val_by_slice", "val_by_head", "val_min_prob_hit", "val_min_prob_miss"):
+            self.assertIn(key, metrics)
+        halted = self.job("ema-h", ema_decay=0.5)
+        calls = []
+
+        def stop():
+            calls.append(1)
+            return len(calls) == 3
+
+        self.assertFalse(self.go(halted, "wa-ema", stop=stop)["done"])
+        self.assertTrue(self.go(halted, "wb-ema")["done"])
+        a, b = self.adapter_weights(straight), self.adapter_weights(halted)
+        for k in a:
+            self.assertTrue(torch.equal(a[k], b[k]), k)
 
 
 if __name__ == "__main__":
