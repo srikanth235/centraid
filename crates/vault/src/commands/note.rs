@@ -1332,6 +1332,19 @@ struct ExportNoteInput {
     notebook_id: Option<String>,
 }
 
+fn pre_export(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    let Some(id) = ctx.optional_str("notebook_id") else {
+        return Ok(None);
+    };
+    Ok(match lookup_live(ctx.connection(), id)? {
+        Err(sentence) => Some(sentence),
+        Ok(found) if found.kind != Kind::Notebook => {
+            Some("Choose a notebook to export.".to_owned())
+        }
+        Ok(_) => None,
+    })
+}
+
 /// `note.export`: the member's notes (a notebook's, or all) as Markdown files in an archive, a
 /// folder per notebook, `[[links]]` as written, tags and the journal day in front matter, each
 /// note's assets beside it. Writes nothing.
@@ -1635,7 +1648,10 @@ pub fn definitions() -> Vec<CommandDefinition> {
               }
             }"#,
             Idempotency::Idempotent,
-            &[],
+            &[CommandCondition {
+                predicate: "note_export_names_a_live_notebook_if_scoped",
+                check: pre_export,
+            }],
             export,
         ),
         CommandDefinition::plain(

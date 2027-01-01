@@ -977,7 +977,7 @@ pub const BURST: Read<PhotoTile> = read(
     ReadDecl {
         name: "photos.burst",
         shape: Shape::BoundedChild,
-        sql: "SELECT p.id, e.title, e.created_at AS at, e.starred_at IS NOT NULL AS starred, \
+        sql: "SELECT p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
                      p.blob, p.form, p.taken_at, p.offset_min, p.width, p.height, p.duration_s, \
                      p.motion_blob IS NOT NULL AS live \
               FROM photo p INDEXED BY photo_by_burst JOIN entity e ON e.id = p.id \

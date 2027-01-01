@@ -2256,6 +2256,9 @@ fn photo_location_reads_have_stable_index_order_and_refuse_overflow() {
             .collect::<Vec<_>>(),
         [oldest.as_str(), middle.as_str(), newest.as_str()]
     );
+    for tile in &burst.rows {
+        assert_eq!(tile.taken_at.as_deref(), Some(tile.at.as_str()));
+    }
     let at_place = |place: &str| {
         reader
             .run(

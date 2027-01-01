@@ -347,6 +347,25 @@ fn a_picture_of_another_vault_app_is_shown_where_its_line_is() {
 }
 
 #[test]
+fn a_scoped_export_requires_a_live_notebook_and_never_falls_back_to_all_notes() {
+    let w = world("portable_notebook");
+    w.ok("note.import", json!({ "files": vault_files() }));
+    let notebook: String = w.one("SELECT id FROM entity WHERE kind = 'notebook'", &[]);
+    let note: String = w.one("SELECT id FROM note LIMIT 1", &[]);
+    let refused = |id: &str| w.refused("note.export", json!({"notebook_id":id}));
+    assert!(refused(&note).contains("notebook"));
+    for id in ["00000000-0000-4000-8000-000000000001", "invalid", ""] {
+        assert!(!refused(id).is_empty());
+    }
+    w.ok("entity.trash", json!({"id":notebook}));
+    assert!(refused(&notebook).contains("Trash"));
+    assert_eq!(exported(&w, json!({})).0["count"], 1);
+    w.ok("entity.restore", json!({"id":notebook}));
+    assert_eq!(exported(&w, json!({"notebook_id":notebook})).0["count"], 2);
+    assert_eq!(exported(&w, json!({"notebook_id":null})).0["count"], 3);
+}
+
+#[test]
 fn an_export_of_one_notebook_holds_its_notes_and_a_file_too_big_for_a_note_is_left_out() {
     let w = world("portable_scope");
     w.ok("note.import", json!({ "files": vault_files() }));
