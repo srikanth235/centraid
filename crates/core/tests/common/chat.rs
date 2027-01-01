@@ -39,6 +39,17 @@ pub fn sample() -> Sample {
     sample_with(|config| config)
 }
 
+pub fn sample_on(day: &str) -> Sample {
+    use centraid_vault::clock::{FixedClock, SeededIds, parse_iso_ms};
+    let now = parse_iso_ms(&format!("{day}T12:00:00Z")).expect("valid sample day");
+    sample_with(|config| {
+        config.with_clock(
+            Arc::new(FixedClock::at(now)),
+            Arc::new(SeededIds::new("chat")),
+        )
+    })
+}
+
 pub fn sample_with_seed(seed: centraid_identity::Seed) -> Sample {
     sample_with(|config| config.with_seed(seed, 0))
 }

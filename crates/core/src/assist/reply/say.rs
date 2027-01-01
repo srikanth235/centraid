@@ -461,6 +461,16 @@ mod tests {
     }
 
     #[test]
+    fn an_older_date_gains_its_year_at_local_new_year() {
+        let day = Days::new("2026-03-02", "2026-03-02");
+        assert_eq!(at("2026-12-31T18:29:00Z").during(&day), "on Monday 2 March");
+        assert_eq!(
+            at("2026-12-31T18:30:00Z").during(&day),
+            "on Monday 2 March 2026"
+        );
+    }
+
+    #[test]
     fn a_step_keeps_the_kind_of_period() {
         let october = Days::new("2026-10-01", "2026-10-31");
         assert_eq!(

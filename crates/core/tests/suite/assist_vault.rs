@@ -90,11 +90,7 @@ fn title_count(s: &Sample, title: &str) -> i64 {
         .unwrap()
 }
 
-fn today() -> String {
-    use centraid_vault::clock::Clock as _;
-    let now = centraid_vault::clock::format_iso_ms(centraid_vault::clock::SystemClock.now_ms());
-    now[..10].to_owned()
-}
+const TODAY: &str = "2026-12-31";
 
 #[test]
 fn revise_confirm_reopen_and_undo_preserve_the_actual_change() {
@@ -286,8 +282,7 @@ fn totals_and_means_keep_account_currencies_separate() {
 
 #[test]
 fn a_money_total_that_names_no_date_is_for_this_month_and_says_so() {
-    let s = common::chat::sample();
-    let today = today();
+    let s = common::chat::sample_on(TODAY);
     let account = s
         .handle
         .command(
@@ -297,7 +292,7 @@ fn a_money_total_that_names_no_date_is_for_this_month_and_says_so() {
         )
         .unwrap();
     let id = &account.output["id"];
-    for (day, amount) in [(today.as_str(), 500), ("2026-03-02", 300)] {
+    for (day, amount) in [(TODAY, 500), ("2026-03-02", 300)] {
         let row = s
             .handle
             .command(
@@ -321,11 +316,11 @@ fn a_money_total_that_names_no_date_is_for_this_month_and_says_so() {
 
 #[test]
 fn health_reads_like_any_other_app() {
-    let s = common::chat::sample();
+    let s = common::chat::sample_on(TODAY);
     s.handle
         .command(
             "measurement.add",
-            &serde_json::json!({"day":today(),"metric":"steps","value":1234}),
+            &serde_json::json!({"day":TODAY,"metric":"steps","value":1234}),
             "health-seed",
         )
         .unwrap();
@@ -359,7 +354,9 @@ fn true_count_exceeds_cached_id_limit_and_history_is_recorded_once() {
     );
     assert_eq!(
         answer(&first).cards.len(),
-        centraid_core::assist::reply::ITEMS
+        centraid_core::assist::reply::ITEMS,
+        "{}",
+        answer(&first).text
     );
     let count = s.send(id, 2, "Count that same set of notes");
     assert!(
@@ -463,7 +460,7 @@ fn unified_proposal_card_incomplete_pill_edit_to_ready_and_confirm() {
 
 #[test]
 fn composable_bulk_do_find_calc_find_chat_find_and_open_locker_wall() {
-    let s = common::chat::sample();
+    let s = common::chat::sample_on(TODAY);
     let account = s
         .handle
         .command(

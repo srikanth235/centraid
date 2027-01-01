@@ -150,7 +150,7 @@ pub fn add_numbered_notes(
         rusqlite::params![prefix, count as i64],
     )?;
     connection.execute(
-        "INSERT INTO note(id) SELECT id FROM entity WHERE kind = 'note' AND title LIKE ?1 || ' %'",
+        "INSERT INTO note(id, sort_title) SELECT id, title FROM entity WHERE kind = 'note' AND title LIKE ?1 || ' %'",
         [prefix],
     )?;
     Ok(())
