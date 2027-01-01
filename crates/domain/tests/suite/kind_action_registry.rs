@@ -682,6 +682,16 @@ fn every_actions_input_is_its_commands_own_input_type() {
             "{} repeats a field",
             action.name()
         );
+        if let Some(pins) = properties.get("mentions") {
+            assert!(!required.contains("mentions"), "{}", action.name());
+            assert_eq!(pins["type"], "array");
+            assert_eq!(
+                pins["maxItems"],
+                centraid_vault::commands::mention::MAX_PINS
+            );
+            assert_eq!(pins["items"]["required"], json!(["title", "id"]));
+            assert_eq!(pins["items"]["additionalProperties"], false);
+        }
         if action.verb == "edit"
             && let Some(expected) = properties
                 .get("expected_current")
@@ -747,6 +757,159 @@ fn every_actions_input_is_its_commands_own_input_type() {
         type_mismatches.join("\n")
     );
     assert_eq!(MAX_TARGETS, 500);
+}
+
+#[test]
+fn write_arguments_match_the_command_types_item_shapes_and_limits() {
+    use centraid_domain::action::{ChatInput, SemanticType, reference};
+    use centraid_vault::commands::{money::FLOWS, txn::CATEGORIZE_MAX};
+
+    let schemas = schemas(&World::new("write-collections"));
+    assert_eq!(CATEGORIZE_MAX, 2_000);
+    for action in chat::writes() {
+        let op = action.op.as_str();
+        let schema = action_input(&schemas[action.decl.command], action.decl);
+        let props = &schema["properties"];
+        if action.decl.target == Target::Set {
+            let ids = &props["ids"];
+            let limit = if op == "transaction.categorize" {
+                assert_eq!(props["expected_unfiled"]["maxProperties"], CATEGORIZE_MAX);
+                assert_eq!(
+                    chat::write_field(op, "ids").unwrap().ty,
+                    SemanticType::SetRef
+                );
+                CATEGORIZE_MAX
+            } else {
+                assert!(
+                    action
+                        .decl
+                        .input
+                        .iter()
+                        .any(|f| f.name == "ids" && f.chat == Some(ChatInput::Selection)),
+                    "{op}"
+                );
+                assert!(chat::write_field(op, "id").unwrap().required, "{op}");
+                MAX_TARGETS
+            };
+            assert_eq!(ids["minItems"], 1, "{op}");
+            assert_eq!(ids["maxItems"], limit, "{op}");
+            assert_eq!(ids["items"]["type"], "string", "{op}");
+        }
+        for field in &action.fields {
+            let key = field.name;
+            let prop = &props[key];
+            let item = &prop["items"];
+            match (ty_of(prop, field.required), field.ty) {
+                (Ty::List, SemanticType::TextList(max)) => {
+                    assert_eq!(max, 512);
+                    assert_eq!(key, "items");
+                    assert_eq!(prop["minItems"], 1);
+                    assert_eq!(prop["maxItems"], max);
+                    assert_eq!(item["type"], "string");
+                    assert_eq!(item["minLength"], 1);
+                }
+                (Ty::List, SemanticType::RefList(max)) => {
+                    assert_eq!(reference(op, key).unwrap().targets, ["person"]);
+                    if key == "guests" {
+                        assert_eq!(max, 100);
+                        assert!(prop.get("maxItems").is_none());
+                        assert_eq!(item["type"], "object");
+                        assert_eq!(item["properties"]["person_id"]["type"], "string");
+                        assert!(item.get("required").is_none());
+                    } else {
+                        assert_eq!(key, "people");
+                        assert_eq!(
+                            max,
+                            if action.decl.kind == "workout" {
+                                50
+                            } else {
+                                100
+                            }
+                        );
+                        assert_eq!(prop["maxItems"], max, "{op}");
+                        assert_eq!(
+                            prop["minItems"].as_u64().unwrap_or_default(),
+                            u64::from(op == "touch.add")
+                        );
+                        assert_eq!(item["type"], "string");
+                        assert_eq!(item["minLength"], 1);
+                    }
+                }
+                (Ty::List, SemanticType::Splits(max)) => {
+                    assert_eq!(max, 50);
+                    assert_eq!((op, key), ("transaction.split", "splits"));
+                    assert_eq!(prop["maxItems"], max);
+                    assert_eq!(item["type"], "object");
+                    assert_eq!(item["additionalProperties"], false);
+                    assert_eq!(item["required"], json!(["category_id", "amount", "flow"]));
+                    let part = &item["properties"];
+                    assert_eq!(part.as_object().unwrap().len(), 4);
+                    assert_eq!(part["flow"]["enum"], json!(FLOWS));
+                    assert_eq!(part["amount"]["type"], "string");
+                    assert_eq!(part["category_id"]["type"], "string");
+                    assert_eq!(ty_of(&part["memo"], false), Ty::NullableText);
+                }
+                (Ty::List, SemanticType::SetRef) => {
+                    assert_eq!((op, key), ("transaction.categorize", "ids"))
+                }
+                (Ty::OneOf(words) | Ty::NullableOneOf(words), SemanticType::Enum(values)) => {
+                    assert_eq!(values, words, "{op}.{key}")
+                }
+                (
+                    Ty::Text | Ty::NullableText,
+                    SemanticType::Text
+                    | SemanticType::Date
+                    | SemanticType::DateTime
+                    | SemanticType::Money
+                    | SemanticType::Phone
+                    | SemanticType::Email
+                    | SemanticType::ContactValue
+                    | SemanticType::EntityRef
+                    | SemanticType::Enum(_),
+                )
+                | (Ty::Int | Ty::Num, SemanticType::Number)
+                | (Ty::Bool, SemanticType::Bool) => {}
+                (wire, semantic) => panic!("{op}.{key}: cannot send {semantic:?} as {wire:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn each_flag_is_fixed_by_its_qualifier_and_undo_uses_the_same_flag() {
+    use centraid_vault::commands::flag::Flag;
+
+    for (verb, inverse) in [("set", "clear"), ("clear", "set")] {
+        let base = format!("flag.{verb}");
+        assert!(!chat::writes().iter().any(|action| action.op == base));
+        for flag in Flag::ALL {
+            let value = flag.as_str();
+            let op = format!("{base}/{value}");
+            let action = chat::writes().iter().find(|a| a.op == op).unwrap();
+            assert_eq!(action.decl.command, base);
+            assert_eq!(action.decl.qualifier, Some(value));
+            assert_eq!(action.decl.confirm, Confirm::None);
+            let [("flag", fixed)] = action.decl.chat_fixed else {
+                panic!("{op}")
+            };
+            assert_eq!(serde_json::from_str::<String>(fixed).unwrap(), value);
+            assert_eq!(action.fields.len(), 1);
+            assert_eq!(action.fields[0].name, "id");
+            assert!(action.fields[0].required);
+            assert_eq!(inverse_of(&op).name(), format!("flag.{inverse}/{value}"));
+            let say = action.decl.says().unwrap();
+            let (word, kinds): (_, &[&str]) = match flag {
+                Flag::Starred => (
+                    "star",
+                    &["document", "locker_item", "note", "person", "photo", "task"],
+                ),
+                Flag::Archived => ("archive", &["locker_item", "account", "category", "photo"]),
+            };
+            assert_eq!(say.kinds, kinds);
+            let prefix = if verb == "set" { "" } else { "un" };
+            assert_eq!(say.verb, format!("{prefix}{word}"));
+        }
+    }
 }
 
 /// Everything wrong with one action, as sentences.

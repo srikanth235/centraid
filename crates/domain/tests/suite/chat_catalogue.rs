@@ -38,6 +38,9 @@ fn allowed(connection: &Connection, table: &str, column: &str) -> Option<BTreeSe
         ("locker_item", "type") => {
             Some("SELECT code FROM vocab WHERE domain = 'locker_type'".to_owned())
         }
+        ("contact_point", "kind") => {
+            Some("SELECT code FROM vocab WHERE domain = 'contact_point_kind'".to_owned())
+        }
         ("measurement", "metric") => Some("SELECT code FROM health_metric".to_owned()),
         ("event", "status") => {
             Some("SELECT code FROM vocab WHERE domain = 'event_status'".to_owned())
@@ -253,9 +256,6 @@ fn record_writes_use_the_catalogued_name_and_primary_key() {
 #[test]
 fn every_name_the_model_says_belongs_to_a_field_of_the_input() {
     for action in ACTIONS {
-        let Some(say) = action.says() else {
-            continue;
-        };
         let fields: BTreeSet<&str> = action.input.iter().map(|field| field.name).collect();
         for field in centraid_domain::chat::write_fields(&action.name()) {
             assert!(!field.name.ends_with("_minor"));
@@ -266,6 +266,11 @@ fn every_name_the_model_says_belongs_to_a_field_of_the_input() {
                 field.name
             );
         }
+        let Some(say) = action.says() else {
+            continue;
+        };
+        assert_eq!(action.chat_fixed, say.fixed);
+        assert_eq!(action.chat_filled, say.filled);
         for (field, json) in say.fixed.iter().chain(say.filled) {
             assert!(
                 fields.contains(field),
@@ -377,6 +382,370 @@ fn every_declared_chat_write_and_only_those_writes_reach_the_planner() {
     for action in chat::writes() {
         assert_eq!(action.op, action.decl.name());
         assert_eq!(action.op.split('/').next(), Some(action.decl.command));
+    }
+}
+
+#[test]
+fn every_write_input_has_exactly_one_source_and_only_arguments_are_public() {
+    use centraid_domain::action::ChatInput::{
+        AppOnly, Argument, Ask, Defaulted, Precondition, Provenance, Selection,
+    };
+    use centraid_domain::action::{SemanticType, Target};
+    use centraid_domain::chat::{self, ArgumentRule};
+
+    let mut asked = BTreeSet::new();
+    let mut defaulted = BTreeSet::new();
+    let mut intervals = BTreeSet::new();
+    for action in chat::writes() {
+        let op = action.op.as_str();
+        for input in action.decl.input {
+            let key = input.name;
+            let fixed = action
+                .decl
+                .chat_fixed
+                .iter()
+                .filter(|(k, _)| *k == key)
+                .count();
+            let sources = fixed
+                + usize::from(input.minted)
+                + usize::from(input.screen)
+                + usize::from(input.chat.is_some());
+            assert_eq!(sources, 1, "{op}.{key} needs exactly one input policy");
+            assert_eq!(
+                input.chat == Some(Precondition),
+                key.starts_with("expected_") && !input.screen,
+                "{op}.{key}"
+            );
+            assert_eq!(
+                input.chat == Some(Selection),
+                key == "ids" && !input.required,
+                "{op}.{key}"
+            );
+            let public = chat::write_field(op, key);
+            let required = match input.chat {
+                Some(Argument) => input.required,
+                Some(Ask) => {
+                    assert!(!input.required, "{op}.{key}");
+                    if key == "id" {
+                        assert_eq!(action.decl.target, Target::Set, "{op}");
+                    } else {
+                        asked.insert((op, key));
+                    }
+                    true
+                }
+                Some(Defaulted) => {
+                    assert!(input.required, "{op}.{key}");
+                    defaulted.insert((op, key));
+                    false
+                }
+                Some(Precondition | Provenance | Selection | AppOnly) | None => {
+                    assert!(public.is_none(), "{op}.{key} must stay private");
+                    assert!(!input.accepts_interval);
+                    continue;
+                }
+            };
+            let field = public.unwrap_or_else(|| panic!("missing {op}.{key}"));
+            assert_eq!(field.required, required, "{op}.{key}");
+            assert_eq!(Some(field.ty), input.semantic, "{op}.{key}");
+            assert_eq!(field.unit, input.unit, "{op}.{key}");
+            assert_eq!(field.ty == SemanticType::Money, input.money, "{op}.{key}");
+            if chat::accepts_interval(op, key) {
+                assert!(matches!(
+                    field.ty,
+                    SemanticType::Date | SemanticType::DateTime
+                ));
+                intervals.insert((op, key));
+            }
+        }
+        match chat::argument_rule(op) {
+            ArgumentRule::Required => assert!(!matches!(op, "task.add" | "budget.set")),
+            ArgumentRule::Standalone(key) => {
+                assert_eq!((op, key), ("task.add", "due"));
+                assert!(!chat::write_field(op, key).unwrap().required);
+            }
+            ArgumentRule::AtLeastOne(keys) => {
+                assert_eq!(op, "budget.set");
+                assert_eq!(keys, ["amount", "carry"]);
+                assert!(
+                    keys.iter()
+                        .all(|key| !chat::write_field(op, key).unwrap().required)
+                );
+            }
+        }
+    }
+    assert_eq!(
+        asked,
+        BTreeSet::from([
+            ("person.add_note", "title"),
+            ("transaction.add", "title"),
+            ("rule.add", "category_id"),
+        ])
+    );
+    assert_eq!(
+        defaulted,
+        BTreeSet::from([
+            ("transaction.add", "account_id"),
+            ("transaction.add", "posted_on"),
+            ("checkpoint.add", "day"),
+            ("measurement.clear", "day"),
+        ])
+    );
+    assert_eq!(
+        intervals,
+        BTreeSet::from([
+            ("task.edit", "due"),
+            ("event.edit", "starts"),
+            ("event.edit", "ends"),
+            ("event.add", "ends"),
+        ])
+    );
+}
+
+#[test]
+fn restricted_commands_and_private_fields_never_become_planner_arguments() {
+    use centraid_domain::action::{Confirm, Handoff};
+    use centraid_domain::chat;
+    let mut open = BTreeSet::new();
+    for action in chat::writes() {
+        let op = action.op.as_str();
+        let decl = action.decl;
+        assert_ne!(decl.confirm, Confirm::Owner, "{op}");
+        assert!(
+            !matches!(
+                decl.kind,
+                "locker"
+                    | "locker_item"
+                    | "edge"
+                    | "link"
+                    | "follow"
+                    | "history"
+                    | "concept"
+                    | "widget"
+            ),
+            "{op}"
+        );
+        match decl.handoff() {
+            Some(Handoff::PickFile | Handoff::OwnerCheck | Handoff::Reveal) => {
+                panic!("{op} requires the app")
+            }
+            Some(Handoff::Open) => {
+                open.insert(op);
+            }
+            Some(Handoff::Destructive) => assert_eq!(decl.confirm, Confirm::Outlined, "{op}"),
+            None => {}
+        }
+        assert!(
+            !["import", "export", "asset_", "reorder_"]
+                .iter()
+                .any(|p| decl.verb.starts_with(p)),
+            "{op}"
+        );
+        assert!(
+            !matches!(
+                decl.verb,
+                "restore_version"
+                    | "confirm_match"
+                    | "dismiss_match"
+                    | "reconsider_match"
+                    | "mark_gone"
+                    | "keep_here"
+                    | "set_avatar"
+                    | "organize"
+                    | "edit_occurrence"
+            ),
+            "{op}"
+        );
+        assert!(
+            !matches!(
+                op,
+                "photo.add"
+                    | "document.replace"
+                    | "person.save"
+                    | "event.add/ics"
+                    | "event.split"
+                    | "account.edit/currency"
+                    | "task.edit/reschedule"
+                    | "person.edit/cadence"
+            ),
+            "{op}"
+        );
+        for field in &action.fields {
+            let key = field.name;
+            assert!(!key.starts_with("expected_"), "{op}.{key}");
+            assert!(
+                !matches!(
+                    key,
+                    "sealed"
+                        | "mentions"
+                        | "lat"
+                        | "lon"
+                        | "location_lat"
+                        | "location_lon"
+                        | "location_proximity"
+                        | "location_radius_m"
+                        | "preserve_exact"
+                        | "check_number"
+                        | "value_date"
+                        | "phonetic"
+                        | "sort_name"
+                        | "attachments"
+                        | "availability"
+                        | "busy"
+                        | "timing"
+                        | "zone"
+                        | "offset_min"
+                        | "edit_params"
+                        | "edited_from"
+                        | "anchor"
+                        | "position"
+                        | "reminders"
+                        | "defer_collect"
+                        | "limit"
+                        | "external_ref"
+                        | "arrived_via"
+                        | "arrived_label"
+                        | "recorded_by"
+                        | "action_json"
+                        | "original_amount"
+                        | "original_currency"
+                        | "exercises"
+                ),
+                "{op}.{key}"
+            );
+            assert!(
+                !matches!(
+                    (op, key),
+                    (
+                        "entity.empty_trash",
+                        "after" | "due_only" | "kinds" | "with_kind"
+                    ) | ("note.edit", "body")
+                        | ("note.add" | "note.edit", "format" | "properties")
+                        | ("task.reopen", "next_id" | "next_due")
+                        | ("task.add" | "task.edit", "done_at" | "scheduled_on")
+                        | ("touch.edit", "append")
+                        | ("person.save_contact_point", "point_id")
+                        | ("person.add_note", "note_id")
+                        | (
+                            "person.add" | "person.edit",
+                            "form" | "prefix" | "suffix" | "middle" | "list_id"
+                        )
+                        | ("rule.add" | "rule.edit", "scope" | "min" | "max")
+                        | ("transaction.add" | "transaction.edit", "status" | "splits")
+                        | (
+                            "measurement.add" | "measurement.clear",
+                            "person_id" | "value2" | "context" | "sleep_on"
+                        )
+                        | ("event.add_guest", "organizer" | "status" | "role")
+                        | ("rule.add", "enabled")
+                        | ("task.edit", "starred" | "parent_id")
+                ),
+                "{op}.{key}"
+            );
+        }
+    }
+    assert_eq!(
+        open,
+        BTreeSet::from([
+            "transaction.link_transfer",
+            "place.add",
+            "place.edit",
+            "person.add_date",
+            "person.add_relationship",
+            "person.save_contact_point",
+            "touch.edit",
+        ])
+    );
+}
+
+#[test]
+fn write_choices_over_text_properties_are_backed_by_vault_vocabulary() {
+    use centraid_domain::action::{SemanticType, Ty};
+    use centraid_domain::chat;
+    use centraid_vault::lookups::{
+        AccountType, CHAT_HEALTH_METRICS, DAILY_HEALTH_METRICS, Kind, PersonDateKind,
+    };
+    let world = World::new("write-vocabulary");
+    let conn = connection(&world);
+    for action in chat::writes() {
+        for field in &action.fields {
+            let SemanticType::Enum(options) = field.ty else {
+                continue;
+            };
+            let source = action
+                .decl
+                .input
+                .iter()
+                .find(|i| i.name == field.name)
+                .unwrap();
+            if matches!(source.ty, Ty::OneOf(_) | Ty::NullableOneOf(_)) {
+                continue;
+            }
+            let op = action.op.as_str();
+            match (op, field.name) {
+                ("account.add" | "account.edit", "type") => assert_eq!(options, AccountType::CODES),
+                ("person.add_date", "kind") => assert_eq!(options, PersonDateKind::CODES),
+                ("measurement.add", "metric") => assert_eq!(options, CHAT_HEALTH_METRICS),
+                ("measurement.clear", "metric") => assert_eq!(options, DAILY_HEALTH_METRICS),
+                ("entity.empty_trash", "kind") => {
+                    assert_eq!(
+                        options,
+                        [
+                            "task",
+                            "note",
+                            "document",
+                            "photo",
+                            "person",
+                            "transaction",
+                            "account"
+                        ]
+                    );
+                    assert!(options.iter().all(|kind| Kind::parse(kind).is_some()));
+                }
+                ("person.save_contact_point", "kind") => {
+                    let vocabulary = allowed(&conn, "contact_point", "kind").unwrap();
+                    assert_eq!(
+                        options.iter().copied().collect::<BTreeSet<_>>(),
+                        vocabulary.iter().map(String::as_str).collect()
+                    );
+                }
+                _ => panic!("missing vault vocabulary for {op}.{}", field.name),
+            }
+        }
+    }
+}
+
+#[test]
+fn write_references_resolve_to_declared_kinds_or_typed_relationships() {
+    use centraid_domain::action::{SemanticType, reference};
+    use centraid_domain::chat;
+    use centraid_vault::lookups::Kind;
+    for action in chat::writes() {
+        for field in &action.fields {
+            if !matches!(
+                field.ty,
+                SemanticType::EntityRef | SemanticType::SetRef | SemanticType::RefList(_)
+            ) {
+                continue;
+            }
+            let Some(link) = reference(&action.op, field.name) else {
+                assert!(
+                    matches!(action.decl.kind, "entity" | "flag" | "tag") && field.name == "id",
+                    "{}.{}",
+                    action.op,
+                    field.name
+                );
+                continue;
+            };
+            assert!(!link.targets.is_empty(), "{}.{}", action.op, field.name);
+            for &kind in link.targets {
+                assert!(
+                    Kind::parse(kind).is_some() || matches!(kind, "rule" | "task_section"),
+                    "{}.{}: {kind}",
+                    action.op,
+                    field.name
+                );
+            }
+        }
     }
 }
 

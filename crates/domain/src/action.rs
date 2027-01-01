@@ -168,6 +168,17 @@ pub enum Ty {
     NullableOneOf(&'static [&'static str]),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatInput {
+    Argument,
+    Ask,
+    Defaulted,
+    Precondition,
+    Provenance,
+    Selection,
+    AppOnly,
+}
+
 /// One field of an action's input.
 #[derive(Debug, Clone, Copy)]
 pub struct Field {
@@ -178,12 +189,40 @@ pub struct Field {
     pub minted: bool,
     pub screen: bool,
     pub money: bool,
+    pub chat: Option<ChatInput>,
+    pub semantic: Option<SemanticType>,
+    pub unit: Option<&'static str>,
+    pub accepts_interval: bool,
 }
 
 impl Field {
     #[must_use]
     pub const fn money(mut self) -> Self {
         self.money = true;
+        self.typed(SemanticType::Money).unit("major")
+    }
+
+    #[must_use]
+    pub const fn chat(mut self, policy: ChatInput) -> Self {
+        self.chat = Some(policy);
+        self
+    }
+
+    #[must_use]
+    pub const fn typed(mut self, semantic: SemanticType) -> Self {
+        self.semantic = Some(semantic);
+        self
+    }
+
+    #[must_use]
+    pub const fn interval(mut self) -> Self {
+        self.accepts_interval = true;
+        self
+    }
+
+    #[must_use]
+    pub const fn unit(mut self, unit: &'static str) -> Self {
+        self.unit = Some(unit);
         self
     }
 }
@@ -192,12 +231,8 @@ impl Field {
 #[must_use]
 pub const fn req(name: &'static str, ty: Ty) -> Field {
     Field {
-        name,
-        ty,
         required: true,
-        minted: false,
-        screen: false,
-        money: false,
+        ..opt(name, ty)
     }
 }
 
@@ -211,6 +246,16 @@ pub const fn opt(name: &'static str, ty: Ty) -> Field {
         minted: false,
         screen: false,
         money: false,
+        chat: None,
+        semantic: match ty {
+            Ty::Text | Ty::NullableText => Some(SemanticType::Text),
+            Ty::Bool => Some(SemanticType::Bool),
+            Ty::Int | Ty::Num => Some(SemanticType::Number),
+            Ty::OneOf(words) | Ty::NullableOneOf(words) => Some(SemanticType::Enum(words)),
+            Ty::List | Ty::Object => None,
+        },
+        unit: None,
+        accepts_interval: false,
     }
 }
 
@@ -226,12 +271,8 @@ pub const fn screen(name: &'static str, ty: Ty) -> Field {
 #[must_use]
 pub const fn mint(name: &'static str) -> Field {
     Field {
-        name,
-        ty: Ty::Text,
-        required: false,
         minted: true,
-        screen: false,
-        money: false,
+        ..opt(name, Ty::Text)
     }
 }
 
@@ -239,12 +280,8 @@ pub const fn mint(name: &'static str) -> Field {
 #[must_use]
 pub const fn mint_req(name: &'static str) -> Field {
     Field {
-        name,
-        ty: Ty::Text,
         required: true,
-        minted: true,
-        screen: false,
-        money: false,
+        ..mint(name)
     }
 }
 
@@ -341,10 +378,18 @@ pub enum Planner {
     Write,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArgumentRule {
+    Required,
+    Standalone(&'static str),
+    AtLeastOne(&'static [&'static str]),
+}
+
 /// One action.
 #[derive(Debug, Clone, Copy)]
 pub struct ActionDecl {
     pub planner: Planner,
+    pub arguments: ArgumentRule,
     /// An entity kind, or a command group (`entity`, `flag`, `edge`, …).
     pub kind: &'static str,
     pub verb: &'static str,
@@ -411,6 +456,7 @@ pub const fn act(
 ) -> ActionDecl {
     ActionDecl {
         planner,
+        arguments: ArgumentRule::Required,
         kind,
         verb,
         qualifier: None,
@@ -432,6 +478,12 @@ impl ActionDecl {
     #[must_use]
     pub const fn q(mut self, qualifier: &'static str) -> Self {
         self.qualifier = Some(qualifier);
+        self
+    }
+
+    #[must_use]
+    pub const fn arguments(mut self, rule: ArgumentRule) -> Self {
+        self.arguments = rule;
         self
     }
 
@@ -582,58 +634,6 @@ pub enum SemanticType {
     RefList(usize),
     Splits(usize),
     Enum(&'static [&'static str]),
-}
-
-/// Returns the semantic type for one field of `decl`.
-#[must_use]
-pub fn semantic_type(decl: &ActionDecl, field: &Field) -> SemanticType {
-    if field.money {
-        return SemanticType::Money;
-    }
-    let name = field.name;
-    match field.ty {
-        Ty::OneOf(vals) | Ty::NullableOneOf(vals) => SemanticType::Enum(vals),
-        Ty::Bool => SemanticType::Bool,
-        Ty::Int | Ty::Num => SemanticType::Number,
-        Ty::List => match (decl.kind, name) {
-            (_, "ids") => SemanticType::SetRef,
-            ("note", "items") => SemanticType::TextList(512),
-            ("workout", "people") => SemanticType::RefList(50),
-            ("touch", "people") | ("event", "guests") => SemanticType::RefList(100),
-            ("transaction", "splits") => SemanticType::Splits(50),
-            (_, "tags") => SemanticType::EntityRef,
-            _ => SemanticType::Text,
-        },
-        Ty::Text | Ty::NullableText | Ty::Object => {
-            if decl.command == "person.save_contact_point" && name == "value" {
-                SemanticType::ContactValue
-            } else if name == "phone" || name.ends_with("_phone") {
-                SemanticType::Phone
-            } else if name == "email" || name.ends_with("_email") {
-                SemanticType::Email
-            } else if matches!(name, "starts" | "ends" | "occurred_at" | "remind_at")
-                || name.ends_with("_at")
-            {
-                SemanticType::DateTime
-            } else if matches!(
-                name,
-                "due" | "day" | "date" | "month" | "opening_on" | "posted_on"
-            ) || name.ends_with("_on")
-            {
-                SemanticType::Date
-            } else if name == "id"
-                || name == "from"
-                || name == "to"
-                || name == "target"
-                || name == "source"
-                || name.ends_with("_id")
-            {
-                SemanticType::EntityRef
-            } else {
-                SemanticType::Text
-            }
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

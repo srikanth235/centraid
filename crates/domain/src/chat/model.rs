@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 use super::{KINDS, WriteAction, WriteField, writes};
@@ -99,31 +99,4 @@ pub fn kinds() -> &'static [KindSchema] {
         }
         kinds
     })
-}
-
-pub(super) fn enum_values(
-    kind_id: &'static str,
-    field_name: &'static str,
-) -> &'static [&'static str] {
-    if let Some(field) = KINDS.iter().find(|k| k.id == kind_id).and_then(|k| {
-        k.fields
-            .iter()
-            .find(|f| f.name == field_name && !f.values.is_empty())
-    }) {
-        return field.values;
-    }
-    type EnumLists = BTreeMap<(&'static str, &'static str), Vec<&'static str>>;
-    static ENUMS: OnceLock<EnumLists> = OnceLock::new();
-    ENUMS
-        .get_or_init(|| {
-            let mut lists = BTreeMap::new();
-            for &(kind, field, cues) in super::ENUM_CUES {
-                lists
-                    .entry((kind, field))
-                    .or_insert_with(|| cues.iter().map(|c| c.value).collect());
-            }
-            lists
-        })
-        .get(&(kind_id, field_name))
-        .map_or(&[], Vec::as_slice)
 }

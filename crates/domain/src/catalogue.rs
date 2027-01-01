@@ -2,19 +2,28 @@
 //! (app-plane section 4). Each row's input is the vault command's own, typed; the registry test
 //! holds each field to the command's schema and each row to the rules of the catalogue.
 
-use crate::action::Planner::{InApp, Write};
+use centraid_vault::commands::flag::Flag;
 use centraid_vault::lookups;
 
-use crate::action::{ActionDecl, Handoff, Scope, Ty, act, mint, mint_req, opt, req, screen};
+use crate::action::ChatInput::{
+    AppOnly, Argument, Ask, Defaulted, Precondition, Provenance, Selection,
+};
+use crate::action::Planner::{InApp, Write};
+use crate::action::SemanticType::{
+    ContactValue, Date, DateTime, Email, EntityRef, Enum, RefList, SetRef, Splits, TextList,
+};
+use crate::action::{
+    ActionDecl, ArgumentRule, Field, Handoff, Scope, Ty, act, mint, mint_req, opt, req, screen,
+};
 
-const NOTE_ITEMS: &[crate::action::Field] = &[
-    req("id", Ty::Text),
-    opt("expected_rev", Ty::Int),
-    req("items", Ty::List),
+const NOTE_ITEMS: &[Field] = &[
+    req("id", Ty::Text).typed(EntityRef).chat(Argument),
+    opt("expected_rev", Ty::Int).chat(Precondition),
+    req("items", Ty::List).typed(TextList(512)).chat(Argument),
 ];
 
 const fn restore_repeat(qualifier: &'static str, inverse: &'static str) -> ActionDecl {
-    const INPUT: &[crate::action::Field] = &[req("expected_rev", Ty::Int), req("id", Ty::Text)];
+    const INPUT: &[Field] = &[req("expected_rev", Ty::Int), req("id", Ty::Text)];
     act(
         InApp,
         "transaction",
@@ -27,18 +36,63 @@ const fn restore_repeat(qualifier: &'static str, inverse: &'static str) -> Actio
     .hand(Handoff::Open)
 }
 
-const ACCOUNT_EDIT: &[crate::action::Field] = &[
-    opt("currency", Ty::Text),
-    opt("expected_rev", Ty::Int),
-    opt("external_ref", Ty::NullableText),
-    req("id", Ty::Text),
-    opt("on_budget", Ty::Bool),
-    opt("opening", Ty::Text).money(),
-    opt("opening_owed", Ty::Bool),
-    opt("opening_on", Ty::NullableText),
-    opt("title", Ty::Text),
-    opt("type", Ty::Text),
+const ACCOUNT_EDIT: &[Field] = &[
+    opt("currency", Ty::Text).chat(Argument),
+    opt("expected_rev", Ty::Int).chat(Precondition),
+    opt("external_ref", Ty::NullableText).chat(Provenance),
+    req("id", Ty::Text).typed(EntityRef).chat(Argument),
+    opt("on_budget", Ty::Bool).chat(Argument),
+    opt("opening", Ty::Text).money().chat(Argument),
+    opt("opening_owed", Ty::Bool).chat(Argument),
+    opt("opening_on", Ty::NullableText)
+        .typed(Date)
+        .chat(Argument),
+    opt("title", Ty::Text).chat(Argument),
+    opt("type", Ty::Text)
+        .typed(Enum(&lookups::AccountType::CODES))
+        .chat(Argument),
 ];
+
+enum FlagChange {
+    Set,
+    Clear,
+}
+
+const fn flag(flag: Flag, change: FlagChange) -> ActionDecl {
+    const INPUT: &[Field] = &[
+        req(
+            "flag",
+            Ty::OneOf(&[Flag::Starred.as_str(), Flag::Archived.as_str()]),
+        ),
+        opt("id", Ty::Text).typed(EntityRef).chat(Ask),
+        opt("ids", Ty::List).chat(Selection),
+    ];
+    let (verb, command) = match change {
+        FlagChange::Set => ("set", "flag.set"),
+        FlagChange::Clear => ("clear", "flag.clear"),
+    };
+    let (word, inverse) = match (flag, change) {
+        (Flag::Starred, FlagChange::Set) => ("star", "flag.clear/starred"),
+        (Flag::Starred, FlagChange::Clear) => ("unstar", "flag.set/starred"),
+        (Flag::Archived, FlagChange::Set) => ("archive", "flag.clear/archived"),
+        (Flag::Archived, FlagChange::Clear) => ("unarchive", "flag.set/archived"),
+    };
+    let action = act(Write, "flag", verb, command, INPUT)
+        .q(flag.as_str())
+        .set()
+        .pair(inverse);
+    match flag {
+        Flag::Starred => action
+            .say(
+                word,
+                &["document", "locker_item", "note", "person", "photo", "task"],
+            )
+            .fixed(&[("flag", "\"starred\"")]),
+        Flag::Archived => action
+            .say(word, &["locker_item", "account", "category", "photo"])
+            .fixed(&[("flag", "\"archived\"")]),
+    }
+}
 
 pub const ACTIONS: &[ActionDecl] = &[
     act(
@@ -124,15 +178,19 @@ pub const ACTIONS: &[ActionDecl] = &[
         "add",
         "account.add",
         &[
-            opt("currency", Ty::Text),
-            opt("external_ref", Ty::Text),
+            opt("currency", Ty::Text).chat(Argument),
+            opt("external_ref", Ty::Text).chat(Provenance),
             mint("id"),
-            opt("on_budget", Ty::Bool),
-            opt("opening", Ty::Text).money(),
-            opt("opening_owed", Ty::Bool),
-            opt("opening_on", Ty::NullableText),
-            req("title", Ty::Text),
-            req("type", Ty::Text),
+            opt("on_budget", Ty::Bool).chat(Argument),
+            opt("opening", Ty::Text).money().chat(Argument),
+            opt("opening_owed", Ty::Bool).chat(Argument),
+            opt("opening_on", Ty::NullableText)
+                .typed(Date)
+                .chat(Argument),
+            req("title", Ty::Text).chat(Argument),
+            req("type", Ty::Text)
+                .typed(Enum(&lookups::AccountType::CODES))
+                .chat(Argument),
         ],
     )
     .pair("entity.trash")
@@ -225,13 +283,14 @@ pub const ACTIONS: &[ActionDecl] = &[
         "set",
         "budget.set",
         &[
-            opt("amount", Ty::NullableText).money(),
-            opt("carry", Ty::Bool),
-            req("category_id", Ty::Text),
-            opt("currency", Ty::Text),
-            req("month", Ty::Text),
+            opt("amount", Ty::NullableText).money().chat(Argument),
+            opt("carry", Ty::Bool).chat(Argument),
+            req("category_id", Ty::Text).typed(EntityRef).chat(Argument),
+            opt("currency", Ty::Text).chat(Argument),
+            req("month", Ty::Text).typed(Date).chat(Argument),
         ],
     )
+    .arguments(ArgumentRule::AtLeastOne(&["amount", "carry"]))
     .pair("budget.set")
     .say("edit", &["budget"]),
     act(
@@ -241,8 +300,8 @@ pub const ACTIONS: &[ActionDecl] = &[
         "category.add",
         &[
             mint("id"),
-            opt("parent_id", Ty::Text),
-            req("title", Ty::Text),
+            opt("parent_id", Ty::Text).typed(EntityRef).chat(Argument),
+            req("title", Ty::Text).chat(Argument),
         ],
     )
     .pair("entity.purge")
@@ -252,7 +311,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "category",
         "delete",
         "category.delete",
-        &[req("id", Ty::Text)],
+        &[req("id", Ty::Text).typed(EntityRef).chat(Argument)],
     )
     .irreversible()
     .outlined()
@@ -263,9 +322,9 @@ pub const ACTIONS: &[ActionDecl] = &[
         "add",
         "checkpoint.add",
         &[
-            req("account_id", Ty::Text),
-            req("balance", Ty::NullableText).money(),
-            req("day", Ty::Text),
+            req("account_id", Ty::Text).typed(EntityRef).chat(Argument),
+            req("balance", Ty::NullableText).money().chat(Argument),
+            req("day", Ty::Text).typed(Date).chat(Defaulted),
         ],
     )
     .here(&[Scope::Account])
@@ -353,18 +412,22 @@ pub const ACTIONS: &[ActionDecl] = &[
         "add",
         "rule.add",
         &[
-            opt("account_id", Ty::NullableText),
-            opt("action_json", Ty::Object),
-            opt("category_id", Ty::NullableText),
-            opt("display_name", Ty::NullableText),
-            opt("enabled", Ty::Bool),
+            opt("account_id", Ty::NullableText)
+                .typed(EntityRef)
+                .chat(Argument),
+            opt("action_json", Ty::Object).chat(AppOnly),
+            opt("category_id", Ty::NullableText)
+                .typed(EntityRef)
+                .chat(Ask),
+            opt("display_name", Ty::NullableText).chat(Argument),
+            opt("enabled", Ty::Bool).chat(AppOnly),
             mint("id"),
-            req("match_mode", Ty::OneOf(&lookups::RuleMatchMode::CODES)),
-            opt("max", Ty::NullableText).money(),
-            opt("min", Ty::NullableText).money(),
-            opt("position", Ty::Num),
-            opt("scope", Ty::OneOf(&lookups::RULE_SCOPE)),
-            req("match_text", Ty::Text),
+            req("match_mode", Ty::OneOf(&lookups::RuleMatchMode::CODES)).chat(Argument),
+            opt("max", Ty::NullableText).money().chat(AppOnly),
+            opt("min", Ty::NullableText).money().chat(AppOnly),
+            opt("position", Ty::Num).chat(AppOnly),
+            opt("scope", Ty::OneOf(&lookups::RULE_SCOPE)).chat(AppOnly),
+            req("match_text", Ty::Text).chat(Argument),
         ],
     )
     .here(&[Scope::Account])
@@ -376,19 +439,23 @@ pub const ACTIONS: &[ActionDecl] = &[
         "edit",
         "rule.edit",
         &[
-            opt("account_id", Ty::NullableText),
-            opt("action_json", Ty::Object),
-            opt("category_id", Ty::NullableText),
-            opt("display_name", Ty::NullableText),
-            opt("enabled", Ty::Bool),
-            opt("expected_current", Ty::Object),
-            req("id", Ty::Text),
-            opt("match_mode", Ty::OneOf(&lookups::RuleMatchMode::CODES)),
-            opt("max", Ty::NullableText).money(),
-            opt("min", Ty::NullableText).money(),
-            opt("position", Ty::Num),
-            opt("scope", Ty::OneOf(&lookups::RULE_SCOPE)),
-            opt("match_text", Ty::Text),
+            opt("account_id", Ty::NullableText)
+                .typed(EntityRef)
+                .chat(Argument),
+            opt("action_json", Ty::Object).chat(AppOnly),
+            opt("category_id", Ty::NullableText)
+                .typed(EntityRef)
+                .chat(Argument),
+            opt("display_name", Ty::NullableText).chat(Argument),
+            opt("enabled", Ty::Bool).chat(Argument),
+            opt("expected_current", Ty::Object).chat(Precondition),
+            req("id", Ty::Text).typed(EntityRef).chat(Argument),
+            opt("match_mode", Ty::OneOf(&lookups::RuleMatchMode::CODES)).chat(Argument),
+            opt("max", Ty::NullableText).money().chat(AppOnly),
+            opt("min", Ty::NullableText).money().chat(AppOnly),
+            opt("position", Ty::Num).chat(AppOnly),
+            opt("scope", Ty::OneOf(&lookups::RULE_SCOPE)).chat(AppOnly),
+            opt("match_text", Ty::Text).chat(Argument),
         ],
     )
     .pair("rule.edit")
@@ -398,7 +465,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "rule",
         "delete",
         "rule.delete",
-        &[req("id", Ty::Text)],
+        &[req("id", Ty::Text).typed(EntityRef).chat(Argument)],
     )
     .pair("rule.add")
     .say("delete", &["rule"]),
@@ -420,22 +487,22 @@ pub const ACTIONS: &[ActionDecl] = &[
         "add",
         "transaction.add",
         &[
-            req("account_id", Ty::Text),
-            req("amount", Ty::Text).money(),
-            req("flow", Ty::OneOf(&centraid_vault::commands::money::FLOWS)),
-            opt("arrived_label", Ty::Text),
-            opt("arrived_via", Ty::OneOf(&["csv"])),
-            opt("category_id", Ty::Text),
-            opt("check_number", Ty::NullableText),
+            req("account_id", Ty::Text).typed(EntityRef).chat(Defaulted),
+            req("amount", Ty::Text).money().chat(Argument),
+            req("flow", Ty::OneOf(&centraid_vault::commands::money::FLOWS)).chat(Argument),
+            opt("arrived_label", Ty::Text).chat(Provenance),
+            opt("arrived_via", Ty::OneOf(&["csv"])).chat(Provenance),
+            opt("category_id", Ty::Text).typed(EntityRef).chat(Argument),
+            opt("check_number", Ty::NullableText).chat(AppOnly),
             mint("id"),
-            opt("memo", Ty::Text),
-            opt("original_amount", Ty::Text).money(),
-            opt("original_currency", Ty::Text),
-            req("posted_on", Ty::Text),
-            opt("splits", Ty::List),
-            opt("status", Ty::OneOf(&lookups::TXN_INPUT_STATUS)),
-            opt("title", Ty::Text),
-            opt("value_date", Ty::NullableText),
+            opt("memo", Ty::Text).chat(Argument),
+            opt("original_amount", Ty::Text).money().chat(Provenance),
+            opt("original_currency", Ty::Text).chat(Provenance),
+            req("posted_on", Ty::Text).typed(Date).chat(Defaulted),
+            opt("splits", Ty::List).chat(AppOnly),
+            opt("status", Ty::OneOf(&lookups::TXN_INPUT_STATUS)).chat(AppOnly),
+            opt("title", Ty::Text).chat(Ask),
+            opt("value_date", Ty::NullableText).chat(AppOnly),
         ],
     )
     .here(&[Scope::Account, Scope::Day, Scope::Person])
@@ -464,20 +531,22 @@ pub const ACTIONS: &[ActionDecl] = &[
         "edit",
         "transaction.edit",
         &[
-            opt("account_id", Ty::Text),
-            opt("amount", Ty::Text).money(),
-            opt("flow", Ty::OneOf(&centraid_vault::commands::money::FLOWS)),
-            opt("check_number", Ty::NullableText),
-            opt("expected_rev", Ty::Int),
-            req("id", Ty::Text),
-            opt("memo", Ty::NullableText),
-            opt("original_amount", Ty::NullableText).money(),
-            opt("original_currency", Ty::NullableText),
-            opt("posted_on", Ty::Text),
-            opt("splits", Ty::List),
-            opt("status", Ty::OneOf(&lookups::TXN_INPUT_STATUS)),
-            opt("title", Ty::Text),
-            opt("value_date", Ty::NullableText),
+            opt("account_id", Ty::Text).typed(EntityRef).chat(Argument),
+            opt("amount", Ty::Text).money().chat(Argument),
+            opt("flow", Ty::OneOf(&centraid_vault::commands::money::FLOWS)).chat(Argument),
+            opt("check_number", Ty::NullableText).chat(AppOnly),
+            opt("expected_rev", Ty::Int).chat(Precondition),
+            req("id", Ty::Text).typed(EntityRef).chat(Argument),
+            opt("memo", Ty::NullableText).chat(Argument),
+            opt("original_amount", Ty::NullableText)
+                .money()
+                .chat(Provenance),
+            opt("original_currency", Ty::NullableText).chat(Provenance),
+            opt("posted_on", Ty::Text).typed(Date).chat(Argument),
+            opt("splits", Ty::List).chat(AppOnly),
+            opt("status", Ty::OneOf(&lookups::TXN_INPUT_STATUS)).chat(AppOnly),
+            opt("title", Ty::Text).chat(Argument),
+            opt("value_date", Ty::NullableText).chat(AppOnly),
         ],
     )
     .say("edit", &["transaction"]),
@@ -487,10 +556,12 @@ pub const ACTIONS: &[ActionDecl] = &[
         "categorize",
         "transaction.categorize",
         &[
-            req("category_id", Ty::NullableText),
-            opt("expected_rev", Ty::Int),
+            req("category_id", Ty::NullableText)
+                .typed(EntityRef)
+                .chat(Argument),
+            opt("expected_rev", Ty::Int).chat(Precondition),
             screen("expected_unfiled", Ty::Object),
-            req("ids", Ty::List),
+            req("ids", Ty::List).typed(SetRef).chat(Argument),
         ],
     )
     .set()
@@ -501,9 +572,9 @@ pub const ACTIONS: &[ActionDecl] = &[
         "split",
         "transaction.split",
         &[
-            opt("expected_rev", Ty::Int),
-            req("id", Ty::Text),
-            req("splits", Ty::List),
+            opt("expected_rev", Ty::Int).chat(Precondition),
+            req("id", Ty::Text).typed(EntityRef).chat(Argument),
+            req("splits", Ty::List).typed(Splits(50)).chat(Argument),
         ],
     )
     .say_q("edit", &["transaction"], "split"),
@@ -533,7 +604,10 @@ pub const ACTIONS: &[ActionDecl] = &[
         "transaction",
         "link_transfer",
         "transaction.link_transfer",
-        &[req("id", Ty::Text), req("other_id", Ty::Text)],
+        &[
+            req("id", Ty::Text).typed(EntityRef).chat(Argument),
+            req("other_id", Ty::Text).typed(EntityRef).chat(Argument),
+        ],
     )
     .pair("transaction.unlink_transfer")
     .hand(Handoff::Open),
@@ -542,7 +616,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "transaction",
         "unlink_transfer",
         "transaction.unlink_transfer",
-        &[req("id", Ty::Text)],
+        &[req("id", Ty::Text).typed(EntityRef).chat(Argument)],
     )
     .pair("transaction.link_transfer")
     .say_q("unlink", &["transaction"], "transfer"),
@@ -605,13 +679,15 @@ pub const ACTIONS: &[ActionDecl] = &[
         "add",
         "container.add",
         &[
-            opt("color", Ty::NullableText),
-            opt("icon", Ty::NullableText),
+            opt("color", Ty::NullableText).chat(Argument),
+            opt("icon", Ty::NullableText).chat(Argument),
             mint("id"),
-            req("kind", Ty::OneOf(&lookups::CONTAINER_KIND)),
-            opt("parent_id", Ty::NullableText),
-            opt("position", Ty::Num),
-            req("title", Ty::Text),
+            req("kind", Ty::OneOf(&lookups::CONTAINER_KIND)).chat(Argument),
+            opt("parent_id", Ty::NullableText)
+                .typed(EntityRef)
+                .chat(Argument),
+            opt("position", Ty::Num).chat(AppOnly),
+            req("title", Ty::Text).chat(Argument),
         ],
     )
     .here(&[Scope::Home])
@@ -638,7 +714,12 @@ pub const ACTIONS: &[ActionDecl] = &[
         "album",
         "set_cover",
         "album.set_cover",
-        &[req("id", Ty::Text), opt("photo_id", Ty::NullableText)],
+        &[
+            req("id", Ty::Text).typed(EntityRef).chat(Argument),
+            opt("photo_id", Ty::NullableText)
+                .typed(EntityRef)
+                .chat(Argument),
+        ],
     )
     .say_q("edit", &["album"], "cover"),
     act(
@@ -646,7 +727,10 @@ pub const ACTIONS: &[ActionDecl] = &[
         "entity",
         "trash",
         "entity.trash",
-        &[opt("id", Ty::Text), opt("ids", Ty::List)],
+        &[
+            opt("id", Ty::Text).typed(EntityRef).chat(Ask),
+            opt("ids", Ty::List).chat(Selection),
+        ],
     )
     .set()
     .pair("entity.restore")
@@ -675,7 +759,10 @@ pub const ACTIONS: &[ActionDecl] = &[
         "entity",
         "restore",
         "entity.restore",
-        &[opt("id", Ty::Text), opt("ids", Ty::List)],
+        &[
+            opt("id", Ty::Text).typed(EntityRef).chat(Ask),
+            opt("ids", Ty::List).chat(Selection),
+        ],
     )
     .set()
     .pair("entity.trash")
@@ -704,9 +791,11 @@ pub const ACTIONS: &[ActionDecl] = &[
         "move",
         "entity.move",
         &[
-            opt("id", Ty::Text),
-            opt("ids", Ty::List),
-            opt("parent_id", Ty::NullableText),
+            opt("id", Ty::Text).typed(EntityRef).chat(Ask),
+            opt("ids", Ty::List).chat(Selection),
+            opt("parent_id", Ty::NullableText)
+                .typed(EntityRef)
+                .chat(Argument),
         ],
     )
     .set()
@@ -753,7 +842,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "entity",
         "purge",
         "entity.purge",
-        &[req("id", Ty::Text)],
+        &[req("id", Ty::Text).typed(EntityRef).chat(Argument)],
     )
     .irreversible()
     .outlined()
@@ -764,91 +853,32 @@ pub const ACTIONS: &[ActionDecl] = &[
         "empty_trash",
         "entity.empty_trash",
         &[
-            opt("after", Ty::Text),
-            opt("defer_collect", Ty::Bool),
-            opt("due_only", Ty::Bool),
-            opt("kind", Ty::Text),
-            opt("kinds", Ty::List),
-            opt("limit", Ty::Int),
-            opt("with_kind", Ty::Text),
+            opt("after", Ty::Text).chat(AppOnly),
+            opt("defer_collect", Ty::Bool).chat(AppOnly),
+            opt("due_only", Ty::Bool).chat(AppOnly),
+            opt("kind", Ty::Text)
+                .typed(Enum(&[
+                    "task",
+                    "note",
+                    "document",
+                    "photo",
+                    "person",
+                    "transaction",
+                    "account",
+                ]))
+                .chat(Argument),
+            opt("kinds", Ty::List).chat(AppOnly),
+            opt("limit", Ty::Int).chat(AppOnly),
+            opt("with_kind", Ty::Text).chat(AppOnly),
         ],
     )
     .irreversible()
     .outlined()
     .hand(Handoff::Destructive),
-    act(
-        Write,
-        "flag",
-        "set",
-        "flag.set",
-        &[
-            req("flag", Ty::OneOf(&["starred", "archived"])),
-            opt("id", Ty::Text),
-            opt("ids", Ty::List),
-        ],
-    )
-    .q("starred")
-    .set()
-    .pair("flag.clear/starred")
-    .say(
-        "star",
-        &["document", "locker_item", "note", "person", "photo", "task"],
-    )
-    .fixed(&[("flag", "\"starred\"")]),
-    act(
-        Write,
-        "flag",
-        "set",
-        "flag.set",
-        &[
-            req("flag", Ty::OneOf(&["starred", "archived"])),
-            opt("id", Ty::Text),
-            opt("ids", Ty::List),
-        ],
-    )
-    .q("archived")
-    .set()
-    .pair("flag.clear/archived")
-    .say("archive", &["locker_item", "account", "category", "photo"])
-    .fixed(&[("flag", "\"archived\"")]),
-    act(
-        Write,
-        "flag",
-        "clear",
-        "flag.clear",
-        &[
-            req("flag", Ty::OneOf(&["starred", "archived"])),
-            opt("id", Ty::Text),
-            opt("ids", Ty::List),
-        ],
-    )
-    .q("starred")
-    .set()
-    .pair("flag.set/starred")
-    .say(
-        "unstar",
-        &["document", "locker_item", "note", "person", "photo", "task"],
-    )
-    .fixed(&[("flag", "\"starred\"")]),
-    act(
-        Write,
-        "flag",
-        "clear",
-        "flag.clear",
-        &[
-            req("flag", Ty::OneOf(&["starred", "archived"])),
-            opt("id", Ty::Text),
-            opt("ids", Ty::List),
-        ],
-    )
-    .q("archived")
-    .set()
-    .pair("flag.set/archived")
-    .say(
-        "unarchive",
-        &["locker_item", "account", "category", "photo"],
-    )
-    .fixed(&[("flag", "\"archived\"")]),
+    flag(Flag::Starred, FlagChange::Set),
+    flag(Flag::Archived, FlagChange::Set),
+    flag(Flag::Starred, FlagChange::Clear),
+    flag(Flag::Archived, FlagChange::Clear),
     act(
         Write,
         "tag",
@@ -856,9 +886,9 @@ pub const ACTIONS: &[ActionDecl] = &[
         "tag.add",
         &[
             screen("expected_tag", Ty::NullableText),
-            opt("id", Ty::Text),
-            opt("ids", Ty::List),
-            req("label", Ty::Text),
+            opt("id", Ty::Text).typed(EntityRef).chat(Ask),
+            opt("ids", Ty::List).chat(Selection),
+            req("label", Ty::Text).chat(Argument),
         ],
     )
     .set()
@@ -885,9 +915,9 @@ pub const ACTIONS: &[ActionDecl] = &[
         "tag.remove",
         &[
             screen("expected_tag", Ty::NullableText),
-            opt("id", Ty::Text),
-            opt("ids", Ty::List),
-            req("label", Ty::Text),
+            opt("id", Ty::Text).typed(EntityRef).chat(Ask),
+            opt("ids", Ty::List).chat(Selection),
+            req("label", Ty::Text).chat(Argument),
         ],
     )
     .set()
@@ -1137,30 +1167,35 @@ pub const ACTIONS: &[ActionDecl] = &[
         "add",
         "event.add",
         &[
-            opt("arrived_label", Ty::Text),
-            opt("arrived_via", Ty::OneOf(&lookups::ARRIVAL_VIA)),
-            opt("attachments", Ty::List),
-            opt("availability", Ty::OneOf(&lookups::EVENT_AVAILABILITY)),
-            opt("busy", Ty::Bool),
-            opt("parent_id", Ty::Text),
-            opt("conference_url", Ty::NullableText),
-            opt("description", Ty::NullableText),
-            opt("ends", Ty::NullableText),
-            opt("guests", Ty::List),
+            opt("arrived_label", Ty::Text).chat(Provenance),
+            opt("arrived_via", Ty::OneOf(&lookups::ARRIVAL_VIA)).chat(Provenance),
+            opt("attachments", Ty::List).chat(AppOnly),
+            opt("availability", Ty::OneOf(&lookups::EVENT_AVAILABILITY)).chat(AppOnly),
+            opt("busy", Ty::Bool).chat(AppOnly),
+            opt("parent_id", Ty::Text).typed(EntityRef).chat(Argument),
+            opt("conference_url", Ty::NullableText).chat(Argument),
+            opt("description", Ty::NullableText).chat(Argument),
+            opt("ends", Ty::NullableText)
+                .typed(DateTime)
+                .interval()
+                .chat(Argument),
+            opt("guests", Ty::List).typed(RefList(100)).chat(Argument),
             mint("id"),
-            opt("lat", Ty::Num),
-            opt("location", Ty::NullableText),
-            opt("lon", Ty::Num),
-            opt("place_id", Ty::NullableText),
-            opt("reminders", Ty::List),
-            opt("rule", Ty::NullableText),
-            req("starts", Ty::Text),
-            opt("status", Ty::OneOf(&lookups::EventStatus::CODES)),
-            opt("timing", Ty::OneOf(&["zoned", "floating", "all-day"])),
-            req("title", Ty::Text),
-            opt("travel_min", Ty::Int),
-            opt("url", Ty::NullableText),
-            opt("zone", Ty::NullableText),
+            opt("lat", Ty::Num).chat(AppOnly),
+            opt("location", Ty::NullableText).chat(Argument),
+            opt("lon", Ty::Num).chat(AppOnly),
+            opt("place_id", Ty::NullableText)
+                .typed(EntityRef)
+                .chat(Argument),
+            opt("reminders", Ty::List).chat(AppOnly),
+            opt("rule", Ty::NullableText).chat(Argument),
+            req("starts", Ty::Text).typed(DateTime).chat(Argument),
+            opt("status", Ty::OneOf(&lookups::EventStatus::CODES)).chat(Argument),
+            opt("timing", Ty::OneOf(&["zoned", "floating", "all-day"])).chat(AppOnly),
+            req("title", Ty::Text).chat(Argument),
+            opt("travel_min", Ty::Int).unit("min").chat(Argument),
+            opt("url", Ty::NullableText).chat(Argument),
+            opt("zone", Ty::NullableText).chat(AppOnly),
         ],
     )
     .here(&[Scope::Home, Scope::Day, Scope::Person])
@@ -1240,13 +1275,13 @@ pub const ACTIONS: &[ActionDecl] = &[
         "add_guest",
         "event.add_guest",
         &[
-            opt("address", Ty::Text),
-            req("id", Ty::Text),
-            opt("name", Ty::NullableText),
-            opt("organizer", Ty::Bool),
-            opt("person_id", Ty::Text),
-            opt("role", Ty::OneOf(&lookups::GuestRole::CODES)),
-            opt("status", Ty::OneOf(&lookups::GuestStatus::CODES)),
+            opt("address", Ty::Text).typed(Email).chat(Argument),
+            req("id", Ty::Text).typed(EntityRef).chat(Argument),
+            opt("name", Ty::NullableText).chat(Argument),
+            opt("organizer", Ty::Bool).chat(AppOnly),
+            opt("person_id", Ty::Text).typed(EntityRef).chat(Argument),
+            opt("role", Ty::OneOf(&lookups::GuestRole::CODES)).chat(AppOnly),
+            opt("status", Ty::OneOf(&lookups::GuestStatus::CODES)).chat(AppOnly),
         ],
     )
     .say_q("edit", &["event"], "guest"),
@@ -1256,29 +1291,37 @@ pub const ACTIONS: &[ActionDecl] = &[
         "edit",
         "event.edit",
         &[
-            opt("attachments", Ty::List),
-            opt("availability", Ty::OneOf(&lookups::EVENT_AVAILABILITY)),
-            opt("busy", Ty::Bool),
-            opt("conference_url", Ty::NullableText),
-            opt("description", Ty::NullableText),
-            opt("ends", Ty::NullableText),
-            opt("expected_rev", Ty::Int),
-            opt("guests", Ty::List),
-            req("id", Ty::Text),
+            opt("attachments", Ty::List).chat(AppOnly),
+            opt("availability", Ty::OneOf(&lookups::EVENT_AVAILABILITY)).chat(AppOnly),
+            opt("busy", Ty::Bool).chat(AppOnly),
+            opt("conference_url", Ty::NullableText).chat(Argument),
+            opt("description", Ty::NullableText).chat(Argument),
+            opt("ends", Ty::NullableText)
+                .typed(DateTime)
+                .interval()
+                .chat(Argument),
+            opt("expected_rev", Ty::Int).chat(Precondition),
+            opt("guests", Ty::List).typed(RefList(100)).chat(Argument),
+            req("id", Ty::Text).typed(EntityRef).chat(Argument),
             screen("inline", Ty::Bool),
-            opt("lat", Ty::Num),
-            opt("location", Ty::NullableText),
-            opt("lon", Ty::Num),
-            opt("place_id", Ty::NullableText),
-            opt("reminders", Ty::List),
-            opt("rule", Ty::NullableText),
-            opt("starts", Ty::Text),
-            opt("status", Ty::OneOf(&lookups::EventStatus::CODES)),
-            opt("timing", Ty::OneOf(&["zoned", "floating", "all-day"])),
-            opt("title", Ty::Text),
-            opt("travel_min", Ty::Int),
-            opt("url", Ty::NullableText),
-            opt("zone", Ty::NullableText),
+            opt("lat", Ty::Num).chat(AppOnly),
+            opt("location", Ty::NullableText).chat(Argument),
+            opt("lon", Ty::Num).chat(AppOnly),
+            opt("place_id", Ty::NullableText)
+                .typed(EntityRef)
+                .chat(Argument),
+            opt("reminders", Ty::List).chat(AppOnly),
+            opt("rule", Ty::NullableText).chat(Argument),
+            opt("starts", Ty::Text)
+                .typed(DateTime)
+                .interval()
+                .chat(Argument),
+            opt("status", Ty::OneOf(&lookups::EventStatus::CODES)).chat(Argument),
+            opt("timing", Ty::OneOf(&["zoned", "floating", "all-day"])).chat(AppOnly),
+            opt("title", Ty::Text).chat(Argument),
+            opt("travel_min", Ty::Int).unit("min").chat(Argument),
+            opt("url", Ty::NullableText).chat(Argument),
+            opt("zone", Ty::NullableText).chat(AppOnly),
         ],
     )
     .say("edit", &["event"]),
@@ -1350,7 +1393,10 @@ pub const ACTIONS: &[ActionDecl] = &[
         "event",
         "cancel",
         "event.cancel",
-        &[opt("expected_rev", Ty::Int), req("id", Ty::Text)],
+        &[
+            opt("expected_rev", Ty::Int).chat(Precondition),
+            req("id", Ty::Text).typed(EntityRef).chat(Argument),
+        ],
     )
     .say("cancel", &["event"]),
     act(
@@ -1359,10 +1405,10 @@ pub const ACTIONS: &[ActionDecl] = &[
         "respond",
         "event.respond",
         &[
-            opt("address", Ty::Text),
-            req("id", Ty::Text),
-            opt("person_id", Ty::Text),
-            req("status", Ty::OneOf(&lookups::GUEST_RESPONSE)),
+            opt("address", Ty::Text).typed(Email).chat(Argument),
+            req("id", Ty::Text).typed(EntityRef).chat(Argument),
+            opt("person_id", Ty::Text).typed(EntityRef).chat(Argument),
+            req("status", Ty::OneOf(&lookups::GUEST_RESPONSE)).chat(Argument),
         ],
     )
     .say("respond", &["event"]),
@@ -1433,29 +1479,34 @@ pub const ACTIONS: &[ActionDecl] = &[
         "add",
         "task.add",
         &[
-            opt("anchor", Ty::OneOf(&lookups::RecurrenceAnchor::CODES)),
+            opt("anchor", Ty::OneOf(&lookups::RecurrenceAnchor::CODES)).chat(AppOnly),
             screen("capture", Ty::Object),
-            opt("description", Ty::NullableText),
-            opt("done_at", Ty::NullableText),
-            opt("due", Ty::NullableText),
+            opt("description", Ty::NullableText).chat(Argument),
+            opt("done_at", Ty::NullableText).chat(AppOnly),
+            opt("due", Ty::NullableText).typed(Date).chat(Argument),
             mint("id"),
-            opt("location_lat", Ty::Num),
-            opt("location_lon", Ty::Num),
-            opt("location_name", Ty::NullableText),
-            opt("location_proximity", Ty::NullableOneOf(&["enter", "leave"])),
-            opt("location_radius_m", Ty::Num),
-            opt("parent_id", Ty::NullableText),
-            opt("position", Ty::Num),
-            opt("priority", Ty::Int),
-            opt("reminders", Ty::List),
-            opt("rule", Ty::NullableText),
-            opt("scheduled_on", Ty::NullableText),
-            opt("section_id", Ty::NullableText),
-            req("title", Ty::Text),
-            opt("url", Ty::NullableText),
-            opt("zone", Ty::NullableText),
+            opt("location_lat", Ty::Num).chat(AppOnly),
+            opt("location_lon", Ty::Num).chat(AppOnly),
+            opt("location_name", Ty::NullableText).chat(Argument),
+            opt("location_proximity", Ty::NullableOneOf(&["enter", "leave"])).chat(AppOnly),
+            opt("location_radius_m", Ty::Num).chat(AppOnly),
+            opt("parent_id", Ty::NullableText)
+                .typed(EntityRef)
+                .chat(Argument),
+            opt("position", Ty::Num).chat(AppOnly),
+            opt("priority", Ty::Int).chat(Argument),
+            opt("reminders", Ty::List).chat(AppOnly),
+            opt("rule", Ty::NullableText).chat(Argument),
+            opt("scheduled_on", Ty::NullableText).chat(AppOnly),
+            opt("section_id", Ty::NullableText)
+                .typed(EntityRef)
+                .chat(Argument),
+            req("title", Ty::Text).chat(Argument),
+            opt("url", Ty::NullableText).chat(Argument),
+            opt("zone", Ty::NullableText).chat(AppOnly),
         ],
     )
+    .arguments(ArgumentRule::Standalone("due"))
     .here(&[Scope::Home, Scope::Day, Scope::Person])
     .with(&["edge.add"])
     .pair("entity.trash")
@@ -1466,27 +1517,32 @@ pub const ACTIONS: &[ActionDecl] = &[
         "edit",
         "task.edit",
         &[
-            opt("anchor", Ty::OneOf(&lookups::RecurrenceAnchor::CODES)),
-            opt("description", Ty::NullableText),
-            opt("due", Ty::NullableText),
-            opt("expected_rev", Ty::Int),
+            opt("anchor", Ty::OneOf(&lookups::RecurrenceAnchor::CODES)).chat(AppOnly),
+            opt("description", Ty::NullableText).chat(Argument),
+            opt("due", Ty::NullableText)
+                .typed(Date)
+                .interval()
+                .chat(Argument),
+            opt("expected_rev", Ty::Int).chat(Precondition),
             screen("expected_starred_at", Ty::Text),
-            req("id", Ty::Text),
-            opt("location_lat", Ty::Num),
-            opt("location_lon", Ty::Num),
-            opt("location_name", Ty::NullableText),
-            opt("location_proximity", Ty::NullableOneOf(&["enter", "leave"])),
-            opt("location_radius_m", Ty::Num),
+            req("id", Ty::Text).typed(EntityRef).chat(Argument),
+            opt("location_lat", Ty::Num).chat(AppOnly),
+            opt("location_lon", Ty::Num).chat(AppOnly),
+            opt("location_name", Ty::NullableText).chat(Argument),
+            opt("location_proximity", Ty::NullableOneOf(&["enter", "leave"])).chat(AppOnly),
+            opt("location_radius_m", Ty::Num).chat(AppOnly),
             screen("parent_id", Ty::NullableText),
-            opt("priority", Ty::Int),
-            opt("reminders", Ty::List),
-            opt("rule", Ty::NullableText),
-            opt("scheduled_on", Ty::NullableText),
-            opt("section_id", Ty::NullableText),
+            opt("priority", Ty::Int).chat(Argument),
+            opt("reminders", Ty::List).chat(AppOnly),
+            opt("rule", Ty::NullableText).chat(Argument),
+            opt("scheduled_on", Ty::NullableText).chat(AppOnly),
+            opt("section_id", Ty::NullableText)
+                .typed(EntityRef)
+                .chat(Argument),
             screen("starred", Ty::Bool),
-            opt("title", Ty::Text),
-            opt("url", Ty::NullableText),
-            opt("zone", Ty::NullableText),
+            opt("title", Ty::Text).chat(Argument),
+            opt("url", Ty::NullableText).chat(Argument),
+            opt("zone", Ty::NullableText).chat(AppOnly),
         ],
     )
     .say("edit", &["task"]),
@@ -1526,7 +1582,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "task",
         "complete",
         "task.complete",
-        &[req("id", Ty::Text)],
+        &[req("id", Ty::Text).typed(EntityRef).chat(Argument)],
     )
     .pair("task.reopen")
     .say("complete", &["task"]),
@@ -1536,9 +1592,9 @@ pub const ACTIONS: &[ActionDecl] = &[
         "reopen",
         "task.reopen",
         &[
-            req("id", Ty::Text),
-            opt("next_due", Ty::Text),
-            opt("next_id", Ty::Text),
+            req("id", Ty::Text).typed(EntityRef).chat(Argument),
+            opt("next_due", Ty::Text).chat(AppOnly),
+            opt("next_id", Ty::Text).chat(AppOnly),
         ],
     )
     .pair("task.complete")
@@ -1548,7 +1604,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "task",
         "cancel",
         "task.cancel",
-        &[req("id", Ty::Text)],
+        &[req("id", Ty::Text).typed(EntityRef).chat(Argument)],
     )
     .say("cancel", &["task"]),
     act(
@@ -1655,14 +1711,18 @@ pub const ACTIONS: &[ActionDecl] = &[
         "add",
         "note.add",
         &[
-            opt("body", Ty::Text),
-            opt("format", Ty::OneOf(&lookups::NOTE_FORMAT)),
+            opt("body", Ty::Text).chat(Argument),
+            opt("format", Ty::OneOf(&lookups::NOTE_FORMAT)).chat(AppOnly),
             mint("id"),
-            opt("journal_on", Ty::NullableText),
-            opt("mood", Ty::NullableText),
-            opt("parent_id", Ty::NullableText),
-            opt("properties", Ty::Object),
-            req("title", Ty::Text),
+            opt("journal_on", Ty::NullableText)
+                .typed(Date)
+                .chat(Argument),
+            opt("mood", Ty::NullableText).chat(Argument),
+            opt("parent_id", Ty::NullableText)
+                .typed(EntityRef)
+                .chat(Argument),
+            opt("properties", Ty::Object).chat(AppOnly),
+            req("title", Ty::Text).chat(Argument),
         ],
     )
     .here(&[Scope::Home, Scope::Member, Scope::Person, Scope::Day])
@@ -1686,14 +1746,16 @@ pub const ACTIONS: &[ActionDecl] = &[
         "edit",
         "note.edit",
         &[
-            opt("body", Ty::Text),
-            opt("expected_rev", Ty::Int),
-            opt("format", Ty::OneOf(&lookups::NOTE_FORMAT)),
-            req("id", Ty::Text),
-            opt("journal_on", Ty::NullableText),
-            opt("mood", Ty::NullableText),
-            opt("properties", Ty::Object),
-            opt("title", Ty::Text),
+            opt("body", Ty::Text).chat(AppOnly),
+            opt("expected_rev", Ty::Int).chat(Precondition),
+            opt("format", Ty::OneOf(&lookups::NOTE_FORMAT)).chat(AppOnly),
+            req("id", Ty::Text).typed(EntityRef).chat(Argument),
+            opt("journal_on", Ty::NullableText)
+                .typed(Date)
+                .chat(Argument),
+            opt("mood", Ty::NullableText).chat(Argument),
+            opt("properties", Ty::Object).chat(AppOnly),
+            opt("title", Ty::Text).chat(Argument),
         ],
     )
     .say("edit", &["note"]),
@@ -1767,11 +1829,13 @@ pub const ACTIONS: &[ActionDecl] = &[
         "add",
         "document.add",
         &[
-            opt("body_text", Ty::Text),
-            opt("parent_id", Ty::NullableText),
+            opt("body_text", Ty::Text).chat(Argument),
+            opt("parent_id", Ty::NullableText)
+                .typed(EntityRef)
+                .chat(Argument),
             mint("id"),
-            opt("media_type", Ty::OneOf(&["text/plain", "text/markdown"])),
-            req("title", Ty::Text),
+            opt("media_type", Ty::OneOf(&["text/plain", "text/markdown"])).chat(Argument),
+            req("title", Ty::Text).chat(Argument),
         ],
     )
     .here(&[Scope::Home, Scope::Member, Scope::Person])
@@ -1810,11 +1874,13 @@ pub const ACTIONS: &[ActionDecl] = &[
         "edit",
         "document.edit",
         &[
-            opt("body_text", Ty::Text),
-            opt("expected_rev", Ty::Int),
-            opt("expires_on", Ty::NullableText),
-            req("id", Ty::Text),
-            opt("title", Ty::Text),
+            opt("body_text", Ty::Text).chat(Argument),
+            opt("expected_rev", Ty::Int).chat(Precondition),
+            opt("expires_on", Ty::NullableText)
+                .typed(Date)
+                .chat(Argument),
+            req("id", Ty::Text).typed(EntityRef).chat(Argument),
+            opt("title", Ty::Text).chat(Argument),
         ],
     )
     .say("edit", &["document"]),
@@ -1939,15 +2005,19 @@ pub const ACTIONS: &[ActionDecl] = &[
         "edit",
         "photo.edit",
         &[
-            opt("edit_params", Ty::Object),
-            opt("edited_from", Ty::NullableText),
-            opt("expected_rev", Ty::Int),
-            req("id", Ty::Text),
-            opt("lat", Ty::Num),
-            opt("lon", Ty::Num),
-            opt("offset_min", Ty::Int),
-            opt("place_id", Ty::NullableText),
-            opt("taken_at", Ty::NullableText),
+            opt("edit_params", Ty::Object).chat(AppOnly),
+            opt("edited_from", Ty::NullableText).chat(Provenance),
+            opt("expected_rev", Ty::Int).chat(Precondition),
+            req("id", Ty::Text).typed(EntityRef).chat(Argument),
+            opt("lat", Ty::Num).chat(AppOnly),
+            opt("lon", Ty::Num).chat(AppOnly),
+            opt("offset_min", Ty::Int).chat(Provenance),
+            opt("place_id", Ty::NullableText)
+                .typed(EntityRef)
+                .chat(Argument),
+            opt("taken_at", Ty::NullableText)
+                .typed(DateTime)
+                .chat(Argument),
         ],
     )
     .say("edit", &["photo"]),
@@ -1967,12 +2037,12 @@ pub const ACTIONS: &[ActionDecl] = &[
         "add",
         "place.add",
         &[
-            opt("address", Ty::NullableText),
+            opt("address", Ty::NullableText).chat(Argument),
             mint("id"),
-            opt("lat", Ty::Num),
-            opt("lon", Ty::Num),
-            req("title", Ty::Text),
-            opt("zone", Ty::NullableText),
+            opt("lat", Ty::Num).chat(AppOnly),
+            opt("lon", Ty::Num).chat(AppOnly),
+            req("title", Ty::Text).chat(Argument),
+            opt("zone", Ty::NullableText).chat(AppOnly),
         ],
     )
     .pair("entity.trash")
@@ -1983,12 +2053,12 @@ pub const ACTIONS: &[ActionDecl] = &[
         "edit",
         "place.edit",
         &[
-            opt("address", Ty::NullableText),
-            req("id", Ty::Text),
-            opt("lat", Ty::Num),
-            opt("lon", Ty::Num),
-            opt("title", Ty::Text),
-            opt("zone", Ty::NullableText),
+            opt("address", Ty::NullableText).chat(Argument),
+            req("id", Ty::Text).typed(EntityRef).chat(Argument),
+            opt("lat", Ty::Num).chat(AppOnly),
+            opt("lon", Ty::Num).chat(AppOnly),
+            opt("title", Ty::Text).chat(Argument),
+            opt("zone", Ty::NullableText).chat(AppOnly),
         ],
     )
     .hand(Handoff::Open),
@@ -2005,7 +2075,10 @@ pub const ACTIONS: &[ActionDecl] = &[
         "place",
         "merge",
         "place.merge",
-        &[req("from", Ty::Text), req("into", Ty::Text)],
+        &[
+            req("from", Ty::Text).typed(EntityRef).chat(Argument),
+            req("into", Ty::Text).typed(EntityRef).chat(Argument),
+        ],
     )
     .irreversible()
     .outlined()
@@ -2016,23 +2089,23 @@ pub const ACTIONS: &[ActionDecl] = &[
         "add",
         "person.add",
         &[
-            opt("cadence_days", Ty::Int),
-            opt("department", Ty::Text),
-            opt("family", Ty::Text),
-            opt("form", Ty::Text),
-            opt("given", Ty::Text),
+            opt("cadence_days", Ty::Int).unit("days").chat(Argument),
+            opt("department", Ty::Text).chat(Argument),
+            opt("family", Ty::Text).chat(Argument),
+            opt("form", Ty::Text).chat(AppOnly),
+            opt("given", Ty::Text).chat(Argument),
             mint("id"),
-            opt("list_id", Ty::Text),
-            opt("met", Ty::Text),
-            opt("middle", Ty::Text),
-            opt("nickname", Ty::Text),
-            opt("notes", Ty::Text),
-            opt("org", Ty::Text),
-            opt("phonetic", Ty::Text),
-            opt("prefix", Ty::Text),
-            opt("role", Ty::Text),
-            opt("suffix", Ty::Text),
-            req("title", Ty::Text),
+            opt("list_id", Ty::Text).chat(AppOnly),
+            opt("met", Ty::Text).chat(Argument),
+            opt("middle", Ty::Text).chat(AppOnly),
+            opt("nickname", Ty::Text).chat(Argument),
+            opt("notes", Ty::Text).chat(Argument),
+            opt("org", Ty::Text).chat(Argument),
+            opt("phonetic", Ty::Text).chat(AppOnly),
+            opt("prefix", Ty::Text).chat(AppOnly),
+            opt("role", Ty::Text).chat(Argument),
+            opt("suffix", Ty::Text).chat(AppOnly),
+            req("title", Ty::Text).chat(Argument),
         ],
     )
     .here(&[Scope::Home])
@@ -2074,24 +2147,24 @@ pub const ACTIONS: &[ActionDecl] = &[
         "edit",
         "person.edit",
         &[
-            opt("cadence_days", Ty::Int),
-            opt("department", Ty::NullableText),
-            opt("expected_rev", Ty::Int),
-            opt("family", Ty::NullableText),
-            opt("form", Ty::Text),
-            opt("given", Ty::NullableText),
-            req("id", Ty::Text),
-            opt("met", Ty::NullableText),
-            opt("middle", Ty::NullableText),
-            opt("nickname", Ty::NullableText),
-            opt("notes", Ty::NullableText),
-            opt("org", Ty::NullableText),
-            opt("phonetic", Ty::NullableText),
-            opt("prefix", Ty::NullableText),
-            opt("role", Ty::NullableText),
-            opt("sort_name", Ty::NullableText),
-            opt("suffix", Ty::NullableText),
-            opt("title", Ty::Text),
+            opt("cadence_days", Ty::Int).unit("days").chat(Argument),
+            opt("department", Ty::NullableText).chat(Argument),
+            opt("expected_rev", Ty::Int).chat(Precondition),
+            opt("family", Ty::NullableText).chat(Argument),
+            opt("form", Ty::Text).chat(AppOnly),
+            opt("given", Ty::NullableText).chat(Argument),
+            req("id", Ty::Text).typed(EntityRef).chat(Argument),
+            opt("met", Ty::NullableText).chat(Argument),
+            opt("middle", Ty::NullableText).chat(AppOnly),
+            opt("nickname", Ty::NullableText).chat(Argument),
+            opt("notes", Ty::NullableText).chat(Argument),
+            opt("org", Ty::NullableText).chat(Argument),
+            opt("phonetic", Ty::NullableText).chat(AppOnly),
+            opt("prefix", Ty::NullableText).chat(AppOnly),
+            opt("role", Ty::NullableText).chat(Argument),
+            opt("sort_name", Ty::NullableText).chat(AppOnly),
+            opt("suffix", Ty::NullableText).chat(AppOnly),
+            opt("title", Ty::Text).chat(Argument),
         ],
     )
     .say("edit", &["person"]),
@@ -2129,11 +2202,13 @@ pub const ACTIONS: &[ActionDecl] = &[
         "add_date",
         "person.add_date",
         &[
-            req("date", Ty::Text),
-            req("id", Ty::Text),
-            opt("kind", Ty::Text),
-            opt("label", Ty::Text),
-            opt("reminders", Ty::List),
+            req("date", Ty::Text).typed(Date).chat(Argument),
+            req("id", Ty::Text).typed(EntityRef).chat(Argument),
+            opt("kind", Ty::Text)
+                .typed(Enum(&lookups::PersonDateKind::CODES))
+                .chat(Argument),
+            opt("label", Ty::Text).chat(Argument),
+            opt("reminders", Ty::List).chat(AppOnly),
         ],
     )
     .hand(Handoff::Open),
@@ -2164,10 +2239,10 @@ pub const ACTIONS: &[ActionDecl] = &[
         "add_note",
         "person.add_note",
         &[
-            req("id", Ty::Text),
-            opt("note_id", Ty::Text),
-            opt("title", Ty::Text),
-            opt("body", Ty::Text),
+            req("id", Ty::Text).typed(EntityRef).chat(Argument),
+            opt("note_id", Ty::Text).chat(AppOnly),
+            opt("title", Ty::Text).chat(Ask),
+            opt("body", Ty::Text).chat(Argument),
         ],
     )
     .here(&[Scope::Person])
@@ -2179,11 +2254,11 @@ pub const ACTIONS: &[ActionDecl] = &[
         "add_relationship",
         "person.add_relationship",
         &[
-            req("id", Ty::Text),
-            req("kind", Ty::Text),
-            req("name", Ty::Text),
-            opt("pet", Ty::Text),
-            opt("related_id", Ty::Text),
+            req("id", Ty::Text).typed(EntityRef).chat(Argument),
+            req("kind", Ty::Text).chat(Argument),
+            req("name", Ty::Text).chat(Argument),
+            opt("pet", Ty::Text).chat(Argument),
+            opt("related_id", Ty::Text).typed(EntityRef).chat(Argument),
         ],
     )
     .pair("person.set_relationship")
@@ -2222,12 +2297,16 @@ pub const ACTIONS: &[ActionDecl] = &[
         "save_contact_point",
         "person.save_contact_point",
         &[
-            req("id", Ty::Text),
-            req("kind", Ty::Text),
-            opt("label", Ty::NullableText),
-            opt("point_id", Ty::Text),
-            opt("preferred", Ty::Bool),
-            req("value", Ty::Text),
+            req("id", Ty::Text).typed(EntityRef).chat(Argument),
+            req("kind", Ty::Text)
+                .typed(Enum(&[
+                    "phone", "email", "address", "url", "handle", "social", "im",
+                ]))
+                .chat(Argument),
+            opt("label", Ty::NullableText).chat(Argument),
+            opt("point_id", Ty::Text).chat(AppOnly),
+            opt("preferred", Ty::Bool).chat(Argument),
+            req("value", Ty::Text).typed(ContactValue).chat(Argument),
         ],
     )
     .hand(Handoff::Open),
@@ -2319,7 +2398,10 @@ pub const ACTIONS: &[ActionDecl] = &[
         "person",
         "merge",
         "person.merge",
-        &[req("from", Ty::Text), req("into", Ty::Text)],
+        &[
+            req("from", Ty::Text).typed(EntityRef).chat(Argument),
+            req("into", Ty::Text).typed(EntityRef).chat(Argument),
+        ],
     )
     .irreversible()
     .outlined()
@@ -2388,14 +2470,14 @@ pub const ACTIONS: &[ActionDecl] = &[
         "add",
         "touch.add",
         &[
-            opt("ends", Ty::Text),
+            opt("ends", Ty::Text).typed(DateTime).chat(Argument),
             mint("id"),
-            req("kind", Ty::Text),
-            opt("notes", Ty::Text),
-            opt("offset_min", Ty::Int),
-            req("people", Ty::List),
-            opt("place_id", Ty::Text),
-            opt("starts", Ty::Text),
+            req("kind", Ty::Text).chat(Argument),
+            opt("notes", Ty::Text).chat(Argument),
+            opt("offset_min", Ty::Int).chat(Provenance),
+            req("people", Ty::List).typed(RefList(100)).chat(Argument),
+            opt("place_id", Ty::Text).typed(EntityRef).chat(Argument),
+            opt("starts", Ty::Text).typed(DateTime).chat(Argument),
         ],
     )
     .here(&[Scope::Person, Scope::Day])
@@ -2408,16 +2490,18 @@ pub const ACTIONS: &[ActionDecl] = &[
         "edit",
         "touch.edit",
         &[
-            opt("append", Ty::Bool),
-            opt("ends", Ty::NullableText),
-            opt("expected_rev", Ty::Int),
-            req("id", Ty::Text),
-            opt("kind", Ty::Text),
-            opt("notes", Ty::NullableText),
-            opt("offset_min", Ty::Int),
-            opt("people", Ty::List),
-            opt("place_id", Ty::NullableText),
-            opt("starts", Ty::Text),
+            opt("append", Ty::Bool).chat(AppOnly),
+            opt("ends", Ty::NullableText).typed(DateTime).chat(Argument),
+            opt("expected_rev", Ty::Int).chat(Precondition),
+            req("id", Ty::Text).typed(EntityRef).chat(Argument),
+            opt("kind", Ty::Text).chat(Argument),
+            opt("notes", Ty::NullableText).chat(Argument),
+            opt("offset_min", Ty::Int).chat(Provenance),
+            opt("people", Ty::List).typed(RefList(100)).chat(Argument),
+            opt("place_id", Ty::NullableText)
+                .typed(EntityRef)
+                .chat(Argument),
+            opt("starts", Ty::Text).typed(DateTime).chat(Argument),
         ],
     )
     .hand(Handoff::Open),
@@ -2597,22 +2681,22 @@ pub const ACTIONS: &[ActionDecl] = &[
         "add",
         "workout.add",
         &[
-            opt("climb_m", Ty::Num),
-            opt("distance_m", Ty::Num),
-            opt("ends", Ty::Text),
-            opt("energy_kcal", Ty::Num),
+            opt("climb_m", Ty::Num).unit("m").chat(Argument),
+            opt("distance_m", Ty::Num).unit("m").chat(Argument),
+            opt("ends", Ty::Text).typed(DateTime).chat(Argument),
+            opt("energy_kcal", Ty::Num).unit("kcal").chat(Argument),
             screen("exercises", Ty::List),
-            opt("heart_bpm", Ty::Int),
+            opt("heart_bpm", Ty::Int).unit("bpm").chat(Argument),
             mint("id"),
-            opt("moving_s", Ty::Int),
-            opt("notes", Ty::Text),
-            opt("offset_min", Ty::Int),
-            opt("place_id", Ty::Text),
-            opt("recorded_by", Ty::Text),
-            req("starts", Ty::Text),
-            opt("title", Ty::Text),
-            opt("kind", Ty::Text),
-            opt("people", Ty::List),
+            opt("moving_s", Ty::Int).unit("s").chat(Argument),
+            opt("notes", Ty::Text).chat(Argument),
+            opt("offset_min", Ty::Int).chat(Provenance),
+            opt("place_id", Ty::Text).typed(EntityRef).chat(Argument),
+            opt("recorded_by", Ty::Text).chat(Provenance),
+            req("starts", Ty::Text).typed(DateTime).chat(Argument),
+            opt("title", Ty::Text).chat(Argument),
+            opt("kind", Ty::Text).chat(Argument),
+            opt("people", Ty::List).typed(RefList(50)).chat(Argument),
         ],
     )
     .here(&[Scope::Person, Scope::Day])
@@ -2625,23 +2709,25 @@ pub const ACTIONS: &[ActionDecl] = &[
         "edit",
         "workout.edit",
         &[
-            opt("climb_m", Ty::Num),
-            opt("distance_m", Ty::Num),
-            opt("ends", Ty::NullableText),
-            opt("energy_kcal", Ty::Num),
-            opt("expected_rev", Ty::Int),
+            opt("climb_m", Ty::Num).unit("m").chat(Argument),
+            opt("distance_m", Ty::Num).unit("m").chat(Argument),
+            opt("ends", Ty::NullableText).typed(DateTime).chat(Argument),
+            opt("energy_kcal", Ty::Num).unit("kcal").chat(Argument),
+            opt("expected_rev", Ty::Int).chat(Precondition),
             screen("exercises", Ty::List),
-            opt("heart_bpm", Ty::Int),
-            req("id", Ty::Text),
-            opt("moving_s", Ty::Int),
-            opt("notes", Ty::NullableText),
-            opt("offset_min", Ty::Int),
-            opt("place_id", Ty::NullableText),
-            opt("recorded_by", Ty::NullableText),
-            opt("starts", Ty::Text),
-            opt("title", Ty::Text),
-            opt("kind", Ty::Text),
-            opt("people", Ty::List),
+            opt("heart_bpm", Ty::Int).unit("bpm").chat(Argument),
+            req("id", Ty::Text).typed(EntityRef).chat(Argument),
+            opt("moving_s", Ty::Int).unit("s").chat(Argument),
+            opt("notes", Ty::NullableText).chat(Argument),
+            opt("offset_min", Ty::Int).chat(Provenance),
+            opt("place_id", Ty::NullableText)
+                .typed(EntityRef)
+                .chat(Argument),
+            opt("recorded_by", Ty::NullableText).chat(Provenance),
+            opt("starts", Ty::Text).typed(DateTime).chat(Argument),
+            opt("title", Ty::Text).chat(Argument),
+            opt("kind", Ty::Text).chat(Argument),
+            opt("people", Ty::List).typed(RefList(50)).chat(Argument),
         ],
     )
     .say("edit", &["workout"]),
@@ -2660,16 +2746,18 @@ pub const ACTIONS: &[ActionDecl] = &[
         "add",
         "measurement.add",
         &[
-            opt("at", Ty::Text),
-            opt("context", Ty::Text),
-            opt("day", Ty::Text),
+            opt("at", Ty::Text).typed(DateTime).chat(Argument),
+            opt("context", Ty::Text).chat(AppOnly),
+            opt("day", Ty::Text).typed(Date).chat(Argument),
             mint("id"),
-            req("metric", Ty::Text),
-            opt("offset_min", Ty::Int),
-            opt("person_id", Ty::Text),
-            opt("sleep_on", Ty::NullableText),
-            req("value", Ty::Num),
-            opt("value2", Ty::Num),
+            req("metric", Ty::Text)
+                .typed(Enum(&lookups::CHAT_HEALTH_METRICS))
+                .chat(Argument),
+            opt("offset_min", Ty::Int).chat(Provenance),
+            opt("person_id", Ty::Text).chat(AppOnly),
+            opt("sleep_on", Ty::NullableText).chat(AppOnly),
+            req("value", Ty::Num).chat(Argument),
+            opt("value2", Ty::Num).chat(AppOnly),
         ],
     )
     .here(&[Scope::Day])
@@ -2698,9 +2786,11 @@ pub const ACTIONS: &[ActionDecl] = &[
         "clear",
         "measurement.clear",
         &[
-            req("day", Ty::Text),
-            req("metric", Ty::Text),
-            opt("person_id", Ty::Text),
+            req("day", Ty::Text).typed(Date).chat(Defaulted),
+            req("metric", Ty::Text)
+                .typed(Enum(&lookups::DAILY_HEALTH_METRICS))
+                .chat(Argument),
+            opt("person_id", Ty::Text).chat(AppOnly),
         ],
     )
     .pair("measurement.add")
