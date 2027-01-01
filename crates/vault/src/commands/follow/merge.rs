@@ -1584,6 +1584,14 @@ fn merge_record(
         if let Some(value) =
             scalar_update(now.get(name.as_str()), stated.get(name.as_str()), new, same)
         {
+            if map.kind == crate::model::Kind::Txn
+                && name == "amount_minor"
+                && let Some(amount) = value.as_i64()
+                && crate::commands::txn::transfer_change(connection, &entity_id, amount, false)?
+                    .is_some()
+            {
+                continue;
+            }
             writes.push((name.as_str(), value));
         }
     }

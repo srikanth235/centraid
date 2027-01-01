@@ -418,10 +418,27 @@ pub(crate) fn rescale_sentence(
     if let Some(sentence) = super::money_repeat::currency_check(connection, id, currency, scaled)? {
         return Ok(Some(sentence));
     }
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let (up, factor) = scaled.unwrap_or((true, 1));
+    let unequal: bool = connection.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM txn t
+              JOIN transfer tr ON tr.outflow_id = t.id OR tr.inflow_id = t.id
+              JOIN txn peer ON peer.id = CASE WHEN tr.outflow_id = t.id THEN tr.inflow_id ELSE tr.outflow_id END
+              JOIN account a ON a.id = peer.account_id
+             WHERE t.account_id = ?1 AND a.currency = ?2
+               AND t.amount_minor * ?3 <> -peer.amount_minor * ?4)",
+        rusqlite::params![id_bytes, currency, if up { factor } else { 1 }, if up { 1 } else { factor }],
+        |row| row.get(0),
+    )?;
+    if unequal {
+        return Ok(Some(format!(
+            "A transfer would have different amounts in {currency}. Unlink it before changing currency."
+        )));
+    }
     let Some((up, factor)) = scaled else {
         return Ok(None);
     };
-    let id_bytes = crate::id::parse_id_bytes(id)?;
     for (table, column, filter) in FIGURES {
         if up {
             let widest: Option<i64> = connection.query_row(

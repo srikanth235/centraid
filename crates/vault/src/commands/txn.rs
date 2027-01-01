@@ -48,6 +48,7 @@ pub const MATCH_DAYS: i64 = 3;
 struct Line {
     edit_version: i64,
     account_id: String,
+    currency: String,
     amount_minor: i64,
     entered: String,
     parts: i64,
@@ -69,14 +70,15 @@ fn line(connection: &Connection, id: &str) -> Result<Option<Line>> {
                     (EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id = t.id)
                      OR EXISTS (SELECT 1 FROM transfer tr WHERE tr.inflow_id = t.id)),
                     t.original_amount_minor, t.original_currency,
-                    t.check_number, t.value_date, e.edit_version
-               FROM txn t JOIN entity e ON e.id = t.id
+                    t.check_number, t.value_date, e.edit_version, a.currency
+               FROM txn t JOIN entity e ON e.id = t.id JOIN account a ON a.id = t.account_id
               WHERE t.id = ?1 AND e.deleted_at IS NULL",
             [id_bytes],
             |row| {
                 Ok(Line {
                     edit_version: row.get(9)?,
                     account_id: crate::id::get_id(row, 0)?,
+                    currency: row.get(10)?,
                     amount_minor: row.get(1)?,
                     entered: row.get(2)?,
                     parts: row.get(3)?,
@@ -488,18 +490,17 @@ struct EditInput {
 
 impl EditInput {
     fn figures(&self, connection: &Connection, held: &Line) -> Result<Figures> {
-        let previous = money::account_currency(connection, &held.account_id)?;
         let currency = match &self.account_id {
             Some(account) if account != &held.account_id => {
                 money::account_currency(connection, account)?
             }
-            _ => previous.clone(),
+            _ => held.currency.clone(),
         };
         let flow = self.flow.unwrap_or_else(|| Flow::of(held.amount_minor));
         let amount = match &self.amount {
             Some(raw) => flow.amount(raw, &currency)?,
-            None if self.flow.is_some() || currency != previous => {
-                flow.restate(held.amount_minor, &previous, &currency)?
+            None if self.flow.is_some() || currency != held.currency => {
+                flow.restate(held.amount_minor, &held.currency, &currency)?
             }
             None => held.amount_minor,
         };
@@ -559,16 +560,15 @@ pub(super) fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             return Ok(Some("That account is no longer here.".to_owned()));
         }
         if account != held.account_id && held.in_transfer {
-            return Ok(Some(
-                "A line in a transfer stays in its account: unlink the transfer first.".to_owned(),
-            ));
+            return Ok(Some(TRANSFER_ACCOUNT.into()));
         }
     }
     let figures = input.figures(connection, &held)?;
-    if held.in_transfer && (figures.amount < 0) != (held.amount_minor < 0) {
-        return Ok(Some(
-            "A line in a transfer keeps its direction: unlink the transfer first.".to_owned(),
-        ));
+    if held.in_transfer
+        && figures.amount != held.amount_minor
+        && let Some(sentence) = transfer_change(connection, &input.id, figures.amount, false)?
+    {
+        return Ok(Some(sentence));
     }
     let amount = figures.amount;
     match &figures.splits {
@@ -901,6 +901,49 @@ fn pre_line(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     ))
 }
 
+const TRANSFER_ACCOUNT: &str =
+    "A line in a transfer stays in its account: unlink the transfer first.";
+
+pub(super) fn transfer_change(
+    connection: &Connection,
+    id: &str,
+    amount: i64,
+    moving: bool,
+) -> Result<Option<String>> {
+    let pair: Option<(i64, bool)> = connection.prepare_cached(
+        "SELECT peer.amount_minor, a.currency = b.currency FROM transfer tr
+           JOIN txn t ON t.id = ?1
+           JOIN txn peer ON peer.id = CASE WHEN tr.outflow_id = ?1 THEN tr.inflow_id ELSE tr.outflow_id END
+           JOIN account a ON a.id = t.account_id
+           JOIN account b ON b.id = peer.account_id
+          WHERE tr.outflow_id = ?1 OR tr.inflow_id = ?1",
+    )?.query_row([crate::id::parse_id_bytes(id)?], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
+    let Some((other, same_currency)) = pair else {
+        return Ok(None);
+    };
+    if moving {
+        return Ok(Some(TRANSFER_ACCOUNT.into()));
+    }
+    if amount.signum() == other.signum() {
+        return Ok(Some(
+            "A line in a transfer keeps its direction: unlink the transfer first.".to_owned(),
+        ));
+    }
+    Ok(transfer_amounts(amount, other, same_currency))
+}
+
+const POSITIVE_TRANSFER: &str = "Enter a positive amount for each side.";
+
+fn transfer_amounts(left: i64, right: i64, same_currency: bool) -> Option<String> {
+    if left == 0 || right == 0 {
+        return Some(POSITIVE_TRANSFER.into());
+    }
+    unless(
+        !same_currency || left.unsigned_abs() == right.unsigned_abs(),
+        "A transfer in one currency needs equal amounts. Record any fee as a separate expense.",
+    )
+}
+
 fn pre_transfer(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let connection = ctx.connection();
     let (a, b) = (ctx.required_str("id")?, ctx.required_str("other_id")?);
@@ -919,7 +962,7 @@ fn pre_transfer(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             "A transfer moves money between two accounts.".to_owned(),
         ));
     }
-    if (first.amount_minor < 0) == (second.amount_minor < 0) {
+    if first.amount_minor != 0 && first.amount_minor.signum() == second.amount_minor.signum() {
         return Ok(Some(
             "One side of a transfer is money out and the other money in.".to_owned(),
         ));
@@ -929,9 +972,15 @@ fn pre_transfer(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let peer_b = transfer_peer(connection, b)?;
     let elsewhere =
         peer_a.as_deref().is_some_and(|p| p != b) || peer_b.as_deref().is_some_and(|p| p != a);
-    Ok(unless(
-        !elsewhere,
-        "One of those is already part of another transfer.",
+    if elsewhere {
+        return Ok(Some(
+            "One of those is already part of another transfer.".into(),
+        ));
+    }
+    Ok(transfer_amounts(
+        first.amount_minor,
+        second.amount_minor,
+        first.currency == second.currency,
     ))
 }
 
@@ -992,16 +1041,14 @@ fn pre_move(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         .as_deref()
         .map(|v| money::parse(v, &to))
         .transpose()?;
-    if amount == 0 || to_amount == Some(0) {
-        return Ok(Some("Enter a positive amount for each side.".into()));
+    if from != to && to_amount.is_none() && amount != 0 {
+        return Ok(Some("Enter what arrives in the other currency.".into()));
     }
-    Ok(match (from == to, to_amount) {
-        (false, None) => Some("Enter what arrives in the other currency.".into()),
-        (true, Some(other)) if other != amount => {
-            Some("A transfer in one currency needs equal amounts.".into())
-        }
-        _ => None,
-    })
+    Ok(transfer_amounts(
+        amount,
+        to_amount.unwrap_or(amount),
+        from == to,
+    ))
 }
 
 fn transfer(ctx: &CommandCtx<'_, '_>) -> Result<Json> {

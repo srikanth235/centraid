@@ -113,6 +113,12 @@ fn pre_restore_pair(
     if fixed && is_statement_line(connection, id)? {
         return Ok(Some(STATEMENT_LINE_SAYS.to_owned()));
     }
+    if let Some(amount) = wanted["txn"]["amount_minor"].as_i64() {
+        let moving = wanted["txn"]["account_id"] != now["txn"]["account_id"];
+        if let Some(sentence) = super::txn::transfer_change(connection, id, amount, moving)? {
+            return Ok(Some(sentence));
+        }
+    }
     if let (Some(payer), Some(currency)) = (
         wanted
             .pointer("/account/loan_paying_id")

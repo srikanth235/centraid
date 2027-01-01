@@ -3,7 +3,7 @@ use serde_json::json;
 use centraid_domain::apps::money as reads;
 use centraid_domain::read::Args;
 
-use super::room_support::{command, first, open, phone, reader, status_of, tap, text};
+use super::room_support::{change_text, command, first, open, phone, reader, status_of, tap, text};
 
 fn seeded_transaction(handle: &centraid_core::Handle) -> String {
     let account = command(
@@ -33,6 +33,45 @@ fn lines_under<'a>(rendered: &'a str, header: &str) -> Vec<&'a str> {
         .skip(1)
         .take_while(|line| line.starts_with("    "))
         .collect()
+}
+
+#[test]
+fn a_cleared_memo_stays_empty_after_reopening_and_undo_recovers_the_previous_memo() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-clear-memo");
+    let id = seeded_transaction(&handle);
+    let memo = || {
+        reader(&handle)
+            .run(&reads::TXN_BY_ID, &Args::new().text("id", &id))
+            .expect("payment")
+            .rows
+            .remove(0)
+            .memo
+    };
+    let detail = || open(&handle, &format!("money/txn/{id}"), false);
+    let edit = |key: &str, value: &str| {
+        let form = first(tap(&handle, detail().instance, "key/edit"));
+        change_text(&handle, form.instance, key, value);
+        first(tap(&handle, form.instance, "form/save"))
+    };
+    command(
+        &handle,
+        "txn.edit",
+        json!({"id":id,"memo":" Original "}),
+        "memo",
+    );
+    edit("field/title", "Corner shop");
+    assert_eq!(memo().as_deref(), Some(" Original "));
+    edit("field/memo", "Replacement");
+    assert_eq!(memo().as_deref(), Some("Replacement"));
+    let cleared = edit("field/memo", "");
+    assert_eq!(memo(), None);
+    let undo = &status_of(&cleared).expect("undo").action_selector_id;
+    tap(&handle, cleared.instance, undo);
+    assert_eq!(memo().as_deref(), Some("Replacement"));
+    edit("field/memo", "   ");
+    assert_eq!(memo(), None);
+    assert!(!text(&detail()).contains("Replacement"));
 }
 
 #[test]

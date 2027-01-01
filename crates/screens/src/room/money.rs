@@ -3770,6 +3770,7 @@ struct TxnForm {
     category_id: String,
     category_chosen: bool,
     held_category: String,
+    held_memo: String,
     part_memo: String,
     picking: Option<TxnPick>,
     more: bool,
@@ -3868,6 +3869,7 @@ impl TxnForm {
             category_id: String::new(),
             category_chosen: false,
             held_category: String::new(),
+            held_memo: String::new(),
             part_memo: String::new(),
             picking: None,
             more: false,
@@ -4123,8 +4125,8 @@ impl RoomScreen for TxnForm {
                 self.status = txn.status;
                 self.fields.set_str("title", &txn.title);
                 self.fields.set_str("date", &txn.posted_on);
-                self.fields
-                    .set_str("memo", txn.memo.as_deref().unwrap_or_default());
+                self.held_memo = txn.memo.unwrap_or_default();
+                self.fields.set_str("memo", &self.held_memo);
                 self.fields.set_str(
                     "check_number",
                     txn.check_number.as_deref().unwrap_or_default(),
@@ -4861,8 +4863,11 @@ impl TxnForm {
                     obj.remove("flow");
                 }
                 obj.insert("mentions".to_owned(), self.fields.pins("memo"));
-                if !memo.is_empty() {
-                    obj.insert("memo".to_owned(), json!(memo));
+                if self.fields.get_or("memo", "").value() != self.held_memo {
+                    obj.insert(
+                        "memo".to_owned(),
+                        json!((!memo.is_empty()).then_some(&memo)),
+                    );
                 }
                 obj.insert(
                     "check_number".to_owned(),

@@ -35,6 +35,7 @@ A personal ledger keeps the statement as evidence. Use monthly activity, plans a
 
 - Ask about ambiguous dates and likely matches. Reimport preserves corrections, identity and trash. Trashed lines leave totals and search. Derive recurring charges. Preserve bank wording alongside payee rules. File receipts with the transaction.
 - Splits must balance. Exclude transfers from spending and keep direction and account until unlinked. Keep written figures on currency correction and refuse fractional loss. Show currency, valuation source and rate. Missing rates mean unavailable.
+- A transfer has a positive amount on each side. When the currencies match, linking and editing require equal amounts. Record a bank fee as a separate expense so it stays in spending. Different currencies have independent amounts (owner, 2027-01-01, #1301).
 - Resolve **every** overlapping budget month before a category merge, even identical budgets. Keep currency and scope visible. Let the member keep either budget intact or combine and resolve any carry-forward difference (#1214, 2026-11-28).
 - Deleting a category is permanent and asks once. The question counts the payments that move to “No category” and names what goes with it: its budgets, its rules and the other parts of a split. No payment is lost (#1301, 2026-12-23, replacing 2026-11-29).
 - A rule is made only when the member asks. After a category is chosen, one message offers the same for every payment from that payee, and one Undo takes all of it back (#1301, 2026-12-23).

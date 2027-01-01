@@ -1899,6 +1899,92 @@ fn statements_confirm_the_two_sides_in_either_order_without_breaking_the_transfe
 }
 
 #[test]
+fn a_transfer_never_hides_a_fee_or_accepts_a_zero_side() {
+    let w = world("transfer-magnitudes");
+    let a = account(&w, "Everyday");
+    let b = account(&w, "Savings");
+    let day = "2026-03-05";
+    let out = hand(&w, &a, day, -2000, "Sent");
+    let into = hand(&w, &b, day, 3000, "Received");
+    let zero_a = hand(&w, &a, day, 0, "Zero A");
+    let zero_b = hand(&w, &b, day, 0, "Zero B");
+    for (left, right) in [(&out, &zero_b), (&zero_a, &into), (&zero_a, &zero_b)] {
+        assert!(
+            w.refused("txn.link_transfer", json!({"id":left,"other_id":right}))
+                .contains("positive")
+        );
+    }
+    for (left, right) in [(&out, &into), (&into, &out)] {
+        let why = w.refused("txn.link_transfer", json!({"id":left,"other_id":right}));
+        assert!(
+            why.contains("equal amounts") && why.contains("separate expense"),
+            "{why}"
+        );
+    }
+    assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM transfer", &[]), 0);
+    w.ok("txn.edit", json!({"id":into,"amount":"20"}));
+    let previous = w.one::<i64>("SELECT MAX(seq) FROM revision WHERE entity_id=?1", &[&into]);
+    w.ok("txn.link_transfer", json!({"id":into,"other_id":out}));
+    assert!(
+        w.refused("history.restore_version", json!({"id":into,"seq":previous}))
+            .contains("equal amounts")
+    );
+    for (id, expected) in [(&into, 2000), (&out, -2000)] {
+        for (amount, why) in [
+            ("0", "positive"),
+            ("30", "equal amounts"),
+            ("19.99", "equal amounts"),
+        ] {
+            assert!(
+                w.refused("txn.edit", json!({"id":id,"amount":amount}))
+                    .contains(why)
+            );
+            assert_eq!(
+                w.one::<i64>("SELECT amount_minor FROM txn WHERE id=?1", &[id]),
+                expected
+            );
+        }
+    }
+    w.ok("entity.trash", json!({"id":into}));
+    assert!(
+        w.refused("txn.edit", json!({"id":out,"amount":"21"}))
+            .contains("equal amounts")
+    );
+    w.ok("entity.restore", json!({"id":into}));
+    w.ok("txn.edit", json!({"id":out,"memo":"From savings"}));
+    hand(&w, &a, day, -125, "Bank fee");
+    let spending = read(&w, |c| money::spending_in_month(c, "2026-03"));
+    assert_eq!(
+        spending.iter().map(|line| line.amount_minor).sum::<i64>(),
+        -125
+    );
+    w.ok("txn.unlink_transfer", json!({"id":out}));
+    w.ok("txn.edit", json!({"id":into,"amount":"30"}));
+}
+
+#[test]
+fn correcting_an_account_currency_keeps_matching_transfer_values_even_across_scales() {
+    let w = world("transfer-currency-correction");
+    let a = account(&w, "Everyday");
+    for currency in ["EUR", "JPY"] {
+        let other = account_in(&w, currency, "checking", currency);
+        let out = hand(&w, &a, "2026-03-05", -2000, "Sent");
+        let into = hand(&w, &other, "2026-03-05", 1500, "Received");
+        w.ok("txn.link_transfer", json!({"id":out,"other_id":into}));
+        for (id, code) in [(&a, currency), (&other, "USD")] {
+            let why = w.refused("account.edit", json!({"id":id,"currency":code}));
+            assert!(why.contains("different amounts"), "{why}");
+        }
+        w.ok("txn.edit", json!({"id":into,"amount":"20"}));
+        w.ok("account.edit", json!({"id":other,"currency":"USD"}));
+        assert_eq!(
+            w.one::<i64>("SELECT amount_minor FROM txn WHERE id=?1", &[&into]),
+            2000
+        );
+    }
+}
+
+#[test]
 fn a_transfer_pairs_two_lines_of_two_accounts_in_one_currency_or_two_and_goes_with_either_line() {
     let w = world("transfers");
     let usd = account_in(&w, "Everyday", "checking", "USD");
@@ -3665,6 +3751,44 @@ fn decimal_commands_take_the_banks_amount_and_flow_as_independent_changes() {
     w.ok("follow.take_stated", json!({"entity":id,"field":"flow"}));
     assert_eq!(amount(), -4250);
     assert!(read().is_empty());
+}
+
+#[test]
+fn a_new_bank_amount_survives_as_evidence_without_unbalancing_a_linked_transfer() {
+    let w = world("bank-transfer-amount");
+    let from = account(&w, "Everyday");
+    let to = account(&w, "Savings");
+    import(&w, &from, &[GROCER]);
+    let sent = stated(&w, GROCER.0);
+    let received = hand(&w, &to, GROCER.1, -GROCER.2, "Received");
+    w.ok("txn.link_transfer", json!({"id":sent,"other_id":received}));
+    let changed = [(GROCER.0, "2026-03-03", -4500, GROCER.3)];
+    for _ in 0..2 {
+        import(&w, &from, &changed);
+        assert_eq!(
+            w.one::<i64>("SELECT amount_minor FROM txn WHERE id=?1", &[&sent]),
+            GROCER.2
+        );
+        assert_eq!(
+            w.one::<String>("SELECT posted_on FROM txn WHERE id=?1", &[&sent]),
+            "2026-03-03"
+        );
+        let different = read(&w, |c| follow::differences(c, &sent));
+        assert_eq!(different.len(), 1);
+        assert_eq!(different[0].field, "amount");
+        assert_eq!(different[0].stated, "45.00");
+    }
+    let take = json!({"entity":sent,"field":"amount"});
+    assert!(
+        w.refused("follow.take_stated", take.clone())
+            .contains("equal amounts")
+    );
+    w.ok("txn.unlink_transfer", json!({"id":sent}));
+    w.ok("follow.take_stated", take);
+    assert_eq!(
+        w.one::<i64>("SELECT amount_minor FROM txn WHERE id=?1", &[&sent]),
+        -4500
+    );
 }
 
 #[test]
