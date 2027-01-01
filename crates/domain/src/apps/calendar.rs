@@ -582,7 +582,7 @@ pub const BY_ID: Read<EventDetail> = read(
                 event.starts AS starts, event.ends AS ends, event.timing AS timing, \
                 event.zone AS zone, event.rule AS rule, event.status AS status, \
                 event.busy AS busy, event.availability, \
-                (SELECT p.id FROM entity p WHERE p.id = event.place_id AND p.deleted_at IS NULL) AS place_id, \
+                (SELECT id FROM entity WHERE id = event.place_id AND deleted_at IS NULL) AS place_id, \
                 event.location AS location, event.lat AS lat, \
                 event.lon AS lon, event.url AS url, event.conference_url AS conference_url, \
                 event.travel_min AS travel_min, \
