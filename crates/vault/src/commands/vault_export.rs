@@ -195,12 +195,39 @@ impl VaultExportSnapshot {
         if !journal.is_empty() {
             entries.push(("Health/Entries.jsonl".to_owned(), journal));
         }
-        let (daily, _) = measurements(connection, None)?;
-        entries.push(("Health/Daily totals.csv".to_owned(), daily.into_bytes()));
         let (moves, _, _) = workouts(connection, None)?;
         entries.push(("Health/Workouts.csv".to_owned(), moves.into_bytes()));
-        let (spot, _) = readings(connection, None)?;
-        entries.push(("Health/Readings.csv".to_owned(), spot.into_bytes()));
+        let mut people = connection.prepare_cached(
+            "SELECT p.id, e.title, p.id = v.self_id
+               FROM vault v JOIN person p JOIN entity e ON e.id = p.id
+              WHERE v.id = 1 AND e.deleted_at IS NULL
+                AND (p.id = v.self_id
+                  OR EXISTS (SELECT 1 FROM measurement m WHERE m.person_id = p.id)
+                  OR EXISTS (SELECT 1 FROM reading r WHERE r.person_id = p.id))
+              ORDER BY p.id",
+        )?;
+        let mut people = people.query([])?;
+        while let Some(person) = people.next()? {
+            let id: [u8; 16] = person.get(0)?;
+            let owner: bool = person.get(2)?;
+            let folder = if owner {
+                "Health".to_owned()
+            } else {
+                let title = super::note_portable::file_stem(&person.get::<_, String>(1)?);
+                format!(
+                    "Health/People/{title} ({})",
+                    crate::id::format_id_bytes(&id)?
+                )
+            };
+            for (name, (csv, count)) in [
+                ("Daily totals", measurements(connection, id, None)?),
+                ("Readings", readings(connection, id, None)?),
+            ] {
+                if owner || count > 0 {
+                    entries.push((format!("{folder}/{name}.csv"), csv.into_bytes()));
+                }
+            }
+        }
 
         let folders = vault_folders(connection)?;
         let documents = live_documents(connection)?;
@@ -849,7 +876,7 @@ People: everyone's card, including yours, in people.vcf.
 Calendar: your events as one calendar file (calendar.ics).
 Reminders: your reminders as one calendar file (reminders.ics).
 Money: your transactions as a spreadsheet (transactions.csv) and your full ledger (accounts, categories, budgets, rules, checkpoints, splits and transfers) as ledger.json.
-Health includes daily totals, workouts and readings in spreadsheets and any detailed entries in Entries.jsonl.
+Health includes your daily totals, workouts and readings in spreadsheets and any detailed entries in Entries.jsonl. Other people’s daily totals and readings have separate folders under Health/People.
 Docs: your original files in the folders you made. Files added inside other items are grouped by item under Attachments.
 Photos: your photos, videos, Live Photo motion clips and RAW companions, as the original files, by the year and time they were taken.
 

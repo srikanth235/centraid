@@ -17,4 +17,6 @@ Accept shares into a local inbox. Only the app files them through normal import 
 
 Export produces portable files and asks for the owner check. Without a passcode warn and proceed, except [Locker](locker.md), which refuses. Stream large exports. Export everything must be lossless across the non-Locker apps, including originals, paired media, relationships and financial detail. It must never read Locker.
 
+Health exports the owner's daily totals and readings. Export everything keeps other people's figures in separate folders, including when two people share a name. Combining unnamed figures could make someone else's reading look like the owner's (owner, 2027-01-01, #1301).
+
 Sharing one visible, unsealed item hands a copy to the OS without another owner check (2026-11-26). Use original files for Docs and Photos. Locker has no Share. Importing needs no owner check. Neither path grants continuing access.

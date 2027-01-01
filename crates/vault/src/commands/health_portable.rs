@@ -123,88 +123,73 @@ fn optional<T>(value: Option<T>, spell: impl Fn(T) -> String) -> String {
     value.map(spell).unwrap_or_default()
 }
 
-pub(crate) fn measurements(connection: &Connection, only: Option<&str>) -> Result<(String, i64)> {
-    // One person at a time, by the table's primary key (person, day, metric): a read of every
-    // measurement in one statement is a scan of the biggest table a vault holds.
-    let people = connection
-        .prepare_cached(
-            "SELECT id FROM entity WHERE kind = 'person' AND deleted_at IS NULL ORDER BY id",
-        )?
-        .query_map([], |row| crate::id::get_id(row, 0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+pub(crate) fn measurements(
+    connection: &Connection,
+    person: [u8; 16],
+    only: Option<&str>,
+) -> Result<(String, i64)> {
     let mut statement = connection.prepare_cached(
         "SELECT m.day, m.metric, m.value, h.unit FROM measurement m
            JOIN health_metric h ON h.code = m.metric
-          WHERE m.person_id = ?1 AND (?2 IS NULL OR m.metric = ?2)",
+          WHERE m.person_id = ?1 AND (?2 IS NULL OR m.metric = ?2)
+          ORDER BY m.day, m.metric",
     )?;
-    let mut rows = Vec::new();
-    for person in &people {
-        for found in statement.query_map(
-            rusqlite::params![crate::id::parse_id_bytes(person)?, only],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, f64>(2)?,
-                    row.get::<_, String>(3)?,
-                ))
-            },
-        )? {
-            rows.push((person.as_str(), found?));
-        }
-    }
-    // The file reads by day, then metric, then person.
-    rows.sort_by(|a, b| (&a.1.0, &a.1.1, a.0).cmp(&(&b.1.0, &b.1.1, b.0)));
-    let rows: Vec<(String, String, f64, String)> =
-        rows.into_iter().map(|(_, found)| found).collect();
     let mut text = text_row(&MEASUREMENT_HEADER);
-    for (day, key, value, unit) in &rows {
+    let mut rows = statement.query(rusqlite::params![person, only])?;
+    let mut count = 0;
+    while let Some(found) = rows.next()? {
+        let day: String = found.get(0)?;
+        let key: String = found.get(1)?;
+        let value: f64 = found.get(2)?;
+        let unit: String = found.get(3)?;
+        count += 1;
         text.push_str(&row(&[
-            words(day),
-            words(&metric_name(key)),
-            csv::number(&number(*value)),
-            words(unit),
+            words(&day),
+            words(&metric_name(&key)),
+            csv::number(&number(value)),
+            words(&unit),
         ]));
     }
-    Ok((text, i64::try_from(rows.len()).unwrap_or(i64::MAX)))
+    Ok((text, count))
 }
 
 /// The live readings, oldest first (every metric, or one).
-pub(crate) fn readings(connection: &Connection, only: Option<&str>) -> Result<(String, i64)> {
+pub(crate) fn readings(
+    connection: &Connection,
+    person: [u8; 16],
+    only: Option<&str>,
+) -> Result<(String, i64)> {
     let mut statement = connection.prepare_cached(
         "SELECT r.at, r.offset_min, r.metric, r.value, r.value2, h.unit, r.context
            FROM reading r
            JOIN entity e ON e.id = r.id
            JOIN health_metric h ON h.code = r.metric
-          WHERE e.deleted_at IS NULL AND (?1 IS NULL OR r.metric = ?1)
+          WHERE r.person_id = ?1 AND e.deleted_at IS NULL AND (?2 IS NULL OR r.metric = ?2)
           ORDER BY r.at, r.id",
     )?;
-    let rows = statement
-        .query_map([only], |row| {
-            Ok((
-                crate::clock::format_iso_ms(row.get::<_, i64>(0)?),
-                row.get::<_, Option<i64>>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, f64>(3)?,
-                row.get::<_, Option<f64>>(4)?,
-                row.get::<_, String>(5)?,
-                row.get::<_, Option<String>>(6)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
     let zone = member_zone(connection);
     let mut text = text_row(&READING_HEADER);
-    for (at, offset_min, metric, value, second, unit, context) in &rows {
+    let mut rows = statement.query(rusqlite::params![person, only])?;
+    let mut count = 0;
+    while let Some(found) = rows.next()? {
+        let at = crate::clock::format_iso_ms(found.get(0)?);
+        let offset_min = found.get(1)?;
+        let metric: String = found.get(2)?;
+        let value = found.get(3)?;
+        let second = found.get(4)?;
+        let unit: String = found.get(5)?;
+        let context: Option<String> = found.get(6)?;
+        count += 1;
         text.push_str(&row(&[
-            words(&local_time_with_offset(zone.as_ref(), at, *offset_min)),
-            words(&metric_name(metric)),
-            csv::number(&number(*value)),
-            csv::number(&optional(*second, number)),
-            words(unit),
+            words(&local_time_with_offset(zone.as_ref(), &at, offset_min)),
+            words(&metric_name(&metric)),
+            csv::number(&number(value)),
+            csv::number(&optional(second, number)),
+            words(&unit),
             words(context.as_deref().unwrap_or_default()),
         ]));
     }
-    Ok((text, i64::try_from(rows.len()).unwrap_or(i64::MAX)))
+    Ok((text, count))
 }
 
 /// A workouts file: its text, how many workouts it holds and the title and day of the first (a
@@ -332,6 +317,11 @@ fn pre_export(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 /// one `id`) as a spreadsheet file. Writes nothing.
 fn export_csv(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let connection = ctx.connection();
+    let person = || {
+        connection.query_row("SELECT self_id FROM vault WHERE id = 1", [], |row| {
+            row.get::<_, [u8; 16]>(0)
+        })
+    };
     let what = ctx.required_str("what")?;
     let (name, text, count) = if what == WORKOUTS {
         let one = ctx.optional_str("id");
@@ -343,7 +333,7 @@ fn export_csv(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         (name, text, count)
     } else if what == READINGS {
         let only = ctx.optional_str("metric");
-        let (text, count) = readings(connection, only)?;
+        let (text, count) = readings(connection, person()?, only)?;
         let name = only.map_or_else(
             || "Readings".to_owned(),
             |key| format!("{} readings", metric_name(key)),
@@ -351,7 +341,7 @@ fn export_csv(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         (name, text, count)
     } else {
         let only = ctx.optional_str("metric");
-        let (text, count) = measurements(connection, only)?;
+        let (text, count) = measurements(connection, person()?, only)?;
         let name = only.map_or_else(
             || "Daily totals".to_owned(),
             |key| format!("{} by day", metric_name(key)),

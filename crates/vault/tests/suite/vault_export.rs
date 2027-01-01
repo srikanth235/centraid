@@ -356,6 +356,76 @@ fn every_app_has_its_folder_the_text_is_each_apps_own_export_and_the_originals_a
 }
 
 #[test]
+fn health_csv_is_personal_and_the_archive_separates_each_person_even_with_equal_names() {
+    let w = World::new();
+    let record = |person: Option<&str>, steps: i64, weight: i64| {
+        for mut input in [
+            json!({"day":"2026-03-04","metric":"steps","value":steps}),
+            json!({"at":"2026-03-04T07:00:00Z","metric":"weight_kg","value":weight}),
+        ] {
+            if let Some(id) = person {
+                input["person_id"] = json!(id);
+            }
+            w.ok("measurement.add", input);
+        }
+    };
+    record(None, 1550, 60);
+    let first = w.id("person.add", json!({"title":"Sam"}));
+    let second = w.id("person.add", json!({"title":"Sam"}));
+    record(Some(&first), 777, 70);
+    record(Some(&second), 888, 80);
+    let daily = json!({"what":"measurements"});
+    let readings = json!({"what":"readings"});
+    let mine = || {
+        let totals = w.content("health.export_csv", daily.clone());
+        let weights = w.content("health.export_csv", readings.clone());
+        assert_eq!(
+            totals,
+            w.content(
+                "health.export_csv",
+                json!({"what":"measurements","metric":"steps"})
+            )
+        );
+        assert_eq!(
+            weights,
+            w.content(
+                "health.export_csv",
+                json!({"what":"readings","metric":"weight_kg"})
+            )
+        );
+        assert_eq!(
+            totals,
+            b"Date,Metric,Value,Unit\r\n2026-03-04,Steps,1550,count\r\n"
+        );
+        let text = std::str::from_utf8(&weights).expect("weight csv");
+        assert_eq!(text.lines().count(), 2);
+        assert!(text.contains(",60,,kg,"));
+        (totals, weights)
+    };
+    let (totals, weights) = mine();
+    let (_, files) = w.all();
+    assert_eq!(find(&files, "Health/Daily totals.csv"), totals);
+    assert_eq!(find(&files, "Health/Readings.csv"), weights);
+    for (id, steps, weight) in [(&first, 777, 70), (&second, 888, 80)] {
+        let dir = format!("Health/People/Sam ({id})");
+        for (file, needle) in [
+            ("Daily totals", format!(",{steps},count")),
+            ("Readings", format!(",{weight},,kg,")),
+        ] {
+            let text =
+                std::str::from_utf8(find(&files, &format!("{dir}/{file}.csv"))).expect("csv");
+            assert_eq!(text.lines().count(), 2);
+            assert!(text.contains(&needle), "{text}");
+        }
+    }
+    w.ok("entity.trash", json!({"id":first}));
+    let (_, live) = w.all();
+    assert!(!live.iter().any(|(name, _)| name.contains(&first)));
+    assert!(live.iter().any(|(name, _)| name.contains(&second)));
+    assert_eq!(mine(), (totals, weights));
+}
+
+#[test]
 fn nothing_of_lockers_is_anywhere_in_the_archive() {
     let (w, _, _) = seeded();
     let (out, _) = w.all();
