@@ -752,6 +752,13 @@ pub const KINDS: &[View] = &[
         date: Some(("month", ("budget", "month"))),
         fields: &[
             ViewField {
+                name: "currency",
+                kind: "text",
+                source: ("budget", "currency"),
+                unit: None,
+                values: &[],
+            },
+            ViewField {
                 name: "amount",
                 kind: "money",
                 source: ("budget", "amount_minor"),

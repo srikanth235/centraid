@@ -84,7 +84,7 @@ pub fn table_from_kind(kind: &View) -> TableDef {
         }
     };
 
-    if kind.id != "measurement" {
+    if !matches!(kind.id, "measurement" | "budget") {
         push_col("id".to_owned(), ColType::Id, None);
     }
 

@@ -75,6 +75,12 @@ fn predicates(kind: &ChatKind) -> Vec<(String, Predicate)> {
     if kind.id == "transaction" {
         out.push(("related category".into(), filter(kind, "related", "fuel")));
         out.push(("related titles".into(), filter(kind, "related", "pharmacy")));
+        let mut spent = filter(kind, "flow", "out");
+        out.push(("spent".into(), spent.clone()));
+        spent
+            .fields
+            .extend(filter(kind, "category_id", "category:food").fields);
+        out.push(("spent in a category".into(), spent));
     }
     if kind.id == "budget" {
         out.push(("category".into(), filter(kind, "category_id", "Food")));
@@ -223,7 +229,7 @@ fn statements(kind: &ChatKind, m: &Matched) -> Vec<(String, Compiled)> {
         },
         "budget" => Boundary {
             stamp: Stamp::Text("2026-11".into()),
-            key: format!("{}/2026-11", "03".repeat(16)).into_bytes(),
+            key: format!("{}/2026-11/USD", "03".repeat(16)).into_bytes(),
         },
         _ => Boundary {
             stamp: Stamp::Int(1),

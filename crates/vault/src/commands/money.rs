@@ -17,8 +17,8 @@
 //!   categories in `txn_split` (one place, E3). **The amount is signed: money out is negative.**
 //! - **A category** is a concept; a group is a category with no parent. Its position in the
 //!   hierarchy is its home (`entity.parent_id`).
-//! - **A budget** is a category's amount for a month in the vault's currency (it has no currency of
-//!   its own), and a checkpoint is a balance the bank stated that a derived balance is compared with.
+//! - **A budget** is a category's amount for a month and currency. A checkpoint is a balance the
+//!   bank stated that a derived balance is compared with.
 //!   Neither is part of a category's snapshot (B1): setting one writes no copy of the others.
 
 use std::collections::BTreeMap;
@@ -275,7 +275,7 @@ fn opening(ctx: &CommandCtx<'_, '_>) -> Result<Option<i64>> {
         None if ctx.command == "account.edit" => {
             account_currency(ctx.connection(), ctx.required_str("id")?)?
         }
-        None => resolve_budget_currency(ctx.connection(), None)?,
+        None => vault_currency(ctx.connection())?,
     };
     signed(raw, &currency).map(Some)
 }
@@ -314,7 +314,7 @@ fn add_account(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     };
     let currency = match input.currency.as_deref() {
         Some(currency) => currency.trim().to_uppercase(),
-        None => connection.query_row("SELECT currency FROM vault", [], |row| row.get(0))?,
+        None => vault_currency(connection)?,
     };
     connection.execute(
         "INSERT INTO account (id, type, currency, opening_minor, opening_on, on_budget)
@@ -934,15 +934,30 @@ pub fn budgets_of_month(connection: &Connection, month: &str) -> Result<Vec<Budg
 // Budgets and checkpoints
 // ---------------------------------------------------------------------------
 
-fn resolve_budget_currency(connection: &Connection, explicit: Option<&str>) -> Result<String> {
-    if let Some(code) = explicit {
-        return Ok(code.to_owned());
-    }
+fn vault_currency(connection: &Connection) -> Result<String> {
     Ok(
         connection.query_row("SELECT currency FROM vault WHERE id = 1", [], |row| {
             row.get(0)
         })?,
     )
+}
+
+const CHOOSE_BUDGET_CURRENCY: &str = "Which currency should I use for this budget?";
+
+fn budget_currency(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    if let Some(code) = ctx.optional_str("currency") {
+        return Ok(Some(code.to_owned()));
+    }
+    let category = crate::id::parse_id_bytes(ctx.required_str("category_id")?)?;
+    let mut statement = ctx.connection().prepare_cached(
+        "SELECT currency FROM budget WHERE category_id = ?1 AND month = ?2 LIMIT 2",
+    )?;
+    let mut rows = statement.query(rusqlite::params![category, ctx.required_str("month")?])?;
+    let Some(row) = rows.next()? else {
+        return vault_currency(ctx.connection()).map(Some);
+    };
+    let currency = row.get(0)?;
+    Ok(rows.next()?.is_none().then_some(currency))
 }
 
 fn pre_plan(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -958,7 +973,9 @@ fn pre_plan(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     {
         return Ok(Some(NOT_A_CURRENCY.to_owned()));
     }
-    let currency = resolve_budget_currency(connection, ctx.optional_str("currency"))?;
+    let Some(currency) = budget_currency(ctx)? else {
+        return Ok(Some(CHOOSE_BUDGET_CURRENCY.into()));
+    };
     if let Some(raw) = ctx.optional_str("amount") {
         parse(raw, &currency)?;
     }
@@ -978,7 +995,6 @@ fn pre_plan(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 struct SetPlanInput {
     month: String,
     category_id: String,
-    currency: Option<String>,
     #[serde(default, deserialize_with = "crate::commands::deserialize_patch")]
     amount: Option<Option<String>>,
     carry: Option<bool>,
@@ -988,7 +1004,10 @@ fn set_plan(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let input: SetPlanInput = ctx.parse_input()?;
     let (month, category) = (input.month.as_str(), input.category_id.as_str());
     let category_bytes = crate::id::parse_id_bytes(category)?;
-    let currency = resolve_budget_currency(ctx.connection(), input.currency.as_deref())?;
+    let currency = budget_currency(ctx)?.ok_or_else(|| crate::VaultError::InvalidInput {
+        name: "budget.set".into(),
+        detail: CHOOSE_BUDGET_CURRENCY.into(),
+    })?;
     // What the month held before, so the act is taken back by setting it again (or by removing
     // the budget when there was none): a budget is no part of a record, so the history keeps none.
     let before: Option<(i64, bool)> = ctx
@@ -1008,7 +1027,9 @@ fn set_plan(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         .unwrap_or_else(|| before.is_some_and(|(_, carry)| carry));
     let current = amount.map(|amount| (amount, carry));
     if current == before {
-        return Ok(json!({ "changed": false, "replaced": null, "budget_undo": null }));
+        return Ok(
+            json!({ "changed": false, "currency": currency, "replaced": null, "budget_undo": null }),
+        );
     }
     if let Some(amount) = amount {
         ctx.connection().execute(
@@ -1032,6 +1053,7 @@ fn set_plan(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     };
     Ok(json!({
         "changed": true,
+        "currency": currency,
         "replaced": replaced,
         "budget_undo": {
             "category_id": category,

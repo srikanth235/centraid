@@ -1947,6 +1947,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn budget_identity_is_category_month_and_currency_only() {
+        let schema = AssistSchema::compiled();
+        for invalid in [
+            dialect::select_cols("id", "budget"),
+            dialect::select_where("*", "budget", "id = ref('Groceries')"),
+            dialect::select_where("*", "budget", "id IS NOT NULL"),
+        ] {
+            let parsed = parse_statement(&invalid).unwrap();
+            assert!(validate_statement(&parsed, schema).is_err(), "{invalid}");
+        }
+        let read = dialect::select_where(
+            "category_id, month, currency, amount, spent, remaining",
+            "budget",
+            "currency = 'KWD'",
+        );
+        validate_statement(&parse_statement(&read).unwrap(), schema).unwrap();
+    }
+
+    #[test]
     fn only_complete_unambiguous_calculations_are_direct() {
         for input in [
             "16 + 9",

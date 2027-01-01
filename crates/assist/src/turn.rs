@@ -4534,7 +4534,9 @@ fn compile_table_select(
             header_parts.push("All time".to_owned());
         }
         if table.name == "budget"
-            && !filters.contains_key("month")
+            && !filters
+                .keys()
+                .any(|key| key == "month" || key.starts_with("month_"))
             && !user_asks_all_time(user_text)
         {
             filters.insert(
@@ -5224,13 +5226,13 @@ impl FilterContext<'_> {
                                 )
                                 .to_owned());
                             }
-                            let (val, label) = if table.name == "budget"
+                            let (val, label) = if hits.len() == 1 {
+                                (hits[0].entity_id.clone(), hits[0].title.clone())
+                            } else if table.name == "budget"
                                 && targets == ["category"]
                                 && let Some(cat) = canonical_budget_category_title(trimmed)
                             {
                                 (cat.clone(), cat)
-                            } else if hits.len() == 1 {
-                                (hits[0].entity_id.clone(), hits[0].title.clone())
                             } else {
                                 (trimmed.to_owned(), capitalised(trimmed))
                             };
@@ -6172,10 +6174,26 @@ fn lower_do_step(
         slots.insert(k.clone(), val);
     }
 
-    if matches!(
-        step.op.as_str(),
-        "transaction.add" | "transaction.edit" | "budget.set"
-    ) && let Some(SlotValue::Text(raw_amt)) = slots.get("amount")
+    if step.op == "budget.set"
+        && let Some(SlotValue::Text(amount)) = slots.get("amount")
+        && let Some(code) =
+            detect_explicit_currency(amount).or_else(|| detect_explicit_currency(user_text))
+    {
+        if let Some(SlotValue::Text(chosen)) = slots.get("currency")
+            && !chosen.eq_ignore_ascii_case(code)
+        {
+            return Err("Which currency should I use for this budget?".to_owned());
+        }
+        if detect_explicit_currency(amount).is_some() {
+            slots.insert(
+                "amount".to_owned(),
+                SlotValue::Text(clean_money_number(amount)),
+            );
+        }
+        slots.insert("currency".to_owned(), SlotValue::Text(code.to_owned()));
+    }
+    if matches!(step.op.as_str(), "transaction.add" | "transaction.edit")
+        && let Some(SlotValue::Text(raw_amt)) = slots.get("amount")
     {
         let explicit_code =
             detect_explicit_currency(raw_amt).or_else(|| detect_explicit_currency(user_text));
@@ -8217,79 +8235,65 @@ fn apply_structural_read_upgrades(
     if (query.kind == "transaction" && user_asks_budget_remaining(user_text))
         || query.kind == "budget"
     {
-        let upgraded_from_txn = query.kind != "budget";
-        let month = match query
-            .filters
-            .remove("month")
-            .or_else(|| query.filters.remove("posted_on"))
-        {
-            Some(SlotValue::Text(p)) if p.len() >= 7 => p[..7].to_owned(),
-            _ => now.date().strftime("%Y-%m").to_string(),
-        };
-        let cat_term = query
-            .filters
-            .remove("category_id")
-            .or_else(|| query.filters.remove("query"))
-            .and_then(|v| match v {
-                SlotValue::Text(s) => Some(s),
-                _ => None,
-            });
-        let category = ground_matches
-            .iter()
-            .find(|m| m.kind == "category" && !m.overlap_words.is_empty())
-            .map(|m| m.title.clone())
-            .or_else(|| {
-                cat_term.and_then(|t| {
-                    let trimmed = t.trim();
-                    if trimmed.is_empty() {
-                        return None;
-                    }
-                    match centraid_domain::chat_related::related_to(trimmed) {
-                        Some(rel) => match rel.covers {
-                            centraid_domain::chat_related::Covers::Category(slug) => match slug {
-                                "category:food.dining" => Some("Eating out".to_owned()),
-                                "category:food.groceries" => Some("Groceries".to_owned()),
-                                "category:transport.fuel" => Some("Fuel".to_owned()),
-                                "category:transport.transit" => Some("Transport".to_owned()),
-                                "category:utilities.bills" => Some("Utilities".to_owned()),
-                                "category:utilities.phone" => Some("Phone & internet".to_owned()),
-                                "category:shopping.general" => Some("Shopping".to_owned()),
-                                "category:income.pay" => Some("Salary".to_owned()),
-                                "category:health.care" | "category:health" => {
-                                    Some("Health".to_owned())
-                                }
-                                "category:fun.subscriptions" => Some("Subscriptions".to_owned()),
-                                "category:fun.entertainment" | "category:fun" => {
-                                    Some("Entertainment".to_owned())
-                                }
-                                _ => Some(trimmed.to_owned()),
-                            },
-                            _ => Some(trimmed.to_owned()),
-                        },
-                        None => Some(trimmed.to_owned()),
-                    }
-                })
-            });
-        if upgraded_from_txn {
+        if query.kind == "transaction" {
             query.kind = "budget".to_owned();
             query.aggregate = None;
             query.agg_field = None;
             query.group_by = None;
             query.limit = None;
             query.sort = None;
-            query.filters.clear();
+            query.filters = std::mem::take(&mut query.filters)
+                .into_iter()
+                .filter_map(|(key, value)| {
+                    if let Some(suffix) = key.strip_prefix("posted_on") {
+                        return Some((format!("month{suffix}"), value));
+                    }
+                    matches!(key.as_str(), "category_id" | "currency" | "query")
+                        .then_some((key, value))
+                })
+                .collect();
         }
-        query
+        if !query
             .filters
-            .insert("month".to_owned(), SlotValue::Text(month));
-        if let Some(cat) = category {
-            *header = format!("{cat} budget");
-            query
-                .filters
-                .insert("category_id".to_owned(), SlotValue::Text(cat));
-        } else {
-            *header = "Budgets".to_owned();
+            .keys()
+            .any(|name| name == "month" || name.starts_with("month_"))
+        {
+            let period = if user_asks_all_time(user_text) {
+                all_time_window()
+            } else {
+                SlotValue::Text(now.date().strftime("%Y-%m").to_string())
+            };
+            query.filters.insert("month".into(), period);
         }
+        let category = match query.filters.get("category_id") {
+            Some(SlotValue::Text(id)) => ground_matches
+                .iter()
+                .find(|m| m.kind == "category" && &m.entity_id == id)
+                .map(|m| m.title.clone())
+                .or_else(|| (!id.starts_with("category:") && id.len() != 36).then(|| id.clone())),
+            Some(_) => None,
+            None => {
+                let mut matches = ground_matches
+                    .iter()
+                    .filter(|m| m.kind == "category" && !m.overlap_words.is_empty());
+                if let (Some(hit), None) = (matches.next(), matches.next()) {
+                    query.filters.remove("query");
+                    query
+                        .filters
+                        .insert("category_id".into(), SlotValue::Text(hit.entity_id.clone()));
+                    Some(hit.title.clone())
+                } else if let Some(SlotValue::Text(term)) = query.filters.remove("query") {
+                    let label = canonical_budget_category_title(&term).unwrap_or(term);
+                    query
+                        .filters
+                        .insert("category_id".into(), SlotValue::Text(label.clone()));
+                    Some(label)
+                } else {
+                    None
+                }
+            }
+        };
+        *header = category.map_or_else(|| "Budgets".into(), |label| format!("{label} budget"));
         return;
     }
     if query.kind == "event" && user_asks_diary(user_text) {

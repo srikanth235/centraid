@@ -127,16 +127,25 @@ pub struct Compiled {
 /// How an aggregate's row reads.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AggregateShape {
-    /// `(currency, total)` rows, one per currency.
-    PerCurrency,
+    CategorySpending,
+    BudgetExtremes {
+        minimum: bool,
+    },
     /// The accounts to ask, then `(sum, rows)` of the matched rows in each, with the account's
     /// key bound last; the caller adds the sums per currency. `mean` divides by the row count.
-    PerAccount { accounts: Compiled, mean: bool },
+    PerAccount {
+        accounts: Compiled,
+        mean: bool,
+    },
     /// One `(currency, value)` row per matched row, summed per currency by the caller. `mean` says
     /// whether to divide each total by its row count.
-    PerRow { mean: bool },
+    PerRow {
+        mean: bool,
+    },
     /// One total, with its unit.
-    Total { unit: Option<&'static str> },
+    Total {
+        unit: Option<&'static str>,
+    },
     /// Single extreme `(id, title, currency_or_empty, value)` row for `max`/`min`.
     Extreme {
         is_money: bool,
@@ -197,7 +206,7 @@ impl Source {
                 key:"e.id", stamp:"e.updated_at", tie:"e.id", title:"e.title",facts,entity:true,readings:false,
             },
             "measurement" => Self { from:"vault own CROSS JOIN measurement t ON own.id=1 AND t.person_id=own.self_id CROSS JOIN entity owner ON owner.id=t.person_id AND owner.deleted_at IS NULL".into(),key:"CAST(t.day || ':' || t.metric AS BLOB)",stamp:"t.day",tie:"t.metric",title:"t.metric",facts:"t.day || ' · ' || t.value",entity:false,readings:false },
-            "budget" => Self { from:"budget t CROSS JOIN entity owner ON owner.id=t.category_id AND owner.deleted_at IS NULL".into(),key:"CAST(hex(t.category_id) || '/' || t.month AS BLOB)",stamp:"t.month",tie:"t.category_id",title:"owner.title",facts:"t.amount_minor || ' minor units ' || (SELECT currency FROM vault WHERE id=1) || ' · ' || t.month",entity:false,readings:false },
+            "budget" => Self { from:"budget t CROSS JOIN entity owner ON owner.id=t.category_id AND owner.deleted_at IS NULL".into(),key:"CAST(hex(t.category_id) || '/' || t.month || '/' || t.currency AS BLOB)",stamp:"t.month",tie:"t.category_id",title:"owner.title",facts:"t.amount_minor || ' minor units ' || t.currency || ' · ' || t.month",entity:false,readings:false },
             "rule" => Self { from:"rule t CROSS JOIN entity owner ON owner.id=t.category_id AND owner.deleted_at IS NULL".into(),key:"t.id",stamp:"t.created_at",tie:"t.id",title:"t.match_text",facts:"owner.title",entity:false,readings:false },
             _ => Self { from:format!("entity e JOIN {} t ON t.id=e.id", kind.table),key:"e.id",stamp:"e.updated_at",tie:"e.id",title:if kind.id=="note" {"t.sort_title"}else{"e.title"},facts,entity:true,readings:false },
         }
@@ -249,6 +258,35 @@ pub fn key_is_id(kind: &View) -> bool {
     Source::of(kind).entity || kind.id == "rule"
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BudgetKey<'a> {
+    pub category: [u8; 16],
+    pub month: &'a str,
+    pub currency: &'a str,
+}
+
+pub fn budget_key(key: &[u8]) -> Result<BudgetKey<'_>> {
+    let bad = || QueryError::from("Invalid budget key");
+    let text = std::str::from_utf8(key).map_err(|_| bad())?;
+    let (category, rest) = text.split_once('/').ok_or_else(bad)?;
+    let (month, currency) = rest.split_once('/').ok_or_else(bad)?;
+    let mut bytes = [0; 16];
+    hex::decode_to_slice(category, &mut bytes).map_err(|_| bad())?;
+    if month.len() != 7
+        || !month.is_ascii()
+        || parse_date_window(month).is_none()
+        || currency.len() != 3
+        || !currency.bytes().all(|b| b.is_ascii_uppercase())
+    {
+        return Err(bad());
+    }
+    Ok(BudgetKey {
+        category: bytes,
+        month,
+        currency,
+    })
+}
+
 fn tie_of(kind: &View, key: &[u8]) -> Result<Bind> {
     let bad = || QueryError::from("Invalid saved cursor");
     match kind.id {
@@ -259,16 +297,6 @@ fn tie_of(kind: &View, key: &[u8]) -> Result<Bind> {
             let text = std::str::from_utf8(key).map_err(|_| bad())?;
             let (_, metric) = text.split_once(':').ok_or_else(bad)?;
             Ok(Bind::Text(metric.to_owned()))
-        }
-        "budget" => {
-            let text = std::str::from_utf8(key).map_err(|_| bad())?;
-            let (category, _) = text.split_once('/').ok_or_else(bad)?;
-            let raw = (0..category.len())
-                .step_by(2)
-                .map(|i| u8::from_str_radix(category.get(i..i + 2).unwrap_or(""), 16))
-                .collect::<std::result::Result<Vec<u8>, _>>()
-                .map_err(|_| bad())?;
-            Ok(Bind::Blob(raw))
         }
         _ => Ok(Bind::Blob(key.to_vec())),
     }
@@ -289,6 +317,27 @@ fn split_category(slots: &str) -> String {
     format!(
         "(s.category_id IN ({slots}) OR EXISTS (SELECT 1 FROM entity c WHERE c.id=s.category_id AND c.parent_id IN ({slots}) AND c.deleted_at IS NULL))"
     )
+}
+
+const NOT_TRANSFER: &str = "NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id=t.id) AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.inflow_id=t.id)";
+
+#[derive(Default)]
+struct TransactionFilter {
+    parts: Vec<String>,
+    outflow: Option<bool>,
+    clause: String,
+}
+
+impl TransactionFilter {
+    fn amount(&self) -> String {
+        if self.parts.is_empty() {
+            return "t.amount_minor".into();
+        }
+        format!(
+            "(SELECT COALESCE(SUM(s.amount_minor), 0) FROM txn_split s WHERE s.txn_id=t.id AND ({}))",
+            self.parts.join(" OR ")
+        )
+    }
 }
 
 const CATEGORY_WORDS: &str = "(SELECT group_concat(coalesce(c.title,'') || ' ' || coalesce(g.key,''), ' ') FROM txn_split s JOIN entity c ON c.id=s.category_id LEFT JOIN grouping g ON g.id=c.id WHERE s.txn_id=t.id)";
@@ -577,8 +626,7 @@ pub fn minor_value(number: &str, exponent: u8) -> Result<i64> {
 fn currency_of(kind: &View) -> Result<&'static str> {
     match kind.id {
         "transaction" => Ok("(SELECT currency FROM account WHERE id=t.account_id)"),
-        "account" => Ok("t.currency"),
-        "budget" => Ok("(SELECT currency FROM vault WHERE id=1)"),
+        "account" | "budget" => Ok("t.currency"),
         _ => Err("This field has no account currency for aggregation.".into()),
     }
 }
@@ -661,7 +709,7 @@ fn predicate_sql(
     source: &Source,
     values: &mut Vec<Bind>,
     depth: usize,
-    mut split_category_ids: Option<&mut Vec<Vec<u8>>>,
+    mut txn: Option<&mut TransactionFilter>,
 ) -> Result<String> {
     if depth > 4 || pred.kind != kind.id || pred.fields.len() > 64 || pred.except.len() > 8 {
         return Err("This search is too complex. Start a new search.".into());
@@ -671,11 +719,18 @@ fn predicate_sql(
         let k = bind(values, Bind::Text(kind.id.into()));
         clauses.push(format!("e.kind={k} AND e.deleted_at IS NULL"));
     }
+    let category = |f: &&Filter| {
+        kind.id == "transaction" && matches!(f.name.as_str(), "category_id" | "related")
+    };
     for Filter {
         name,
         value: val,
         zone,
-    } in &pred.fields
+    } in pred
+        .fields
+        .iter()
+        .filter(category)
+        .chain(pred.fields.iter().filter(|f| !category(f)))
     {
         if name == "tag" && kind.id == "photo" {
             let p = bind(values, Bind::Text(val.clone()));
@@ -902,12 +957,25 @@ fn predicate_sql(
                 "in" => false,
                 _ => return Err(format!("Invalid flow filter {val}").into()),
             };
-            let sign = if out != (name == "flow_not") {
-                "<"
+            let outgoing = out != (name == "flow_not");
+            if let Some(txn) = txn.as_deref_mut() {
+                if txn
+                    .outflow
+                    .replace(outgoing)
+                    .is_some_and(|previous| previous != outgoing)
+                {
+                    clauses.push("0=1".into());
+                }
             } else {
-                ">="
-            };
-            clauses.push(format!("t.amount_minor{sign}0"));
+                clauses.push(
+                    if outgoing {
+                        "t.amount_minor<0"
+                    } else {
+                        "t.amount_minor>=0"
+                    }
+                    .into(),
+                );
+            }
             if !pred
                 .fields
                 .iter()
@@ -920,7 +988,7 @@ fn predicate_sql(
                 .iter()
                 .any(|f| f.name == "transfer" || f.name == "transfer_not")
             {
-                clauses.push("NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id=t.id) AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.inflow_id=t.id)".to_owned());
+                clauses.push(NOT_TRANSFER.into());
             }
             continue;
         }
@@ -936,24 +1004,24 @@ fn predicate_sql(
             clauses.push(format!("t.{name}={p}"));
             continue;
         }
-        if name == "category_id"
-            && kind.id == "transaction"
-            && let Some(id) = crate::id::parse_uuid_bytes(val).or_else(|| {
+        if name == "category_id" && kind.id == "transaction" {
+            let part = if let Some(id) = crate::id::parse_uuid_bytes(val).or_else(|| {
                 val.strip_prefix("category:")
                     .is_some_and(|s| !s.is_empty())
                     .then(|| crate::id::derive_id_bytes(val))
-            })
-        {
-            let id = id.to_vec();
-            if let Some(ids) = split_category_ids.as_deref_mut()
-                && !ids.contains(&id)
-            {
-                ids.push(id.clone());
+            }) {
+                split_category(&bind(values, Bind::Blob(id.to_vec())))
+            } else {
+                let slot = bind(values, Bind::Text(val.trim().to_owned()));
+                format!(
+                    "EXISTS (SELECT 1 FROM entity c LEFT JOIN entity parent ON parent.id=c.parent_id AND parent.deleted_at IS NULL WHERE c.id=s.category_id AND c.deleted_at IS NULL AND (c.title={slot} COLLATE NOCASE OR parent.title={slot} COLLATE NOCASE))"
+                )
+            };
+            if let Some(txn) = txn.as_deref_mut() {
+                txn.parts.push(part.clone());
             }
-            let p = bind(values, Bind::Blob(id));
             clauses.push(format!(
-                "EXISTS (SELECT 1 FROM txn_split s WHERE s.txn_id=t.id AND {})",
-                split_category(&p)
+                "EXISTS (SELECT 1 FROM txn_split s WHERE s.txn_id=t.id AND {part})"
             ));
             continue;
         }
@@ -962,16 +1030,11 @@ fn predicate_sql(
             clauses.push(match &found.covers {
                 Covers::Category(slug) => {
                     let id = crate::id::derive_id_bytes(slug).to_vec();
-                    if let Some(ids) = split_category_ids.as_deref_mut()
-                        && !ids.contains(&id)
-                    {
-                        ids.push(id.clone());
+                    let part = split_category(&bind(values, Bind::Blob(id)));
+                    if let Some(txn) = txn.as_deref_mut() {
+                        txn.parts.push(part.clone());
                     }
-                    let p = bind(values, Bind::Blob(id));
-                    format!(
-                        "EXISTS (SELECT 1 FROM txn_split s WHERE s.txn_id=t.id AND {})",
-                        split_category(&p)
-                    )
+                    format!("EXISTS (SELECT 1 FROM txn_split s WHERE s.txn_id=t.id AND {part})")
                 }
                 Covers::Titles { words, .. } => {
                     let any: Vec<String> = words
@@ -1103,7 +1166,14 @@ fn predicate_sql(
             (name.as_str(), None)
         };
         let f = field(kind, base_name, source)?;
-        let expr = f.expr;
+        let expr = if kind.id == "transaction"
+            && base_name == "amount"
+            && let Some(scope) = txn.as_deref()
+        {
+            scope.amount()
+        } else {
+            f.expr
+        };
         if f.ty == "enum"
             && kind
                 .fields
@@ -1303,7 +1373,27 @@ fn predicate_sql(
                         parse_wall_iso(&mapped[..10]).map(|d| format_wall_day(add_wall_days(d, 1)))
                     })
                     .flatten();
+                let text_prefix_len = if kind.id == "budget" {
+                    7
+                } else {
+                    text_prefix_len
+                };
                 match hi_incl_text {
+                    Some(end) if kind.id == "budget" => {
+                        let mut month = |day: &str| bind(values, Bind::Text(day[..7].to_owned()));
+                        clauses.push(match cmp {
+                            Some('<') => format!("({expr}<{})", month(&lo_day)),
+                            Some('L') => format!("({expr}<={})", month(&end)),
+                            Some('>') => format!("({expr}>{})", month(&end)),
+                            Some('G') => format!("({expr}>={})", month(&lo_day)),
+                            Some('!') => format!(
+                                "({expr} NOT BETWEEN {} AND {})",
+                                month(&lo_day),
+                                month(&end)
+                            ),
+                            _ => format!("({expr} BETWEEN {} AND {})", month(&lo_day), month(&end)),
+                        });
+                    }
                     Some(_) => {
                         let lo_s = bind(values, Bind::Text(lo_day));
                         let hi_s = bind(values, Bind::Text(hi_excl_day));
@@ -1451,6 +1541,7 @@ fn predicate_sql(
                     "(SELECT k.key FROM grouping k WHERE k.id=t.type_id AND k.kind='workout_kind'){op}{p}"
                 )
             }
+            "text" if base_name == "currency" => format!("{expr}{op}upper({p})"),
             "text" => {
                 let needle = format!(
                     "lower(replace(replace(replace(replace({expr}, '’', ''''), '‘', ''''), '”', '\"'), '“', '\"'))"
@@ -1502,7 +1593,7 @@ pub struct Matched {
     from: String,
     binds: Vec<Bind>,
     prefers_oldest_first: bool,
-    split_category_ids: Vec<Vec<u8>>,
+    txn: TransactionFilter,
     metric: Option<crate::lookups::ChatMetric>,
 }
 
@@ -1566,15 +1657,8 @@ pub fn matched(predicate: &Predicate) -> Result<Matched> {
     if kind.id == "person" {
         binds.push(Bind::Int(predicate.as_of_ms));
     }
-    let mut split_category_ids = Vec::new();
-    let clause = predicate_sql(
-        predicate,
-        kind,
-        &source,
-        &mut binds,
-        0,
-        Some(&mut split_category_ids),
-    )?;
+    let mut txn = TransactionFilter::default();
+    let clause = predicate_sql(predicate, kind, &source, &mut binds, 0, Some(&mut txn))?;
     let driven = if by_parent {
         "entity e INDEXED BY entity_by_home CROSS JOIN task t ON t.id=e.id".to_owned()
     } else if by_due {
@@ -1594,7 +1678,14 @@ pub fn matched(predicate: &Predicate) -> Result<Matched> {
     } else {
         source.from.clone()
     };
-    let from = format!("FROM {driven} WHERE {clause}");
+    let mut from = format!("FROM {driven} WHERE {clause}");
+    if by_txn {
+        txn.clause = clause;
+        if let Some(outgoing) = txn.outflow {
+            let sign = if outgoing { "<" } else { ">=" };
+            from.push_str(&format!(" AND {}{sign}0", txn.amount()));
+        }
+    }
     Ok(Matched {
         filtered: predicate.fields.iter().map(|f| f.name.clone()).collect(),
         kind,
@@ -1602,12 +1693,26 @@ pub fn matched(predicate: &Predicate) -> Result<Matched> {
         from,
         binds,
         prefers_oldest_first: by_start,
-        split_category_ids,
+        txn,
         metric,
     })
 }
 
 impl Matched {
+    fn amount_expr(&self) -> String {
+        self.txn.amount()
+    }
+
+    fn facts(&self) -> std::borrow::Cow<'_, str> {
+        if self.txn.parts.is_empty() {
+            return self.source.facts.into();
+        }
+        self.source
+            .facts
+            .replacen("t.amount_minor", &self.amount_expr(), 1)
+            .into()
+    }
+
     #[must_use]
     pub fn kind(&self) -> &'static View {
         self.kind
@@ -1650,9 +1755,15 @@ impl Matched {
         let mut binds = self.binds.clone();
         let src = &self.source;
         let back = sort == Sort::OldestFirst;
+        let order = if back { "ASC" } else { "DESC" };
+        let cmp = if back { ">" } else { "<" };
+        let mut order_by = format!("{} {order},{} {order}", src.stamp, src.tie);
+        let budget = self.kind.id == "budget";
+        if budget {
+            order_by.push_str(&format!(",t.currency {order}"));
+        }
         let mut tail = String::new();
         if let Some(at) = after {
-            let tie = tie_of(self.kind, &at.key)?;
             let stamp = bind(
                 &mut binds,
                 match &at.stamp {
@@ -1660,19 +1771,29 @@ impl Matched {
                     Stamp::Text(t) => Bind::Text(t.clone()),
                 },
             );
-            let tie = bind(&mut binds, tie);
-            tail = format!(
-                " AND ({},{}) {} ({stamp},{tie})",
-                src.stamp,
-                src.tie,
-                if back { ">" } else { "<" }
-            );
+            if budget {
+                let key = budget_key(&at.key)?;
+                if !matches!(&at.stamp, Stamp::Text(month) if month == key.month) {
+                    return Err("Invalid saved cursor".into());
+                }
+                let category = bind(&mut binds, Bind::Blob(key.category.to_vec()));
+                let currency = bind(&mut binds, Bind::Text(key.currency.into()));
+                tail = format!(
+                    " AND (t.month,t.category_id,t.currency) {cmp} ({stamp},{category},{currency})"
+                );
+            } else {
+                let tie = bind(&mut binds, tie_of(self.kind, &at.key)?);
+                tail = format!(" AND ({},{}) {cmp} ({stamp},{tie})", src.stamp, src.tie);
+            }
         }
-        let order = if back { "ASC" } else { "DESC" };
         Ok(Compiled {
             sql: format!(
-                "SELECT {},{},{},{} {}{tail} ORDER BY {} {order},{} {order} LIMIT {limit}",
-                src.key, src.stamp, src.title, src.facts, self.from, src.stamp, src.tie
+                "SELECT {},{},{},{} {}{tail} ORDER BY {order_by} LIMIT {limit}",
+                src.key,
+                src.stamp,
+                src.title,
+                self.facts(),
+                self.from
             ),
             binds,
         })
@@ -1685,9 +1806,20 @@ impl Matched {
     pub fn ranked(&self, sort: Sort, limit: usize) -> Result<Compiled> {
         let src = &self.source;
         let lim = limit.clamp(1, 50);
+        let txn_order;
         let order_expr = match (self.kind.id, sort) {
-            ("transaction", Sort::AmountDesc) => "ABS(t.amount_minor) DESC, t.posted_on DESC",
-            ("transaction", Sort::AmountAsc) => "ABS(t.amount_minor) ASC, t.posted_on DESC",
+            ("transaction", Sort::AmountDesc | Sort::AmountAsc) => {
+                let dir = if sort == Sort::AmountAsc {
+                    "ASC"
+                } else {
+                    "DESC"
+                };
+                txn_order = format!(
+                    "ABS({}) {dir}, t.posted_on DESC,t.id DESC",
+                    self.amount_expr()
+                );
+                &txn_order
+            }
             ("measurement", Sort::ValueDesc | Sort::ValueAsc) => {
                 return self.ranked_measurement(None, sort == Sort::ValueDesc, false, lim);
             }
@@ -1708,7 +1840,11 @@ impl Matched {
         Ok(Compiled {
             sql: format!(
                 "SELECT {},{},{},{} {} ORDER BY {order_expr} LIMIT {lim}",
-                src.key, src.stamp, src.title, src.facts, self.from
+                src.key,
+                src.stamp,
+                src.title,
+                self.facts(),
+                self.from
             ),
             binds: self.binds.clone(),
         })
@@ -1780,65 +1916,111 @@ impl Matched {
         ascending: bool,
         limit: usize,
     ) -> Result<Compiled> {
-        if self.kind.id != "transaction" {
-            return Err("Breakdown is only supported for transactions.".into());
-        }
-        let lim = limit.clamp(1, 50);
-        let key_expr = match group_by {
-            "category_id" => {
-                "COALESCE(NULLIF((SELECT group_concat(c.title, ', ') FROM txn_split s JOIN entity c ON c.id=s.category_id WHERE s.txn_id=t.id), ''), 'Uncategorized')"
-            }
-            "account_id" => {
-                "COALESCE(NULLIF((SELECT a.title FROM entity a WHERE a.id=t.account_id), ''), 'Account')"
-            }
-            "title" => "COALESCE(NULLIF(e.title, ''), 'Untitled')",
-            "month" => "substr(t.posted_on, 1, 7)",
-            _ => return Err("Unsupported transaction grouping.".into()),
-        };
-        let dir = if ascending { "ASC" } else { "DESC" };
-        let cur_expr = "(SELECT currency FROM account WHERE id=t.account_id)";
-        Ok(Compiled {
-            sql: format!(
-                "SELECT {key_expr} AS grp, {cur_expr} AS cur, SUM(ABS(t.amount_minor)) AS total {} GROUP BY grp, cur ORDER BY total {dir}, grp ASC LIMIT {lim}",
-                self.from
-            ),
-            binds: self.binds.clone(),
-        })
+        self.grouped_txn(group_by, ascending, limit, false)
     }
 
-    /// Transaction counts grouped by `category_id`, `account_id`, `title`, or `month`.
-    ///
-    /// # Errors
-    /// Returns an error if the kind is not `transaction` or the group column is unsupported.
     pub fn grouped_txn_count(
         &self,
         group_by: &str,
         ascending: bool,
         limit: usize,
     ) -> Result<Compiled> {
+        self.grouped_txn(group_by, ascending, limit, true)
+    }
+
+    fn grouped_txn(
+        &self,
+        group_by: &str,
+        ascending: bool,
+        limit: usize,
+        count: bool,
+    ) -> Result<Compiled> {
         if self.kind.id != "transaction" {
             return Err("Breakdown is only supported for transactions.".into());
         }
-        let lim = limit.clamp(1, 50);
-        let key_expr = match group_by {
-            "category_id" => {
-                "COALESCE(NULLIF((SELECT group_concat(c.title, ', ') FROM txn_split s JOIN entity c ON c.id=s.category_id WHERE s.txn_id=t.id), ''), 'Uncategorized')"
-            }
-            "account_id" => {
-                "COALESCE(NULLIF((SELECT a.title FROM entity a WHERE a.id=t.account_id), ''), 'Account')"
-            }
-            "title" => "COALESCE(NULLIF(e.title, ''), 'Untitled')",
-            "month" => "substr(t.posted_on, 1, 7)",
+        let (key, label) = match group_by {
+            "category_id" => (
+                "s.category_id",
+                "coalesce(nullif(c.title,''),'Uncategorized')",
+            ),
+            "account_id" => ("t.account_id", "coalesce(nullif(ae.title,''),'Account')"),
+            "title" => (
+                "e.title COLLATE NOCASE",
+                "coalesce(nullif(min(e.title),''),'Untitled')",
+            ),
+            "month" => ("substr(t.posted_on,1,7)", "substr(t.posted_on,1,7)"),
             _ => return Err("Unsupported transaction grouping.".into()),
         };
+        let lim = limit.clamp(1, 50);
         let dir = if ascending { "ASC" } else { "DESC" };
+        let incoming = self.txn.outflow == Some(false);
+        let mut parts = self.txn_parts();
+        if incoming {
+            parts.push_str(&format!(" AND {}>=0", self.txn.amount()));
+        } else {
+            parts.push_str(" AND (s.category_id IS NOT NULL OR t.amount_minor<0)");
+        }
+        let select = format!(
+            "SELECT {key} AS group_key, {label} AS grp, a.currency AS cur, SUM(coalesce(s.amount_minor,t.amount_minor)) AS net {parts}"
+        );
+        let sql = if count {
+            let direction = if incoming { ">=" } else { "<" };
+            format!(
+                "SELECT MIN(grp) AS name, count(*) AS payments
+                 FROM ({select} GROUP BY t.posted_on,t.id,group_key HAVING net{direction}0)
+                 GROUP BY group_key ORDER BY payments {dir},name,group_key LIMIT {lim}"
+            )
+        } else {
+            let (amount, present) = if incoming {
+                ("max(net,0)", "max(net)>=0")
+            } else {
+                ("max(-net,0)", "min(net)<=0")
+            };
+            format!(
+                "SELECT MIN(grp) AS name, cur, SUM({amount}) AS total
+                 FROM ({select} GROUP BY group_key, cur, substr(t.posted_on,1,7), s.category_id)
+                 GROUP BY group_key,cur HAVING {present}
+                 ORDER BY cur,total {dir},name,group_key LIMIT {lim}"
+            )
+        };
         Ok(Compiled {
-            sql: format!(
-                "SELECT {key_expr} AS grp, COUNT(*) AS cnt {} GROUP BY grp ORDER BY cnt {dir}, grp ASC LIMIT {lim}",
-                self.from
-            ),
+            sql,
             binds: self.binds.clone(),
         })
+    }
+
+    fn txn_parts(&self) -> String {
+        let mut parts = format!(
+            "FROM txn t INDEXED BY txn_by_day
+             CROSS JOIN entity e ON e.id=t.id
+             CROSS JOIN account a ON a.id=t.account_id
+             CROSS JOIN entity ae ON ae.id=a.id AND ae.deleted_at IS NULL
+             LEFT JOIN txn_split s INDEXED BY split_by_txn_category ON s.txn_id=t.id
+             LEFT JOIN entity c ON c.id=s.category_id
+             WHERE {} AND c.deleted_at IS NULL",
+            self.txn.clause
+        );
+        if self.txn.outflow.is_none() {
+            if !self
+                .filtered
+                .iter()
+                .any(|f| matches!(f.as_str(), "status" | "status_not"))
+            {
+                parts.push_str(" AND t.status='posted'");
+            }
+            if !self
+                .filtered
+                .iter()
+                .any(|f| matches!(f.as_str(), "transfer" | "transfer_not"))
+            {
+                parts.push_str(" AND ");
+                parts.push_str(NOT_TRANSFER);
+            }
+        }
+        if !self.txn.parts.is_empty() {
+            parts.push_str(&format!(" AND ({})", self.txn.parts.join(" OR ")));
+        }
+        parts
     }
 
     pub fn grouped_event_count(&self, ascending: bool, limit: usize) -> Result<Compiled> {
@@ -1884,16 +2066,32 @@ impl Matched {
             return Err(format!("{name} is not numeric.").into());
         }
         let mut binds = self.binds.clone();
-        let mut from = self.from.clone();
+        let spending = self.txn.outflow == Some(true) && matches!(op, Aggregate::Sum(_));
+        let mut from = if spending {
+            self.txn_parts()
+        } else {
+            self.from.clone()
+        };
         let mut window = None;
         let named = |name: &str| self.filtered.iter().any(|f| f == name);
         match self.kind.id {
-            "budget" if !named("month") => {
+            "budget"
+                if !self
+                    .filtered
+                    .iter()
+                    .any(|f| f == "month" || f.starts_with("month_")) =>
+            {
                 let slot = bind(&mut binds, Bind::Text(now.month.clone()));
                 from = format!("{from} AND t.month={slot}");
                 window = Some(format!("for {}", now.month));
             }
-            "transaction" if !named("posted_on") && matches!(op, Aggregate::Sum(_)) => {
+            "transaction"
+                if !self
+                    .filtered
+                    .iter()
+                    .any(|f| f == "posted_on" || f.starts_with("posted_on_"))
+                    && matches!(op, Aggregate::Sum(_)) =>
+            {
                 let lo = bind(&mut binds, Bind::Text(format!("{}-01", now.month)));
                 let hi = bind(&mut binds, Bind::Text(format!("{}-01", now.next_month)));
                 from = format!("{from} AND t.posted_on>={lo} AND t.posted_on<{hi}");
@@ -1912,24 +2110,40 @@ impl Matched {
             }
             _ => {}
         }
-        let expr = if self.kind.id == "transaction"
-            && name == "amount"
-            && !self.split_category_ids.is_empty()
-        {
-            let slots: Vec<String> = self
-                .split_category_ids
-                .iter()
-                .map(|id| bind(&mut binds, Bind::Blob(id.clone())))
-                .collect();
-            format!(
-                "(SELECT COALESCE(SUM(s.amount_minor), 0) FROM txn_split s WHERE s.txn_id=t.id AND {})",
-                split_category(&slots.join(","))
-            )
+        if spending {
+            return Ok(AggregateQuery {
+                compiled: Compiled {
+                    sql: format!("SELECT substr(t.posted_on,1,7),s.category_id,a.currency,coalesce(s.amount_minor,t.amount_minor)
+                                  {from} AND (s.category_id IS NOT NULL OR t.amount_minor<0)
+                                  ORDER BY t.posted_on,t.id"),
+                    binds,
+                },
+                shape: AggregateShape::CategorySpending,
+                window,
+            });
+        }
+        let expr = if self.kind.id == "transaction" && name == "amount" {
+            self.amount_expr()
         } else {
             f.expr
         };
         if let Some(dir) = extreme_dir {
             let src = &self.source;
+            if self.kind.id == "budget" {
+                return Ok(AggregateQuery {
+                    compiled: Compiled {
+                        sql: format!(
+                            "SELECT {}, {}, t.currency, {expr} {from} ORDER BY t.month,t.category_id,t.currency",
+                            src.key, src.title
+                        ),
+                        binds,
+                    },
+                    shape: AggregateShape::BudgetExtremes {
+                        minimum: matches!(op, Aggregate::Min(_)),
+                    },
+                    window,
+                });
+            }
             if f.ty == "money" {
                 let currency = currency_of(self.kind)?;
                 return Ok(AggregateQuery {
@@ -1974,7 +2188,7 @@ impl Matched {
                 window,
             });
         }
-        if f.ty == "money" && self.kind.id == "account" {
+        if f.ty == "money" && matches!(self.kind.id, "account" | "budget") {
             return Ok(AggregateQuery {
                 compiled: Compiled {
                     sql: format!("SELECT t.currency AS currency, {expr} {from}"),
@@ -1983,17 +2197,6 @@ impl Matched {
                 shape: AggregateShape::PerRow {
                     mean: matches!(op, Aggregate::Avg(_)),
                 },
-                window,
-            });
-        }
-        if f.ty == "money" && self.kind.id == "budget" {
-            let currency = currency_of(self.kind)?;
-            return Ok(AggregateQuery {
-                compiled: Compiled {
-                    sql: format!("SELECT {currency} AS currency, {agg}({expr}) {from}"),
-                    binds,
-                },
-                shape: AggregateShape::PerCurrency,
                 window,
             });
         }
@@ -2236,14 +2439,6 @@ pub fn person_linked_notes(person_id: Vec<u8>, limit: usize) -> Compiled {
              ORDER BY ne.updated_at DESC LIMIT {lim}"
         ),
         binds: vec![Bind::Blob(person_id)],
-    }
-}
-
-pub fn budget_for_category_month(category_id: Vec<u8>, month: &str) -> Compiled {
-    Compiled {
-        sql: "SELECT amount_minor, currency, carry FROM budget WHERE category_id = ?1 AND month = ?2 LIMIT 1"
-            .to_owned(),
-        binds: vec![Bind::Blob(category_id), Bind::Text(month.to_owned())],
     }
 }
 
@@ -2954,7 +3149,9 @@ mod tests {
         .unwrap();
         let bpage = budget.page(None, Sort::NewestFirst, 6).unwrap();
         assert!(
-            bpage.sql.contains("SELECT currency FROM vault WHERE id=1"),
+            bpage
+                .sql
+                .contains("minor units ' || t.currency || ' · ' || t.month"),
             "{}",
             bpage.sql
         );
@@ -3076,6 +3273,286 @@ mod tests {
         .unwrap();
     }
 
+    fn money_rows<T>(
+        conn: &rusqlite::Connection,
+        query: &Compiled,
+        read: impl Fn(&rusqlite::Row<'_>) -> T,
+    ) -> Vec<T> {
+        let mut stmt = conn.prepare(&query.sql).unwrap();
+        bind_all(&mut stmt, &query.binds);
+        let mut rows = stmt.raw_query();
+        let mut result = Vec::new();
+        while let Some(row) = rows.next().unwrap() {
+            result.push(read(row));
+        }
+        result
+    }
+
+    fn money_match(kind: &str, filters: &[(&str, &str)]) -> Matched {
+        matched(&Predicate {
+            kind: kind.into(),
+            fields: filters
+                .iter()
+                .map(|(name, value)| Filter {
+                    name: (*name).into(),
+                    value: (*value).into(),
+                    zone: "UTC".into(),
+                })
+                .collect(),
+            ..Default::default()
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn budget_pages_keep_every_currency_in_both_directions() {
+        let conn = test_db();
+        insert_entity(&conn, &[0u8; 16], "person", "Owner");
+        conn.execute_batch(
+            "INSERT INTO person(id) VALUES(zeroblob(16));
+            INSERT INTO vault(id,name,self_id,currency,created_at,match_secret)
+            VALUES(1,'Test',zeroblob(16),'USD',1,randomblob(32));",
+        )
+        .unwrap();
+        let category = crate::id::derive_id_bytes("category:food.groceries");
+        for (code, amount) in [("USD", 7000), ("JPY", 9000), ("KWD", 12345)] {
+            conn.execute("INSERT INTO budget (category_id, month, currency, amount_minor) VALUES (?1,'2026-12',?2,?3)",
+                rusqlite::params![category, code, amount]).unwrap();
+        }
+        let budgets = money_match("budget", &[("month", "2026-12")]);
+        let walk = |sort| {
+            let mut at = None;
+            let mut facts = Vec::new();
+            for _ in 0..4 {
+                let page = budgets.page(at.as_ref(), sort, 1).unwrap();
+                let mut rows = money_rows(&conn, &page, |r| {
+                    (
+                        Boundary {
+                            key: r.get(0).unwrap(),
+                            stamp: Stamp::Text(r.get(1).unwrap()),
+                        },
+                        r.get::<_, String>(3).unwrap(),
+                    )
+                });
+                let Some((next, fact)) = rows.pop() else {
+                    return facts;
+                };
+                assert_ne!(at.as_ref(), Some(&next));
+                at = Some(next);
+                facts.push(fact);
+            }
+            panic!("budget page did not end")
+        };
+        let expected = [
+            "9000 minor units JPY · 2026-12",
+            "12345 minor units KWD · 2026-12",
+            "7000 minor units USD · 2026-12",
+        ];
+        assert_eq!(walk(Sort::OldestFirst), expected);
+        assert_eq!(
+            walk(Sort::NewestFirst),
+            expected.into_iter().rev().collect::<Vec<_>>()
+        );
+        for filters in [vec![("amount", "12.345 KWD")], vec![("currency", "KWD")]] {
+            let page = money_match("budget", &filters)
+                .page(None, Sort::NewestFirst, 5)
+                .unwrap();
+            assert_eq!(
+                money_rows(&conn, &page, |r| r.get::<_, String>(3).unwrap()),
+                [expected[1]]
+            );
+        }
+        let agg = budgets
+            .aggregate(
+                &Aggregate::Sum("amount".into()),
+                &Window {
+                    month: "2026-12".into(),
+                    next_month: "2027-01".into(),
+                    since_ms: 0,
+                },
+            )
+            .unwrap();
+        let mut amounts = money_rows(&conn, &agg.compiled, |r| {
+            (r.get::<_, String>(0).unwrap(), r.get::<_, i64>(1).unwrap())
+        });
+        amounts.sort();
+        assert_eq!(
+            amounts,
+            [
+                ("JPY".into(), 9000),
+                ("KWD".into(), 12345),
+                ("USD".into(), 7000)
+            ]
+        );
+    }
+
+    #[test]
+    fn grouped_transactions_allocate_splits_and_count_payments_once() {
+        let conn = test_db();
+        let account = [10u8; 16];
+        let purchase = [11u8; 16];
+        insert_entity(&conn, &account, "account", "Everyday");
+        conn.execute(
+            "INSERT INTO account (id, type, currency) VALUES (?1,'checking','USD')",
+            [account],
+        )
+        .unwrap();
+        insert_entity(&conn, &purchase, "transaction", "Shop");
+        conn.execute("INSERT INTO txn (id,account_id,posted_on,amount_minor) VALUES (?1,?2,'2026-12-01',-10000)", rusqlite::params![purchase,account]).unwrap();
+        let groceries = crate::id::derive_id_bytes("category:food.groceries");
+        let fuel = crate::id::derive_id_bytes("category:transport.fuel");
+        conn.execute("INSERT INTO txn_split (txn_id,position,category_id,amount_minor) VALUES (?1,0,?2,-2000),(?1,1,?2,-4000),(?1,2,?3,-4000)",
+            rusqlite::params![purchase,groceries,fuel]).unwrap();
+        let all = money_match("transaction", &[]);
+        let sums = |pred: &Matched, group: &str| {
+            money_rows(
+                &conn,
+                &pred.grouped_txn_sum(group, false, 10).unwrap(),
+                |r| {
+                    (
+                        r.get::<_, String>(0).unwrap(),
+                        r.get::<_, String>(1).unwrap(),
+                        r.get::<_, i64>(2).unwrap(),
+                    )
+                },
+            )
+        };
+        assert_eq!(
+            sums(&all, "category_id"),
+            [
+                ("Groceries".into(), "USD".into(), 6000),
+                ("Fuel".into(), "USD".into(), 4000)
+            ]
+        );
+        let counts = money_rows(
+            &conn,
+            &all.grouped_txn_count("category_id", false, 10).unwrap(),
+            |r| (r.get::<_, String>(0).unwrap(), r.get::<_, i64>(1).unwrap()),
+        );
+        assert_eq!(counts, [("Fuel".into(), 1), ("Groceries".into(), 1)]);
+        assert_eq!(
+            money_rows(&conn, &all.count(10), |r| r.get::<_, i64>(0).unwrap()),
+            [1]
+        );
+        for category in ["category:food", "category:food.groceries", "Groceries"] {
+            let pred = money_match("transaction", &[("category_id", category)]);
+            assert_eq!(
+                sums(&pred, "category_id"),
+                [("Groceries".into(), "USD".into(), 6000)]
+            );
+            for group in ["account_id", "month", "title"] {
+                assert_eq!(sums(&pred, group)[0].2, 6000);
+            }
+        }
+        let scoped = money_match(
+            "transaction",
+            &[("amount", "60 USD"), ("category_id", "category:food")],
+        );
+        let page = scoped.page(None, Sort::NewestFirst, 2).unwrap();
+        assert_eq!(
+            money_rows(&conn, &page, |r| r.get::<_, String>(3).unwrap()),
+            ["-6000 minor units USD · 2026-12-01"]
+        );
+        let duplicate_category = [12u8; 16];
+        insert_entity(&conn, &duplicate_category, "category", "Groceries");
+        for (n, code) in [(13, "USD"), (14, "JPY")] {
+            let id = [n; 16];
+            insert_entity(&conn, &id, "account", "Everyday");
+            conn.execute(
+                "INSERT INTO account (id,type,currency) VALUES (?1,'checking',?2)",
+                rusqlite::params![id, code],
+            )
+            .unwrap();
+        }
+        for (n, acct, amount, category) in [
+            (20, 10, 1000, Some(groceries)),
+            (21, 13, -700, Some(duplicate_category)),
+            (22, 13, -600, None),
+            (23, 13, 5000, None),
+            (24, 14, -900, Some(fuel)),
+            (25, 10, -2500, None),
+            (26, 13, 2500, None),
+            (27, 10, -8000, Some(groceries)),
+            (28, 10, -2600, Some(groceries)),
+        ] {
+            let id = [n; 16];
+            insert_entity(&conn, &id, "transaction", "Shop");
+            conn.execute("INSERT INTO txn (id,account_id,posted_on,amount_minor,status) VALUES (?1,?2,'2026-12-02',?3,?4)",
+                rusqlite::params![id,[acct as u8;16],amount,if n==27 {"pending"}else{"posted"}]).unwrap();
+            if let Some(category) = category {
+                conn.execute("INSERT INTO txn_split(txn_id,position,category_id,amount_minor) VALUES (?1,0,?2,?3)",
+                    rusqlite::params![id,category,amount]).unwrap();
+            }
+        }
+        conn.execute(
+            "INSERT INTO transfer(outflow_id,inflow_id) VALUES (?1,?2)",
+            rusqlite::params![[25_u8; 16], [26_u8; 16]],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE entity SET deleted_at=2, purge_at=3 WHERE id=?1",
+            [[28_u8; 16]],
+        )
+        .unwrap();
+        let out = money_match("transaction", &[("flow", "out")]);
+        for groups in [&all, &out] {
+            assert_eq!(
+                sums(groups, "category_id"),
+                [
+                    ("Fuel".into(), "JPY".into(), 900),
+                    ("Groceries".into(), "USD".into(), 5000),
+                    ("Fuel".into(), "USD".into(), 4000),
+                    ("Groceries".into(), "USD".into(), 700),
+                    ("Uncategorized".into(), "USD".into(), 600),
+                ]
+            );
+            assert_eq!(
+                sums(groups, "account_id"),
+                [
+                    ("Everyday".into(), "JPY".into(), 900),
+                    ("Everyday".into(), "USD".into(), 9000),
+                    ("Everyday".into(), "USD".into(), 1300),
+                ]
+            );
+            let counts = money_rows(
+                &conn,
+                &groups.grouped_txn_count("category_id", false, 10).unwrap(),
+                |r| (r.get::<_, String>(0).unwrap(), r.get::<_, i64>(1).unwrap()),
+            );
+            assert_eq!(
+                counts,
+                [
+                    ("Fuel".into(), 2),
+                    ("Groceries".into(), 1),
+                    ("Groceries".into(), 1),
+                    ("Uncategorized".into(), 1)
+                ]
+            );
+        }
+        assert_eq!(
+            money_rows(&conn, &out.count(10), |r| r.get::<_, i64>(0).unwrap()),
+            [4]
+        );
+        let parent = money_match(
+            "transaction",
+            &[("category_id", "category:food"), ("flow", "out")],
+        );
+        assert_eq!(
+            sums(&parent, "category_id"),
+            [("Groceries".into(), "USD".into(), 5000)]
+        );
+        let held = money_match("transaction", &[("status", "pending")]);
+        assert_eq!(
+            sums(&held, "category_id"),
+            [("Groceries".into(), "USD".into(), 8000)]
+        );
+        let transfers = money_match("transaction", &[("transfer", "true")]);
+        assert_eq!(
+            sums(&transfers, "category_id"),
+            [("Uncategorized".into(), "USD".into(), 2500)]
+        );
+    }
+
     #[test]
     fn exact_title_in_trash_outlives_the_recent_page_and_excludes_locker() {
         let conn = test_db();
@@ -3169,7 +3646,16 @@ mod tests {
             bind_all(&mut stmt, &grouped.binds);
             let mut rows = stmt.raw_query();
             let row = rows.next().unwrap().unwrap();
-            assert_eq!(row.get::<_, i64>(2).unwrap(), 2490);
+            assert_eq!(row.get::<_, i64>(2).unwrap(), 1245);
+            assert!(rows.next().unwrap().is_none());
+            for flow in ["in", "out"] {
+                let direction = selected(vec![filter("flow", flow)]).unwrap();
+                let grouped = direction.grouped_txn_sum(key, false, 5).unwrap();
+                assert_eq!(
+                    money_rows(&conn, &grouped, |r| r.get::<_, i64>(2).unwrap()),
+                    [1245]
+                );
+            }
         }
     }
 

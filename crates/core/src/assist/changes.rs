@@ -158,7 +158,6 @@ enum Auxiliary {
     Budget {
         category: String,
         month: String,
-        #[serde(default = "default_budget_currency")]
         currency: String,
     },
     Checkpoint {
@@ -171,9 +170,7 @@ enum Auxiliary {
         metric: String,
     },
 }
-fn default_budget_currency() -> String {
-    "USD".to_owned()
-}
+
 impl Auxiliary {
     fn state(&self, conn: &Connection) -> centraid_vault::Result<Value> {
         match self {
@@ -310,13 +307,17 @@ pub(super) fn auxiliary_changes(
         );
     }
     if let Some(v) = output.get("budget_undo")
-        && let (Some(category), Some(month)) = (v["category_id"].as_str(), v["month"].as_str())
+        && let (Some(category), Some(month), Some(currency)) = (
+            v["category_id"].as_str(),
+            v["month"].as_str(),
+            v["currency"].as_str(),
+        )
     {
         record(
             Auxiliary::Budget {
                 category: category.into(),
                 month: month.into(),
-                currency: v["currency"].as_str().unwrap_or("USD").into(),
+                currency: currency.into(),
             },
             &v["restore"],
             &v["expected_current"],

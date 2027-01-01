@@ -1231,6 +1231,13 @@ impl CoreDoor {
                     summary_lines,
                     any_destructive,
                 } => {
+                    if command == "budget.set"
+                        && let Some(currency) = out_json["currency"].as_str()
+                    {
+                        resolved_call
+                            .slots
+                            .insert("currency".into(), SlotValue::Text(currency.into()));
+                    }
                     resolved_calls.push(resolved_call);
                     let said = preview_said;
                     let mut row_changes = super::changes::auxiliary_changes(
@@ -1771,6 +1778,15 @@ impl CoreDoor {
                                 .and_then(|s| s.event_span(starts, ends))
                                 .unwrap_or_else(|| starts.to_owned());
                             when_parts.push(formatted);
+                        }
+                    } else if command == "budget.set" {
+                        if let (Some(month), Some(currency)) = (
+                            input_map.get("month").and_then(Value::as_str),
+                            out_json["currency"].as_str(),
+                        ) {
+                            let key = format!("{month} · {currency}");
+                            row_changes.insert(0, key.clone());
+                            when_parts.push(key);
                         }
                     } else if command.starts_with("transaction.") {
                         if let Some(amount) = input_map.get("amount").and_then(Value::as_str) {
@@ -7782,6 +7798,376 @@ mod tests {
             door.dry_run_savepoint(&prop.calls, "UTC").is_err(),
             "a stale append must not write twice"
         );
+    }
+
+    #[test]
+    fn split_spending_by_category_and_parent_agrees_with_the_money_report() {
+        use centraid_domain::apps::money::report;
+        let (_dir, handle) = open_test_core();
+        let add = |name: &str, input: Value, key: &str| {
+            handle.command(name, &input, key).unwrap().output["id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let account = add(
+            "account.add",
+            serde_json::json!({"title":"Wallet","type":"checking","currency":"USD"}),
+            "account",
+        );
+        let parent = add(
+            "category.add",
+            serde_json::json!({"title":"Holiday"}),
+            "parent",
+        );
+        let fares = add(
+            "category.add",
+            serde_json::json!({"title":"Fares","parent_id":parent}),
+            "fares",
+        );
+        let food = add(
+            "category.add",
+            serde_json::json!({"title":"Lunch"}),
+            "lunch",
+        );
+        add(
+            "transaction.add",
+            serde_json::json!({
+                "account_id":account,"title":"Trip","posted_on":"2026-12-07","amount":"100","flow":"out",
+                "splits":[{"category_id":fares,"amount":"20","flow":"out"},
+                          {"category_id":fares,"amount":"40","flow":"out"},
+                          {"category_id":food,"amount":"40","flow":"out"}]
+            }),
+            "trip",
+        );
+        add(
+            "transaction.add",
+            serde_json::json!({
+                "account_id":account,"title":"Trip","posted_on":"2026-12-12","amount":"10","flow":"in","category_id":fares
+            }),
+            "refund",
+        );
+        add(
+            "transaction.add",
+            serde_json::json!({
+                "account_id":account,"title":"Taxi","posted_on":"2026-12-08","amount":"5","flow":"out"
+            }),
+            "taxi",
+        );
+        add(
+            "transaction.add",
+            serde_json::json!({
+                "account_id":account,"title":"Income","posted_on":"2026-12-08","amount":"500","flow":"in"
+            }),
+            "deposit",
+        );
+        let period = report::Window::new("2026-12-31", 1, "USD").unwrap();
+        let report = handle
+            .with_vault(|vault| {
+                Ok(vault.read(|conn| {
+                    let rows = centraid_domain::read::door::run_on(
+                        conn,
+                        &report::OVERVIEW,
+                        &period.args(),
+                    )
+                    .unwrap()
+                    .rows;
+                    Ok(period.overview(rows).unwrap())
+                })?)
+            })
+            .unwrap();
+        assert_eq!(report.summary.total_minor, Some(9500));
+        let door = handle.assist_door();
+        let spent = ReadPlan {
+            kind: "transaction".into(),
+            filters: BTreeMap::from([
+                ("posted_on".into(), SlotValue::Text("2026-12".into())),
+                ("flow".into(), SlotValue::Enum("out".into())),
+            ]),
+            aggregate: Some("sum".into()),
+            agg_field: Some("amount".into()),
+            ..Default::default()
+        };
+        let sum = |query: &ReadPlan| door.execute_query(query, "UTC").unwrap().summary.unwrap();
+        assert_eq!(sum(&spent), "$95.00");
+        let grouped = ReadPlan {
+            group_by: Some("category_id".into()),
+            ..spent.clone()
+        };
+        let answer = sum(&grouped);
+        let grouped_count = sum(&ReadPlan {
+            aggregate: Some("count".into()),
+            agg_field: None,
+            ..grouped.clone()
+        });
+        assert_eq!(report.categories.len(), 3);
+        assert_eq!(answer.lines().count(), 3);
+        for row in report.categories {
+            let category = row.title.as_deref().unwrap_or("Uncategorized");
+            assert!(
+                answer.contains(&format!("{category}: ${}.00", row.total_minor / 100)),
+                "{answer}"
+            );
+            assert_eq!(row.payment_count, 1);
+            assert!(
+                grouped_count.contains(&format!("{category}: 1 visit")),
+                "{grouped_count}"
+            );
+        }
+        let count = ReadPlan {
+            aggregate: Some("count".into()),
+            agg_field: None,
+            ..spent.clone()
+        };
+        assert_eq!(
+            door.execute_query(&count, "UTC")
+                .unwrap()
+                .working_set
+                .total_count,
+            2
+        );
+        for id in [fares, parent] {
+            let mut query = spent.clone();
+            query
+                .filters
+                .insert("category_id".into(), SlotValue::Text(id));
+            assert_eq!(sum(&query), "$50.00");
+            assert_eq!(
+                sum(&ReadPlan {
+                    group_by: Some("category_id".into()),
+                    ..query.clone()
+                }),
+                "Fares: $50.00"
+            );
+            let cards = door
+                .execute_query(
+                    &ReadPlan {
+                        aggregate: None,
+                        agg_field: None,
+                        ..query
+                    },
+                    "UTC",
+                )
+                .unwrap()
+                .cards;
+            assert_eq!(cards.len(), 1);
+            assert!(cards[0].subtitle.contains("$60.00"), "{cards:?}");
+        }
+    }
+
+    #[test]
+    fn budget_preview_pins_the_only_currency_before_a_second_budget_is_added() {
+        let (_dir, handle) = open_test_core();
+        let category = handle
+            .command(
+                "category.add",
+                &serde_json::json!({"title":"Travel meals"}),
+                "category",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let set =
+            |currency: &str| {
+                handle.command("budget.set",&serde_json::json!({
+            "category_id":category,"month":"2026-12","currency":currency,"amount":"100"
+        }),currency).unwrap()
+            };
+        set("JPY");
+        let door = handle.assist_door();
+        let preview = || {
+            door.dry_run_savepoint_detailed(
+                &[ActCall {
+                    op: "budget.set".into(),
+                    slots: BTreeMap::from([
+                        ("category_id".into(), SlotValue::Text(category.clone())),
+                        ("month".into(), SlotValue::Text("2026-12".into())),
+                        ("carry".into(), SlotValue::Bool(true)),
+                    ]),
+                }],
+                "UTC",
+            )
+        };
+        let pinned = preview().unwrap();
+        assert_eq!(
+            pinned.preview.proposal.calls[0].slots["currency"],
+            SlotValue::Text("JPY".into())
+        );
+        assert!(pinned.steps[0].changes.contains("2026-12 · JPY"));
+        assert!(pinned.preview.summary_lines[0].contains("2026-12 · JPY"));
+        set("USD");
+        assert!(preview().is_err());
+        let committed = door
+            .commit_pending_detailed(&pinned.preview.proposal, "UTC")
+            .unwrap();
+        assert!(matches!(committed.outcome, CommitOutcome::Applied { .. }));
+        assert!(committed.complete_undo);
+        let next = door
+            .execute_query(
+                &ReadPlan {
+                    kind: "budget".into(),
+                    filters: BTreeMap::from([
+                        ("month".into(), SlotValue::Text("2026-12".into())),
+                        ("carry".into(), SlotValue::Bool(true)),
+                    ]),
+                    ..Default::default()
+                },
+                "UTC",
+            )
+            .unwrap();
+        assert_eq!(next.cards.len(), 1);
+        assert!(next.cards[0].id.ends_with("/2026-12/JPY"));
+    }
+
+    #[test]
+    fn budget_cards_totals_and_computed_pages_use_the_stored_currency() {
+        let (_dir, handle) = open_test_core();
+        let category = handle
+            .command(
+                "category.add",
+                &serde_json::json!({"title":"Travel meals"}),
+                "category",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        for (code, previous, current, spent) in [
+            ("USD", "10", "70", "3.25"),
+            ("JPY", "1000", "9000", "250"),
+            ("KWD", "1.001", "12.345", "0.006"),
+        ] {
+            let account = handle
+                .command(
+                    "account.add",
+                    &serde_json::json!({"title":code,"type":"checking","currency":code}),
+                    code,
+                )
+                .unwrap()
+                .output["id"]
+                .clone();
+            for (month, amount) in [("2026-11", previous), ("2026-12", current)] {
+                handle.command("budget.set",&serde_json::json!({
+                    "category_id":category,"month":month,"currency":code,"amount":amount,"carry":true
+                }),&format!("set-{month}-{code}")).unwrap();
+            }
+            handle.command("transaction.add",&serde_json::json!({
+                "account_id":account,"posted_on":"2026-12-01","title":"Cafe","amount":spent,"flow":"out",
+                "splits":[{"category_id":category,"amount":spent,"flow":"out"}]
+            }),&format!("spent-{code}")).unwrap();
+        }
+        let door = handle.assist_door();
+        let december = ReadPlan {
+            kind: "budget".into(),
+            filters: BTreeMap::from([
+                (
+                    "month".into(),
+                    SlotValue::Text("2026-12-01..2026-12-31".into()),
+                ),
+                ("category_id".into(), SlotValue::Text(category)),
+            ]),
+            ..Default::default()
+        };
+        let result = door.execute_query(&december, "UTC").unwrap();
+        assert_eq!(result.cards.len(), 3);
+        for (code, base, headroom) in [
+            ("JPY", "¥9,000", "¥9,750 left of ¥10,000"),
+            ("KWD", "12.345 KWD", "13.340 KWD left of 13.346 KWD"),
+            ("USD", "$70.00", "$76.75 left of $80.00"),
+        ] {
+            let card = result
+                .cards
+                .iter()
+                .find(|c| c.id.ends_with(&format!("/2026-12/{code}")))
+                .unwrap();
+            assert!(card.subtitle.contains(base), "{card:?}");
+            assert!(card.said.contains(headroom), "{card:?}");
+            assert_eq!(card.meta, card.said);
+        }
+        let total = |plan: &ReadPlan, op: &str, field: &str| {
+            door.execute_query(
+                &ReadPlan {
+                    aggregate: Some(op.into()),
+                    agg_field: Some(field.into()),
+                    ..plan.clone()
+                },
+                "UTC",
+            )
+            .unwrap()
+            .summary
+            .unwrap()
+        };
+        for op in ["sum", "avg", "min", "max"] {
+            for (field, expected) in [
+                ("amount", ["¥9,000", "12.345 KWD", "$70.00"]),
+                ("spent", ["¥250", "0.006 KWD", "$3.25"]),
+                ("remaining", ["¥9,750", "13.340 KWD", "$76.75"]),
+            ] {
+                let summary = total(&december, op, field);
+                assert!(
+                    expected.iter().all(|value| summary.contains(value)),
+                    "{op} {field} {summary}"
+                );
+            }
+        }
+        for (name, value, expected) in [
+            ("currency", "KWD", "12.345 KWD"),
+            ("amount", "12.345", "12.345 KWD"),
+            ("spent", "250 JPY", "¥9,000"),
+            ("remaining_after", "70 USD", "$70.00"),
+            ("remaining_through", "13.34", "12.345 KWD"),
+        ] {
+            let mut plan = december.clone();
+            plan.filters
+                .insert(name.into(), SlotValue::Text(value.into()));
+            assert_eq!(total(&plan, "sum", "amount"), expected, "{name} {value}");
+        }
+        let mut previous = december.clone();
+        previous.filters.insert(
+            "month".into(),
+            SlotValue::Text("2026-11-01..2026-12-31".into()),
+        );
+        assert_eq!(
+            total(&previous, "sum", "amount"),
+            "¥10,000, 13.346 KWD, $80.00"
+        );
+        assert_eq!(
+            total(&previous, "avg", "amount"),
+            "¥5,000, 6.673 KWD, $40.00"
+        );
+        let mut query = ReadPlan {
+            page: Some(1),
+            sort: Some("remaining_asc".into()),
+            ..december
+        };
+        query
+            .filters
+            .insert("remaining_from".into(), SlotValue::Text("0".into()));
+        let mut state = SessionState::default();
+        for (code, dir) in [
+            ("JPY", "next"),
+            ("KWD", "next"),
+            ("USD", "prev"),
+            ("KWD", "prev"),
+            ("JPY", "next"),
+        ] {
+            let page = door.execute_scoped_query(&query, &state, "UTC").unwrap();
+            assert_eq!(page.cards.len(), 1);
+            assert!(page.cards[0].id.ends_with(code), "{page:?}");
+            assert_eq!(page.working_set.total_count, 3);
+            assert_eq!(page.has_more, code != "USD");
+            state.working_sets = vec![page.working_set];
+            query = ReadPlan {
+                kind: "page".into(),
+                within: Some(Handle::Set(state.working_sets[0].handle.clone())),
+                filters: BTreeMap::from([("dir".into(), SlotValue::Text(dir.into()))]),
+                page: Some(1),
+                ..Default::default()
+            };
+        }
     }
 
     #[test]

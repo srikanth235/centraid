@@ -500,6 +500,12 @@ fn currency_word(tok: &str) -> Option<(&'static str, &'static str)> {
         "euro" | "euros" | "eur" => Some(("€", "EUR")),
         "pound" | "pounds" | "gbp" => Some(("£", "GBP")),
         "yen" | "jpy" => Some(("¥", "JPY")),
+        _ if tok.len() == 3 && tok.bytes().all(|c| c.is_ascii_uppercase()) => {
+            centraid_domain::money::CURRENCIES
+                .iter()
+                .find(|(code, _)| *code == tok)
+                .map(|(code, _)| (*code, *code))
+        }
         _ => None,
     }
 }

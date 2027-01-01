@@ -5958,7 +5958,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Fixed(select_where(
-                "category_id, remaining",
+                "category_id, currency, remaining",
                 "budget",
                 &format!("remaining < 0 AND during('{when_ir}')"),
             )),
@@ -8274,7 +8274,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Fixed(select_where(
-                "category_id, remaining",
+                "category_id, currency, remaining",
                 "budget",
                 &format!("during('{m_canon}')"),
             )),
@@ -8296,7 +8296,7 @@ pub fn generate_split(
             wi,
             text,
             TargetSpec::Fixed(select_where(
-                "category_id, remaining",
+                "category_id, currency, remaining",
                 "budget",
                 &format!("remaining < 0 AND during('{m_canon}')"),
             )),

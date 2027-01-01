@@ -174,6 +174,9 @@ fn prepare<'s>(
     if !matches!(query.kind.as_str(), "page" | "aggregate") {
         for (name, v) in &query.filters {
             if name == "id" {
+                if kind.id == "budget" {
+                    return Err("Choose a budget by category, month and currency.".into());
+                }
                 let ids = match v {
                     SlotValue::HandleList(list) => list
                         .iter()
@@ -337,6 +340,9 @@ fn default_money_currency(conn: &Connection) -> Option<String> {
 }
 
 fn apply_default_money_currency(conn: &Connection, kind: &ChatKind, pred: &mut Predicate) {
+    if kind.id == "budget" {
+        return;
+    }
     let has_money_missing_code = pred.fields.iter().any(|f| {
         let base = f
             .name
@@ -451,6 +457,89 @@ fn collect_per_row_totals(
         entry.1 += 1;
     }
     Ok(totals)
+}
+
+struct BudgetExtreme {
+    amount: i64,
+    title: String,
+    key: Vec<u8>,
+}
+
+fn category_spending(
+    stmt: &mut centraid_vault::rusqlite::CachedStatement<'_>,
+    args: &[Value],
+) -> Result<BTreeMap<String, (i64, i64)>, String> {
+    let mut month = String::new();
+    let mut totals = BTreeMap::<String, (i64, i64)>::new();
+    let mut nets = BTreeMap::<(String, Option<[u8; 16]>), i64>::new();
+    let mut finish = |nets: &mut BTreeMap<(String, Option<[u8; 16]>), i64>| {
+        for ((code, _), net) in std::mem::take(nets) {
+            if net <= 0 {
+                let (sum, rows) = totals.entry(code).or_default();
+                *sum = sum
+                    .checked_sub(net)
+                    .ok_or("Spending total is out of range.")?;
+                *rows += 1;
+            }
+        }
+        Ok::<_, String>(())
+    };
+    let rows = stmt
+        .query_map(params_from_iter(args), |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get::<_, i64>(3)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    for row in rows {
+        let (when, category, code, amount) = row.map_err(|e| e.to_string())?;
+        if when != month {
+            finish(&mut nets)?;
+            month = when;
+        }
+        let net = nets.entry((code, category)).or_default();
+        *net = net
+            .checked_add(amount)
+            .ok_or("Spending total is out of range.")?;
+    }
+    finish(&mut nets)?;
+    Ok(totals)
+}
+
+fn budget_extremes(
+    stmt: &mut centraid_vault::rusqlite::CachedStatement<'_>,
+    args: &[Value],
+    minimum: bool,
+) -> Result<BTreeMap<String, BudgetExtreme>, String> {
+    let rows = stmt
+        .query_map(params_from_iter(args), |r| {
+            Ok((
+                r.get::<_, String>(2)?,
+                BudgetExtreme {
+                    key: r.get(0)?,
+                    title: r.get(1)?,
+                    amount: r.get(3)?,
+                },
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut best = BTreeMap::<String, BudgetExtreme>::new();
+    for row in rows {
+        let (code, entry) = row.map_err(|e| e.to_string())?;
+        if best.get(&code).is_none_or(|other| {
+            if minimum {
+                entry.amount < other.amount
+            } else {
+                entry.amount > other.amount
+            }
+        }) {
+            best.insert(code, entry);
+        }
+    }
+    Ok(best)
 }
 
 fn per_account_totals(
@@ -600,7 +689,7 @@ struct Found {
 }
 
 fn resolve_category_filters(conn: &Connection, pred: &mut Predicate) {
-    if pred.kind == "transaction" {
+    if matches!(pred.kind.as_str(), "transaction" | "budget") {
         for filter in &mut pred.fields {
             if filter.name != "category_id" {
                 continue;
@@ -898,6 +987,13 @@ fn eval_binding_tx(
     let kind = catalog(&pred.kind)?;
     apply_reconnect_filter(conn, kind, &mut pred, tz, now_ms)?;
     apply_default_money_currency(conn, kind, &mut pred);
+    if kind.id == "budget"
+        && (needs_budget_calculation(&pred, q, q.sort.as_deref().unwrap_or(""))
+            || q.aggregate.is_none())
+    {
+        let entries = budget_entries(conn, &mut pred, q.sort.as_deref().unwrap_or(""), tz, now_ms)?;
+        return bound_budget_value(&entries, q, select_col);
+    }
     let found = find(conn, pred.clone(), tz, now_ms)?;
     let listing = found.listing;
     let mut matched = found.matched;
@@ -1024,33 +1120,16 @@ fn bound_value(
             .prepare_cached(&agg_q.compiled.sql)
             .map_err(|e| e.to_string())?;
         return match agg_q.shape {
-            AggregateShape::PerCurrency => {
-                let mut found: Vec<(String, i64)> = collect_per_row_totals(&mut stmt, &args)?
+            AggregateShape::CategorySpending => {
+                single_currency(category_spending(&mut stmt, &args)?, false, false)
+            }
+            AggregateShape::BudgetExtremes { minimum } => {
+                let entries = budget_extremes(&mut stmt, &args, minimum)?;
+                let amounts = entries
                     .into_iter()
-                    .map(|(code, (sum, _))| {
-                        let m = if is_outflow && sum < 0 {
-                            sum.saturating_abs()
-                        } else {
-                            sum
-                        };
-                        (code, m)
-                    })
+                    .map(|(code, e)| (code, (e.amount, 1)))
                     .collect();
-                match found.len() {
-                    0 => Ok(None),
-                    1 => {
-                        let (code, minor) = found.remove(0);
-                        let exp = u32::from(centraid_domain::money::minor_units(&code));
-                        let qty = Quantity::Money {
-                            amount: Decimal::from_minor(minor, exp),
-                            currency: code,
-                        };
-                        Ok(Some((qty.clone(), qty.format_human())))
-                    }
-                    _ => Err(
-                        "Cannot combine multiple currencies in a single formula binding.".into(),
-                    ),
-                }
+                single_currency(amounts, false, false)
             }
             AggregateShape::PerRow { mean } => {
                 single_currency(collect_per_row_totals(&mut stmt, &args)?, mean, is_outflow)
@@ -1211,18 +1290,18 @@ fn bound_value(
             unit: DimUnit::S,
         }),
         ("transaction", "amount") => {
-            let Some(txn) = one(conn, &money::TXN_BY_ID, &Args::new().text("id", &id_str))? else {
+            let Some((minor, currency, _)) = compile::money_fact(&facts) else {
                 return Ok(None);
             };
-            let minor = if is_outflow && txn.amount_minor < 0 {
-                txn.amount_minor.saturating_abs()
+            let minor = if is_outflow && minor < 0 {
+                minor.saturating_abs()
             } else {
-                txn.amount_minor
+                minor
             };
-            let exp = u32::from(centraid_domain::money::minor_units(&txn.currency));
+            let exp = u32::from(centraid_domain::money::minor_units(currency));
             Some(Quantity::Money {
                 amount: Decimal::from_minor(minor, exp),
-                currency: txn.currency,
+                currency: currency.to_owned(),
             })
         }
         ("measurement", "value") => {
@@ -1287,7 +1366,9 @@ pub(super) fn sum_per_currency(
         .filter(|(_, (_, rows))| *rows > 0)
         .map(|(code, (sum, rows))| {
             let minor = if mean {
-                (sum as f64 / rows as f64).round() as i64
+                let sum = i128::from(sum);
+                let rows = i128::from(rows);
+                ((sum + sum.signum() * (rows / 2)) / rows) as i64
             } else {
                 sum
             };
@@ -1398,19 +1479,38 @@ fn read_totals(
         .prepare_cached(&query.compiled.sql)
         .map_err(|e| e.to_string())?;
     match query.shape {
-        AggregateShape::PerCurrency => {
-            let amounts: Vec<String> = collect_per_row_totals(&mut stmt, &args)?
+        AggregateShape::CategorySpending => Ok((
+            sum_per_currency(category_spending(&mut stmt, &args)?, false, false),
+            None,
+        )),
+        AggregateShape::BudgetExtremes { minimum } => {
+            let entries = budget_extremes(&mut stmt, &args, minimum)?;
+            let card = if entries.len() == 1
+                && let Some(e) = entries.values().next()
+            {
+                let key = std::str::from_utf8(&e.key).map_err(|_| "Invalid budget key")?;
+                let mut card = Card::new("money", "budget", key, &e.title);
+                show_budget_headroom(conn, std::slice::from_mut(&mut card))?;
+                Some(card)
+            } else {
+                None
+            };
+            let labels = entries
                 .into_iter()
-                .map(|(code, (minor, _))| format_money_minor(minor, &code, is_outflow))
-                .collect();
-            Ok((
-                if amounts.is_empty() {
-                    "No matching amounts.".into()
-                } else {
-                    amounts.join(", ")
-                },
-                None,
-            ))
+                .map(|(code, e)| {
+                    format!(
+                        "{} ({})",
+                        e.title,
+                        format_money_minor(e.amount, &code, false)
+                    )
+                })
+                .collect::<Vec<_>>();
+            let summary = if labels.is_empty() {
+                "No matching budgets.".into()
+            } else {
+                labels.join(", ")
+            };
+            Ok((summary, card))
         }
         AggregateShape::PerAccount { accounts, mean } => {
             let totals = per_account_totals(conn, &mut stmt, &args, &accounts)?;
@@ -1591,21 +1691,17 @@ fn query_rows(
     let kind = catalog(&pred.kind)?;
     apply_reconnect_filter(conn, kind, &mut pred, tz, now_ms)?;
     apply_default_money_currency(conn, kind, &mut pred);
-    let virtual_budget_filters: Vec<Filter> = if kind.id == "budget" {
-        let mut kept = Vec::new();
-        let mut virt = Vec::new();
-        for f in pred.fields.drain(..) {
-            if is_virtual_budget_filter(&f.name) {
-                virt.push(f);
-            } else {
-                kept.push(f);
-            }
+    if kind.id == "budget" {
+        let sort = q
+            .sort
+            .as_deref()
+            .or_else(|| base.map(|set| set.sort.as_str()))
+            .unwrap_or("");
+        if needs_budget_calculation(&pred, q, sort) {
+            let entries = budget_entries(conn, &mut pred, sort, tz, now_ms)?;
+            return execute_budget_computed_query(entries, q, &pred, sort, base);
         }
-        pred.fields = kept;
-        virt
-    } else {
-        Vec::new()
-    };
+    }
     let virtual_account_filters: Vec<Filter> = if kind.id == "account" {
         let mut kept = Vec::new();
         let mut virt = Vec::new();
@@ -1621,25 +1717,6 @@ fn query_rows(
     } else {
         Vec::new()
     };
-    if kind.id == "budget"
-        && (!virtual_budget_filters.is_empty()
-            || matches!(q.agg_field.as_deref(), Some("remaining" | "spent"))
-            || matches!(
-                q.sort.as_deref(),
-                Some("remaining_asc" | "remaining_desc" | "spent_asc" | "spent_desc")
-            ))
-    {
-        let win = window(tz, now_ms);
-        if !pred.fields.iter().any(|f| f.name == "month") {
-            pred.fields.push(Filter {
-                name: "month".to_owned(),
-                value: win.month.clone(),
-                zone: tz.to_owned(),
-            });
-        }
-        let matched = compile::matched(&pred.compiled(now_ms)?).map_err(|e| e.0)?;
-        return execute_budget_computed_query(conn, &matched, q, &virtual_budget_filters, &pred);
-    }
     if kind.id == "account"
         && (!virtual_account_filters.is_empty()
             || matches!(q.sort.as_deref(), Some("balance_asc" | "balance_desc")))
@@ -1799,10 +1876,7 @@ fn query_rows(
             && kind.id == "transaction"
             && op == "count"
         {
-            let ascending = matches!(
-                q.sort.as_deref(),
-                Some("count_asc" | "value_asc" | "amount_asc" | "oldest")
-            );
+            let ascending = q.sort.as_deref() == Some("count_asc");
             let lim = q.limit.map_or(20, |n| (n as usize).clamp(1, 50));
             let compiled = matched
                 .grouped_txn_count(group_col, ascending, lim)
@@ -2876,67 +2950,64 @@ fn show_document_folders(conn: &Connection, cards: &mut [Card]) -> Result<(), St
     Ok(())
 }
 
+type BudgetCache = BTreeMap<([u8; 16], String, String), centraid_domain::money::BudgetMonth>;
+
 fn budget_month_totals(
     conn: &Connection,
-    cat_bytes: &[u8],
-    month: &str,
-) -> Result<Option<(i64, i64, i64, String)>, String> {
-    let budget_q = compile::budget_for_category_month(cat_bytes.to_vec(), month);
-    let row: Option<(i64, String, i64)> = conn
-        .query_row(
-            &budget_q.sql,
-            params_from_iter(values(&budget_q.binds)),
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()
-        .map_err(|e| e.to_string())?;
-    let Some((limit_minor, currency, _carry)) = row else {
-        return Ok(None);
-    };
-    let mut history = Vec::new();
-    if let Some((year_s, month_s)) = month.split_once('-')
-        && let (Ok(year), Ok(mon)) = (year_s.parse::<i32>(), month_s.parse::<u32>())
-    {
-        for back in (1..=centraid_domain::money::BUDGET_HISTORY).rev() {
-            let (hy, hm) = centraid_domain::money::shift_ym(year, mon, -back);
-            let hm_str = format!("{hy:04}-{hm:02}");
-            let h_budget_q = compile::budget_for_category_month(cat_bytes.to_vec(), &hm_str);
-            let h_row: Option<(i64, String, i64)> = conn
-                .query_row(
-                    &h_budget_q.sql,
-                    params_from_iter(values(&h_budget_q.binds)),
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                )
-                .optional()
-                .map_err(|e| e.to_string())?;
-            let h_budget =
-                h_row.and_then(|(amt, cur, carry)| (cur == currency).then_some((amt, carry != 0)));
-            let h_spent_q =
-                compile::category_month_net_minor(cat_bytes.to_vec(), &hm_str, &currency);
-            let h_net: i64 = conn
-                .query_row(
-                    &h_spent_q.sql,
-                    params_from_iter(values(&h_spent_q.binds)),
-                    |r| r.get(0),
-                )
-                .map_err(|e| e.to_string())?;
-            history.push(centraid_domain::money::BudgetMonth {
-                budget: h_budget,
-                spent: (-h_net).max(0),
-            });
+    key: compile::BudgetKey<'_>,
+    cache: &mut BudgetCache,
+) -> Result<(i64, i64, i64), String> {
+    let category = centraid_vault::id::format_id_bytes(&key.category).map_err(|e| e.to_string())?;
+    let mut read = |month: &str| {
+        let stored = (key.category, month.to_owned(), key.currency.to_owned());
+        if let Some(previous) = cache.get(&stored) {
+            return Ok::<_, String>(*previous);
         }
+        let budget = one(
+            conn,
+            &money::BUDGET_STATE,
+            &Args::new()
+                .text("category", &category)
+                .text("month", month)
+                .text("currency", key.currency),
+        )?
+        .map(|b| (b.amount_minor, b.carry));
+        let spent = if budget.is_some() {
+            let query =
+                compile::category_month_net_minor(key.category.to_vec(), month, key.currency);
+            let net: i64 = conn
+                .prepare_cached(&query.sql)
+                .map_err(|e| e.to_string())?
+                .query_row(params_from_iter(values(&query.binds)), |r| r.get(0))
+                .map_err(|e| e.to_string())?;
+            net.saturating_neg().max(0)
+        } else {
+            0
+        };
+        let row = centraid_domain::money::BudgetMonth { budget, spent };
+        cache.insert(stored, row);
+        Ok(row)
+    };
+    let current = read(key.month)?;
+    let (limit, _) = current.budget.ok_or("This budget is no longer here.")?;
+    let (year, month) = key.month.split_once('-').ok_or("Invalid budget month")?;
+    let year = year.parse::<i32>().map_err(|_| "Invalid budget month")?;
+    let month = month.parse::<u32>().map_err(|_| "Invalid budget month")?;
+    let mut history = Vec::new();
+    for back in 1..=centraid_domain::money::BUDGET_HISTORY {
+        let (hy, hm) = centraid_domain::money::shift_ym(year, month, -back);
+        let previous = read(&format!("{hy:04}-{hm:02}"))?;
+        if !matches!(previous.budget, Some((_, true))) {
+            break;
+        }
+        history.push(previous);
     }
-    let carried_in_minor = centraid_domain::money::carried_into(&history);
-    let spent_q = compile::category_month_net_minor(cat_bytes.to_vec(), month, &currency);
-    let net_minor: i64 = conn
-        .query_row(
-            &spent_q.sql,
-            params_from_iter(values(&spent_q.binds)),
-            |r| r.get(0),
-        )
-        .map_err(|e| e.to_string())?;
-    let spent_minor = (-net_minor).max(0);
-    Ok(Some((limit_minor, carried_in_minor, spent_minor, currency)))
+    history.reverse();
+    Ok((
+        limit,
+        centraid_domain::money::carried_into(&history),
+        current.spent,
+    ))
 }
 
 fn format_budget_headroom(
@@ -2976,42 +3047,34 @@ fn format_budget_headroom(
 }
 
 fn show_budget_headroom(conn: &Connection, cards: &mut [Card]) -> Result<(), String> {
+    let mut cache = BudgetCache::new();
     for card in cards {
-        let Some((cat_hex, month)) = card.id.split_once('/') else {
-            continue;
-        };
-        let Ok(cat_bytes) = hex::decode(cat_hex) else {
-            continue;
-        };
-        let Some((limit_minor, carried_in_minor, spent_minor, currency)) =
-            budget_month_totals(conn, &cat_bytes, month)?
-        else {
-            continue;
-        };
-        let (_, line) =
-            format_budget_headroom(limit_minor, carried_in_minor, spent_minor, &currency, month);
-        card.said.clone_from(&line);
-        card.meta = line;
+        let current = BudgetEntry::read(conn, card.clone(), &mut cache)?;
+        *card = current.card;
     }
     Ok(())
 }
 
-fn is_virtual_budget_filter(name: &str) -> bool {
-    matches!(
-        name,
-        "remaining"
-            | "remaining_before"
-            | "remaining_after"
-            | "remaining_through"
-            | "remaining_from"
-            | "remaining_not"
-            | "spent"
-            | "spent_before"
-            | "spent_after"
-            | "spent_through"
-            | "spent_from"
-            | "spent_not"
-    )
+fn computed_budget_filter(f: &Filter) -> bool {
+    let base = f
+        .name
+        .split_once('_')
+        .map_or(f.name.as_str(), |(name, _)| name);
+    matches!(base, "spent" | "remaining") || (base == "amount" && !f.value.trim().contains(' '))
+}
+
+fn needs_budget_calculation(pred: &Predicate, q: &ReadPlan, sort: &str) -> bool {
+    pred.fields.iter().any(computed_budget_filter)
+        || matches!(q.agg_field.as_deref(), Some("spent" | "remaining"))
+        || matches!(
+            sort,
+            "amount_asc"
+                | "amount_desc"
+                | "remaining_asc"
+                | "remaining_desc"
+                | "spent_asc"
+                | "spent_desc"
+        )
 }
 
 fn is_virtual_account_filter(name: &str) -> bool {
@@ -3032,9 +3095,26 @@ fn match_signed_minor_filter(
     currency: &str,
 ) -> Result<bool, String> {
     let raw = filter.value.trim();
-    let num_str = raw.split_once(' ').map_or(raw, |(n, _)| n.trim());
-    let target = compile::minor_value(num_str, centraid_domain::money::minor_units(currency))
-        .map_err(|e| e.0)?;
+    let exponent = centraid_domain::money::minor_units(currency);
+    let (actual_minor, target) = if let Some((number, code)) = raw.split_once(' ') {
+        if !code.trim().eq_ignore_ascii_case(currency) {
+            return Ok(false);
+        }
+        (
+            i128::from(actual_minor),
+            i128::from(compile::minor_value(number, exponent).map_err(|e| e.0)?),
+        )
+    } else {
+        let places = raw
+            .split_once('.')
+            .map_or(0, |(_, tail)| tail.trim_end_matches('0').len());
+        let scale = exponent.max(u8::try_from(places.min(3)).map_err(|e| e.to_string())?);
+        let target = compile::minor_value(raw, scale).map_err(|e| e.0)?;
+        (
+            i128::from(actual_minor) * 10i128.pow(u32::from(scale - exponent)),
+            i128::from(target),
+        )
+    };
     let op = if filter.name.ends_with("_before") {
         "<"
     } else if filter.name.ends_with("_through") {
@@ -3059,225 +3139,258 @@ fn match_signed_minor_filter(
 }
 
 struct BudgetEntry {
+    amount_minor: i64,
     remaining_minor: i64,
     spent_minor: i64,
     effective_limit: i64,
     currency: String,
+    month: String,
     card: Card,
 }
 
-fn execute_budget_computed_query(
-    conn: &Connection,
-    matched: &compile::Matched,
-    q: &ReadPlan,
-    virtual_filters: &[Filter],
-    pred: &Predicate,
-) -> Result<QueryResult, String> {
-    let page_q = matched
-        .page(None, compile::Sort::NewestFirst, WORKING_SET_ID_CAP)
-        .map_err(|e| e.0)?;
-    let mut stmt = conn
-        .prepare_cached(&page_q.sql)
-        .map_err(|e| e.to_string())?;
-    let rows: Vec<(Vec<u8>, String)> = stmt
-        .query_map(params_from_iter(values(&page_q.binds)), |r| {
-            Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, String>(2)?))
-        })
-        .map_err(|e| e.to_string())?
-        .collect::<Result<_, _>>()
-        .map_err(|e| e.to_string())?;
-
-    let mut entries: Vec<BudgetEntry> = Vec::new();
-    for (raw_key, title) in rows {
-        let Ok(key_str) = String::from_utf8(raw_key) else {
-            continue;
-        };
-        let Some((cat_hex, month)) = key_str.split_once('/') else {
-            continue;
-        };
-        let Ok(cat_bytes) = hex::decode(cat_hex) else {
-            continue;
-        };
-        let Some((limit_minor, carried_in_minor, spent_minor, currency)) =
-            budget_month_totals(conn, &cat_bytes, month)?
-        else {
-            continue;
-        };
-        let effective_limit = limit_minor.saturating_add(carried_in_minor);
+impl BudgetEntry {
+    fn read(conn: &Connection, mut card: Card, cache: &mut BudgetCache) -> Result<Self, String> {
+        let key = compile::budget_key(card.id.as_bytes()).map_err(|e| e.0)?;
+        let (amount_minor, carry, spent_minor) = budget_month_totals(conn, key, cache)?;
         let (remaining_minor, line) =
-            format_budget_headroom(limit_minor, carried_in_minor, spent_minor, &currency, month);
-        let mut keep = true;
-        for f in virtual_filters {
-            let val = if f.name.starts_with("spent") {
-                spent_minor
-            } else {
-                remaining_minor
-            };
-            if !match_signed_minor_filter(val, f, &currency)? {
-                keep = false;
-                break;
-            }
-        }
-        if !keep {
-            continue;
-        }
-        let mut card = Card::new("money", "budget", &key_str, &title);
+            format_budget_headroom(amount_minor, carry, spent_minor, key.currency, key.month);
+        card.subtitle = format!(
+            "{} · {}",
+            format_money_minor(amount_minor, key.currency, false),
+            key.month
+        );
         card.said.clone_from(&line);
         card.meta = line;
-        entries.push(BudgetEntry {
+        Ok(Self {
+            amount_minor,
             remaining_minor,
             spent_minor,
-            effective_limit,
-            currency,
+            effective_limit: amount_minor.saturating_add(carry),
+            currency: key.currency.into(),
+            month: key.month.into(),
             card,
+        })
+    }
+
+    fn value(&self, field: &str) -> i64 {
+        match field {
+            "spent" => self.spent_minor,
+            "remaining" => self.remaining_minor,
+            _ => self.amount_minor,
+        }
+    }
+
+    fn order(&self, sort: &str) -> (&str, i64, &str, &str) {
+        let field = sort.split_once('_').map_or("", |(field, _)| field);
+        if matches!(field, "spent" | "amount" | "remaining") {
+            (
+                &self.currency,
+                self.value(field),
+                &self.month,
+                &self.card.id,
+            )
+        } else {
+            ("", 0, &self.month, &self.card.id)
+        }
+    }
+}
+
+fn budget_entries(
+    conn: &Connection,
+    pred: &mut Predicate,
+    sort: &str,
+    tz: &str,
+    now_ms: i64,
+) -> Result<Vec<BudgetEntry>, String> {
+    if !pred
+        .fields
+        .iter()
+        .any(|f| f.name == "month" || f.name.starts_with("month_"))
+    {
+        pred.fields.push(Filter {
+            name: "month".to_owned(),
+            value: window(tz, now_ms).month,
+            zone: tz.to_owned(),
         });
     }
-
-    match q.sort.as_deref() {
-        Some("remaining_asc") => entries.sort_by_key(|e| e.remaining_minor),
-        Some("remaining_desc") => entries.sort_by_key(|e| std::cmp::Reverse(e.remaining_minor)),
-        Some("spent_asc") => entries.sort_by_key(|e| e.spent_minor),
-        Some("spent_desc") => entries.sort_by_key(|e| std::cmp::Reverse(e.spent_minor)),
-        _ => {}
+    resolve_category_filters(conn, pred);
+    let mut stored = pred.clone();
+    stored.fields.retain(|f| !computed_budget_filter(f));
+    let matched = compile::matched(&stored.compiled()?).map_err(|e| e.0)?;
+    let page = matched
+        .page(None, compile::Sort::NewestFirst, WORKING_SET_ID_CAP + 1)
+        .map_err(|e| e.0)?;
+    let mut stmt = conn.prepare_cached(&page.sql).map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params_from_iter(values(&page.binds)), |r| {
+            Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, String>(2)?))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut entries = Vec::new();
+    let mut cache = BudgetCache::new();
+    'rows: for (index, row) in rows.enumerate() {
+        if index == WORKING_SET_ID_CAP {
+            return Err(
+                "There are too many budgets to compare. Choose a shorter period or a category."
+                    .into(),
+            );
+        }
+        let (key, title) = row.map_err(|e| e.to_string())?;
+        let id = String::from_utf8(key).map_err(|_| "Invalid budget key")?;
+        let entry = BudgetEntry::read(conn, Card::new("money", "budget", id, title), &mut cache)?;
+        for f in pred.fields.iter().filter(|f| computed_budget_filter(f)) {
+            let field = f
+                .name
+                .split_once('_')
+                .map_or(f.name.as_str(), |(field, _)| field);
+            if !match_signed_minor_filter(entry.value(field), f, &entry.currency)? {
+                continue 'rows;
+            }
+        }
+        entries.push(entry);
     }
+    let ascending = sort.ends_with("_asc") || sort == "oldest";
+    entries.sort_by(|a, b| {
+        let order = a.order(sort).cmp(&b.order(sort));
+        if ascending { order } else { order.reverse() }
+    });
+    Ok(entries)
+}
 
+fn budget_reduction(
+    entries: &[BudgetEntry],
+    op: &str,
+    field: &str,
+) -> BTreeMap<String, (i64, i64)> {
+    let mut totals = BTreeMap::<String, (i64, i64)>::new();
+    for e in entries {
+        let value = e.value(field);
+        let (total, n) = totals.entry(e.currency.clone()).or_default();
+        *total = match op {
+            "min" if *n > 0 => (*total).min(value),
+            "max" if *n > 0 => (*total).max(value),
+            _ => total.saturating_add(value),
+        };
+        *n += 1;
+    }
+    totals
+}
+
+fn budget_measure(name: Option<&str>) -> Result<&str, String> {
+    match name {
+        Some(name @ ("amount" | "remaining" | "spent")) => Ok(name),
+        _ => Err("Choose a budget amount, spending or remaining balance.".into()),
+    }
+}
+
+fn bound_budget_value(
+    entries: &[BudgetEntry],
+    q: &ReadPlan,
+    select_col: Option<&str>,
+) -> Result<Option<(Quantity, String)>, String> {
+    let op = q.aggregate.as_deref();
+    if op == Some("count") {
+        let qty = Quantity::Count {
+            value: Decimal::from_i64(entries.len() as i64),
+            noun: "budgets".into(),
+        };
+        return Ok(Some((qty.clone(), qty.format_human())));
+    }
+    let field = budget_measure(q.agg_field.as_deref().or(select_col))?;
+    let chosen = if op.is_none() {
+        &entries[..entries.len().min(1)]
+    } else {
+        entries
+    };
+    let totals = budget_reduction(chosen, op.unwrap_or("sum"), field);
+    single_currency(totals, op == Some("avg"), false)
+}
+
+fn execute_budget_computed_query(
+    entries: Vec<BudgetEntry>,
+    q: &ReadPlan,
+    pred: &Predicate,
+    sort: &str,
+    base: Option<&WorkingSet>,
+) -> Result<QueryResult, String> {
+    if q.group_by.is_some() {
+        return Err("Budget breakdowns are only available by currency.".into());
+    }
     let total = entries.len() as u64;
-    let set = WorkingSet {
-        handle: String::new(),
+    let mut set = WorkingSet {
+        handle: base.map_or_else(String::new, |b| b.handle.clone()),
         kind: "budget".into(),
         predicate: serde_json::to_string(pred).map_err(|e| e.to_string())?,
-        sort: q
-            .sort
-            .clone()
-            .unwrap_or_else(|| "updated_at DESC, id DESC".into()),
+        sort: sort.to_owned(),
         total_count: total,
         cursor: None,
         entity_ids: Vec::new(),
     };
-
-    if let Some(op) = &q.aggregate {
-        if entries.is_empty() {
-            return Ok(QueryResult {
-                working_set: set,
-                cards: Vec::new(),
-                has_more: false,
-                next_page_count: None,
-                summary: Some("No matching budgets.".to_owned()),
-            });
-        }
-        let use_spent = q.agg_field.as_deref() == Some("spent");
-        let metric_of = |e: &BudgetEntry| {
-            if use_spent {
-                e.spent_minor
-            } else {
-                e.remaining_minor
-            }
-        };
-        let (summary, cards) = match op.as_str() {
-            "count" => (format!("{total} budgets"), Vec::new()),
-            "min" | "max" => {
-                let best = if op == "min" {
-                    entries.into_iter().min_by_key(metric_of)
-                } else {
-                    entries.into_iter().max_by_key(metric_of)
-                };
-                match best {
-                    Some(e) => {
-                        let v = if use_spent {
-                            e.spent_minor
-                        } else {
-                            e.remaining_minor
-                        };
-                        let fmt = format_money_minor(v, &e.currency, false);
-                        (format!("{} ({fmt})", e.card.title), vec![e.card])
-                    }
-                    None => ("No matching budgets.".to_owned(), Vec::new()),
-                }
-            }
-            _ => {
-                let mut iter = entries.into_iter();
-                if op == "sum"
-                    && iter.len() == 1
-                    && let Some(e) = iter.next()
-                {
-                    let spent_s = format_money_minor(e.spent_minor, &e.currency, false);
-                    let effective_s = format_money_minor(e.effective_limit, &e.currency, false);
-                    let text = if use_spent {
-                        if e.remaining_minor >= 0 {
-                            let left_s = format_money_minor(e.remaining_minor, &e.currency, false);
-                            format!("{spent_s} spent of {effective_s} ({left_s} left)")
-                        } else {
-                            let over_s = format_money_minor(
-                                e.remaining_minor.saturating_neg(),
-                                &e.currency,
-                                false,
-                            );
-                            format!("{spent_s} spent of {effective_s} ({over_s} over)")
-                        }
-                    } else if e.remaining_minor >= 0 {
-                        let left_s = format_money_minor(e.remaining_minor, &e.currency, false);
-                        format!("{left_s} left of {effective_s} ({spent_s} spent)")
-                    } else {
-                        let over_s = format_money_minor(
-                            e.remaining_minor.saturating_neg(),
-                            &e.currency,
-                            false,
-                        );
-                        format!("{over_s} over {effective_s} ({spent_s} spent)")
-                    };
-                    (text, vec![e.card])
-                } else if op == "sum" {
-                    let mut totals: BTreeMap<String, (i64, i64)> = BTreeMap::new();
-                    let mut cards = Vec::new();
-                    for e in iter {
-                        let v = if use_spent {
-                            e.spent_minor
-                        } else {
-                            e.remaining_minor
-                        };
-                        let slot = totals.entry(e.currency).or_default();
-                        slot.0 = slot.0.saturating_add(v);
-                        slot.1 = slot.1.saturating_add(e.effective_limit);
-                        if cards.len() < CARD_CAP {
-                            cards.push(e.card);
-                        }
-                    }
-                    let parts: Vec<String> = totals
-                        .into_iter()
-                        .map(|(cur, (val_sum, lim_sum))| {
-                            let lim_s = format_money_minor(lim_sum, &cur, false);
-                            if use_spent {
-                                let val_s = format_money_minor(val_sum, &cur, false);
-                                format!("{val_s} spent of {lim_s}")
-                            } else if val_sum >= 0 {
-                                let val_s = format_money_minor(val_sum, &cur, false);
-                                format!("{val_s} left of {lim_s}")
-                            } else {
-                                let over_s =
-                                    format_money_minor(val_sum.saturating_neg(), &cur, false);
-                                format!("{over_s} over {lim_s}")
+    if let Some(op) = q.aggregate.as_deref() {
+        let mut cards = Vec::new();
+        let summary = if op == "count" {
+            format!("{total} {}", if total == 1 { "budget" } else { "budgets" })
+        } else if entries.is_empty() {
+            "No matching budgets.".to_owned()
+        } else {
+            let field = budget_measure(q.agg_field.as_deref())?;
+            let totals = budget_reduction(&entries, op, field);
+            match op {
+                "min" | "max" => {
+                    let mut labels = Vec::new();
+                    for (code, (value, _)) in totals {
+                        if let Some(e) = entries
+                            .iter()
+                            .find(|e| e.currency == code && e.value(field) == value)
+                        {
+                            labels.push(format!(
+                                "{} ({})",
+                                e.card.title,
+                                format_money_minor(value, &code, false)
+                            ));
+                            if cards.len() < CARD_CAP {
+                                cards.push(e.card.clone());
                             }
-                        })
-                        .collect();
-                    (parts.join(", "), cards)
-                } else {
-                    let mut totals: BTreeMap<String, (i64, i64)> = BTreeMap::new();
-                    let mut cards = Vec::new();
-                    for e in iter {
-                        let v = if use_spent {
-                            e.spent_minor
-                        } else {
-                            e.remaining_minor
-                        };
-                        let slot = totals.entry(e.currency).or_default();
-                        slot.0 = slot.0.saturating_add(v);
-                        slot.1 += 1;
-                        if cards.len() < CARD_CAP {
-                            cards.push(e.card);
                         }
                     }
-                    (sum_per_currency(totals, op == "avg", false), cards)
+                    labels.join(", ")
                 }
+                "sum" | "avg" => {
+                    cards.extend(entries.iter().take(CARD_CAP).map(|e| e.card.clone()));
+                    if op == "avg" || field == "amount" {
+                        sum_per_currency(totals, op == "avg", false)
+                    } else {
+                        let mut limits = BTreeMap::<&str, i64>::new();
+                        for e in &entries {
+                            let limit = limits.entry(&e.currency).or_default();
+                            *limit = limit.saturating_add(e.effective_limit);
+                        }
+                        let mut parts = Vec::new();
+                        for (code, (value, _)) in totals {
+                            let limit = limits[code.as_str()];
+                            let spent = if field == "spent" {
+                                value
+                            } else {
+                                limit.saturating_sub(value)
+                            };
+                            let left = limit.saturating_sub(spent);
+                            let used = format_money_minor(spent, &code, false);
+                            let plan = format_money_minor(limit, &code, false);
+                            let status = format!(
+                                "{} {}",
+                                format_money_minor(left.saturating_abs(), &code, false),
+                                if left >= 0 { "left" } else { "over" }
+                            );
+                            parts.push(if field == "spent" {
+                                format!("{used} spent of {plan} ({status})")
+                            } else {
+                                format!("{status} of {plan} ({used} spent)")
+                            });
+                        }
+                        parts.join(", ")
+                    }
+                }
+                _ => return Err("Unsupported budget calculation.".into()),
             }
         };
         return Ok(QueryResult {
@@ -3288,14 +3401,62 @@ fn execute_budget_computed_query(
             summary: Some(summary),
         });
     }
-
-    let lim = q.limit.map_or(CARD_CAP, |n| (n as usize).clamp(1, 20));
-    let cards: Vec<Card> = entries.into_iter().take(lim).map(|e| e.card).collect();
+    let paging = q.kind == "page";
+    let back = match q.filters.get("dir").map(literal).transpose()?.as_deref() {
+        None | Some("next") => false,
+        Some("prev") => true,
+        _ => return Err("Unknown page direction.".into()),
+    };
+    let limit = q.limit.map_or_else(
+        || q.page.map_or(CARD_CAP, |n| n as usize).clamp(1, CARD_CAP),
+        |n| (n as usize).clamp(1, 20),
+    );
+    let mark = if paging {
+        base.and_then(|b| b.cursor.as_deref())
+            .map(|raw| serde_json::from_str::<Window>(raw).map_err(|_| "Invalid saved cursor"))
+            .transpose()?
+    } else {
+        None
+    };
+    let at = if let Some(window) = mark {
+        let key = if back {
+            window.first.key
+        } else {
+            window.last.key
+        };
+        let id = hex::decode(key).map_err(|_| "Invalid saved cursor")?;
+        entries
+            .iter()
+            .position(|e| e.card.id.as_bytes() == id)
+            .ok_or("That budget changed. Run the search again.")?
+            + usize::from(!back)
+    } else {
+        0
+    };
+    let (first, last) = if back {
+        (at.saturating_sub(limit), at)
+    } else {
+        (at, (at + limit).min(entries.len()))
+    };
+    let extra = entries.len().saturating_sub(last);
+    let hits = entries
+        .into_iter()
+        .skip(first)
+        .take(last - first)
+        .map(|e| Hit {
+            at: Boundary {
+                stamp: compile::Stamp::Text(e.month),
+                key: hex::encode(&e.card.id),
+            },
+            card: e.card,
+        })
+        .collect::<Vec<_>>();
+    keep_window(&mut set, &hits)?;
     Ok(QueryResult {
         working_set: set,
-        cards,
-        has_more: false,
-        next_page_count: None,
+        cards: hits.into_iter().map(|h| h.card).collect(),
+        has_more: q.limit.is_none() && extra > 0,
+        next_page_count: (!back && q.limit.is_none()).then_some(extra.min(CARD_CAP)),
         summary: None,
     })
 }

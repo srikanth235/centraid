@@ -2062,7 +2062,7 @@ fn a_category_is_added_under_a_group() {
 }
 
 #[test]
-fn a_budget_is_a_month_a_carry_and_an_amount_in_the_vaults_currency_and_writes_no_copy_of_others() {
+fn budget_edits_resolve_only_a_unique_currency_and_write_no_copy_of_others() {
     let w = world("budgets");
     // Multi-currency budgets support explicit ISO currency codes independently of USD.
     let outcome = w.run(
@@ -2077,12 +2077,30 @@ fn a_budget_is_a_month_a_carry_and_an_amount_in_the_vaults_currency_and_writes_n
         )["changed"],
         true
     );
-    let plan = json!({ "month": "2026-03", "category_id": "category:food", "amount": "600.00"});
+    let only = w.ok(
+        "budget.set",
+        json!({ "month": "2026-03", "category_id": "category:food", "amount": "550.00" }),
+    );
+    assert_eq!(only["budget_undo"]["currency"], "EUR");
+    w.ok(
+        "history.restore_many",
+        json!({"budgets":[only["budget_undo"]]}),
+    );
+    let plan = json!({ "month": "2026-03", "category_id": "category:food", "currency":"USD", "amount": "600.00"});
     let revisions =
         |id: &str| w.one::<i64>("SELECT COUNT(*) FROM revision WHERE entity_id = ?1", &[id]);
     let before = revisions("category:food");
     assert_eq!(w.ok("budget.set", plan.clone())["changed"], true);
     assert_eq!(w.ok("budget.set", plan)["changed"], false);
+    for mut patch in [
+        json!({"carry":true}),
+        json!({"amount":"1.00"}),
+        json!({"amount":null}),
+    ] {
+        patch["month"] = json!("2026-03");
+        patch["category_id"] = json!("category:food");
+        assert!(w.refused("budget.set", patch).contains("currency"));
+    }
     w.ok(
         "budget.set",
         json!({ "month": "2026-04", "category_id": "category:food", "amount": "700.00"}),
@@ -2110,7 +2128,7 @@ fn a_budget_is_a_month_a_carry_and_an_amount_in_the_vaults_currency_and_writes_n
     assert_eq!(
         w.ok(
             "budget.set",
-            json!({ "month": "2026-03", "category_id": "category:food", "carry": true })
+            json!({ "month": "2026-03", "category_id": "category:food", "currency":"USD", "carry": true })
         )["changed"],
         true
     );
@@ -2133,7 +2151,7 @@ fn a_budget_is_a_month_a_carry_and_an_amount_in_the_vaults_currency_and_writes_n
     // Setting the amount again keeps the carry it had.
     w.ok(
         "budget.set",
-        json!({ "month": "2026-03", "category_id": "category:food", "amount": "650.00"}),
+        json!({ "month": "2026-03", "category_id": "category:food", "currency":"USD", "amount": "650.00"}),
     );
     assert_eq!(
         w.one::<i64>(
@@ -2145,7 +2163,7 @@ fn a_budget_is_a_month_a_carry_and_an_amount_in_the_vaults_currency_and_writes_n
     assert_eq!(
         w.ok(
             "budget.set",
-            json!({ "month": "2026-03", "category_id": "category:food", "amount": null})
+            json!({ "month": "2026-03", "category_id": "category:food", "currency":"USD", "amount": null})
         )["changed"],
         true
     );
