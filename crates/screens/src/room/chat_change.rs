@@ -47,7 +47,7 @@ fn icon(field: &wire::AssistProposalField, owner: &str) -> &'static str {
         "parent_id" => match owner {
             "task" => "List",
             "event" => "CalendarBlank",
-            "note" => "Notebook",
+            "note" => "Book",
             "document" => "Folder",
             "category" => "Tag",
             _ => "",
