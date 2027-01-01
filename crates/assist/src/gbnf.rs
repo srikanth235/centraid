@@ -195,7 +195,7 @@ pub fn compile_gbnf_with_prev(
 
     rules.push(gbnf_temporal_rules_with_nums(&lexed.numbers));
     push_during_lit_rules(lexed, &mut rules);
-    rules.push(r#"sql-str ::= "'" [^'\n\r\\{}]+ "'""#.to_owned());
+    rules.push(r#"sql-str ::= "'" ([^'\n\r\\{}] | "''")+ "'""#.to_owned());
     rules.push(r#"str-list ::= "[" sql-str (", " sql-str)* "]""#.to_owned());
     rules.push(r#"ref-str ::= "ref(" sql-str ")""#.to_owned());
     rules.push(r#"at-expr ::= "at(" at-temporal-lit ")""#.to_owned());

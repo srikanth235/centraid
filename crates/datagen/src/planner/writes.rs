@@ -551,6 +551,24 @@ mod tests {
     }
 
     #[test]
+    fn txn_references_and_split_memos_round_trip_apostrophes() {
+        let schema = AssistSchema::compiled();
+        let lexed = LexedTurn::extract("Joe's café 7.53 and 2", &[], None);
+        let grammar = compile_gbnf(schema, &lexed, &[], None, &[]);
+        let statement = "do(txn.split(id=ref('Joe''s café'), splits=[{category_id=ref('Children''s books'), amount=7.53, flow=out, memo='Sam''s book'}, {category_id=ref('Travel'), amount=2, flow=out}]))";
+        let parsed = parse_statement(statement).unwrap();
+        validate_statement(&parsed, schema).unwrap();
+        assert_eq!(parsed.to_string(), statement);
+        assert!(gbnf_accepts(&grammar, statement));
+        for malformed in ["Joe's", "Joe'''s", "Joe\\'s"] {
+            assert!(!gbnf_accepts(
+                &grammar,
+                &statement.replace("Joe''s", malformed)
+            ));
+        }
+    }
+
+    #[test]
     fn measurement_grammar_pairs_the_date_and_reductions_with_the_metric() {
         use centraid_domain::chat::{CHAT_HEALTH_METRICS, chat_metric};
         use centraid_domain::chat_dialect::{select_cols, select_where};
