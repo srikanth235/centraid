@@ -133,23 +133,27 @@ pub(super) fn metric_row(connection: &rusqlite::Connection, code: &str) -> Resul
 }
 
 /// A sentence when `code` is not a metric whose figure arrives as a daily total.
-fn total_refusal(connection: &rusqlite::Connection, code: &str) -> Result<Option<String>> {
+pub(super) fn total_refusal(
+    connection: &rusqlite::Connection,
+    code: &str,
+    value: Option<f64>,
+) -> Result<Option<String>> {
     Ok(match metric_row(connection, code)? {
         None => Some(format!("`{code}` is not a figure Health keeps.")),
         Some(metric) if metric.timed => Some(format!(
             "`{code}` is a timed measurement. Use its sample ID to change it."
         )),
-        Some(_) => None,
+        Some(metric) => metric.refusal(code, value, false),
     })
 }
 
 /// Whether `text` is a calendar day.
-fn is_day(connection: &rusqlite::Connection, text: &str) -> Result<bool> {
+pub(super) fn is_day(connection: &rusqlite::Connection, text: &str) -> Result<bool> {
     Ok(connection.query_row("SELECT date(?1) IS ?1", [text], |row| row.get(0))?)
 }
 
 /// A live person (a person row that is not in the trash).
-fn is_live_person(connection: &rusqlite::Connection, id: &str) -> Result<bool> {
+pub(super) fn is_live_person(connection: &rusqlite::Connection, id: &str) -> Result<bool> {
     let Some(id_bytes) = crate::id::try_parse_id_bytes(id) else {
         return Ok(false);
     };
@@ -256,7 +260,7 @@ fn pre_record(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         if !is_day(connection, &day)? {
             return Ok(Some("Enter a real date.".to_string()));
         }
-        if let Some(sentence) = total_refusal(connection, &metric)? {
+        if let Some(sentence) = total_refusal(connection, &metric, None)? {
             return Ok(Some(sentence));
         }
         // THE RULE THAT KEEPS A SENSOR STREAM OUT: one figure per day and metric, so a series of
@@ -362,7 +366,10 @@ fn pre_log(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         return Ok(Some(reason));
     }
     if metric.timed {
-        if ctx.input.get("day").is_some() || ctx.input.get("at").is_none() {
+        if ctx.input.get("day").is_some()
+            || ctx.input.get("day_edit").is_some()
+            || ctx.input.get("at").is_none()
+        {
             return Ok(Some("A reading needs a time instead of a day.".to_owned()));
         }
         return super::reading::pre_add(ctx);
@@ -382,15 +389,81 @@ fn pre_log(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     {
         return Ok(Some("A daily total takes a day and one value.".to_owned()));
     }
-    daily_subject_refusal(ctx)
+    pre_daily(ctx)
 }
 
-fn daily_subject_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
-    if !is_day(ctx.connection(), ctx.required_str("day")?)? {
+#[derive(serde::Deserialize)]
+struct FigureEdit {
+    metric: String,
+    value: Option<f64>,
+    expected_current: Option<MeasurementState>,
+}
+
+#[derive(Default, serde::Deserialize)]
+struct DayEdit {
+    expected_current: Option<MeasurementState>,
+    #[serde(default)]
+    others: Vec<FigureEdit>,
+}
+
+fn daily_edits(ctx: &CommandCtx<'_, '_>) -> Result<impl Iterator<Item = FigureEdit>> {
+    let edit: DayEdit = ctx
+        .input
+        .get("day_edit")
+        .map(super::health_log::parse)
+        .transpose()?
+        .unwrap_or_default();
+    let first = FigureEdit {
+        metric: ctx.required_str("metric")?.to_owned(),
+        value: ctx
+            .input
+            .get("value")
+            .map(|v| {
+                v.as_f64().ok_or_else(|| VaultError::Invariant {
+                    context: "a validated measurement needs a number".to_owned(),
+                })
+            })
+            .transpose()?,
+        expected_current: edit.expected_current,
+    };
+    Ok(std::iter::once(first).chain(edit.others))
+}
+
+fn pre_daily(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    let day = ctx.required_str("day")?;
+    let connection = ctx.connection();
+    if !is_day(connection, day)? {
         return Ok(Some("Enter a real date.".to_string()));
     }
-    if !is_live_person(ctx.connection(), &subject(ctx)?)? {
+    let person = subject(ctx)?;
+    if !is_live_person(connection, &person)? {
         return Ok(Some("That person is no longer here.".to_owned()));
+    }
+    let guarded = ctx.input.get("day_edit").is_some();
+    if !guarded && ctx.input.get("value").is_some() {
+        return Ok(None);
+    }
+    let id = crate::id::parse_id_bytes(&person)?;
+    let mut seen = BTreeSet::new();
+    for edit in daily_edits(ctx)? {
+        if !seen.insert(edit.metric.clone()) {
+            return Ok(Some("Enter each figure only once.".to_owned()));
+        }
+        if let Some(reason) = total_refusal(connection, &edit.metric, edit.value)? {
+            return Ok(Some(reason));
+        }
+        let held = state(connection, &id, day, &edit.metric)?;
+        if guarded
+            && held != edit.expected_current
+            && (edit.value.is_none() || held.as_ref().map(|row| row.value) != edit.value)
+        {
+            return Ok(Some(
+                "These figures changed. Reopen the day to check them.".to_owned(),
+            ));
+        }
+        if edit.value.is_none() && held.is_none() {
+            return Ok(Some("Nothing is recorded for that day.".to_owned()));
+        }
     }
     Ok(None)
 }
@@ -453,32 +526,49 @@ pub(super) fn set_value(
     Ok(())
 }
 
-fn change_daily(ctx: &CommandCtx<'_, '_>, manual: Option<f64>) -> Result<Json> {
+fn change_daily(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let day = ctx.required_str("day")?;
     let metric = ctx.required_str("metric")?;
     let person = subject(ctx)?;
     let id = crate::id::parse_id_bytes(&person)?;
     let connection = ctx.connection();
-    let before = state(connection, &id, day, metric)?;
-    let previous = before.as_ref().map(|row| row.value);
-    let value = manual.or_else(|| before.as_ref().and_then(|row| row.stated_value));
-    let changed = previous != value;
     let mut output = json!({
-        "day": day, "metric": metric, "changed": changed,
-        "replaced": previous,
+        "day": day, "metric": metric, "changed": false,
         "measurement_undo": null
     });
-    if let Some(value) = manual {
-        output["value"] = json!(value);
-    }
-    if changed {
-        set_value(connection, &id, day, metric, value)?;
-        ctx.touch(&person)?;
-        output["measurement_undo"] = json!({
-            "person_id": person, "day": day, "metric": metric,
-            "expected_current": state(connection, &id, day, metric)?,
+    let mut receipts = Vec::new();
+    for edit in daily_edits(ctx)? {
+        let before = state(connection, &id, day, &edit.metric)?;
+        let previous = before.as_ref().map(|row| row.value);
+        if edit.metric == metric {
+            output["replaced"] = json!(previous);
+            if let Some(value) = edit.value {
+                output["value"] = json!(value);
+            }
+        }
+        let value = edit
+            .value
+            .or_else(|| before.as_ref().and_then(|row| row.stated_value));
+        if previous == value {
+            continue;
+        }
+        set_value(connection, &id, day, &edit.metric, value)?;
+        receipts.push(json!({
+            "metric": edit.metric,
+            "expected_current": state(connection, &id, day, &edit.metric)?,
             "restore": before
-        });
+        }));
+    }
+    let mut changes = receipts.into_iter();
+    if let Some(mut receipt) = changes.next() {
+        ctx.touch(&person)?;
+        receipt["person_id"] = json!(person);
+        receipt["day"] = json!(day);
+        if !changes.as_slice().is_empty() {
+            receipt["others"] = Json::Array(changes.collect());
+        }
+        output["measurement_undo"] = receipt;
+        output["changed"] = json!(true);
     }
     Ok(output)
 }
@@ -487,34 +577,7 @@ fn log(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     if ctx.input.get("at").is_some() {
         return super::reading::add(ctx);
     }
-    let value = ctx.input["value"]
-        .as_f64()
-        .ok_or_else(|| VaultError::Invariant {
-            context: "a validated measurement needs a number".to_owned(),
-        })?;
-    change_daily(ctx, Some(value))
-}
-
-fn pre_clear(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
-    let connection = ctx.connection();
-    let day = ctx.required_str("day")?;
-    let metric = ctx.required_str("metric")?;
-    if let Some(reason) = total_refusal(connection, metric)? {
-        return Ok(Some(reason));
-    }
-    if let Some(reason) = daily_subject_refusal(ctx)? {
-        return Ok(Some(reason));
-    }
-    let held: bool = connection.query_row(
-        "SELECT EXISTS (SELECT 1 FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3)",
-        rusqlite::params![crate::id::parse_id_bytes(&subject(ctx)?)?, day, metric],
-        |row| row.get(0),
-    )?;
-    Ok((!held).then(|| "Nothing is recorded for that day.".to_string()))
-}
-
-fn clear(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
-    change_daily(ctx, None)
+    change_daily(ctx)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -610,11 +673,60 @@ pub fn totals_on(
     Ok(rows)
 }
 
+macro_rules! state_schema {
+    () => {
+        r#"{
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object", "required": ["value", "stated_value", "origin_id"],
+              "additionalProperties": false,
+              "properties": {
+                "value": { "type": "number", "minimum": 0 },
+                "stated_value": { "type": ["number", "null"], "minimum": 0 },
+                "origin_id": { "type": ["string", "null"], "minLength": 1 }
+              }
+            }
+          ]
+        }"#
+    };
+}
+pub(super) use state_schema;
+
+macro_rules! day_edit_property {
+    () => {
+        concat!(
+            r#""day_edit": {
+              "type":"object", "required":["expected_current"], "additionalProperties":false,
+              "properties":{
+                "expected_current":"#,
+            state_schema!(),
+            r#",
+                "others":{
+                  "type":"array", "maxItems":4,
+                  "items":{
+                    "type":"object", "required":["metric","value","expected_current"],
+                    "additionalProperties":false,
+                    "properties":{
+                      "metric":{"type":"string","minLength":1},
+                      "value":{"type":["number","null"],"minimum":0},
+                      "expected_current":"#,
+            state_schema!(),
+            r#"
+                    }
+                  }
+                }
+              }
+            }"#
+        )
+    };
+}
+
 #[must_use]
 pub fn definitions() -> Vec<CommandDefinition> {
     const CLEAR: &[CommandCondition] = &[CommandCondition {
         predicate: "a_figure_the_member_or_a_store_holds",
-        check: pre_clear,
+        check: pre_daily,
     }];
     const LOG: &[CommandCondition] = &[CommandCondition {
         predicate: "a_measurement_matches_the_cadence_and_figures_of_its_metric",
@@ -628,19 +740,24 @@ pub fn definitions() -> Vec<CommandDefinition> {
         CommandDefinition::plain(
             "measurement.clear",
             "measurement",
-            r#"{
+            concat!(
+                r#"{
           "type": "object",
           "required": ["day", "metric"],
           "additionalProperties": false,
           "properties": {
             "person_id": { "type": "string", "minLength": 1 },
             "day": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
-            "metric": { "type": "string", "minLength": 1 }
+            "metric": { "type": "string", "minLength": 1 },
+            "#,
+                day_edit_property!(),
+                r#"
           }
-        }"#,
+        }"#
+            ),
             Idempotency::Idempotent,
             CLEAR,
-            clear,
+            change_daily,
         ),
         CommandDefinition::plain(
             "measurement.add",
@@ -662,6 +779,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
                 "value2": { "type": ["number", "null"] },
                 "context": { "type": "string", "minLength": 1 },
                 "#,
+                day_edit_property!(),
+                ",",
                 crate::commands::mention::pins_property!(),
                 r#"
               }

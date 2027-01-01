@@ -2736,6 +2736,7 @@ pub const ACTIONS: &[ActionDecl] = &[
             opt("at", Ty::Text).typed(DateTime).chat(Argument),
             opt("context", Ty::Text).chat(AppOnly),
             opt("day", Ty::Text).typed(Date).chat(Argument),
+            screen("day_edit", Ty::Object),
             mint("id"),
             req("metric", Ty::Text)
                 .typed(Enum(&lookups::CHAT_HEALTH_METRICS))
@@ -2774,6 +2775,7 @@ pub const ACTIONS: &[ActionDecl] = &[
         "measurement.clear",
         &[
             req("day", Ty::Text).typed(Date).chat(Defaulted),
+            screen("day_edit", Ty::Object),
             req("metric", Ty::Text)
                 .typed(Enum(&lookups::DAILY_HEALTH_METRICS))
                 .chat(Argument),

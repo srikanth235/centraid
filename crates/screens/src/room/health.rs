@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{entity as entity_reads, health as reads};
 use centraid_domain::read::Args;
+use centraid_vault::commands::measurement::MeasurementState;
 use serde_json::{Map, Value, json};
 
 use super::blocks::{self, glyph};
@@ -770,9 +771,12 @@ impl RoomScreen for SummaryRoom {
                         &metric_label(&row.metric),
                         &stated_text,
                         &mine,
-                        Handler::Act(Act::new(
-                            "measurement.clear",
-                            json!({ "day": day, "metric": row.metric }),
+                        Handler::Act(day_edit(
+                            &day,
+                            &row.metric,
+                            None,
+                            Some(&daily_state(row)),
+                            Vec::new(),
                         )),
                     ));
                 }
@@ -2288,8 +2292,40 @@ const DAY_FIELDS: [&str; 6] = [
     "resting_hr_bpm",
 ];
 
-/// A day's figures as its fields hold them: sleep as hours and minutes, the rest as they are kept.
-fn day_fields(door: &dyn Door, day: &str) -> BTreeMap<&'static str, String> {
+#[derive(Default)]
+struct DayFields {
+    shown: BTreeMap<&'static str, String>,
+    stored: BTreeMap<String, MeasurementState>,
+}
+
+fn daily_state(row: &reads::DayTotalRow) -> MeasurementState {
+    MeasurementState {
+        value: row.value,
+        stated_value: row.stated_value,
+        origin_id: row.origin_id.clone(),
+    }
+}
+
+fn day_edit(
+    day: &str,
+    metric: &str,
+    value: Option<f64>,
+    expected: Option<&MeasurementState>,
+    others: Vec<Value>,
+) -> Act {
+    let mut input = json!({
+        "day": day, "metric": metric,
+        "day_edit": {"expected_current": expected, "others": others}
+    });
+    if let Some(value) = value {
+        input["value"] = json!(value);
+        Act::new("measurement.add", input)
+    } else {
+        Act::new("measurement.clear", input)
+    }
+}
+
+fn day_fields(door: &dyn Door, day: &str) -> DayFields {
     let totals = || {
         let reader = door.reader().ok()?;
         let owner = reader
@@ -2302,15 +2338,18 @@ fn day_fields(door: &dyn Door, day: &str) -> BTreeMap<&'static str, String> {
         let args = Args::new().text("person", &owner).day("day", day);
         Some(reader.run(&reads::DAY_TOTALS, &args).ok()?.rows)
     };
-    let mut held = BTreeMap::new();
+    let mut held = DayFields::default();
     for row in totals().unwrap_or_default() {
         if row.metric == "sleep_min" {
             let minutes = crate::kit::quantity::round(row.value);
-            held.insert(SLEEP_HOURS, (minutes / 60).to_string());
-            held.insert(SLEEP_MINUTES, (minutes % 60).to_string());
+            held.shown.insert(SLEEP_HOURS, (minutes / 60).to_string());
+            held.shown.insert(SLEEP_MINUTES, (minutes % 60).to_string());
         } else if let Some(name) = DAY_FIELDS.into_iter().find(|name| *name == row.metric) {
-            held.insert(name, fmt_num(row.value));
+            held.shown.insert(name, fmt_num(row.value));
+        } else {
+            continue;
         }
+        held.stored.insert(row.metric.clone(), daily_state(&row));
     }
     held
 }
@@ -2336,7 +2375,7 @@ struct DayFiguresForm {
     opened: String,
     day: String,
     loaded: bool,
-    initial: BTreeMap<&'static str, String>,
+    initial: DayFields,
     touched: BTreeSet<String>,
 }
 
@@ -2346,14 +2385,14 @@ impl DayFiguresForm {
             opened: day.clone(),
             day,
             loaded: false,
-            initial: BTreeMap::new(),
+            initial: DayFields::default(),
             touched: BTreeSet::new(),
         }
     }
 
     fn changed(&self, fields: &super::field::Fields, name: &str) -> bool {
         fields.value(name).unwrap_or_default().trim()
-            != self.initial.get(name).map_or("", String::as_str)
+            != self.initial.shown.get(name).map_or("", String::as_str)
     }
 }
 
@@ -2365,7 +2404,7 @@ impl RoomScreen for DayFiguresForm {
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         if !self.loaded {
             self.initial = day_fields(b.door, &self.day);
-            for (name, value) in &self.initial {
+            for (name, value) in &self.initial.shown {
                 b.ui.fields.get_or(name, value);
             }
             self.loaded = true;
@@ -2419,11 +2458,15 @@ impl RoomScreen for DayFiguresForm {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if let Input::Moment(value) = input {
-            value.get(..10).unwrap_or(value).clone_into(&mut self.day);
+            let day = value.get(..10).unwrap_or(value);
+            if day == self.day {
+                return Outcome::default();
+            }
+            day.clone_into(&mut self.day);
             self.initial = day_fields(e.door, &self.day);
             for name in DAY_FIELDS {
                 if !self.touched.contains(name) {
-                    let held = self.initial.get(name).cloned().unwrap_or_default();
+                    let held = self.initial.shown.get(name).cloned().unwrap_or_default();
                     e.ui.fields.reset(name, held);
                 }
             }
@@ -2436,9 +2479,8 @@ impl RoomScreen for DayFiguresForm {
         if !matches!(tag, "day:save" | "day:anyway") {
             return Outcome::default();
         }
-        // S5/N3: submit ONLY metrics whose field changed so untouched figures never become overrides.
         let units = member_units(e.door);
-        let mut acts = Vec::new();
+        let mut edits = Vec::new();
         let mut odd = Vec::new();
         let mut refused = false;
         for code in SUMMARY_METRICS {
@@ -2459,30 +2501,26 @@ impl RoomScreen for DayFiguresForm {
                 refused = true;
                 continue;
             };
-            let Some(value) = value else {
-                acts.push(Act::new(
-                    "measurement.clear",
-                    json!({ "day": self.day, "metric": code }),
-                ));
+            let expected = self.initial.stored.get(code);
+            if value == expected.map(|row| row.value) {
                 continue;
-            };
-            if values::odd(code, value, None) {
+            }
+            if let Some(value) = value
+                && values::odd(code, value, None)
+            {
                 odd.push(values::Odd {
                     name: metric_label(code),
                     value: fmt_metric_value(units, code, day_unit(code), value, None),
                     why: values::Why::Unusual,
                 });
             }
-            acts.push(Act::new(
-                "measurement.add",
-                json!({ "day": self.day, "metric": code, "value": value }),
-            ));
+            edits.push((code, value, expected));
         }
         if refused {
             return Outcome::default();
         }
         let today = e.door.today();
-        if self.day > today && !acts.is_empty() {
+        if self.day > today && !edits.is_empty() {
             odd.push(values::Odd {
                 name: words::day_field_day(EN),
                 value: crate::kit::civil::short(EN, &self.day, &today),
@@ -2494,10 +2532,23 @@ impl RoomScreen for DayFiguresForm {
         {
             return asked;
         }
-        if acts.is_empty() {
+        let mut edits = edits.into_iter();
+        let Some((metric, value, expected)) = edits.next() else {
             return Outcome::say(&words::day_figures_nothing(EN));
-        }
-        match e.door.act_together(&acts) {
+        };
+        let others = edits
+            .map(|(metric, value, expected)| {
+                json!({"metric":metric,"value":value,"expected_current":expected})
+            })
+            .collect();
+        match e
+            .door
+            .act(&day_edit(&self.day, metric, value, expected, others))
+        {
+            Ok(done) if done.undo => Outcome {
+                nav: super::screen::Nav::Pop,
+                ..Outcome::done(&shared::autosave_saved(EN), true)
+            },
             Ok(_) => Outcome::pop(),
             Err(refused) => Outcome::refuse(&refused.0),
         }

@@ -180,12 +180,26 @@ struct CheckpointUndo {
 struct MeasurementUndo {
     person_id: String,
     day: String,
+    #[serde(flatten)]
+    first: FigureUndo,
+    #[serde(default)]
+    others: Vec<FigureUndo>,
+}
+
+impl MeasurementUndo {
+    fn figures(&self) -> impl Iterator<Item = &FigureUndo> {
+        std::iter::once(&self.first).chain(&self.others)
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct FigureUndo {
     metric: String,
     expected_current: Option<MeasurementState>,
     restore: Option<MeasurementState>,
 }
 
-impl MeasurementUndo {
+impl FigureUndo {
     fn matches(&self, held: Option<&MeasurementState>) -> bool {
         fn source(row: Option<&MeasurementState>) -> (Option<u64>, Option<&str>) {
             (
@@ -454,33 +468,25 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     }
     let mut measurement_keys = std::collections::BTreeSet::new();
     for item in &input.measurements {
-        if !measurement_keys.insert((
-            item.person_id.as_str(),
-            item.day.as_str(),
-            item.metric.as_str(),
-        )) {
-            return Ok(Some("Couldn’t undo that in one step.".to_owned()));
+        let connection = ctx.connection();
+        if !measurement::is_live_person(connection, &item.person_id)?
+            || !measurement::is_day(connection, &item.day)?
+        {
+            return Ok(Some(CHANGED_SINCE.to_owned()));
         }
         let person_bytes = crate::id::parse_id_bytes(&item.person_id)?;
-        let live_person: bool = ctx.connection().query_row(
-            "SELECT EXISTS(SELECT 1 FROM entity WHERE id = ?1 AND kind = 'person' AND deleted_at IS NULL)",
-            [person_bytes],
-            |row| row.get(0),
-        )?;
-        let valid_day: bool =
-            ctx.connection()
-                .query_row("SELECT date(?1) IS ?1", [&item.day], |row| row.get(0))?;
-        let metric_is_total: bool = ctx.connection().query_row(
-            "SELECT EXISTS(SELECT 1 FROM health_metric WHERE code = ?1 AND cadence = 'total')",
-            [&item.metric],
-            |row| row.get(0),
-        )?;
-        if !live_person || !valid_day || !metric_is_total {
-            return Ok(Some(CHANGED_SINCE.to_owned()));
-        }
-        let held = measurement::state(ctx.connection(), &person_bytes, &item.day, &item.metric)?;
-        if !item.matches(held.as_ref()) {
-            return Ok(Some(CHANGED_SINCE.to_owned()));
+        for figure in item.figures() {
+            if !measurement_keys.insert(figure.metric.as_str()) {
+                return Ok(Some("Couldn’t undo that in one step.".to_owned()));
+            }
+            let restore = figure.restore.as_ref().map(|row| row.value);
+            if measurement::total_refusal(connection, &figure.metric, restore)?.is_some() {
+                return Ok(Some(CHANGED_SINCE.to_owned()));
+            }
+            let held = measurement::state(connection, &person_bytes, &item.day, &figure.metric)?;
+            if !figure.matches(held.as_ref()) {
+                return Ok(Some(CHANGED_SINCE.to_owned()));
+            }
         }
     }
     let mut budget_keys = std::collections::BTreeSet::new();
@@ -717,15 +723,21 @@ fn restore_many(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         }
         checkpoints.push(serde_json::json!({ "account_id": item.account_id, "day": item.day }));
     }
+    let mut measurements = Vec::new();
     for item in &input.measurements {
         let person_bytes = crate::id::parse_id_bytes(&item.person_id)?;
-        measurement::set_value(
-            ctx.connection(),
-            &person_bytes,
-            &item.day,
-            &item.metric,
-            item.restore.as_ref().map(|row| row.value),
-        )?;
+        for figure in item.figures() {
+            measurement::set_value(
+                ctx.connection(),
+                &person_bytes,
+                &item.day,
+                &figure.metric,
+                figure.restore.as_ref().map(|row| row.value),
+            )?;
+            measurements.push(
+                json!({"person_id": item.person_id, "day": item.day, "metric": figure.metric}),
+            );
+        }
     }
     for item in &input.budgets {
         let category_bytes = crate::id::parse_id_bytes(&item.category_id)?;
@@ -751,7 +763,7 @@ fn restore_many(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         }
     }
     Ok(
-        serde_json::json!({ "items": restored, "trashed": trashed, "statement_layouts": layouts, "checkpoints": checkpoints, "measurements": input.measurements.iter().map(|item| json!({"person_id": item.person_id, "day": item.day, "metric": item.metric})).collect::<Vec<_>>(), "budgets": input.budgets.iter().map(|item| json!({"category_id": item.category_id, "month": item.month, "currency": item.currency})).collect::<Vec<_>>() }),
+        serde_json::json!({ "items": restored, "trashed": trashed, "statement_layouts": layouts, "checkpoints": checkpoints, "measurements": measurements, "budgets": input.budgets.iter().map(|item| json!({"category_id": item.category_id, "month": item.month, "currency": item.currency})).collect::<Vec<_>>() }),
     )
 }
 
@@ -1016,20 +1028,9 @@ pub fn definitions() -> Vec<CommandDefinition> {
                     }
                   ]
                 },
-                "measurement_state": {
-                  "oneOf": [
-                    { "type": "null" },
-                    {
-                      "type": "object", "required": ["value", "stated_value", "origin_id"],
-                      "additionalProperties": false,
-                      "properties": {
-                        "value": { "type": "number", "minimum": 0 },
-                        "stated_value": { "type": ["number", "null"], "minimum": 0 },
-                        "origin_id": { "type": ["string", "null"], "minLength": 1 }
-                      }
-                    }
-                  ]
-                }
+                "measurement_state": "##,
+                measurement::state_schema!(),
+                r##"
               },
               "properties": {
                 "require_task_home": { "type": "boolean" },
@@ -1103,7 +1104,19 @@ pub fn definitions() -> Vec<CommandDefinition> {
                       "day": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
                       "metric": { "type": "string", "minLength": 1 },
                       "expected_current": { "$ref": "#/$defs/measurement_state" },
-                      "restore": { "$ref": "#/$defs/measurement_state" }
+                      "restore": { "$ref": "#/$defs/measurement_state" },
+                      "others": {
+                        "type":"array", "maxItems":4,
+                        "items":{
+                          "type":"object","required":["metric","expected_current","restore"],
+                          "additionalProperties":false,
+                          "properties":{
+                            "metric":{"type":"string","minLength":1},
+                            "expected_current":{"$ref":"#/$defs/measurement_state"},
+                            "restore":{"$ref":"#/$defs/measurement_state"}
+                          }
+                        }
+                      }
                     }
                   }
                 },

@@ -8,8 +8,8 @@ use centraid_domain::read::Args;
 use serde_json::json;
 
 use super::room_support::{
-    change_moment, change_option, change_text, command, first, key_of, open, phone, reader,
-    room_call, shown_at, status_of, tap, text,
+    change_moment, change_option, change_text, change_text_seq, command, first, key_of, open,
+    phone, reader, room_call, shown_at, status_of, tap, text,
 };
 
 const TODAY: &str = "2026-11-26";
@@ -220,6 +220,155 @@ fn the_day_whose_figures_are_edited_is_named_and_can_be_changed() {
     assert_eq!(day_total(&handle, "exercise_min", "2026-11-25"), Some(40.0));
     assert_eq!(day_total(&handle, "exercise_min", "2026-11-23"), None);
     assert_eq!(day_total(&handle, "steps", "2026-11-25"), Some(5_000.0));
+}
+
+fn sync_day(handle: &Handle, steps: i64, exercise: i64, key: &str) {
+    command(
+        handle,
+        "measurement.record",
+        json!({
+            "origin":{"system":"health","ref":"health:primary","device_id":"phone","cursor":key},
+            "days":[
+                {"day":TODAY,"metric":"steps","value":steps},
+                {"day":TODAY,"metric":"exercise_min","value":exercise}
+            ]
+        }),
+        key,
+    );
+}
+
+fn edit_day(handle: &Handle, platform: &str) -> wire::RoomShown {
+    let summary = first(room_call(
+        handle,
+        wire::room_request::Kind::Open(wire::RoomOpen {
+            key: "health".into(),
+            tab: "health".into(),
+            root: true,
+            platform: platform.into(),
+            ..Default::default()
+        }),
+    ));
+    let page = first(tap(handle, summary.instance, "metric/steps"));
+    first(tap(handle, page.instance, "menu/edit"))
+}
+
+fn save_day(handle: &Handle, form: &wire::RoomShown) -> wire::RoomShown {
+    let page = shown_at(
+        &tap(handle, form.instance, "form/save"),
+        "health/metric/steps",
+    );
+    assert_eq!(status_of(&page).unwrap().action_selector_id, "status/undo");
+    page
+}
+
+#[test]
+fn one_undo_takes_back_only_the_figures_the_day_form_changed() {
+    for platform in ["ios", "android"] {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = phone(dir.path(), "health-day-undo");
+        let steps = || day_total(&handle, "steps", TODAY);
+        let exercise = || day_total(&handle, "exercise_min", TODAY);
+        sync_day(&handle, 1000, 20, "initial");
+        let form = edit_day(&handle, platform);
+        change_text(&handle, form.instance, "field/steps", "1200");
+        sync_day(&handle, 1000, 30, "exercise-only");
+        let page = save_day(&handle, &form);
+        assert_eq!((steps(), exercise()), (Some(1200.), Some(30.)));
+        tap(&handle, page.instance, "status/undo");
+        assert_eq!((steps(), exercise()), (Some(1000.), Some(30.)));
+
+        figure(&handle, "steps", 0, 900.);
+        let form = edit_day(&handle, platform);
+        change_text(&handle, form.instance, "field/steps", "");
+        change_text_seq(&handle, form.instance, "field/exercise_min", 2, "40");
+        change_text_seq(&handle, form.instance, "field/sleep_hours", 3, "7");
+        change_text_seq(&handle, form.instance, "field/sleep_minutes", 4, "30");
+        let page = save_day(&handle, &form);
+        assert_eq!((steps(), exercise()), (Some(1000.), Some(40.)));
+        assert_eq!(day_total(&handle, "sleep_min", TODAY), Some(450.));
+        tap(&handle, page.instance, "status/undo");
+        assert_eq!((steps(), exercise()), (Some(900.), Some(30.)));
+        assert_eq!(day_total(&handle, "sleep_min", TODAY), None);
+        let summary = open(&handle, "health", true);
+        let take = first(tap(&handle, summary.instance, "says/clear/steps"));
+        assert_eq!(steps(), Some(1000.));
+        assert_eq!(status_of(&take).unwrap().action_selector_id, "status/undo");
+        tap(&handle, take.instance, "status/undo");
+        assert_eq!(steps(), Some(900.));
+    }
+}
+
+#[test]
+fn a_stale_daily_save_refuses_all_touched_figures_and_keeps_the_form() {
+    for platform in ["ios", "android"] {
+        for conflict in ["edit", "clear", "source", "second"] {
+            let dir = tempfile::tempdir().unwrap();
+            let handle = phone(dir.path(), "health-day-stale");
+            sync_day(&handle, 1000, 20, "initial");
+            if conflict == "clear" || conflict == "source" {
+                figure(&handle, "steps", 0, 900.);
+            }
+            let form = edit_day(&handle, platform);
+            let draft = if conflict == "clear" { "" } else { "1200" };
+            change_text(&handle, form.instance, "field/steps", draft);
+            change_text_seq(&handle, form.instance, "field/exercise_min", 2, "40");
+            let (steps, minutes) = match conflict {
+                "source" => {
+                    sync_day(&handle, 1100, 20, "new-source");
+                    (900., 20.)
+                }
+                "second" => {
+                    figure(&handle, "exercise_min", 0, 32.);
+                    (1000., 32.)
+                }
+                _ => {
+                    command(
+                        &handle,
+                        "measurement.add",
+                        json!({"day":TODAY,"metric":"steps","value":1350}),
+                        "newer",
+                    );
+                    (1350., 20.)
+                }
+            };
+            let shown = shown_at(&tap(&handle, form.instance, "form/save"), key_of(&form));
+            assert_eq!(shown.instance, form.instance);
+            assert!(
+                status_of(&shown).is_some_and(|s| s.refused && s.action_selector_id.is_empty())
+            );
+            assert!(line(&text(&shown), "field/exercise_min").contains("40"));
+            assert_eq!(day_total(&handle, "steps", TODAY), Some(steps));
+            assert_eq!(day_total(&handle, "exercise_min", TODAY), Some(minutes));
+        }
+    }
+}
+
+#[test]
+fn a_matching_sync_needs_no_undo_and_a_newer_update_blocks_an_entire_day_undo() {
+    for platform in ["ios", "android"] {
+        let dir = tempfile::tempdir().unwrap();
+        let handle = phone(dir.path(), "health-day-agree");
+        sync_day(&handle, 1000, 20, "initial");
+        let form = edit_day(&handle, platform);
+        change_text(&handle, form.instance, "field/steps", "1200");
+        sync_day(&handle, 1200, 20, "agrees");
+        let shown = shown_at(
+            &tap(&handle, form.instance, "form/save"),
+            "health/metric/steps",
+        );
+        assert!(!status_of(&shown).is_some_and(|s| s.action_selector_id == "status/undo"));
+        sync_day(&handle, 1400, 20, "later");
+        assert_eq!(day_total(&handle, "steps", TODAY), Some(1400.));
+        let form = edit_day(&handle, platform);
+        change_text(&handle, form.instance, "field/steps", "1450");
+        change_text_seq(&handle, form.instance, "field/exercise_min", 2, "30");
+        let page = save_day(&handle, &form);
+        sync_day(&handle, 1400, 25, "after-save");
+        let refused = first(tap(&handle, page.instance, "status/undo"));
+        assert!(status_of(&refused).is_some_and(|s| s.refused));
+        assert_eq!(day_total(&handle, "steps", TODAY), Some(1450.));
+        assert_eq!(day_total(&handle, "exercise_min", TODAY), Some(30.));
+    }
 }
 
 #[test]

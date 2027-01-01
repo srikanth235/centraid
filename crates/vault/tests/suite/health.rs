@@ -2066,6 +2066,141 @@ fn guarded_measurement_undo_restores_only_the_value_it_wrote() {
 }
 
 #[test]
+fn daily_edits_compare_missing_and_stored_figures_before_writing_the_whole_day() {
+    let w = World::new("guarded-day-edit");
+    let day = "2026-03-02";
+    let stored = |metric| {
+        w.maybe::<f64>(
+            "SELECT value FROM measurement WHERE day = '2026-03-02' AND metric = ?1",
+            &[metric],
+        )
+    };
+    let old = w.ok(
+        "measurement.add",
+        json!({"day":day,"metric":"steps","value":1000}),
+    )["measurement_undo"]["expected_current"]
+        .clone();
+    let request = json!({
+        "day":day, "metric":"steps", "value":1200,
+        "day_edit":{"expected_current":old, "others":[
+            {"metric":"exercise_min","value":40,"expected_current":null},
+            {"metric":"active_energy_kcal","value":130.5,"expected_current":null},
+            {"metric":"sleep_min","value":420,"expected_current":null},
+            {"metric":"resting_hr_bpm","value":68,"expected_current":null}
+        ]}
+    });
+    for invalid in [
+        json!({"metric":"exercise_min","value":70,"expected_current":null}),
+        json!({"metric":"weight_kg","value":70,"expected_current":null}),
+        json!({"metric":"resting_hr_bpm","value":-1,"expected_current":null}),
+        json!({"metric":"resting_hr_bpm","value":70}),
+        json!({"metric":"resting_hr_bpm","value":70,"expected_current":null,"day":"2026-03-01"}),
+    ] {
+        let mut bad = request.clone();
+        bad["day_edit"]["others"][3] = invalid;
+        w.refused("measurement.add", bad);
+        assert_eq!(stored("steps"), Some(1000.));
+        assert_eq!(stored("exercise_min"), None);
+    }
+    w.refused(
+        "measurement.add",
+        json!({
+            "metric":"weight_kg","at":"2026-03-02T10:00:00Z","value":70,
+            "day_edit":{"expected_current":null}
+        }),
+    );
+    assert_eq!(w.count("SELECT COUNT(*) FROM reading"), 0);
+    let saved = w.ok("measurement.add", request.clone());
+    let receipt = &saved["measurement_undo"];
+    assert_eq!(receipt["others"].as_array().unwrap().len(), 4);
+    assert_eq!(stored("steps"), Some(1200.));
+    assert_eq!(stored("active_energy_kcal"), Some(130.5));
+    let noop = w.ok("measurement.add", request.clone());
+    assert_eq!(noop["changed"], false);
+    assert!(noop["measurement_undo"].is_null());
+    for (key, wrong) in [
+        ("metric", json!("steps")),
+        ("origin_id", receipt["person_id"].clone()),
+        ("day", json!("2026-03-01")),
+    ] {
+        let mut bad = receipt.clone();
+        bad["others"][3][key] = wrong;
+        w.refused("history.restore_many", json!({"measurements":[bad]}));
+    }
+    w.refused(
+        "history.restore_many",
+        json!({"measurements":[receipt,receipt]}),
+    );
+    assert_eq!(stored("steps"), Some(1200.));
+    assert_eq!(stored("exercise_min"), Some(40.));
+    let restored = w.ok("history.restore_many", json!({"measurements":[receipt]}));
+    assert_eq!(restored["measurements"].as_array().unwrap().len(), 5);
+    assert_eq!(stored("steps"), Some(1000.));
+    assert_eq!(w.count("SELECT COUNT(*) FROM measurement"), 1);
+    w.ok(
+        "measurement.add",
+        json!({"day":day,"metric":"resting_hr_bpm","value":64}),
+    );
+    assert!(
+        w.refused("measurement.add", request)
+            .contains("figures changed")
+    );
+    assert_eq!(stored("steps"), Some(1000.));
+    assert_eq!(stored("exercise_min"), None);
+    assert_eq!(stored("resting_hr_bpm"), Some(64.));
+}
+
+#[test]
+fn the_first_figure_can_already_agree_and_undo_only_takes_back_the_other_changes() {
+    let w = World::new("guarded-day-catchup");
+    let day = "2026-03-02";
+    let write = |steps, minutes, key: &str| {
+        w.ok("measurement.record",json!({
+            "origin":{"system":"health","ref":"store:primary","device_id":"phone","cursor":key},
+            "days":[{"day":day,"metric":"steps","value":steps},{"day":day,"metric":"exercise_min","value":minutes}]
+        }));
+    };
+    write(1000, 20, "before");
+    let old = |metric, value| {
+        let state = w.ok(
+            "measurement.add",
+            json!({"day":day,"metric":metric,"value":value}),
+        )["measurement_undo"]
+            .clone();
+        w.ok("history.restore_many", json!({"measurements":[state]}));
+        state["restore"].clone()
+    };
+    let steps = old("steps", 1010);
+    let exercise = old("exercise_min", 21);
+    write(1200, 20, "match");
+    let receipt = w.ok(
+        "measurement.add",
+        json!({
+            "day":day, "metric":"steps", "value":1200,
+            "day_edit":{"expected_current":steps, "others":[
+                {"metric":"exercise_min","value":40,"expected_current":exercise}
+            ]}
+        }),
+    )["measurement_undo"]
+        .clone();
+    assert_eq!(receipt["metric"], "exercise_min");
+    assert!(receipt.get("others").is_none());
+    write(1300, 20, "more");
+    w.ok("history.restore_many", json!({"measurements":[receipt]}));
+    assert_eq!(
+        w.one::<f64>("SELECT value FROM measurement WHERE metric='steps'", &[]),
+        1300.
+    );
+    assert_eq!(
+        w.one::<f64>(
+            "SELECT value FROM measurement WHERE metric='exercise_min'",
+            &[]
+        ),
+        20.
+    );
+}
+
+#[test]
 fn two_readings_in_same_minute_stay_distinct_and_tombstone_hashes_both_kinds() {
     let w = World::new("health-second-match-and-tombstone");
     pass(
