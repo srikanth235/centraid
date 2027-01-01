@@ -657,7 +657,8 @@ fn chat_readback_and_reductions_follow_the_approved_metric_registry() {
             assert!(
                 query::card(
                     "measurement",
-                    format!("{}:{code}", "a".repeat(32)).into_bytes()
+                    format!("{}:{code}", "a".repeat(32)).into_bytes(),
+                    None
                 )
                 .is_err()
             );
@@ -919,7 +920,7 @@ fn a_health_store_writes_totals_once_and_a_hand_figure_over_it_is_an_override() 
             "measurement.record",
             with(json!([{"day": "2026-03-01", "metric": "weight_kg", "value": 1}]))
         )
-        .contains("reading")
+        .contains("`weight_kg` is a timed measurement")
     );
     assert!(
         w.refused(

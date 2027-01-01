@@ -171,9 +171,8 @@ health.import,health,import,,health.import,one,,pair:entity.trash,none,in_app,ha
 workout.add,workout,add,,workout.add,one,person day,pair:entity.trash,none,write,direct:create
 workout.edit,workout,edit,,workout.edit,one,,restore,none,write,direct:edit
 workout_kind.add,workout_kind,add,,workout_kind.add,one,,pair:entity.purge,none,in_app,handoff:open
-reading.add,reading,add,,reading.add,one,day,pair:entity.trash,none,write,direct:create:weight
-reading.edit,reading,edit,,reading.edit,one,,restore,none,in_app,handoff:open
 measurement.add,measurement,add,,measurement.add,one,day,pair:measurement.clear,none,write,direct:create
+measurement.edit,measurement,edit,,measurement.edit,one,,restore,none,in_app,handoff:open
 measurement.clear,measurement,clear,,measurement.clear,one,,pair:measurement.add,none,write,direct:delete
 health.export_csv,health,export_csv,,health.export_csv,one,,none,owner,in_app,handoff:owner_check
 health.import_apple_xml,health,import_apple_xml,,health.import_apple_xml,one,,pair:entity.trash,none,in_app,handoff:pick_file
