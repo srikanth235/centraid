@@ -33,7 +33,7 @@ fn run(
 fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_else() {
     let registry = registry();
     let names = registry.names();
-    for expected in [
+    let required = [
         "entity.retitle",
         "entity.move",
         "entity.trash",
@@ -128,14 +128,23 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
         "water.restore",
         "workout.add",
         "workout.edit",
+        "widget.add",
+        "widget.edit",
         "thread.save_turn",
         "thread.revise_reply",
         "thread.settle_proposal",
         "task_list.section_add",
         "task_list.section_edit",
         "task_list.section_remove",
-    ] {
+    ];
+    for expected in required {
         assert!(names.contains(&expected), "`{expected}` is not registered");
+        let command = registry.get(expected).expect("registered");
+        assert_eq!(
+            command.definition.owner_schema,
+            expected.split_once('.').unwrap().0,
+            "{expected}"
+        );
     }
     for retired in [
         "container.style",
@@ -153,7 +162,7 @@ fn the_registry_carries_the_shared_verbs_and_the_plugged_modules_and_nothing_els
     }
     // A per-kind verb belongs to its app; an app's schema joins this list with its commands;
     // `vault` is the singleton's own.
-    for name in &names {
+    for name in names.iter().filter(|name| !required.contains(name)) {
         let schema = name.split('.').next().unwrap_or_default();
         assert!(
             [

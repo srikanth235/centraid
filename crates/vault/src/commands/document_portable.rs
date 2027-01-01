@@ -28,10 +28,12 @@ use std::path::Path;
 use rusqlite::Connection;
 
 use crate::bytes::BlobStore;
-use crate::commands::document::{folder_refusal, no_store};
+use crate::commands::document::no_store;
+use crate::commands::entity::lookup_live;
 use crate::commands::note_portable::{file_name, file_stem};
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency};
 use crate::error::{Result, VaultError};
+use crate::model::Kind;
 use crate::portable::ArchivePaths;
 use crate::portable::zip::ZipWriter;
 
@@ -76,6 +78,10 @@ pub fn add_left_out<W: Write + Seek>(zip: &mut ZipWriter<W>, left: &[LeftOut]) -
 /// How far up a folder chain is followed before it is taken for a cycle.
 const DEPTH: usize = 64;
 
+fn export_folder(ctx: &CommandCtx<'_, '_>) -> Option<String> {
+    ctx.optional_str("folder_id").map(str::to_ascii_lowercase)
+}
+
 /// Where the archive goes, or why it cannot.
 fn pre_export(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(sentence) = no_store(ctx) {
@@ -86,7 +92,14 @@ fn pre_export(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             "this vault has nowhere to stage a file for export".to_owned(),
         ));
     }
-    folder_refusal(ctx)
+    let Some(id) = export_folder(ctx) else {
+        return Ok(None);
+    };
+    Ok(match lookup_live(ctx.connection(), &id)? {
+        Err(sentence) => Some(sentence),
+        Ok(found) if found.kind != Kind::Folder => Some("Choose a folder to export.".to_owned()),
+        Ok(_) => None,
+    })
 }
 
 /// A live folder: its name and the folder it is in.
@@ -259,18 +272,24 @@ fn export_zip(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             context: "document.export_zip ran without a staging folder".to_owned(),
         });
     };
-    let scope = ctx.optional_str("folder_id");
+    let scope = export_folder(ctx);
 
     let folders = live_folders(connection)?;
-    let archive_name = scope
-        .and_then(|id| folders.get(id))
-        .map_or_else(|| "Documents".to_owned(), |folder| file_stem(&folder.name));
+    let archive_name = match scope.as_deref() {
+        Some(id) => {
+            let folder = folders.get(id).ok_or_else(|| VaultError::Invariant {
+                context: "the selected export folder is no longer available".to_owned(),
+            })?;
+            file_stem(&folder.name)
+        }
+        None => "Documents".to_owned(),
+    };
 
     let documents = live_documents(connection)?;
 
     clear(&staging)?;
     let target = staging.join("export.zip");
-    let written = write_archive(blobs, &target, &folders, scope, documents);
+    let written = write_archive(blobs, &target, &folders, scope.as_deref(), documents);
     match written {
         Ok((count, left)) => Ok(serde_json::json!({
             "path": target.to_string_lossy(),

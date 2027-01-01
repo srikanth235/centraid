@@ -256,6 +256,12 @@ fn a_folder_scope_holds_that_folder_and_the_ones_below_it_relative_to_it() {
     let mut listed = names(&entries);
     listed.sort_unstable();
     assert_eq!(listed, ["2026/In year.pdf", "In taxes.pdf"]);
+    let (out, entries) = w.zip(json!({ "folder_id": taxes.to_ascii_uppercase() }));
+    assert_eq!(out["name"], "Taxes.zip");
+    assert_eq!(out["count"], 2);
+    let mut scoped = names(&entries);
+    scoped.sort_unstable();
+    assert_eq!(scoped, listed);
 }
 
 #[test]
@@ -289,6 +295,34 @@ fn a_folder_that_is_not_there_is_refused_in_words() {
     let outcome = w.run("document.export_zip", json!({ "folder_id": "nope" }));
     assert_eq!(outcome.status, CommandStatus::Failed);
     assert!(crate::common::said(&outcome).is_some_and(|reason| !reason.is_empty()));
+}
+
+#[test]
+fn invalid_export_scopes_leave_the_scoped_archive_untouched() {
+    let w = World::new();
+    let chosen = w.folder("Chosen", None);
+    let trashed = w.folder("Old", None);
+    w.ok("entity.trash", json!({ "id": trashed }));
+    let person = w.id("person.add", json!({ "title": "Ada" }));
+    w.document("Inside.pdf", b"inside", Some(&chosen));
+    w.document("Outside.pdf", b"outside", None);
+    w.document("Attached.pdf", b"attached", Some(&person));
+    let (out, entries) = w.zip(json!({ "folder_id": chosen }));
+    assert_eq!(names(&entries), ["Inside.pdf"]);
+    let staged = out["path"].as_str().unwrap();
+    let before = std::fs::read(staged).unwrap();
+    for input in [
+        json!({ "folder_id": "" }),
+        json!({ "folder_id": "nope" }),
+        json!({ "folder_id": trashed }),
+        json!({ "folder_id": person }),
+        json!({ "folder_id": false }),
+        json!({ "parent_id": chosen }),
+    ] {
+        let outcome = w.run("document.export_zip", input.clone());
+        assert_eq!(outcome.status, CommandStatus::Failed, "{input}");
+        assert_eq!(std::fs::read(staged).unwrap(), before, "{input}");
+    }
 }
 
 #[test]
