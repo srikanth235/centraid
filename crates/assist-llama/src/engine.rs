@@ -563,6 +563,8 @@ impl Model for LlamaModel {
                     branched: true,
                     active_image_key: None,
                     grammar,
+                    clarify_token: None,
+                    sampled_step: 1,
                     chunk: self.config.chunk as usize,
                     context_size,
                     position: cp.position,
@@ -639,6 +641,8 @@ impl Model for LlamaModel {
             branched: false,
             active_image_key: None,
             grammar: None,
+            clarify_token: None,
+            sampled_step: 0,
             chunk: self.config.chunk as usize,
             context_size,
             position: 0,
@@ -1262,32 +1266,15 @@ impl Backend for Session<'_> {
         } else {
             let (full_prob, z_all) = token_prob_and_denom(logits, score);
             if best_allowed && full_prob >= DECISION_PROB_THRESHOLD && !need_fallback_branch {
-                let clarify_prob = if let Some(ctok) = step0_clarify {
+                let clarify_prob = step0_clarify.and_then(|ctok| {
                     if best == ctok {
                         Some(full_prob)
-                    } else if let Some(c_logit) = usize::try_from(ctok.0)
-                        .ok()
-                        .and_then(|i| logits.get(i).copied())
-                    {
-                        let mut one_c = LlamaTokenDataArray::new(
-                            vec![LlamaTokenData::new(ctok, c_logit, 0.0)],
-                            false,
-                        );
-                        grammar.apply(&mut one_c);
-                        if one_c.data.first().is_some_and(|d| allowed(d.logit()))
-                            && z_all > 0.0
-                            && z_all.is_finite()
-                        {
-                            Some((f64::from(c_logit - score).exp() / z_all) as f32)
-                        } else {
-                            None
-                        }
                     } else {
-                        None
+                        let c_logit = allowed_clarify_logit(logits, grammar, ctok, allowed)?;
+                        (z_all > 0.0 && z_all.is_finite())
+                            .then_some((f64::from(c_logit - score).exp() / z_all) as f32)
                     }
-                } else {
-                    None
-                };
+                });
                 SampleResult {
                     token: best,
                     prob: Some(full_prob),
@@ -1314,11 +1301,21 @@ impl Backend for Session<'_> {
                     && (fast_candidates.len() >= 2
                         || (!need_fallback_branch && fast_candidates.len() == 1))
                 {
-                    let (chosen, did_branch) = select_from_candidates(
+                    let (mut chosen, did_branch) = select_from_candidates(
                         &fast_candidates,
                         need_fallback_branch,
                         step0_clarify,
                     )?;
+                    if chosen.clarify_prob.is_none()
+                        && let Some(ctok) = step0_clarify
+                        && let Some(c_logit) = allowed_clarify_logit(logits, grammar, ctok, allowed)
+                    {
+                        let c_mass = f64::from(c_logit - score).exp();
+                        let denom = z_top64_allowed + c_mass;
+                        if denom > 0.0 && denom.is_finite() {
+                            chosen.clarify_prob = Some(((c_mass / denom) as f32).clamp(0.0, 1.0));
+                        }
+                    }
                     self.branched |= did_branch;
                     chosen
                 } else {
@@ -1471,6 +1468,23 @@ fn best_allowed_token(data: &[LlamaTokenData], allowed: fn(f32) -> bool) -> Opti
                 .then_with(|| b.id().0.cmp(&a.id().0))
         })
         .map(LlamaTokenData::id)
+}
+
+fn allowed_clarify_logit(
+    logits: &[f32],
+    grammar: &mut LlamaSampler,
+    ctok: LlamaToken,
+    allowed: fn(f32) -> bool,
+) -> Option<f32> {
+    let c_logit = usize::try_from(ctok.0)
+        .ok()
+        .and_then(|i| logits.get(i).copied())?;
+    let mut one = LlamaTokenDataArray::new(vec![LlamaTokenData::new(ctok, c_logit, 0.0)], false);
+    grammar.apply(&mut one);
+    one.data
+        .first()
+        .is_some_and(|d| allowed(d.logit()))
+        .then_some(c_logit)
 }
 
 fn collect_allowed_candidates(
