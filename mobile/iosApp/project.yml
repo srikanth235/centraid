@@ -38,6 +38,11 @@ settings:
     # `lane-prebuilt-core.yml`; `dev` in a development build, which routes
     # `requireDigest` into its NOT-CHECKED branch and makes it say so.
     CENTRAID_CORE_DIGEST: ${CENTRAID_CORE_DIGEST:-dev}
+  configs:
+    Debug:
+      CENTRAID_CORE_PROFILE: debug
+    Release:
+      CENTRAID_CORE_PROFILE: dist
 
 packages:
   SwiftProtobuf:
@@ -141,11 +146,6 @@ targets:
           $(inherited) $(CENTRAID_CORE_LINK) $(CENTRAID_CORE_TARGET)/aarch64-apple-ios-sim/$(CENTRAID_CORE_PROFILE)/libcentraid_core_ffi.a
         "OTHER_LDFLAGS[sdk=iphonesimulator*][arch=x86_64]": >-
           $(inherited) $(CENTRAID_CORE_LINK) $(CENTRAID_CORE_TARGET)/x86_64-apple-ios/$(CENTRAID_CORE_PROFILE)/libcentraid_core_ffi.a
-      configs:
-        Debug:
-          CENTRAID_CORE_PROFILE: debug
-        Release:
-          CENTRAID_CORE_PROFILE: dist
     sources:
       - path: Sources
       - path: Design
@@ -521,11 +521,11 @@ targets:
           -Wl,-u,_centraid_fill_open -Wl,-u,_centraid_fill_call -Wl,-u,_centraid_fill_free -Wl,-u,_centraid_fill_close -framework SystemConfiguration -framework Network -framework Security -framework Foundation -lresolv
         CENTRAID_CORE_TARGET: $(SRCROOT)/../../target
         "OTHER_LDFLAGS[sdk=iphoneos*]": >-
-          $(inherited) $(CENTRAID_FILL_LINK) $(CENTRAID_CORE_TARGET)/aarch64-apple-ios/debug/libcentraid_fill_ffi.a
+          $(inherited) $(CENTRAID_FILL_LINK) $(CENTRAID_CORE_TARGET)/aarch64-apple-ios/$(CENTRAID_CORE_PROFILE)/libcentraid_fill_ffi.a
         "OTHER_LDFLAGS[sdk=iphonesimulator*][arch=arm64]": >-
-          $(inherited) $(CENTRAID_FILL_LINK) $(CENTRAID_CORE_TARGET)/aarch64-apple-ios-sim/debug/libcentraid_fill_ffi.a
+          $(inherited) $(CENTRAID_FILL_LINK) $(CENTRAID_CORE_TARGET)/aarch64-apple-ios-sim/$(CENTRAID_CORE_PROFILE)/libcentraid_fill_ffi.a
         "OTHER_LDFLAGS[sdk=iphonesimulator*][arch=x86_64]": >-
-          $(inherited) $(CENTRAID_FILL_LINK) $(CENTRAID_CORE_TARGET)/x86_64-apple-ios/debug/libcentraid_fill_ffi.a
+          $(inherited) $(CENTRAID_FILL_LINK) $(CENTRAID_CORE_TARGET)/x86_64-apple-ios/$(CENTRAID_CORE_PROFILE)/libcentraid_fill_ffi.a
     sources:
       - path: FillExtension
         excludes:
