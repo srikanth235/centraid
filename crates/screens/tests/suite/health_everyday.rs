@@ -356,7 +356,7 @@ fn a_matching_sync_needs_no_undo_and_a_newer_update_blocks_an_entire_day_undo() 
             &tap(&handle, form.instance, "form/save"),
             "health/metric/steps",
         );
-        assert!(!status_of(&shown).is_some_and(|s| s.action_selector_id == "status/undo"));
+        assert!(status_of(&shown).is_none_or(|s| s.action_selector_id != "status/undo"));
         sync_day(&handle, 1400, 20, "later");
         assert_eq!(day_total(&handle, "steps", TODAY), Some(1400.));
         let form = edit_day(&handle, platform);
