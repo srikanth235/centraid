@@ -1921,6 +1921,71 @@ fn another_install_following_a_stopped_store_takes_the_origin_over_and_a_stray_c
 }
 
 #[test]
+fn daily_correction_undo_requires_explicit_ownership_and_cannot_rewrite_the_store() {
+    let w = World::new("daily-correction-undo");
+    let key = json!({"day":"2026-03-02","metric":"steps"});
+    let sync = |value| {
+        record(
+            &w,
+            "phone-a",
+            Some(&format!("anchor-{value}")),
+            json!([
+                {"day":"2026-03-02","metric":"steps","value":value}
+            ]),
+        );
+    };
+    sync(500);
+    let addition = w.ok(
+        "measurement.add",
+        json!({"day":"2026-03-02","metric":"steps","value":500}),
+    );
+    assert_eq!(addition["changed"], true);
+    let undo = w.ok("measurement.clear", key.clone())["measurement_undo"].clone();
+    let held = || {
+        w.vault().read(|db| {
+            Ok(db.query_row(
+                "SELECT manual_value, stated_value, value FROM measurement WHERE day='2026-03-02' AND metric='steps'",
+                [],
+                |row| Ok((row.get::<_, Option<f64>>(0)?, row.get::<_, f64>(1)?, row.get::<_, f64>(2)?)),
+            )?)
+        }).unwrap()
+    };
+    for state in ["expected_current", "restore"] {
+        let mut missing = undo.clone();
+        missing[state]
+            .as_object_mut()
+            .unwrap()
+            .remove("manual_value");
+        w.refused("history.restore_many", json!({"measurements":[missing]}));
+        assert_eq!(held(), (None, 500.0, 500.0));
+    }
+    let mut erased = undo.clone();
+    erased["restore"] = Json::Null;
+    w.refused("history.restore_many", json!({"measurements":[erased]}));
+    for (field, replacement) in [
+        ("stated_value", json!(700)),
+        ("origin_id", undo["person_id"].clone()),
+        ("value", json!(700)),
+    ] {
+        let mut forged = undo.clone();
+        forged["restore"][field] = replacement;
+        w.refused("history.restore_many", json!({"measurements":[forged]}));
+    }
+    assert_eq!(held(), (None, 500.0, 500.0));
+    w.ok("history.restore_many", json!({"measurements":[undo]}));
+    assert_eq!(held(), (Some(500.0), 500.0, 500.0));
+    sync(700);
+    assert_eq!(held(), (Some(500.0), 700.0, 500.0));
+    let stale = w.ok("measurement.clear", key)["measurement_undo"].clone();
+    sync(800);
+    assert!(
+        w.refused("history.restore_many", json!({"measurements":[stale]}))
+            .contains("changed since")
+    );
+    assert_eq!(held(), (None, 800.0, 800.0));
+}
+
+#[test]
 fn guarded_measurement_undo_restores_only_the_value_it_wrote() {
     let w = World::new("guarded-measurement-undo");
     let person_id = person(&w, "Figure owner");

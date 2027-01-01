@@ -6,6 +6,8 @@ pub mod gym;
 pub mod medicine;
 pub mod water;
 
+use centraid_vault::commands::follow::SourceValue;
+use centraid_vault::commands::measurement::{MeasurementState, STATE_SQL};
 use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, exported, plain};
@@ -19,9 +21,7 @@ pub struct DayTotalRow {
     pub metric: String,
     pub value: f64,
     pub origin_id: Option<String>,
-    pub stated: Option<f64>,
-    /// True only when the displayed figure comes from the store, not a manual override.
-    pub from_store: bool,
+    pub source: SourceValue<f64>,
     pub unit: String,
 }
 
@@ -32,8 +32,7 @@ impl DayTotalRow {
             metric: row.get("metric")?,
             value: row.get("value")?,
             origin_id: opt_id(row, "origin_id")?,
-            stated: row.get("stated")?,
-            from_store: row.get("from_store")?,
+            source: SourceValue::of(row)?,
             unit: row.get("unit")?,
         })
     }
@@ -278,8 +277,7 @@ pub const DAY_TOTALS: Read<DayTotalRow> = read(
     ReadDecl {
         name: "health.day_totals",
         shape: Shape::BoundedChild,
-        sql: "SELECT m.day, m.metric, m.value, m.origin_id, m.stated_value AS stated, hm.unit, \
-                     m.manual_value IS NULL AND m.stated_value IS NOT NULL AS from_store \
+        sql: "SELECT m.day, m.metric, m.value, m.origin_id, m.stated_value, m.manual_value, hm.unit \
               FROM measurement m JOIN health_metric hm ON hm.code = m.metric \
               WHERE m.person_id = :person AND m.day = :day \
               ORDER BY m.metric ASC LIMIT 21",
@@ -296,8 +294,7 @@ pub const METRIC_TREND: Read<DayTotalRow> = read(
     ReadDecl {
         name: "health.metric_trend",
         shape: Shape::BoundedChild,
-        sql: "SELECT m.day, m.metric, m.value, m.origin_id, m.stated_value AS stated, hm.unit, \
-                     m.manual_value IS NULL AND m.stated_value IS NOT NULL AS from_store \
+        sql: "SELECT m.day, m.metric, m.value, m.origin_id, m.stated_value, m.manual_value, hm.unit \
               FROM measurement m INDEXED BY measurement_by_metric \
               JOIN health_metric hm ON hm.code = m.metric \
               WHERE m.metric = :metric AND m.person_id = :person \
@@ -735,32 +732,11 @@ pub const TRASH: Read<Trashed> = trash!(
     "'workout', 'food_entry', 'cycle_day', 'medicine', 'reading'"
 );
 
-/// One day's figure of one metric as an assistant preview keeps it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct MeasurementState {
-    pub value: Option<f64>,
-    pub manual_value: Option<f64>,
-    pub stated_value: Option<f64>,
-    pub origin_id: Option<String>,
-}
-
-impl MeasurementState {
-    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
-        Ok(Self {
-            value: row.get("value")?,
-            manual_value: row.get("manual_value")?,
-            stated_value: row.get("stated_value")?,
-            origin_id: opt_id(row, "origin_id")?,
-        })
-    }
-}
-
 pub const MEASUREMENT_STATE: Read<MeasurementState> = read(
     ReadDecl {
         name: "health.measurement_state",
         shape: Shape::ByKey,
-        sql: "SELECT value, manual_value, stated_value, origin_id FROM measurement \
-              WHERE person_id = :person AND day = :day AND metric = :metric",
+        sql: STATE_SQL,
         params: &[
             param("person", ParamTy::Id),
             param("day", ParamTy::Day),

@@ -14,7 +14,7 @@ use crate::history::Actor;
 
 use super::commands::{SystemRow, system_row};
 use super::systems::stated_title;
-use super::{DOUBTED_AT_LEAST, Gone, Home, Match, OriginRow, SystemMap};
+use super::{DOUBTED_AT_LEAST, Gone, Home, Match, OriginRow, SourceValue, SystemMap};
 
 // ---------------------------------------------------------------------------
 // Values
@@ -1573,11 +1573,8 @@ fn merge_record(
         .filter(|(name, _)| map.child(name).is_none() && !map.fixed.contains(&name.as_str()))
     {
         let mine = now.get(name.as_str());
-        let theirs = stated.get(name.as_str());
-        // Never edited: the vault still holds what the source last said. A field
-        // the source has not stated before, over a blank, is the same case.
-        let untouched = same(mine, theirs) || (theirs.is_none() && mine.is_none_or(Json::is_null));
-        if untouched && !same(mine, Some(new)) {
+        let previous = SourceValue::compared(mine, stated.get(name.as_str()));
+        if previous.manual_value.is_none() && !same(mine, Some(new)) {
             writes.push((name.as_str(), new));
         }
     }

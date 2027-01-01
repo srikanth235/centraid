@@ -217,9 +217,72 @@ fn a_workout_the_member_changed_says_what_the_phone_holds_and_offers_it_back() {
         json!({"id": id, "distance_m": 4000}),
         "shorter",
     );
-    let after = rendered(&open(&handle, &format!("health/workout/{id}")));
+    let shown = open(&handle, &format!("health/workout/{id}"));
+    let after = rendered(&shown);
     assert!(after.contains("says"), "{after}");
     assert!(after.contains("take/distance"), "{after}");
+    tap(&handle, shown.instance, "take/distance");
+    let run = read(&handle, &health_reads::WORKOUTS, &Args::new()).remove(0);
+    assert_eq!(run.distance_m, Some(5000.0));
+    assert!(!rendered(&open(&handle, &format!("health/workout/{id}"))).contains("take/distance"));
+}
+
+#[test]
+fn a_daily_correction_can_be_released_while_the_phone_agrees_and_undone() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path(), "total-ownership");
+    let day = "2026-11-26";
+    let owner = read(
+        &handle,
+        &centraid_domain::apps::entity::VAULT_INFO,
+        &Args::new(),
+    )
+    .remove(0)
+    .self_id;
+    let total = || {
+        read(
+            &handle,
+            &health_reads::DAY_TOTALS,
+            &Args::new().text("person", &owner).day("day", day),
+        )
+        .remove(0)
+    };
+    let sync = |steps| {
+        command(
+            &handle,
+            "measurement.record",
+            json!({
+                "origin": {"system":"health", "ref":"store:seed", "device_id":"phone", "cursor":format!("steps-{steps}")},
+                "days": [{"day":day, "metric":"steps", "value":steps}]
+            }),
+            &format!("sync-{steps}"),
+        );
+    };
+    let take = "says/clear/steps";
+    sync(1000);
+    assert!(!rendered(&open(&handle, "health")).contains(take));
+    command(
+        &handle,
+        "measurement.add",
+        json!({"metric":"steps","day":day,"value":1200}),
+        "manual",
+    );
+    sync(1200);
+    let shown = open(&handle, "health");
+    assert!(!total().source.follows_source());
+    assert!(rendered(&shown).contains(take));
+    assert!(rendered(&shown).contains("Set manually"));
+    tap(&handle, shown.instance, take);
+    assert!(total().source.follows_source());
+    tap(&handle, shown.instance, "status/undo");
+    assert!(!total().source.follows_source());
+    sync(1300);
+    assert_eq!(total().value, 1200.0);
+    let shown = open(&handle, "health");
+    tap(&handle, shown.instance, take);
+    assert_eq!(total().value, 1300.0);
+    assert!(total().source.follows_source());
+    assert!(!rendered(&open(&handle, "health")).contains(take));
 }
 
 #[test]

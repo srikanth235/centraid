@@ -186,14 +186,7 @@ impl Auxiliary {
                     .day("day", day)
                     .text("metric", metric),
             )?
-            .map_or(Value::Null, |row| {
-                json!({
-                    "value": row.value,
-                    "manual_value": row.manual_value,
-                    "stated": row.stated_value,
-                    "origin_id": row.origin_id,
-                })
-            })),
+            .map_or(Value::Null, |row| json!(row))),
             Self::Budget {
                 category,
                 month,
@@ -351,8 +344,7 @@ impl Auxiliary {
                 let figure = |state: &Value| {
                     state
                         .get("value")
-                        .unwrap_or(state)
-                        .as_f64()
+                        .and_then(Value::as_f64)
                         .map_or_else(|| "empty".to_owned(), |value| Said::figure(metric, value))
                 };
                 (

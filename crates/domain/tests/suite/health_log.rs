@@ -639,19 +639,20 @@ fn water_drinks_and_corrected_store_totals_never_merge() {
     assert_eq!(rejected["refused"], 1);
     assert!(drinks().is_empty());
     world.ok("water.add",json!({"id":world.vault.ids().next(),"size":"glass","at":"2026-06-15T12:00:00Z","offset_min":0}));
-    assert_eq!(total().value, Some(1400.));
+    assert_eq!(total().value, 1400.);
+    assert!(total().source.follows_source());
     world.ok(
         "measurement.add",
         json!({"metric":metric,"day":day,"value":1500}),
     );
     phone(1500);
     phone(1800);
-    assert_eq!(total().manual_value, Some(1500.));
-    assert_eq!(total().stated_value, Some(1800.));
-    assert_eq!(total().value, Some(1500.));
+    assert_eq!(total().source.manual_value, Some(1500.));
+    assert_eq!(total().source.stated_value, Some(1800.));
+    assert_eq!(total().value, 1500.);
     assert_eq!(drinks()[0].ml, 250);
     world.ok("measurement.clear", json!({"metric":metric,"day":day}));
-    assert_eq!(total().value, Some(1800.));
+    assert_eq!(total().value, 1800.);
     assert_eq!(drinks()[0].ml, 250);
     let second = world.ok("water.add", json!({
         "id":world.vault.ids().next(), "size":"glass", "at":"2026-06-16T02:00:00Z", "offset_min":-240
@@ -668,7 +669,7 @@ fn water_drinks_and_corrected_store_totals_never_merge() {
         json!({"id":second["id"], "expected_rev":removed["rev"]}),
     );
     phone(2000);
-    assert_eq!((total().value, total().manual_value), (Some(2000.), None));
+    assert_eq!((total().value, total().source.manual_value), (2000., None));
     assert_eq!((drinks()[0].ml, drinks()[0].drinks), (500, 2));
 }
 

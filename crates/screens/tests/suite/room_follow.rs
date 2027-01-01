@@ -3296,7 +3296,7 @@ fn a_health_correction_stands_until_cleared_even_if_the_source_once_agreed() {
         assert!(!result.stale && !result.declined);
         assert!(shell.pump().is_empty());
         let total = latest();
-        assert_eq!(total.stated, Some(f64::from(value)));
+        assert_eq!(total.source.stated_value, Some(f64::from(value)));
         if index == 0 {
             command(
                 &handle,
@@ -3306,7 +3306,7 @@ fn a_health_correction_stands_until_cleared_even_if_the_source_once_agreed() {
             );
         } else if index <= 2 {
             assert_eq!(total.value, 1200.0);
-            assert!(!total.from_store);
+            assert!(!total.source.follows_source());
             if index == 2 {
                 command(
                     &handle,
@@ -3317,7 +3317,7 @@ fn a_health_correction_stands_until_cleared_even_if_the_source_once_agreed() {
                 assert_eq!(latest().value, 1300.0);
             }
         } else {
-            assert!(total.from_store);
+            assert!(total.source.follows_source());
             assert_eq!(total.value, 1400.0);
         }
     }

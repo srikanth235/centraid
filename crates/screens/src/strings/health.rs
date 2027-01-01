@@ -116,6 +116,7 @@ catalog! {
     plain metric_temp = ("Body temperature", "Body temperature");
 
     plain store_says = ("{store} says", "{store} says");
+    plain set_manually = ("Set manually", "Set manually");
     plain take_store_value = ("Use {store}’s", "Use {store}’s");
     plain override_cleared = ("Restored phone figure", "Restored phone figure");
     plain day_figures_title = ("Figures for {day}", "Figures for {day}");

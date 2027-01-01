@@ -755,19 +755,20 @@ impl RoomScreen for SummaryRoom {
             blocks_out.push(blocks::action_stack(vec![add]));
             let mut says_fields = Vec::new();
             for row in &totals {
-                if row.origin_id.is_some()
-                    && let Some(stated) = row.stated
-                    && (row.value - stated).abs() > f64::EPSILON
-                {
-                    let value_text =
-                        fmt_metric_value(units, &row.metric, &row.unit, row.value, None);
+                if let Some((stated, manual)) = row.source.correction() {
+                    let value_text = fmt_metric_value(units, &row.metric, &row.unit, manual, None);
                     let stated_text = fmt_metric_value(units, &row.metric, &row.unit, stated, None);
+                    let mine = if value_text == stated_text {
+                        words::set_manually(EN)
+                    } else {
+                        value_text
+                    };
                     says_fields.push(blocks::says_field(
                         &mut b.sel,
                         &format!("says/clear/{}", row.metric),
                         &metric_label(&row.metric),
                         &stated_text,
-                        &value_text,
+                        &mine,
                         Handler::Act(Act::new(
                             "measurement.clear",
                             json!({ "day": day, "metric": row.metric }),
@@ -1916,7 +1917,7 @@ impl RoomScreen for MetricRoom {
         let unfinished = last_finished(&metric, &today) < today && end == today;
         let current = rows.iter().find(|row| row.day == today && unfinished);
         let so_far = current.map(|row| row.value);
-        let mut includes_store = current.is_some_and(|row| row.from_store);
+        let mut includes_store = current.is_some_and(|row| row.source.follows_source());
         let mut bars = Vec::new();
         let mut total = 0.0;
         let mut days = 0_i64;
@@ -2012,7 +2013,7 @@ impl RoomScreen for MetricRoom {
             };
             let shown = older.as_deref().unwrap_or(&rows);
             for row in shown.iter().filter(|row| row.day >= first) {
-                includes_store |= row.from_store;
+                includes_store |= row.source.follows_source();
                 let day = &row.day;
                 if *day <= last {
                     total += row.value;
@@ -3136,10 +3137,7 @@ impl RoomScreen for WorkoutDetailRoom {
                     "take/distance",
                     &fill(&words::take_store_value(EN), &[("store", &store)]),
                     "",
-                    Handler::Act(Act::new(
-                        "follow.take_stated",
-                        json!({ "id": self.id, "fields": ["distance_m"] }),
-                    )),
+                    super::follow::take_stated(&self.id, src, "distance_m", None),
                 ));
                 card.a11y_label = format!("{}, {}", card.a11y_label, card.note);
             }

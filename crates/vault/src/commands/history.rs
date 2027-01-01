@@ -31,6 +31,7 @@ use rusqlite::OptionalExtension;
 use serde_json::json;
 
 use crate::commands::entity::lookup_live;
+use crate::commands::measurement::{self, MeasurementState};
 use crate::commands::money;
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency};
 use crate::error::Result;
@@ -184,28 +185,19 @@ struct MeasurementUndo {
     restore: Option<MeasurementState>,
 }
 
-#[derive(serde::Deserialize)]
-struct MeasurementState {
-    #[serde(default)]
-    value: Option<f64>,
-    #[serde(default)]
-    manual_value: Option<f64>,
-    stated: Option<f64>,
-    origin_id: Option<String>,
-}
-
-impl MeasurementState {
-    fn effective_manual(&self) -> Option<f64> {
-        if self.manual_value.is_some() {
-            return self.manual_value;
-        }
-        if self.stated.is_none() {
-            return self.value;
-        }
-        match (self.value, self.stated) {
-            (Some(v), Some(s)) if v.to_bits() != s.to_bits() => Some(v),
-            _ => None,
-        }
+impl MeasurementUndo {
+    fn matches(&self, held: Option<&MeasurementState>) -> bool {
+        let expected = self.expected_current.as_ref();
+        let restore = self.restore.as_ref();
+        let manual = |row: &MeasurementState| row.source.manual_value.map(f64::to_bits);
+        let store = |row: &MeasurementState| row.source.stated_value.map(f64::to_bits);
+        held == expected
+            && held.and_then(manual) == expected.and_then(manual)
+            && held.and_then(store) == expected.and_then(store)
+            && held.and_then(store) == restore.and_then(store)
+            && held.and_then(|row| row.origin_id.as_ref())
+                == restore.and_then(|row| row.origin_id.as_ref())
+            && restore.is_none_or(|row| manual(row).or(store(row)) == Some(row.value.to_bits()))
     }
 }
 
@@ -486,22 +478,8 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         if !live_person || !valid_day || !metric_is_total {
             return Ok(Some(CHANGED_SINCE.to_owned()));
         }
-        let held: Option<(Option<f64>, Option<f64>, Option<String>)> = ctx
-            .connection()
-            .query_row(
-                "SELECT manual_value, stated_value, origin_id FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3",
-                rusqlite::params![person_bytes, item.day, item.metric],
-                |row| Ok((row.get(0)?, row.get(1)?, crate::id::get_opt_id(row, 2)?)),
-            )
-            .optional()?;
-        let expected = item.expected_current.as_ref().map(|state| {
-            (
-                state.effective_manual(),
-                state.stated,
-                state.origin_id.as_deref(),
-            )
-        });
-        if !same_measurement_state(held, expected) {
+        let held = measurement::state(ctx.connection(), &person_bytes, &item.day, &item.metric)?;
+        if !item.matches(held.as_ref()) {
             return Ok(Some(CHANGED_SINCE.to_owned()));
         }
     }
@@ -602,32 +580,6 @@ fn pre_restore_many(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         }
     }
     Ok(None)
-}
-
-fn same_measurement_state(
-    left: Option<(Option<f64>, Option<f64>, Option<String>)>,
-    right: Option<(Option<f64>, Option<f64>, Option<&str>)>,
-) -> bool {
-    match (left, right) {
-        (
-            Some((manual, stated, origin)),
-            Some((expected_manual, expected_stated, expected_origin)),
-        ) => {
-            same_optional_float(manual, expected_manual)
-                && same_optional_float(stated, expected_stated)
-                && origin.as_deref() == expected_origin
-        }
-        (None, None) => true,
-        _ => false,
-    }
-}
-
-fn same_optional_float(left: Option<f64>, right: Option<f64>) -> bool {
-    match (left, right) {
-        (Some(left), Some(right)) => left.to_bits() == right.to_bits(),
-        (None, None) => true,
-        _ => false,
-    }
 }
 
 /// Stable order in which everything comes after whatever in the batch holds it, at any depth: a
@@ -767,21 +719,15 @@ fn restore_many(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     }
     for item in &input.measurements {
         let person_bytes = crate::id::parse_id_bytes(&item.person_id)?;
-        if let Some(state) = &item.restore {
-            let origin_bytes = crate::id::parse_opt_id_bytes(state.origin_id.as_deref())?;
-            ctx.connection().execute(
-                "INSERT INTO measurement (person_id, day, metric, manual_value, stated_value, origin_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                 ON CONFLICT(person_id, day, metric) DO UPDATE SET
-                   manual_value = excluded.manual_value, stated_value = excluded.stated_value, origin_id = excluded.origin_id",
-                rusqlite::params![person_bytes, item.day, item.metric, state.effective_manual(), state.stated, origin_bytes],
-            )?;
-        } else {
-            ctx.connection().execute(
-                "DELETE FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3",
-                rusqlite::params![person_bytes, item.day, item.metric],
-            )?;
-        }
+        measurement::set_manual(
+            ctx.connection(),
+            &person_bytes,
+            &item.day,
+            &item.metric,
+            item.restore
+                .as_ref()
+                .and_then(|row| row.source.manual_value),
+        )?;
     }
     for item in &input.budgets {
         let category_bytes = crate::id::parse_id_bytes(&item.category_id)?;
@@ -1076,12 +1022,12 @@ pub fn definitions() -> Vec<CommandDefinition> {
                   "oneOf": [
                     { "type": "null" },
                     {
-                      "type": "object", "required": ["value", "stated", "origin_id"],
+                      "type": "object", "required": ["value", "manual_value", "stated_value", "origin_id"],
                       "additionalProperties": false,
                       "properties": {
                         "value": { "type": "number", "minimum": 0 },
                         "manual_value": { "type": ["number", "null"], "minimum": 0 },
-                        "stated": { "type": ["number", "null"], "minimum": 0 },
+                        "stated_value": { "type": ["number", "null"], "minimum": 0 },
                         "origin_id": { "type": ["string", "null"], "minLength": 1 }
                       }
                     }

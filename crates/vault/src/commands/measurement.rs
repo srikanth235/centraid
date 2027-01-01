@@ -14,26 +14,12 @@
 //! figure and the unit it is kept in. No list of metrics, and no match on one, decides a shape here;
 //! the table's own key refuses a metric that is not a daily total.
 //!
-//! - **Written by hand** (`measurement.add`, `measurement.clear`): allowed while a health store is
-//!   followed. A figure typed over a store's day is an override: `value` differs from `stated`,
-//!   what the store last said, and the next read keeps it. `measurement.clear` on a store's day
-//!   puts `value` back to `stated`; on a hand-only figure it deletes the row.
-//! - **Written by a health store** ([`record`]): `follow::write_day_totals` is the one writer of
-//!   `measurement.origin_id` and `measurement.stated`. A batch is one commit, the store's cursor
-//!   rides with the days it covers, a statement the vault already holds is not written (reading
-//!   the same week twice changes nothing), a changed one is stated again, a new one added. A day
-//!   the store states is never deleted: a sum the store now reports nothing for is sent as `0` by
-//!   the follower.
-//!
-//! The reads a Health screen calls are [`trend`] (one metric across days) and [`totals_on`] (one
-//! day's figures), each a bounded walk of an index, formatted in the member's [`Units`].
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::OptionalExtension;
 use serde_json::{Value as Json, json};
 
-use crate::commands::follow::write_day_totals;
+use crate::commands::follow::{SourceValue, write_day_totals};
 use crate::commands::{
     CommandCondition, CommandCtx, CommandDefinition, Idempotency, origin_cursor,
 };
@@ -433,67 +419,113 @@ fn daily_subject_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     Ok(None)
 }
 
-#[derive(serde::Deserialize)]
-struct LogMeasurementInput {
-    day: String,
-    metric: String,
-    value: f64,
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct MeasurementState {
+    pub value: f64,
+    #[serde(flatten)]
+    pub source: SourceValue<f64>,
+    pub origin_id: Option<String>,
 }
 
-/// A figure typed by hand: it is the day's figure of the metric. Over a store's day it becomes an
-/// override and the store's statement stays beside it; a hand-only day keeps no origin.
+pub const STATE_SQL: &str = "SELECT value, manual_value, stated_value, origin_id FROM measurement
+      WHERE person_id = :person AND day = :day AND metric = :metric";
+
+impl MeasurementState {
+    pub fn of(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            value: row.get("value")?,
+            source: SourceValue::of(row)?,
+            origin_id: crate::id::get_opt_id_by_name(row, "origin_id")?,
+        })
+    }
+}
+
+pub(super) fn state(
+    connection: &rusqlite::Connection,
+    person: &[u8; 16],
+    day: &str,
+    metric: &str,
+) -> Result<Option<MeasurementState>> {
+    Ok(connection
+        .prepare_cached(STATE_SQL)?
+        .query_row(
+            rusqlite::named_params! {":person":person, ":day":day, ":metric":metric},
+            MeasurementState::of,
+        )
+        .optional()?)
+}
+
+pub(super) fn set_manual(
+    connection: &rusqlite::Connection,
+    person: &[u8; 16],
+    day: &str,
+    metric: &str,
+    manual: Option<f64>,
+) -> Result<()> {
+    if let Some(value) = manual {
+        connection.execute(
+            "INSERT INTO measurement (person_id, day, metric, manual_value)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (person_id, day, metric) DO UPDATE SET manual_value = excluded.manual_value",
+            rusqlite::params![person, day, metric, value],
+        )?;
+    } else {
+        let key = rusqlite::params![person, day, metric];
+        if connection.execute(
+            "UPDATE measurement SET manual_value = NULL
+              WHERE person_id = ?1 AND day = ?2 AND metric = ?3 AND origin_id IS NOT NULL",
+            key,
+        )? == 0
+        {
+            connection.execute(
+                "DELETE FROM measurement
+                  WHERE person_id = ?1 AND day = ?2 AND metric = ?3 AND origin_id IS NULL",
+                key,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn change_daily(ctx: &CommandCtx<'_, '_>, manual: Option<f64>) -> Result<Json> {
+    let day = ctx.required_str("day")?;
+    let metric = ctx.required_str("metric")?;
+    let person = subject(ctx)?;
+    let id = crate::id::parse_id_bytes(&person)?;
+    let connection = ctx.connection();
+    let before = state(connection, &id, day, metric)?;
+    let previous = before.as_ref().and_then(|row| row.source.manual_value);
+    let changed = previous.map(f64::to_bits) != manual.map(f64::to_bits);
+    let mut output = json!({
+        "day": day, "metric": metric, "changed": changed,
+        "replaced": before.as_ref().map(|row| row.value),
+        "measurement_undo": null
+    });
+    if let Some(value) = manual {
+        output["value"] = json!(value);
+    }
+    if changed {
+        set_manual(connection, &id, day, metric, manual)?;
+        ctx.touch(&person)?;
+        output["measurement_undo"] = json!({
+            "person_id": person, "day": day, "metric": metric,
+            "expected_current": state(connection, &id, day, metric)?,
+            "restore": before
+        });
+    }
+    Ok(output)
+}
+
 fn log(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     if ctx.input.get("at").is_some() {
         return super::reading::add(ctx);
     }
-    let input: LogMeasurementInput = ctx.parse_input()?;
-    let (day, metric) = (input.day, input.metric);
-    let person = subject(ctx)?;
-    let person_bytes = crate::id::parse_id_bytes(&person)?;
-    let connection = ctx.connection();
-    let before: Option<(Option<f64>, Option<f64>, Option<String>)> = connection
-        .query_row(
-            "SELECT manual_value, stated_value, origin_id FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3",
-            rusqlite::params![person_bytes, day, metric],
-            |row| Ok((row.get(0)?, row.get(1)?, crate::id::get_opt_id(row, 2)?)),
-        )
-        .optional()?;
-    let replaced = before
-        .as_ref()
-        .and_then(|(manual, stated, _)| manual.or(*stated));
-    let changed = before.as_ref().is_none_or(|(manual, _, _)| {
-        manual.is_none_or(|held| held.to_bits() != input.value.to_bits())
-    });
-    if changed {
-        connection.execute(
-            "INSERT INTO measurement (person_id, day, metric, manual_value, stated_value, origin_id)
-             VALUES (?1, ?2, ?3, ?4, NULL, NULL)
-             ON CONFLICT (person_id, day, metric) DO UPDATE SET manual_value = excluded.manual_value",
-            rusqlite::params![person_bytes, day, metric, input.value],
-        )?;
-        ctx.touch(&person)?;
-    }
-    let current: Option<(Option<f64>, Option<f64>, Option<String>)> = connection
-        .query_row(
-            "SELECT manual_value, stated_value, origin_id FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3",
-            rusqlite::params![person_bytes, day, metric],
-            |row| Ok((row.get(0)?, row.get(1)?, crate::id::get_opt_id(row, 2)?)),
-        )
-        .optional()?;
-    // `replaced` is the figure this one took the place of, `null` when the day held none: a
-    // measurement is outside the history, so the answer is how an Undo puts it back.
-    Ok(json!({
-        "day": day, "metric": metric, "value": input.value,
-        "changed": changed,
-        "replaced": replaced,
-        "measurement_undo": changed.then(|| json!({
-            "person_id": person,
-            "day": day,
-            "metric": metric,
-            "expected_current": current.map(|(manual, stated, origin_id)| json!({"value": manual.or(stated).unwrap_or(0.0), "manual_value": manual, "stated": stated, "origin_id": origin_id})),
-            "restore": before.map(|(manual, stated, origin_id)| json!({"value": manual.or(stated).unwrap_or(0.0), "manual_value": manual, "stated": stated, "origin_id": origin_id}))
-        }))
-    }))
+    let value = ctx.input["value"]
+        .as_f64()
+        .ok_or_else(|| VaultError::Invariant {
+            context: "a validated measurement needs a number".to_owned(),
+        })?;
+    change_daily(ctx, Some(value))
 }
 
 fn pre_clear(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -514,60 +546,8 @@ fn pre_clear(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     Ok((!held).then(|| "Nothing is recorded for that day.".to_string()))
 }
 
-/// Take back a figure: a store's day clears `manual_value` ("Use phone's value"), a hand-only
-/// figure goes.
 fn clear(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
-    let day = ctx.required_str("day")?;
-    let metric = ctx.required_str("metric")?;
-    let person = subject(ctx)?;
-    let person_bytes = crate::id::parse_id_bytes(&person)?;
-    let before: Option<(Option<f64>, Option<f64>, Option<String>)> = ctx
-        .connection()
-        .query_row(
-            "SELECT manual_value, stated_value, origin_id FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3",
-            rusqlite::params![person_bytes, day, metric],
-            |row| Ok((row.get(0)?, row.get(1)?, crate::id::get_opt_id(row, 2)?)),
-        )
-        .optional()?;
-    let replaced = before
-        .as_ref()
-        .and_then(|(manual, stated, _)| manual.or(*stated));
-    let changed = before
-        .as_ref()
-        .is_some_and(|(manual, _, origin)| origin.is_none() || manual.is_some());
-    if changed {
-        let key = rusqlite::params![person_bytes, day, metric];
-        ctx.connection().execute(
-            "UPDATE measurement SET manual_value = NULL
-              WHERE person_id = ?1 AND day = ?2 AND metric = ?3 AND origin_id IS NOT NULL",
-            key,
-        )?;
-        ctx.connection().execute(
-            "DELETE FROM measurement
-              WHERE person_id = ?1 AND day = ?2 AND metric = ?3 AND origin_id IS NULL",
-            key,
-        )?;
-        ctx.touch(&person)?;
-    }
-    let expected_current: Option<(Option<f64>, Option<f64>, Option<String>)> = ctx
-        .connection()
-        .query_row(
-            "SELECT manual_value, stated_value, origin_id FROM measurement WHERE person_id = ?1 AND day = ?2 AND metric = ?3",
-            rusqlite::params![person_bytes, day, metric],
-            |row| Ok((row.get(0)?, row.get(1)?, crate::id::get_opt_id(row, 2)?)),
-        )
-        .optional()?;
-    // The figure that went, so taking the clearing back logs it again.
-    Ok(json!({
-        "day": day, "metric": metric, "changed": changed, "replaced": replaced,
-        "measurement_undo": changed.then(|| json!({
-            "person_id": person,
-            "day": day,
-            "metric": metric,
-            "expected_current": expected_current.map(|(manual, stated, origin_id)| json!({"value": manual.or(stated).unwrap_or(0.0), "manual_value": manual, "stated": stated, "origin_id": origin_id})),
-            "restore": before.map(|(manual, stated, origin_id)| json!({"value": manual.or(stated).unwrap_or(0.0), "manual_value": manual, "stated": stated, "origin_id": origin_id}))
-        }))
-    }))
+    change_daily(ctx, None)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -584,9 +564,23 @@ pub struct Point {
     pub shown: String,
     /// The store it came from, none when it was typed by hand.
     pub origin_id: Option<String>,
-    /// What the store last said, spelled in the member's units: "Phone says". Set only when the
-    /// member's figure differs from it.
     pub stated: Option<String>,
+}
+
+fn point(row: &rusqlite::Row<'_>, units: Units) -> rusqlite::Result<Point> {
+    let state = MeasurementState::of(row)?;
+    let unit: String = row.get("unit")?;
+    Ok(Point {
+        day: row.get("day")?,
+        metric: row.get("metric")?,
+        value: state.value,
+        shown: units.show(&unit, state.value, None),
+        origin_id: state.origin_id,
+        stated: state
+            .source
+            .correction()
+            .map(|(stated, _)| units.show(&unit, stated, None)),
+    })
 }
 
 /// One metric of one person across `[from, to]` (days), oldest first: a walk of
@@ -616,21 +610,7 @@ pub fn trend(
     let rows = statement
         .query_map(
             rusqlite::params![metric, crate::id::parse_id_bytes(person)?, from, to],
-            |row| {
-                let (value, unit): (f64, String) = (row.get(2)?, row.get(3)?);
-                let manual: Option<f64> = row.get(6)?;
-                Ok(Point {
-                    day: row.get(0)?,
-                    metric: row.get(1)?,
-                    value,
-                    shown: units.show(&unit, value, None),
-                    origin_id: crate::id::get_opt_id(row, 4)?,
-                    stated: row
-                        .get::<_, Option<f64>>(5)?
-                        .filter(|_| manual.is_some())
-                        .map(|stated| units.show(&unit, stated, None)),
-                })
-            },
+            |row| point(row, units),
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
@@ -658,21 +638,7 @@ pub fn totals_on(
     let rows = statement
         .query_map(
             rusqlite::params![crate::id::parse_id_bytes(person)?, day],
-            |row| {
-                let (value, unit): (f64, String) = (row.get(2)?, row.get(3)?);
-                let manual: Option<f64> = row.get(6)?;
-                Ok(Point {
-                    day: row.get(0)?,
-                    metric: row.get(1)?,
-                    value,
-                    shown: units.show(&unit, value, None),
-                    origin_id: crate::id::get_opt_id(row, 4)?,
-                    stated: row
-                        .get::<_, Option<f64>>(5)?
-                        .filter(|_| manual.is_some())
-                        .map(|stated| units.show(&unit, stated, None)),
-                })
-            },
+            |row| point(row, units),
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)

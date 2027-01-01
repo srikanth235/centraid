@@ -2,6 +2,8 @@
 //! when a follow pass or refusal changes state.
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_domain::apps::entity::PhoneDifferenceRow;
+use centraid_vault::commands::follow::SourceValue;
 
 use super::blocks::{self, Confirm};
 use super::door::Door;
@@ -13,12 +15,25 @@ use crate::strings::{Locale, fill, follow as words, shared};
 
 const EN: Locale = Locale::En;
 
+pub(super) fn take_stated(
+    entity: &str,
+    source: &PhoneDifferenceRow,
+    field: &str,
+    item: Option<&str>,
+) -> Handler {
+    let mut input = serde_json::json!({"entity":entity, "field":field, "origin":source.origin_id});
+    if let Some(key) = item {
+        input["item_key"] = key.into();
+    }
+    Handler::Act(Act::new("follow.take_stated", input))
+}
+
 /// Show only fields the phone stated that differ from the member's current values.
 pub fn phone_says(
     sel: &mut Sel,
     door: &dyn Door,
     entity_id: &str,
-    source: &centraid_domain::apps::entity::PhoneDifferenceRow,
+    source: &PhoneDifferenceRow,
     current: &[(&str, String, serde_json::Value)],
 ) -> Option<wire::RoomBlock> {
     let stated: serde_json::Value = serde_json::from_str(&source.stated).ok()?;
@@ -39,7 +54,9 @@ pub fn phone_says(
         }) else {
             continue;
         };
-        if comparable(value) == comparable(mine) {
+        if SourceValue::compared(Some(mine), Some(value)).follows_source()
+            || (value.is_array() && mine.is_array() && comparable(value) == comparable(mine))
+        {
             continue;
         }
         let phone = display_value(door, key, value);
@@ -50,10 +67,7 @@ pub fn phone_says(
             label,
             &phone,
             &held,
-            Handler::Act(Act::new(
-                "follow.take_stated",
-                serde_json::json!({ "entity": entity_id, "field": key, "origin": source.origin_id }),
-            )),
+            take_stated(entity_id, source, key, None),
         ));
     }
     (!fields.is_empty()).then(|| {
@@ -71,7 +85,7 @@ pub fn phone_says(
 pub fn still_has(
     sel: &mut Sel,
     entity_id: &str,
-    source: &centraid_domain::apps::entity::PhoneDifferenceRow,
+    source: &PhoneDifferenceRow,
     held: &serde_json::Value,
 ) -> Option<wire::RoomBlock> {
     use centraid_vault::commands::contact_point::reach_key;
@@ -104,15 +118,7 @@ pub fn still_has(
             "",
             &value,
             "",
-            Handler::Act(Act::new(
-                "follow.take_stated",
-                serde_json::json!({
-                    "entity": entity_id,
-                    "field": "points",
-                    "item_key": format!("{kind}:{key}"),
-                    "origin": source.origin_id,
-                }),
-            )),
+            take_stated(entity_id, source, "points", Some(&format!("{kind}:{key}"))),
         ));
     }
     (!fields.is_empty()).then(|| {

@@ -11,11 +11,7 @@ use rusqlite::{Connection, OptionalExtension};
 
 use crate::error::{Result, VaultError};
 
-/// Write one person's totals for `day` as read from the health store `origin`: each
-/// `(metric, value)` is what the store states for that day and metric, and names the origin. The
-/// figure itself is replaced only when the day is new or the member has not overridden it (its
-/// `value` is still what the store last stated); a hand figure or an override stays and the
-/// statement is kept beside it in `stated`. Answers how many figures were written. Nothing is written when any one is refused.
+/// Refresh the store's totals without changing any manual figure, even when the numbers agree.
 ///
 /// A metric the file does not know, one whose cadence is not a daily total (a reading), and a
 /// value below zero or a day that is not a date are refused by the table's own keys; what only

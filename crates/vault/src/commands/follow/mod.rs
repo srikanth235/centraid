@@ -80,6 +80,40 @@ pub use sources::move_sources;
 pub use systems::{SYSTEMS, Systems, canonical_instants};
 pub use totals::write_day_totals;
 
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SourceValue<T> {
+    pub stated_value: Option<T>,
+    pub manual_value: Option<T>,
+}
+
+impl<T> SourceValue<T> {
+    pub fn correction(self) -> Option<(T, T)> {
+        self.stated_value.zip(self.manual_value)
+    }
+
+    pub fn follows_source(&self) -> bool {
+        self.stated_value.is_some() && self.manual_value.is_none()
+    }
+}
+
+impl SourceValue<f64> {
+    pub fn of(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            stated_value: row.get("stated_value")?,
+            manual_value: row.get("manual_value")?,
+        })
+    }
+}
+
+impl<'a> SourceValue<&'a Json> {
+    pub fn compared(held: Option<&'a Json>, stated: Option<&'a Json>) -> Self {
+        Self {
+            stated_value: stated,
+            manual_value: (!merge::same(held, stated)).then_some(held.unwrap_or(&Json::Null)),
+        }
+    }
+}
+
 /// Apply one already parsed statement through the same source-keyed merge used by a follow pass.
 /// The caller must have validated the account and every row before invoking this in its command
 /// transaction.

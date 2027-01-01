@@ -73,6 +73,31 @@ fn trashed(w: &World, id: &str) -> bool {
 }
 
 #[test]
+fn a_contact_field_resumes_sync_after_the_phone_matches_a_local_edit() {
+    let w = World::new("stated-convergence");
+    let sync = |org: &str| {
+        pass(
+            &w,
+            "phone-1",
+            true,
+            vec![json!({
+                "external_id": "c1", "fields": {"title":"Ada", "org":org}
+            })],
+        );
+    };
+    sync("A");
+    let id = id_of(&w, "Ada");
+    let org = || w.one::<String>("SELECT org FROM person WHERE id = ?1", &[&id]);
+    w.ok("person.edit", json!({"id":id, "org":"B"}));
+    sync("C");
+    assert_eq!(org(), "B");
+    sync("B");
+    assert_eq!(org(), "B");
+    sync("D");
+    assert_eq!(org(), "D");
+}
+
+#[test]
 fn an_untouched_point_takes_the_sources_new_label_and_its_removal() {
     let w = World::new("lfp_label");
     grace(
