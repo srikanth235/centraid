@@ -72,6 +72,8 @@ const LOW_MARGIN_READ_PROB: f32 = 0.80;
 const LOW_MARGIN_READ_FLOOR: f32 = 0.65;
 const LOW_MARGIN_RESULT_AGREED_FLOOR: f32 = 0.45;
 const LOW_MARGIN_SCALAR_PROB: f32 = 0.70;
+const CLARIFY_COMPETE_READ_PROB: f32 = 0.25;
+const CLARIFY_COMPETE_WRITE_PROB: f32 = 0.20;
 const MAX_OR_BRANCHES: usize = 4;
 const MAX_COMBINED_DAYS: usize = 14;
 const TOO_MANY_ALTERNATIVES: &str =
@@ -704,6 +706,8 @@ impl TurnEngine {
 
         trace.raw_primary_ir = Some(first.text.trim().to_owned());
         trace.primary_prob_bps = first.decision_prob.map(prob_to_bps);
+        trace.primary_clarify_bps = first.clarify_prob.map(prob_to_bps);
+        let clarify_prob = first.clarify_prob;
 
         let (stmt, prob) = match Self::parse_generation(first) {
             Ok((stmt, prob)) => (stmt, prob),
@@ -1096,7 +1100,10 @@ impl TurnEngine {
                     guard_status = Some("locker_boundary".to_owned());
                     self.handle_open("locker.wall")
                 } else {
-                    let low_margin = prob.is_some_and(|p| p < LOW_MARGIN_READ_PROB);
+                    let clarify_competes =
+                        clarify_prob.is_some_and(|p| p >= CLARIFY_COMPETE_READ_PROB);
+                    let low_margin =
+                        prob.is_some_and(|p| p < LOW_MARGIN_READ_PROB) || clarify_competes;
                     if low_margin {
                         let (alt_raw, alt_prob, alt_failed) = match alternate() {
                             Ok(Some((stmt, p2))) => (Some(stmt), p2, false),
@@ -1302,6 +1309,7 @@ impl TurnEngine {
                                 on_event,
                             )?
                         } else if !alt_failed
+                            && !clarify_competes
                             && prob.is_some_and(|p| p >= LOW_MARGIN_READ_FLOOR)
                             && (alt_raw.is_none()
                                 || (other.is_none()
@@ -1371,6 +1379,7 @@ impl TurnEngine {
                 &lexed,
                 &now,
                 prob,
+                clarify_prob,
                 &mut alternate,
                 door,
                 state,
@@ -3415,6 +3424,7 @@ impl TurnEngine {
         lexed: &LexedTurn,
         now: &Zoned,
         prob: Option<f32>,
+        clarify_prob: Option<f32>,
         alternate: &mut Alternate<'_>,
         door: &dyn VaultDoor,
         state: &mut SessionState,
@@ -3730,9 +3740,8 @@ impl TurnEngine {
         } else {
             LOW_MARGIN_WRITE_PROB
         };
-        if let Some(p) = prob
-            && p < threshold
-        {
+        let clarify_competes = clarify_prob.is_some_and(|p| p >= CLARIFY_COMPETE_WRITE_PROB);
+        if prob.is_some_and(|p| p < threshold) || clarify_competes {
             let (raw_other, alt_read, reads_instead) = match alternate()?.map(|(stmt, _)| stmt) {
                 Some(Statement::Do(alt_steps)) => (
                     Some(Self::dedup_steps(alt_steps))
@@ -3792,7 +3801,11 @@ impl TurnEngine {
                 ground_due(&mut calls);
                 return Ok(self.preview_write(calls, door, state, tz, on_event));
             }
-            if p < min_write_floor || validated_other.is_some() || reads_instead {
+            if prob.is_some_and(|p| p < min_write_floor)
+                || clarify_competes
+                || validated_other.is_some()
+                || reads_instead
+            {
                 *guard_status = Some("low_margin_write".to_owned());
                 if let Some((alt_steps, alt_calls, alt_amb, alt_missing)) = validated_other
                     && alt_amb.is_empty()
@@ -3831,7 +3844,7 @@ impl TurnEngine {
                     }
                 }
                 let mut chips = Vec::new();
-                if p >= min_write_floor
+                if prob.is_some_and(|p| p >= min_write_floor)
                     && let Ok(primary_json) = serde_json::to_string(&calls)
                 {
                     chips.push(Chip {
@@ -7617,7 +7630,7 @@ fn canonicalize_table_select(
         .filter
         .as_ref()
         .map(|f| canonicalize_bool(f, matches, prev_results, focus));
-    out
+    out.canonicalize()
 }
 
 fn canonicalize_stmt_for_history(
@@ -7689,6 +7702,9 @@ fn canonical_plan(query: &ReadPlan) -> ReadPlan {
     out.exclude_queries.dedup();
     out.exclude_ids.sort();
     out.exclude_ids.dedup();
+    if out.kind == "txn" && matches!(out.filters.get("transfer"), Some(SlotValue::Bool(false))) {
+        out.filters.remove("transfer");
+    }
     if out.aggregate.is_some() && out.group_by.is_none() {
         out.sort = None;
         out.limit = None;
@@ -10145,6 +10161,7 @@ mod tests {
                 Ok(GenerateOutput {
                     text: "CHAT()".to_owned(),
                     decision_prob: Some(0.95),
+                    clarify_prob: None,
                     tokens_generated: 2,
                 })
             }
@@ -10259,6 +10276,7 @@ mod tests {
                 Ok(GenerateOutput {
                     text: "SELECT * FROM note WHERE about('plant')".to_owned(),
                     decision_prob: Some(self.prob),
+                    clarify_prob: None,
                     tokens_generated: 4,
                 })
             }
@@ -10269,6 +10287,7 @@ mod tests {
                 Ok(self.alt.map(|(text, p)| GenerateOutput {
                     text: text.to_owned(),
                     decision_prob: Some(p),
+                    clarify_prob: None,
                     tokens_generated: 4,
                 }))
             }
@@ -10308,6 +10327,178 @@ mod tests {
                     .and_then(|t| t.guard_status.as_deref()),
                 Some(expected),
                 "prob={prob} alt={alt:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn competing_clarify_prob_triggers_low_margin_read_and_write() {
+        use super::*;
+
+        struct ClarifyDoor;
+        impl VaultDoor for ClarifyDoor {
+            fn dry_run_savepoint(
+                &self,
+                calls: &[ActCall],
+                _tz: &str,
+            ) -> Result<SavepointPreview, crate::check::CheckError> {
+                Ok(SavepointPreview {
+                    proposal: Proposal {
+                        id: "p1".to_owned(),
+                        op: "task.add".to_owned(),
+                        calls: calls.to_vec(),
+                        ready: true,
+                        destructive: false,
+                        fields: Vec::new(),
+                        missing_slots: Vec::new(),
+                        editor_route: None,
+                        summary_lines: vec!["Add task Buy milk".to_owned()],
+                        pre_images: BTreeMap::new(),
+                    },
+                    summary_lines: vec!["Add task Buy milk".to_owned()],
+                })
+            }
+            fn commit_pending(
+                &self,
+                _proposal: &Proposal,
+                _tz: &str,
+            ) -> Result<CommitOutcome, String> {
+                unimplemented!()
+            }
+            fn execute_query(&self, _query: &ReadPlan, _tz: &str) -> Result<QueryResult, String> {
+                Ok(QueryResult {
+                    working_set: WorkingSet {
+                        handle: "@w1".to_owned(),
+                        kind: "note".to_owned(),
+                        predicate: String::new(),
+                        sort: String::new(),
+                        total_count: 1,
+                        cursor: None,
+                        entity_ids: vec![[1u8; 16]],
+                    },
+                    cards: vec![Card::new("notes", "note", "n1", "Plant care")],
+                    has_more: false,
+                    summary: None,
+                    next_page_count: None,
+                })
+            }
+            fn peek_scoped_query(
+                &self,
+                query: &ReadPlan,
+                _state: &SessionState,
+                tz: &str,
+            ) -> Result<Option<QueryResult>, String> {
+                self.execute_query(query, tz).map(Some)
+            }
+            fn ground_matches(
+                &self,
+                _user_text: &str,
+                _state: &SessionState,
+                _tz: &str,
+            ) -> Vec<crate::ground::VaultMatch> {
+                Vec::new()
+            }
+            fn resolve_mention(
+                &self,
+                _surface: &str,
+                _allowed_kinds: &[&str],
+                _state: &SessionState,
+            ) -> Vec<CeixHit> {
+                Vec::new()
+            }
+            fn revalidate_entities(&self, _entities: &mut [EntityHandle]) {}
+            fn vault_now_iso(&self, _tz: &str) -> Option<String> {
+                Some("2026-12-23T10:00:00Z".to_owned())
+            }
+        }
+
+        struct FixedModel {
+            text: &'static str,
+            prob: f32,
+            clarify_prob: Option<f32>,
+        }
+        impl Model for FixedModel {
+            fn has_adapter(&self) -> bool {
+                false
+            }
+            fn has_vision(&self) -> bool {
+                false
+            }
+            fn generate(
+                &self,
+                _req: &GenerateRequest,
+                _on_tok: &mut dyn FnMut(&str),
+            ) -> Result<GenerateOutput, ModelError> {
+                Ok(GenerateOutput {
+                    text: self.text.to_owned(),
+                    decision_prob: Some(self.prob),
+                    clarify_prob: self.clarify_prob,
+                    tokens_generated: 4,
+                })
+            }
+        }
+
+        let engine = TurnEngine::compiled();
+        let door = ClarifyDoor;
+
+        for (text, prompt, clarify_prob, expected_status, expected_bps) in [
+            (
+                "SELECT * FROM note WHERE about('plant')",
+                "my plant note",
+                Some(0.30),
+                "low_margin_read",
+                Some(3000),
+            ),
+            (
+                "SELECT * FROM note WHERE about('plant')",
+                "my plant note",
+                None,
+                "passed",
+                None,
+            ),
+            (
+                "do(task.add(title='Buy milk'))",
+                "add task buy milk",
+                Some(0.30),
+                "low_margin_write",
+                Some(3000),
+            ),
+            (
+                "do(task.add(title='Buy milk'))",
+                "add task buy milk",
+                None,
+                "passed",
+                None,
+            ),
+        ] {
+            let mut st = SessionState::default();
+            let model = FixedModel {
+                text,
+                prob: 0.90,
+                clarify_prob,
+            };
+            let _ = engine
+                .run_turn(
+                    &model,
+                    &door,
+                    &mut st,
+                    prompt,
+                    &[],
+                    None,
+                    "UTC",
+                    CancelFlag::new(),
+                    &mut |_| {},
+                )
+                .unwrap();
+            let trace = st.last_trace.as_ref().unwrap();
+            assert_eq!(
+                trace.guard_status.as_deref(),
+                Some(expected_status),
+                "{text} {clarify_prob:?}"
+            );
+            assert_eq!(
+                trace.primary_clarify_bps, expected_bps,
+                "{text} {clarify_prob:?}"
             );
         }
     }

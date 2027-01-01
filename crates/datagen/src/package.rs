@@ -219,6 +219,7 @@ fn features_exclude_the_answer_and_loss_even_for_vision() {
         id: "synthetic".into(),
         split: Split::Val,
         slice: centraid_assist_eval::Slice::S10,
+        pair: None,
         image_png: None,
         grammar: "root ::= \"CHAT()\"".into(),
         user_text: "request".into(),

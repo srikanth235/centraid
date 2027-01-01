@@ -28,6 +28,7 @@ pub const MEDIA_MARKER: &str = "<__media__>";
 pub struct SampleResult<T> {
     pub token: T,
     pub prob: Option<f32>,
+    pub clarify_prob: Option<f32>,
     pub runner_up: Option<(T, f32)>,
 }
 
@@ -395,16 +396,46 @@ impl<'a> Reply<'a> {
         false
     }
 
-    fn finish(self, decision_prob: Option<f32>) -> GenerateOutput {
+    fn finish(self, decision_prob: Option<f32>, clarify_prob: Option<f32>) -> GenerateOutput {
         if self.streamed < self.text.len() {
             (self.on_token)(&self.text[self.streamed..]);
         }
         GenerateOutput {
             text: self.text,
             decision_prob,
+            clarify_prob,
             tokens_generated: self.generated,
         }
     }
+}
+
+fn is_boilerplate_decision_piece(piece: &str) -> bool {
+    let trimmed = piece.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    if trimmed
+        .chars()
+        .all(|c| matches!(c, '(' | ')' | ',' | '=' | ';' | '[' | ']' | '{' | '}'))
+    {
+        return true;
+    }
+    matches!(
+        trimmed,
+        "FROM"
+            | "WHERE"
+            | "AND"
+            | "OR"
+            | "ORDER"
+            | "BY"
+            | "GROUP"
+            | "ASC"
+            | "DESC"
+            | "LIMIT"
+            | "IS"
+            | "NOT"
+            | "NULL"
+    )
 }
 
 /// The tokens of the request's repeated head, only when they are a strict prefix of the whole
@@ -640,6 +671,7 @@ pub(crate) fn run_observed<B: Backend>(
     let mut reply = Reply::new(&request.stop, on_token, "", 0);
     let mut generated_tokens: Vec<B::Token> = Vec::new();
     let mut decision_prob: Option<f32> = None;
+    let mut clarify_prob: Option<f32> = None;
     let mut lowest_low_margin: Option<f32> = None;
 
     loop {
@@ -651,8 +683,19 @@ pub(crate) fn run_observed<B: Backend>(
         }
         let need_probs = reply.generated == 0 || (constrained && !in_quoted_string(&reply.text));
         let sampled = backend.sample(need_probs)?;
+        if reply.generated == 0 {
+            clarify_prob = sampled.clarify_prob;
+        }
+        let skip_decision = if reply.generated > 0 && !backend.is_end(sampled.token) {
+            let mut piece_bytes = Vec::new();
+            backend.piece(sampled.token, &mut piece_bytes);
+            let piece = std::str::from_utf8(&piece_bytes).unwrap_or("");
+            in_quoted_string(&reply.text) || is_boilerplate_decision_piece(piece)
+        } else {
+            reply.generated > 0 && in_quoted_string(&reply.text)
+        };
         if let Some(prob) = sampled.prob
-            && (reply.generated == 0 || !in_quoted_string(&reply.text))
+            && !skip_decision
             && decision_prob.is_none_or(|prev| prob < prev)
         {
             decision_prob = Some(prob);
@@ -693,7 +736,7 @@ pub(crate) fn run_observed<B: Backend>(
         }
     }
 
-    Ok(reply.finish(decision_prob))
+    Ok(reply.finish(decision_prob, clarify_prob))
 }
 
 /// Continues decoding from a restored mid-stream [`DecisionCheckpoint`](crate::DecisionCheckpoint)
@@ -748,7 +791,7 @@ pub fn run_from_checkpoint<B: Backend>(
         }
     }
 
-    Ok(reply.finish(Some(first_prob)))
+    Ok(reply.finish(Some(first_prob), None))
 }
 
 #[cfg(test)]
@@ -952,6 +995,7 @@ mod tests {
             Ok(SampleResult {
                 token,
                 prob,
+                clarify_prob: None,
                 runner_up: None,
             })
         }
@@ -1261,6 +1305,7 @@ mod tests {
                 return Ok(SampleResult {
                     token: tok,
                     prob: Some(0.99),
+                    clarify_prob: None,
                     runner_up: None,
                 });
             }
@@ -1271,6 +1316,7 @@ mod tests {
                 .unwrap_or(SampleResult {
                     token: END,
                     prob: None,
+                    clarify_prob: None,
                     runner_up: None,
                 });
             self.sample_at += 1;
@@ -1301,11 +1347,13 @@ mod tests {
             .map(|b| SampleResult {
                 token: u16::from(b),
                 prob: Some(0.98),
+                clarify_prob: None,
                 runner_up: None,
             })
             .chain(std::iter::once(SampleResult {
                 token: END,
                 prob: Some(0.99),
+                clarify_prob: None,
                 runner_up: None,
             }))
             .collect()
@@ -1386,17 +1434,20 @@ mod tests {
             samples.push(SampleResult {
                 token: u16::from(*b),
                 prob: Some(0.99),
+                clarify_prob: None,
                 runner_up: None,
             });
         }
         samples.push(SampleResult {
             token: u16::from(b'1'),
             prob: Some(0.58),
+            clarify_prob: None,
             runner_up: Some((u16::from(b'2'), 0.41)),
         });
         samples.push(SampleResult {
             token: END,
             prob: Some(0.99),
+            clarify_prob: None,
             runner_up: None,
         });
 
@@ -1448,24 +1499,28 @@ mod tests {
             samples.push(SampleResult {
                 token: u16::from(*b),
                 prob: Some(0.99),
+                clarify_prob: None,
                 runner_up: None,
             });
         }
         samples.push(SampleResult {
             token: u16::from(b'x'),
             prob: Some(0.55),
+            clarify_prob: None,
             runner_up: Some((u16::from(b'y'), 0.44)),
         });
         for b in br#"")"# {
             samples.push(SampleResult {
                 token: u16::from(*b),
                 prob: Some(0.99),
+                clarify_prob: None,
                 runner_up: None,
             });
         }
         samples.push(SampleResult {
             token: END,
             prob: Some(0.99),
+            clarify_prob: None,
             runner_up: None,
         });
 
@@ -1506,12 +1561,14 @@ mod tests {
             samples.push(SampleResult {
                 token: u16::from(b),
                 prob: Some(if i == 0 { 0.99 } else { prob }),
+                clarify_prob: None,
                 runner_up: None,
             });
         }
         samples.push(SampleResult {
             token: END,
             prob: Some(0.99),
+            clarify_prob: None,
             runner_up: None,
         });
         fake.load_script(samples, &req);
@@ -1519,6 +1576,55 @@ mod tests {
         assert_eq!(out.text, "EVAL date('x')");
         assert_eq!(out.decision_prob, Some(0.88));
         assert!(fake.checkpoint.is_none());
+    }
+
+    #[test]
+    fn clarify_prob_propagates_from_step0_and_boilerplate_is_skipped() {
+        assert!(is_boilerplate_decision_piece("FROM"));
+        assert!(is_boilerplate_decision_piece(" WHERE "));
+        assert!(is_boilerplate_decision_piece("AND"));
+        assert!(is_boilerplate_decision_piece(","));
+        assert!(is_boilerplate_decision_piece("("));
+        assert!(is_boilerplate_decision_piece("   "));
+        assert!(!is_boilerplate_decision_piece("txn"));
+        assert!(!is_boilerplate_decision_piece("x"));
+        assert!(!is_boilerplate_decision_piece("out"));
+
+        let mut fake = WarmFake::new();
+        let mut req = base_request("done");
+        req.gbnf_grammar = Some(r#"root ::= "FIND FROM txn""#.to_owned());
+        let pieces = [
+            ("F", Some(0.95), Some(0.31)),
+            ("I", Some(0.96), Some(0.99)),
+            ("N", Some(0.97), None),
+            ("D", Some(0.98), None),
+            (" ", Some(0.40), None),
+            ("F", Some(0.99), None),
+            ("R", Some(0.99), None),
+            ("O", Some(0.99), None),
+            ("M", Some(0.99), None),
+            (" ", Some(0.35), None),
+            ("t", Some(0.86), None),
+        ];
+        let mut samples: Vec<SampleResult<u16>> = pieces
+            .iter()
+            .map(|(s, prob, cp)| SampleResult {
+                token: u16::from(s.as_bytes()[0]),
+                prob: *prob,
+                clarify_prob: *cp,
+                runner_up: None,
+            })
+            .collect();
+        samples.push(SampleResult {
+            token: END,
+            prob: Some(0.99),
+            clarify_prob: None,
+            runner_up: None,
+        });
+        fake.load_script(samples, &req);
+        let out = run(&mut fake, &req, &mut |_| {}).unwrap();
+        assert_eq!(out.clarify_prob, Some(0.31));
+        assert_eq!(out.decision_prob, Some(0.86));
     }
 
     #[test]
@@ -1652,6 +1758,7 @@ mod tests {
             SampleResult {
                 token: u16::from(b'1'),
                 prob: Some(0.58),
+                clarify_prob: None,
                 runner_up: Some((u16::from(b'2'), 0.41)),
             },
         );

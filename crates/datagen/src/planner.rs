@@ -54,6 +54,7 @@ impl Model for StaticModel {
         Ok(GenerateOutput {
             text: self.text.clone(),
             decision_prob: Some(1.0),
+            clarify_prob: None,
             tokens_generated: 8,
         })
     }
@@ -212,6 +213,7 @@ struct Candidate {
     allow_repeat_text: bool,
     allow_typo: bool,
     tag: &'static str,
+    pair: Option<String>,
 }
 
 fn sample(
@@ -243,6 +245,7 @@ fn sample(
         target_builder: target,
         allow_repeat_text: false,
         allow_typo: true,
+        pair: None,
         tag,
     }
 }
@@ -2339,6 +2342,7 @@ pub fn generate_split(
         out.push(Candidate {
             allow_repeat_text: true,
             allow_typo,
+            pair: None,
             ..sample(rng, slice, wi, text, target, tag)
         });
     };
@@ -5559,7 +5563,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(180, 16) {
+    for _ in 0..rc(240, 18) {
         let wi = pick_w(&mut rng);
         let (cat_txt, cat_ir) = *pick(CATS, &mut rng);
         let (m_disp, m_canon) = *pick(MONTHS, &mut rng);
@@ -5582,7 +5586,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(160, 16) {
+    for _ in 0..rc(215, 18) {
         let wi = pick_w(&mut rng);
         let (cat_txt, cat_ir) = *pick(CATS, &mut rng);
         let (m_disp, m_canon) = *pick(MONTHS, &mut rng);
@@ -5605,7 +5609,7 @@ pub fn generate_split(
         );
     }
 
-    for _ in 0..rc(110, 12) {
+    for _ in 0..rc(160, 14) {
         let wi = pick_w(&mut rng);
         let (m_disp, m_canon) = *pick(MONTHS, &mut rng);
         let text = fill(
@@ -7739,7 +7743,7 @@ pub fn generate_split(
         );
     }
 
-    for d_idx in 0..rc(240, 15) {
+    for _ in 0..rc(240, 15) {
         let wi = pick_w(&mut rng);
         let (m_word, m_key) = *pick(metric_words, &mut rng);
         let (when_txt, when_ir) = *pick(span_whens, &mut rng);
@@ -7756,10 +7760,13 @@ pub fn generate_split(
         let lim = if tmpl.contains("{n}") { n_val } else { 1 };
         let filter = if tmpl.contains("{when}") {
             format!("metric = '{m_key}' AND during('{when_ir}') ORDER BY day DESC LIMIT {lim}")
-        } else if !tmpl.contains("{n}") && d_idx % 4 != 0 {
-            format!("metric = '{m_key}'")
         } else {
             format!("metric = '{m_key}' ORDER BY day DESC LIMIT {lim}")
+        };
+        let cols = if m_key == "weight_kg" && !tmpl.contains("{n}") && !tmpl.contains("{when}") {
+            "value"
+        } else {
+            "*"
         };
         push_s(
             &mut candidates,
@@ -7767,7 +7774,7 @@ pub fn generate_split(
             Slice::S3,
             wi,
             text,
-            TargetSpec::Fixed(select_where("*", "measurement", &filter)),
+            TargetSpec::Fixed(select_where(cols, "measurement", &filter)),
             "read_daily_latest_when",
         );
     }
@@ -8729,6 +8736,7 @@ pub fn generate_split(
             target_builder: TargetSpec::Fixed(select_where("*", table, "ref(it)")),
             allow_repeat_text: true,
             allow_typo: true,
+            pair: None,
             tag: "followup_focus_read",
         });
     }
@@ -9474,6 +9482,7 @@ pub fn generate_split(
             )?),
             allow_repeat_text: true,
             allow_typo: true,
+            pair: None,
             tag: "followup_time",
         });
     }
@@ -9527,6 +9536,7 @@ pub fn generate_split(
             )?),
             allow_repeat_text: true,
             allow_typo: true,
+            pair: None,
             tag: "followup_task_due",
         });
     }
@@ -9601,6 +9611,7 @@ pub fn generate_split(
             )?),
             allow_repeat_text: true,
             allow_typo: true,
+            pair: None,
             tag: "followup_txn_amt",
         });
     }
@@ -9657,6 +9668,7 @@ pub fn generate_split(
             )?),
             allow_repeat_text: true,
             allow_typo: true,
+            pair: None,
             tag: "followup_rename",
         });
     }
@@ -9752,6 +9764,7 @@ pub fn generate_split(
             target_builder: TargetSpec::Fixed(next_stmt),
             allow_repeat_text: true,
             allow_typo: true,
+            pair: None,
             tag: "followup_month_before",
         });
     }
@@ -9863,6 +9876,7 @@ pub fn generate_split(
                 target_builder: TargetSpec::Fixed(target.to_owned()),
                 allow_repeat_text: true,
                 allow_typo: false,
+                pair: None,
                 tag,
             });
         }
@@ -9949,6 +9963,7 @@ pub fn generate_split(
                 target_builder: TargetSpec::Fixed(target_ir.to_owned()),
                 allow_repeat_text: true,
                 allow_typo: false,
+                pair: None,
                 tag: "bulk",
             });
         }
@@ -10006,6 +10021,7 @@ pub fn generate_split(
                     )?),
                     allow_repeat_text: true,
                     allow_typo: false,
+                    pair: None,
                     tag: "vision_receipt",
                 });
             }
@@ -10054,6 +10070,7 @@ pub fn generate_split(
                     ]),
                     allow_repeat_text: true,
                     allow_typo: false,
+                    pair: None,
                     tag: "vision_contact",
                 });
             }
@@ -10090,6 +10107,7 @@ pub fn generate_split(
                     )?),
                     allow_repeat_text: true,
                     allow_typo: false,
+                    pair: None,
                     tag: "vision_wifi",
                 });
             }
@@ -10126,6 +10144,7 @@ pub fn generate_split(
                     )?),
                     allow_repeat_text: true,
                     allow_typo: false,
+                    pair: None,
                     tag: "vision_appt",
                 });
             }
@@ -10156,6 +10175,7 @@ pub fn generate_split(
             target_builder: TargetSpec::Fixed(target),
             allow_repeat_text: true,
             allow_typo: false,
+            pair: None,
             tag: "s11",
         });
     }
@@ -10184,6 +10204,7 @@ pub fn generate_split(
             target_builder: TargetSpec::Fixed(target),
             allow_repeat_text: true,
             allow_typo: false,
+            pair: None,
             tag: "s11_pet_care",
         });
     }
@@ -10330,6 +10351,7 @@ pub fn generate_split(
             )),
             allow_repeat_text: true,
             allow_typo: true,
+            pair: None,
             tag: "contrast_note_diary_past",
         });
     }
@@ -11076,6 +11098,7 @@ pub fn generate_split(
                 )?),
                 allow_repeat_text: true,
                 allow_typo: true,
+                pair: None,
                 tag: "mt_pending_fix_time",
             });
         } else {
@@ -11127,6 +11150,7 @@ pub fn generate_split(
                 )?),
                 allow_repeat_text: true,
                 allow_typo: true,
+                pair: None,
                 tag: "mt_pending_fix_time",
             });
         }
@@ -11188,6 +11212,7 @@ pub fn generate_split(
                 )?),
                 allow_repeat_text: true,
                 allow_typo: true,
+                pair: None,
                 tag: "mt_pending_fix_date",
             });
         } else {
@@ -11233,6 +11258,7 @@ pub fn generate_split(
                 )?),
                 allow_repeat_text: true,
                 allow_typo: true,
+                pair: None,
                 tag: "mt_pending_fix_date",
             });
         }
@@ -11308,6 +11334,7 @@ pub fn generate_split(
             )?),
             allow_repeat_text: true,
             allow_typo: true,
+            pair: None,
             tag: "mt_pending_fix_amount",
         });
     }
@@ -11371,6 +11398,7 @@ pub fn generate_split(
                 )?),
                 allow_repeat_text: true,
                 allow_typo: true,
+                pair: None,
                 tag: "mt_pending_fix_title",
             });
         } else {
@@ -11424,6 +11452,7 @@ pub fn generate_split(
                 )?),
                 allow_repeat_text: true,
                 allow_typo: true,
+                pair: None,
                 tag: "mt_pending_fix_title",
             });
         }
@@ -11495,6 +11524,7 @@ pub fn generate_split(
             },
             allow_repeat_text: true,
             allow_typo: true,
+            pair: None,
             tag: "mt_pending_fix_account",
         });
     }
@@ -11593,6 +11623,7 @@ pub fn generate_split(
             target_builder: TargetSpec::Fixed(next_stmt),
             allow_repeat_text: true,
             allow_typo: true,
+            pair: None,
             tag: "mt_prev_month_before",
         });
     }
@@ -11662,6 +11693,7 @@ pub fn generate_split(
             target_builder: TargetSpec::Fixed(format!("$1 = {q1}; $2 = {q2}; EVAL $1 - $2")),
             allow_repeat_text: true,
             allow_typo: true,
+            pair: None,
             tag: "mt_prev_difference",
         });
     }
@@ -11757,6 +11789,7 @@ pub fn generate_split(
             target_builder: TargetSpec::Fixed(next_stmt),
             allow_repeat_text: true,
             allow_typo: true,
+            pair: None,
             tag: "mt_prev_switch_cat",
         });
     }
@@ -11859,6 +11892,7 @@ pub fn generate_split(
             },
             allow_repeat_text: true,
             allow_typo: true,
+            pair: None,
             tag: "mt_prev_switch_person",
         });
     }
@@ -11972,6 +12006,7 @@ pub fn generate_split(
             target_builder: TargetSpec::Fixed(select_where("*", table, "ref(it)")),
             allow_repeat_text: true,
             allow_typo: true,
+            pair: None,
             tag: "followup_focus_mt",
         });
     }
@@ -11996,6 +12031,7 @@ pub fn generate_split(
             prev_val,
             allow_repeat_text,
             allow_typo,
+            pair: None,
             ..sample(rng, slice, wi, text, target, tag)
         });
     };
@@ -14875,6 +14911,7 @@ pub fn generate_split(
             target_builder: TargetSpec::Fixed(target_ir),
             allow_repeat_text: true,
             allow_typo: true,
+            pair: None,
             tag: "mt2_pending_patch_extra",
         });
     }
@@ -15019,7 +15056,7 @@ pub fn generate_split(
     }
 
     if is_train {
-        training::extend(&mut candidates, &worlds, &mut rng, rc(110, 0));
+        training::extend(&mut candidates, &worlds, &mut rng, rc(85, 0));
     }
     for candidate in &mut candidates {
         writes::prepare(schema, &mut candidate.target_builder)
@@ -15590,6 +15627,12 @@ fn evaluate_candidate(
         let ir = resolve_target_ir(&cand.target_builder, cand_matches)
             .map_err(|e| format!("{}:{e}", cand.tag))?;
         let parsed = parse_statement(&ir).map_err(|_| format!("{}:parse_err", cand.tag))?;
+        let parsed = if cand.slice != Slice::S11 {
+            parsed.canonicalize()
+        } else {
+            parsed
+        };
+        let ir = parsed.to_string();
         if let Err(e) = validate_statement(&parsed, temp_schema.as_ref()) {
             if log_smoke {
                 eprintln!(
@@ -15824,6 +15867,12 @@ fn evaluate_candidate(
 
     let parsed =
         parse_statement(&target_ir).map_err(|_| format!("{}:post_perm_parse", cand.tag))?;
+    let parsed = if cand.slice != Slice::S11 {
+        parsed.canonicalize()
+    } else {
+        parsed
+    };
+    let target_ir = parsed.to_string();
     if validate_statement(&parsed, temp_schema.as_ref()).is_err() {
         return Err(format!("{}:post_perm_schema", cand.tag));
     }
@@ -15893,6 +15942,7 @@ fn evaluate_candidate(
         id: String::new(),
         split,
         slice: cand.slice,
+        pair: cand.pair.clone(),
         image_png,
         grammar,
         user_text: user_text.trim().to_owned(),

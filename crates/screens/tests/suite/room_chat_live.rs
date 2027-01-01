@@ -2258,6 +2258,7 @@ impl Model for Healthy {
         Ok(GenerateOutput {
             text: centraid_domain::chat_dialect::select_cols("*", "task"),
             decision_prob: Some(1.0),
+            clarify_prob: None,
             tokens_generated: 1,
         })
     }

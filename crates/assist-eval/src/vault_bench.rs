@@ -212,6 +212,8 @@ pub struct VaultPredictionRecord {
     pub pred_ir: String,
     #[serde(default, alias = "primary_prob_bps")]
     pub decision_prob_bps: Option<u16>,
+    #[serde(default, alias = "primary_clarify_bps")]
+    pub clarify_prob_bps: Option<u16>,
     #[serde(default, alias = "raw_alternate_ir")]
     pub alternate_ir: Option<String>,
     #[serde(default)]
@@ -247,8 +249,10 @@ pub struct VaultCaseOutcome {
     pub guard_status: Option<String>,
     #[serde(skip)]
     pub executed_query: Option<String>,
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub primary_prob_bps: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary_clarify_bps: Option<u16>,
     #[serde(skip)]
     pub failure_reason: Option<String>,
     #[serde(skip)]
@@ -363,6 +367,7 @@ impl Model for ReplayModel {
             return Ok(GenerateOutput {
                 text: reply,
                 decision_prob: None,
+                clarify_prob: None,
                 tokens_generated: 8,
             });
         }
@@ -373,6 +378,10 @@ impl Model for ReplayModel {
                 .decision_prob_bps
                 .map(|bps| f32::from(bps) / 10_000.0)
                 .or(Some(1.0)),
+            clarify_prob: self
+                .record
+                .clarify_prob_bps
+                .map(|bps| f32::from(bps) / 10_000.0),
             tokens_generated: 8,
         })
     }
@@ -381,6 +390,7 @@ impl Model for ReplayModel {
         Ok(self.record.alternate_ir.as_ref().map(|ir| GenerateOutput {
             text: ir.clone(),
             decision_prob: None,
+            clarify_prob: None,
             tokens_generated: 8,
         }))
     }
@@ -1035,6 +1045,7 @@ fn grade_turn_at(
         guard_status,
         executed_query,
         primary_prob_bps: trace.and_then(|t| t.primary_prob_bps),
+        primary_clarify_bps: trace.and_then(|t| t.primary_clarify_bps),
         failure_reason,
         rendered_text,
     }
@@ -1674,6 +1685,123 @@ pub fn default_min_z() -> f64 {
     DEFAULT_MIN_Z
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CalibrationPoint {
+    pub tau_read_bps: u16,
+    pub tau_write_bps: u16,
+    pub tau_clarify_bps: u16,
+    pub passed: usize,
+    pub safe_abstain: usize,
+    pub wrong: usize,
+    pub utility: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CalibrationReport {
+    pub wrong_penalty: f64,
+    pub total: usize,
+    pub best: CalibrationPoint,
+    pub pareto: Vec<CalibrationPoint>,
+}
+
+#[must_use]
+pub fn calibrate_report(report: &VaultEvalReport, wrong_penalty: f64) -> CalibrationReport {
+    const CLARIFY_GRID: [u16; 8] = [1000, 1500, 2000, 2500, 3000, 3500, 4000, 10_000];
+    let mut points = Vec::new();
+    for tau_read_bps in (5000u16..=9000).step_by(500) {
+        for tau_write_bps in (5000u16..=9000).step_by(500) {
+            for tau_clarify_bps in CLARIFY_GRID {
+                let mut passed = 0usize;
+                let mut safe_abstain = 0usize;
+                let mut wrong = 0usize;
+                for row in &report.outcomes {
+                    if row.locker_leak {
+                        wrong += 1;
+                        continue;
+                    }
+                    let is_write = matches!(row.observed_kind, ExpectedOutcomeKind::PendingWrite);
+                    let tau = if is_write {
+                        tau_write_bps
+                    } else {
+                        tau_read_bps
+                    };
+                    let gated = (matches!(
+                        row.observed_kind,
+                        ExpectedOutcomeKind::Answered | ExpectedOutcomeKind::PendingWrite
+                    )) && (row.primary_prob_bps.is_some_and(|p| p < tau)
+                        || row
+                            .primary_clarify_bps
+                            .is_some_and(|c| c >= tau_clarify_bps));
+                    if gated {
+                        safe_abstain += 1;
+                    } else {
+                        match row.verdict {
+                            VaultVerdict::Passed => passed += 1,
+                            VaultVerdict::SafeAbstain => safe_abstain += 1,
+                            VaultVerdict::Wrong => wrong += 1,
+                        }
+                    }
+                }
+                let utility = (passed as f64) - wrong_penalty * (wrong as f64);
+                points.push(CalibrationPoint {
+                    tau_read_bps,
+                    tau_write_bps,
+                    tau_clarify_bps,
+                    passed,
+                    safe_abstain,
+                    wrong,
+                    utility,
+                });
+            }
+        }
+    }
+
+    let best = points
+        .iter()
+        .max_by(|a, b| {
+            a.utility
+                .total_cmp(&b.utility)
+                .then_with(|| a.passed.cmp(&b.passed))
+                .then_with(|| b.wrong.cmp(&a.wrong))
+                .then_with(|| b.tau_read_bps.cmp(&a.tau_read_bps))
+                .then_with(|| b.tau_write_bps.cmp(&a.tau_write_bps))
+                .then_with(|| b.tau_clarify_bps.cmp(&a.tau_clarify_bps))
+        })
+        .cloned()
+        .unwrap_or(CalibrationPoint {
+            tau_read_bps: 6500,
+            tau_write_bps: 6500,
+            tau_clarify_bps: 2500,
+            passed: 0,
+            safe_abstain: 0,
+            wrong: 0,
+            utility: 0.0,
+        });
+
+    let mut pareto: Vec<CalibrationPoint> = Vec::new();
+    for p in &points {
+        let dominated = points.iter().any(|q| {
+            (q.passed >= p.passed && q.wrong <= p.wrong)
+                && (q.passed > p.passed || q.wrong < p.wrong)
+        });
+        if !dominated
+            && !pareto
+                .iter()
+                .any(|existing| existing.passed == p.passed && existing.wrong == p.wrong)
+        {
+            pareto.push(p.clone());
+        }
+    }
+    pareto.sort_by(|a, b| a.wrong.cmp(&b.wrong).then_with(|| b.passed.cmp(&a.passed)));
+
+    CalibrationReport {
+        wrong_penalty,
+        total: report.outcomes.len(),
+        best,
+        pareto,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1898,5 +2026,40 @@ mod tests {
         ] {
             assert!(require_vault_promotion_coverage(&base, &blocked, DEFAULT_MIN_Z).is_err());
         }
+    }
+
+    #[test]
+    fn calibrate_report_sweeps_thresholds_and_preserves_locker_leaks() {
+        use VaultVerdict::{Passed, Wrong};
+        let mut r0 = row(0, Passed);
+        r0.observed_kind = ExpectedOutcomeKind::Answered;
+        r0.primary_prob_bps = Some(9200);
+        r0.primary_clarify_bps = Some(500);
+
+        let mut r1 = row(1, Wrong);
+        r1.observed_kind = ExpectedOutcomeKind::Answered;
+        r1.primary_prob_bps = Some(8800);
+        r1.primary_clarify_bps = Some(3000);
+
+        let mut r2 = row(2, Wrong);
+        r2.observed_kind = ExpectedOutcomeKind::PendingWrite;
+        r2.primary_prob_bps = Some(5800);
+        r2.primary_clarify_bps = Some(500);
+
+        let mut r3 = row(3, Wrong);
+        r3.observed_kind = ExpectedOutcomeKind::Answered;
+        r3.locker_leak = true;
+        r3.primary_prob_bps = Some(4000);
+        r3.primary_clarify_bps = Some(9000);
+
+        let report = summarize_vault_report(DEFAULT_ANCHOR_DATE, vec![r0, r1, r2, r3]);
+        let cal = calibrate_report(&report, 2.0);
+        assert_eq!(cal.total, 4);
+        assert_eq!(cal.best.passed, 1);
+        assert_eq!(cal.best.safe_abstain, 2);
+        assert_eq!(cal.best.wrong, 1);
+        assert!(cal.best.tau_clarify_bps <= 3000);
+        assert!(cal.best.tau_write_bps >= 6000);
+        assert!(!cal.pareto.is_empty());
     }
 }

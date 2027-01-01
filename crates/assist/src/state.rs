@@ -104,6 +104,8 @@ pub struct TurnTrace {
     pub focus_entity: Option<String>,
     pub raw_primary_ir: Option<String>,
     pub primary_prob_bps: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary_clarify_bps: Option<u16>,
     pub raw_alternate_ir: Option<String>,
     pub selected_ir: Option<String>,
     pub guard_status: Option<String>,

@@ -888,6 +888,7 @@ mod tests {
                 }
                 .to_owned(),
                 decision_prob: Some(0.99),
+                clarify_prob: None,
                 tokens_generated: 1,
             })
         }

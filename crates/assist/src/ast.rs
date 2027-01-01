@@ -386,36 +386,264 @@ impl fmt::Display for SelectItem {
     }
 }
 
-impl fmt::Display for BoolExpr {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::During(t) => write!(f, "during({})", fmt_sql_str(t)),
-            Self::About(m) => write!(f, "about({})", fmt_sql_str(m)),
-            Self::AboutMatch(n) => write!(f, "about(@m{n})"),
-            Self::AboutResult(n) => write!(f, "about(@r{n})"),
-            Self::Ref(r) => write!(f, "{r}"),
-            Self::Not(inner) => write!(f, "NOT {inner}"),
-            Self::Cmp { column, op, value } => {
-                let sym = match op {
-                    CmpOp::Eq => "=",
-                    CmpOp::Ne => "!=",
-                    CmpOp::Lt => "<",
-                    CmpOp::Le => "<=",
-                    CmpOp::Gt => ">",
-                    CmpOp::Ge => ">=",
-                };
-                write!(f, "{column} {sym} {value}")
-            }
-            Self::IsNull { column, negated } => {
-                if *negated {
-                    write!(f, "{column} IS NOT NULL")
-                } else {
-                    write!(f, "{column} IS NULL")
+fn is_discriminator_column(column: &str) -> bool {
+    matches!(column, "kind" | "metric" | "flow" | "status" | "transfer")
+}
+
+fn is_redundant_txn_transfer_false(table: &str, expr: &BoolExpr) -> bool {
+    table == "txn"
+        && matches!(
+            expr,
+            BoolExpr::Cmp {
+                column,
+                op: CmpOp::Eq,
+                value: PredValue::Bool(false),
+            } if column == "transfer"
+        )
+}
+
+fn conjunct_tier(expr: &BoolExpr) -> u8 {
+    match expr {
+        BoolExpr::Cmp {
+            column,
+            op: CmpOp::Eq,
+            ..
+        } if is_discriminator_column(column) => 0,
+        BoolExpr::Ref(_) => 1,
+        BoolExpr::Not(inner) if matches!(inner.as_ref(), BoolExpr::Ref(_)) => 1,
+        BoolExpr::Cmp {
+            column,
+            value: PredValue::Ref(_),
+            ..
+        } if column.ends_with("_id") => 1,
+        BoolExpr::About(_) | BoolExpr::AboutMatch(_) | BoolExpr::AboutResult(_) => 2,
+        BoolExpr::Not(inner)
+            if matches!(
+                inner.as_ref(),
+                BoolExpr::About(_) | BoolExpr::AboutMatch(_) | BoolExpr::AboutResult(_)
+            ) =>
+        {
+            2
+        }
+        BoolExpr::During(_) => 4,
+        _ => 3,
+    }
+}
+
+fn flatten_and<'a>(expr: &'a BoolExpr, out: &mut Vec<&'a BoolExpr>) {
+    if let BoolExpr::And(lhs, rhs) = expr {
+        flatten_and(lhs, out);
+        flatten_and(rhs, out);
+    } else {
+        out.push(expr);
+    }
+}
+
+fn flatten_or<'a>(expr: &'a BoolExpr, out: &mut Vec<&'a BoolExpr>) {
+    if let BoolExpr::Or(lhs, rhs) = expr {
+        flatten_or(lhs, out);
+        flatten_or(rhs, out);
+    } else {
+        out.push(expr);
+    }
+}
+
+fn canonicalize_bool_for_table(table: &str, expr: &BoolExpr, at_top_and: bool) -> Option<BoolExpr> {
+    match expr {
+        BoolExpr::And(_, _) => {
+            let mut raw = Vec::new();
+            flatten_and(expr, &mut raw);
+            let mut items: Vec<(u8, String, BoolExpr)> = Vec::new();
+            for item in raw {
+                if at_top_and && is_redundant_txn_transfer_false(table, item) {
+                    continue;
+                }
+                if let Some(canon) = canonicalize_bool_for_table(table, item, at_top_and) {
+                    let key = canon.to_string();
+                    let tier = conjunct_tier(&canon);
+                    if !items.iter().any(|(_, existing, _)| existing == &key) {
+                        items.push((tier, key, canon));
+                    }
                 }
             }
-            Self::And(a, b) => write!(f, "({a} AND {b})"),
-            Self::Or(a, b) => write!(f, "({a} OR {b})"),
+            items.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            let mut iter = items.into_iter().map(|(_, _, e)| e);
+            let first = iter.next()?;
+            Some(iter.fold(first, |acc, item| {
+                BoolExpr::And(Box::new(acc), Box::new(item))
+            }))
         }
+        BoolExpr::Or(_, _) => {
+            let mut raw = Vec::new();
+            flatten_or(expr, &mut raw);
+            let mut branches: Vec<(String, BoolExpr)> = Vec::new();
+            for branch in raw {
+                if let Some(canon) = canonicalize_bool_for_table(table, branch, false) {
+                    let key = canon.to_string();
+                    if !branches.iter().any(|(existing, _)| existing == &key) {
+                        branches.push((key, canon));
+                    }
+                }
+            }
+            branches.sort_by(|a, b| a.0.cmp(&b.0));
+            let mut iter = branches.into_iter().map(|(_, e)| e);
+            let first = iter.next()?;
+            Some(iter.fold(first, |acc, branch| {
+                BoolExpr::Or(Box::new(acc), Box::new(branch))
+            }))
+        }
+        BoolExpr::Not(inner) => {
+            canonicalize_bool_for_table(table, inner, false).map(|c| BoolExpr::Not(Box::new(c)))
+        }
+        other => {
+            if at_top_and && is_redundant_txn_transfer_false(table, other) {
+                None
+            } else {
+                Some(other.clone())
+            }
+        }
+    }
+}
+
+impl BoolExpr {
+    #[must_use]
+    pub fn canonicalize_for_table(&self, table: &str) -> Option<Self> {
+        canonicalize_bool_for_table(table, self, true)
+    }
+}
+
+impl TableSelect {
+    #[must_use]
+    pub fn canonicalize(&self) -> Self {
+        let mut out = self.clone();
+        out.filter = self
+            .filter
+            .as_ref()
+            .and_then(|f| f.canonicalize_for_table(&self.table));
+        out
+    }
+}
+
+impl SelectStmt {
+    #[must_use]
+    pub fn canonicalize(&self) -> Self {
+        match self {
+            Self::Table(t) => Self::Table(Box::new(t.canonicalize())),
+            other => other.clone(),
+        }
+    }
+}
+
+impl EvalProgram {
+    #[must_use]
+    pub fn canonicalize(&self) -> Self {
+        Self {
+            bindings: self
+                .bindings
+                .iter()
+                .map(TableSelect::canonicalize)
+                .collect(),
+            expr: self.expr.clone(),
+        }
+    }
+}
+
+impl Statement {
+    #[must_use]
+    pub fn canonicalize(&self) -> Self {
+        match self {
+            Self::Select(s) => Self::Select(s.canonicalize()),
+            Self::Eval(p) => Self::Eval(p.canonicalize()),
+            Self::Do(steps) => Self::Do(
+                steps
+                    .iter()
+                    .map(|step| DoStep {
+                        op: step.op.clone(),
+                        args: step
+                            .args
+                            .iter()
+                            .map(|(k, v)| {
+                                let nv = match v {
+                                    DoValue::SelectIds(sel) => {
+                                        DoValue::SelectIds(Box::new(sel.canonicalize()))
+                                    }
+                                    other => other.clone(),
+                                };
+                                (k.clone(), nv)
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
+    }
+}
+
+fn fmt_bool_expr(
+    f: &mut fmt::Formatter<'_>,
+    expr: &BoolExpr,
+    wrap_or: bool,
+    wrap_and: bool,
+) -> fmt::Result {
+    match expr {
+        BoolExpr::During(t) => write!(f, "during({})", fmt_sql_str(t)),
+        BoolExpr::About(m) => write!(f, "about({})", fmt_sql_str(m)),
+        BoolExpr::AboutMatch(n) => write!(f, "about(@m{n})"),
+        BoolExpr::AboutResult(n) => write!(f, "about(@r{n})"),
+        BoolExpr::Ref(r) => write!(f, "{r}"),
+        BoolExpr::Not(inner) => {
+            f.write_str("NOT ")?;
+            fmt_bool_expr(f, inner, true, true)
+        }
+        BoolExpr::Cmp { column, op, value } => {
+            let sym = match op {
+                CmpOp::Eq => "=",
+                CmpOp::Ne => "!=",
+                CmpOp::Lt => "<",
+                CmpOp::Le => "<=",
+                CmpOp::Gt => ">",
+                CmpOp::Ge => ">=",
+            };
+            write!(f, "{column} {sym} {value}")
+        }
+        BoolExpr::IsNull { column, negated } => {
+            if *negated {
+                write!(f, "{column} IS NOT NULL")
+            } else {
+                write!(f, "{column} IS NULL")
+            }
+        }
+        BoolExpr::And(a, b) => {
+            if wrap_and {
+                f.write_str("(")?;
+            }
+            fmt_bool_expr(f, a, true, false)?;
+            f.write_str(" AND ")?;
+            fmt_bool_expr(f, b, true, false)?;
+            if wrap_and {
+                f.write_str(")")?;
+            }
+            Ok(())
+        }
+        BoolExpr::Or(a, b) => {
+            if wrap_or {
+                f.write_str("(")?;
+            }
+            fmt_bool_expr(f, a, false, false)?;
+            f.write_str(" OR ")?;
+            fmt_bool_expr(f, b, false, false)?;
+            if wrap_or {
+                f.write_str(")")?;
+            }
+            Ok(())
+        }
+    }
+}
+
+impl fmt::Display for BoolExpr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt_bool_expr(f, self, false, false)
     }
 }
 
@@ -498,5 +726,91 @@ impl fmt::Display for DoValue {
             Self::Bool(b) => write!(f, "{b}"),
             Self::Ident(s) => f.write_str(s),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::parse::parse_statement;
+
+    #[test]
+    fn canonicalize_orders_conjuncts_is_idempotent_and_elides_transfer_false_only_on_txn() {
+        let raw = parse_statement(&centraid_domain::chat_dialect::select_where(
+            "sum(amount)",
+            "txn",
+            "during('last month') AND about('groceries') AND transfer = false AND flow = 'out'",
+        ))
+        .unwrap();
+        let once = raw.canonicalize();
+        let twice = once.canonicalize();
+        assert_eq!(once, twice);
+        assert_eq!(
+            once.to_string(),
+            centraid_domain::chat_dialect::select_where(
+                "sum(amount)",
+                "txn",
+                "flow = 'out' AND about('groceries') AND during('last month')",
+            )
+        );
+
+        let keep_true = parse_statement(&centraid_domain::chat_dialect::select_where(
+            "*",
+            "txn",
+            "during('last month') AND transfer = true",
+        ))
+        .unwrap()
+        .canonicalize();
+        assert_eq!(
+            keep_true.to_string(),
+            centraid_domain::chat_dialect::select_where(
+                "*",
+                "txn",
+                "transfer = true AND during('last month')",
+            )
+        );
+
+        let or_stmt = parse_statement(&centraid_domain::chat_dialect::select_where(
+            "*",
+            "txn",
+            "during('last month') AND (about('fuel') OR about('groceries')) AND flow = 'out'",
+        ))
+        .unwrap()
+        .canonicalize();
+        assert_eq!(
+            or_stmt.to_string(),
+            centraid_domain::chat_dialect::select_where(
+                "*",
+                "txn",
+                "flow = 'out' AND (about('fuel') OR about('groceries')) AND during('last month')",
+            )
+        );
+
+        let only_false = parse_statement(&centraid_domain::chat_dialect::select_where(
+            "*",
+            "txn",
+            "transfer = false",
+        ))
+        .unwrap()
+        .canonicalize();
+        assert_eq!(
+            only_false.to_string(),
+            centraid_domain::chat_dialect::select_cols("*", "txn")
+        );
+
+        let reordered_or = parse_statement(&centraid_domain::chat_dialect::select_where(
+            "*",
+            "txn",
+            "transfer = false OR about('rent')",
+        ))
+        .unwrap()
+        .canonicalize();
+        assert_eq!(
+            reordered_or.to_string(),
+            centraid_domain::chat_dialect::select_where(
+                "*",
+                "txn",
+                "about('rent') OR transfer = false",
+            )
+        );
     }
 }

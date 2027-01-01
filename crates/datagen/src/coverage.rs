@@ -117,6 +117,20 @@ impl TrainingCoverage {
             .chain(&self.reads)
             .filter_map(|(key, uses)| (uses.count == 0).then_some(key))
     }
+
+    pub(crate) fn field_gaps(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for (prefix, map) in [("action", &self.actions), ("read", &self.reads)] {
+            for (name, uses) in map {
+                for (field, &count) in &uses.fields {
+                    if count == 0 && !(prefix == "read" && field == "id") {
+                        out.push(format!("{prefix}:{name}.{field}"));
+                    }
+                }
+            }
+        }
+        out
+    }
 }
 
 fn predicate_fields<'a>(expr: &'a BoolExpr, fields: &mut BTreeSet<&'a str>) {

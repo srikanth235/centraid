@@ -208,6 +208,7 @@ mod tests {
             Ok(GenerateOutput {
                 text: "chat()".into(),
                 decision_prob: self.probability,
+                clarify_prob: None,
                 tokens_generated: 3,
             })
         }
@@ -220,6 +221,7 @@ mod tests {
             Ok(Some(GenerateOutput {
                 text: "find(note)".into(),
                 decision_prob: Some(0.3),
+                clarify_prob: None,
                 tokens_generated: 4,
             }))
         }

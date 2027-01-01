@@ -88,7 +88,7 @@ impl FieldCard {
             FieldType::Set => "set".to_owned(),
             FieldType::TextList(_) => "list".to_owned(),
             FieldType::RefList(_) => "[ref]".to_owned(),
-            FieldType::Splits(_) => "[{category_id:ref,amount:m,flow:in|out,?memo}]".to_owned(),
+            FieldType::Splits(_) => "[{category_id:ref,amount:money,flow:in|out,?memo}]".to_owned(),
             FieldType::Enum(values) => {
                 if let Some(cue) = &self.cue {
                     format!("enum[{cue}]")
@@ -240,6 +240,10 @@ mod tests {
 
         let full = crate::prompt::render_static_prefix();
         assert_eq!(catalog.compute_catalog_hash(), catalog.catalog_hash);
+        let (_, body) = full.split_once("\nKINDS:\n").unwrap();
+        let (kinds_sec, rest) = body.split_once("\nOPS:\n").unwrap();
+        let (ops_sec, rest) = rest.split_once("\nGUIDES (OPEN(\"<id>\")):\n").unwrap();
+        let (guides_sec, _) = rest.split_once("\nEXAMPLES:\n").unwrap();
         for action in &catalog.actions {
             let capability = centraid_domain::chat::kinds().iter().find_map(|kind| {
                 [('A', kind.add), ('E', kind.edit)]
@@ -249,20 +253,23 @@ mod tests {
                     })
             });
             if let Some((kind, tag)) = capability {
+                let want = if tag == 'A' { "add" } else { "edit" };
                 assert!(
-                    full.lines()
-                        .any(|line| line.split_whitespace().next() == Some(kind)
-                            && line.split_whitespace().skip(1).any(|group| group
-                                .split_once(':')
-                                .is_some_and(|(tags, _)| tags.contains(tag)))),
+                    kinds_sec.lines().any(|line| {
+                        let mut parts = line.split_whitespace();
+                        parts.next() == Some(kind)
+                            && parts.next().is_some_and(|caps| {
+                                caps.trim_matches(['[', ']']).split(',').any(|c| c == want)
+                            })
+                    }),
                     "missing {}",
                     action.op
                 );
             } else {
                 assert!(
-                    full.lines().any(|line| line
+                    ops_sec.lines().any(|line| line
                         .split_once('(')
-                        .is_some_and(|(names, _)| names.split('|').any(|op| op == action.op))),
+                        .is_some_and(|(name, _)| name == action.op)),
                     "missing {}",
                     action.op
                 );
@@ -270,7 +277,8 @@ mod tests {
         }
         for read in &catalog.reads {
             assert!(
-                full.lines()
+                kinds_sec
+                    .lines()
                     .any(|line| line.split_whitespace().next() == Some(&read.kind)),
                 "missing {}",
                 read.kind
@@ -278,7 +286,7 @@ mod tests {
         }
         for guide in &catalog.guides {
             assert!(
-                full.split_whitespace().any(|id| id == guide.id),
+                guides_sec.contains(&format!("{} //", guide.id)),
                 "missing {}",
                 guide.id
             );

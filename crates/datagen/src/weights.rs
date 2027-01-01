@@ -5,8 +5,10 @@ use centraid_assist::prompt::render_static_prefix;
 use serde::{Deserialize, Serialize};
 
 pub const PROMPT_WEIGHT: f32 = 0.0;
+pub const BOILERPLATE_WEIGHT: f32 = 0.5;
 pub const STRING_SPAN_WEIGHT: f32 = 1.0;
-pub const DECISION_WEIGHT: f32 = 3.0;
+pub const SLOT_WEIGHT: f32 = 2.0;
+pub const DECISION_WEIGHT: f32 = 5.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RenderedTokens {
@@ -68,6 +70,13 @@ pub fn render_weighted_tokens_for(
     render_with_cached_prefix(static_prefix, &prefix_ids, prompt, target_stmt)
 }
 
+fn is_short_control(target: &str) -> bool {
+    matches!(
+        target,
+        "CLARIFY()" | "CHAT()" | "MORE()" | "UNDO()" | "CANCEL()"
+    ) || target.starts_with("OPEN(")
+}
+
 fn render_with_cached_prefix(
     static_prefix: &str,
     prefix_ids: &[u32],
@@ -75,11 +84,16 @@ fn render_with_cached_prefix(
     target_stmt: &str,
 ) -> anyhow::Result<RenderedTokens> {
     let text = format!("{prompt}{target_stmt}<|im_end|>");
+    let eos_weight = if is_short_control(target_stmt) {
+        DECISION_WEIGHT
+    } else {
+        STRING_SPAN_WEIGHT
+    };
     if prompt.starts_with(static_prefix) {
         let suffix_text = &text[static_prefix.len()..];
         let suffix_prompt_len = prompt.len() - static_prefix.len();
         let (suffix_ids, suffix_offsets) = tokenizer()?.encode(suffix_text)?;
-        let mut suffix_byte_weights = vec![STRING_SPAN_WEIGHT; suffix_text.len()];
+        let mut suffix_byte_weights = vec![eos_weight; suffix_text.len()];
         suffix_byte_weights[..suffix_prompt_len].fill(PROMPT_WEIGHT);
         assign_byte_weights(
             target_stmt,
@@ -105,7 +119,7 @@ fn render_with_cached_prefix(
     }
 
     let (input_ids, offsets) = tokenizer()?.encode(&text)?;
-    let mut byte_weights = vec![STRING_SPAN_WEIGHT; text.len()];
+    let mut byte_weights = vec![eos_weight; text.len()];
     byte_weights[..prompt.len()].fill(PROMPT_WEIGHT);
     assign_byte_weights(
         target_stmt,
@@ -122,11 +136,45 @@ fn render_with_cached_prefix(
     })
 }
 
+fn is_sql_boilerplate_kw(tok: &str) -> bool {
+    matches!(
+        tok,
+        "FROM"
+            | "WHERE"
+            | "AND"
+            | "OR"
+            | "ORDER"
+            | "BY"
+            | "GROUP"
+            | "ASC"
+            | "DESC"
+            | "LIMIT"
+            | "IS"
+            | "NOT"
+            | "NULL"
+    )
+}
+
+fn is_statement_head(tok: &str) -> bool {
+    tok == centraid_domain::chat_dialect::SELECT_KW
+        || matches!(
+            tok,
+            "do" | "EVAL" | "OPEN" | "CLARIFY" | "CHAT" | "MORE" | "UNDO" | "CANCEL"
+        )
+}
+
+fn is_discriminator_key(tok: &str) -> bool {
+    matches!(tok, "flow" | "metric" | "transfer" | "kind" | "status")
+}
+
 fn assign_byte_weights(target: &str, byte_weights: &mut [f32]) {
     let bytes = target.as_bytes();
     let mut i = 0usize;
     let mut expecting_enum_quote = false;
+    let mut expecting_discriminator_val = false;
+    let mut expecting_table = false;
     let mut in_open = false;
+    let mut last_key = "";
 
     while i < bytes.len() {
         let ch = target[i..].chars().next().unwrap_or(' ');
@@ -149,21 +197,23 @@ fn assign_byte_weights(target: &str, byte_weights: &mut [f32]) {
                 }
             }
             let prefix = &target[..start];
-            let is_decision_quote = expecting_enum_quote
-                || prefix.ends_with("during(")
+            let is_temporal_quote = prefix.ends_with("during(")
                 || prefix.ends_with("at(")
                 || prefix.ends_with("date(")
                 || prefix.ends_with("days(")
                 || prefix.ends_with("free_at(")
                 || prefix.ends_with("clashes_at(")
                 || prefix.ends_with("interval ");
-            let w = if is_decision_quote {
+            let w = if expecting_discriminator_val {
                 DECISION_WEIGHT
+            } else if expecting_enum_quote || is_temporal_quote {
+                SLOT_WEIGHT
             } else {
                 STRING_SPAN_WEIGHT
             };
             byte_weights[start..i].fill(w);
             expecting_enum_quote = false;
+            expecting_discriminator_val = false;
             continue;
         }
         if ch == '"' {
@@ -188,6 +238,7 @@ fn assign_byte_weights(target: &str, byte_weights: &mut [f32]) {
                 STRING_SPAN_WEIGHT
             };
             byte_weights[start..i].fill(w);
+            expecting_discriminator_val = false;
             continue;
         }
         if ch == '$' || ch == '@' {
@@ -199,8 +250,9 @@ fn assign_byte_weights(target: &str, byte_weights: &mut [f32]) {
             {
                 i += 1;
             }
-            byte_weights[start..i].fill(DECISION_WEIGHT);
+            byte_weights[start..i].fill(SLOT_WEIGHT);
             expecting_enum_quote = false;
+            expecting_discriminator_val = false;
             continue;
         }
         if ch.is_ascii_alphanumeric() || ch == '_' {
@@ -214,19 +266,47 @@ fn assign_byte_weights(target: &str, byte_weights: &mut [f32]) {
                 }
             }
             let tok = &target[start..i];
+            let next_is_lparen = target[i..].starts_with('(');
+            let next_is_eq = target[i..].trim_start().starts_with('=');
+            let w = if (start == 0 && is_statement_head(tok))
+                || is_statement_head(tok)
+                || expecting_table
+                || (tok.contains('.') && next_is_lparen)
+                || (expecting_discriminator_val && matches!(tok, "in" | "out" | "true" | "false"))
+                || (expecting_enum_quote && matches!(tok, "true" | "false"))
+            {
+                DECISION_WEIGHT
+            } else if is_sql_boilerplate_kw(tok) {
+                BOILERPLATE_WEIGHT
+            } else {
+                SLOT_WEIGHT
+            };
             if tok == "OPEN" {
                 in_open = true;
             }
-            byte_weights[start..i].fill(DECISION_WEIGHT);
+            expecting_table = tok == "FROM";
+            if next_is_eq {
+                last_key = tok;
+            }
+            byte_weights[start..i].fill(w);
             expecting_enum_quote = false;
+            expecting_discriminator_val = false;
             continue;
         }
         if ch == '=' {
             expecting_enum_quote = true;
+            expecting_discriminator_val = is_discriminator_key(last_key);
         } else if matches!(ch, ',' | ')' | ']') {
             expecting_enum_quote = false;
+            expecting_discriminator_val = false;
+            last_key = "";
         }
-        byte_weights[i..i + ch.len_utf8()].fill(STRING_SPAN_WEIGHT);
+        let w = if matches!(ch, '(' | ')' | ',' | '=' | ';' | '[' | ']' | '{' | '}') {
+            BOILERPLATE_WEIGHT
+        } else {
+            SLOT_WEIGHT
+        };
+        byte_weights[i..i + ch.len_utf8()].fill(w);
         i += ch.len_utf8();
     }
 }
@@ -249,7 +329,7 @@ mod tests {
         let prefix_tokens = static_prefix_ids().unwrap().len();
         println!("static_prefix_tokens={prefix_tokens}");
         assert!(
-            prefix_tokens < 2600,
+            prefix_tokens < 2200,
             "static prefix too large: {prefix_tokens}"
         );
 
@@ -423,5 +503,47 @@ mod tests {
                 "expected GBNF rejection for invalid/non-canonical {bad}"
             );
         }
+    }
+
+    #[test]
+    fn three_tier_weights_separate_decisions_slots_strings_and_boilerplate() {
+        let prompt = format!(
+            "{}{}",
+            render_static_prefix(),
+            render_dynamic_prompt(&PromptContext {
+                today_line: "2026-12-17 Thu 09:00",
+                user_text: "how much did i spend on groceries last month",
+                ..Default::default()
+            })
+        );
+        let target = select_where(
+            "sum(amount)",
+            "txn",
+            "flow = 'out' AND about('groceries') AND during('last month')",
+        );
+        let mut byte_weights = vec![STRING_SPAN_WEIGHT; target.len()];
+        assign_byte_weights(&target, &mut byte_weights);
+        let weight_of = |needle: &str| {
+            let start = target.find(needle).unwrap();
+            byte_weights[start]
+        };
+        assert_eq!(
+            weight_of(centraid_domain::chat_dialect::SELECT_KW),
+            DECISION_WEIGHT
+        );
+        assert_eq!(weight_of("txn"), DECISION_WEIGHT);
+        assert_eq!(weight_of("'out'"), DECISION_WEIGHT);
+        assert_eq!(weight_of("FROM"), BOILERPLATE_WEIGHT);
+        assert_eq!(weight_of("WHERE"), BOILERPLATE_WEIGHT);
+        assert_eq!(weight_of("AND"), BOILERPLATE_WEIGHT);
+        assert_eq!(weight_of("amount"), SLOT_WEIGHT);
+        assert_eq!(weight_of("'last month'"), SLOT_WEIGHT);
+        assert_eq!(weight_of("'groceries'"), STRING_SPAN_WEIGHT);
+
+        let rendered_clarify = render_weighted_tokens(&prompt, "CLARIFY()").unwrap();
+        assert_eq!(
+            rendered_clarify.weights.last().copied(),
+            Some(DECISION_WEIGHT)
+        );
     }
 }

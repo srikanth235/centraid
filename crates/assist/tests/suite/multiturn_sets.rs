@@ -34,6 +34,7 @@ impl ScriptedModel {
                     .map(|text| GenerateOutput {
                         text,
                         decision_prob: Some(0.95),
+                        clarify_prob: None,
                         tokens_generated: 12,
                     })
                     .collect(),
@@ -64,6 +65,7 @@ impl Model for ScriptedModel {
             GenerateOutput {
                 text: "CHAT()".to_owned(),
                 decision_prob: Some(0.95),
+                clarify_prob: None,
                 tokens_generated: 1,
             }
         } else {

@@ -45,6 +45,7 @@ impl Model for Said {
             text,
             tokens_generated: 4,
             decision_prob: Some(self.prob),
+            clarify_prob: None,
         })
     }
 
@@ -53,6 +54,7 @@ impl Model for Said {
             text,
             tokens_generated: 4,
             decision_prob: Some(0.2),
+            clarify_prob: None,
         }))
     }
 }

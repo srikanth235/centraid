@@ -5082,6 +5082,7 @@ mod tests {
             Ok(centraid_assist::model::GenerateOutput {
                 text,
                 decision_prob: Some(0.95),
+                clarify_prob: None,
                 tokens_generated: 4,
             })
         }
@@ -6017,6 +6018,7 @@ mod tests {
             Ok(centraid_assist::model::GenerateOutput {
                 text: self.primary_ir.clone(),
                 decision_prob: Some(self.primary_prob),
+                clarify_prob: None,
                 tokens_generated: 4,
             })
         }
@@ -6034,6 +6036,7 @@ mod tests {
                 .map(|ir| centraid_assist::model::GenerateOutput {
                     text: ir.clone(),
                     decision_prob: self.alt_prob,
+                    clarify_prob: None,
                     tokens_generated: 4,
                 }))
         }

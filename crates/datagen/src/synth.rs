@@ -50,6 +50,8 @@ pub struct DatasetRecord {
     pub split: Split,
     pub slice: Slice,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pair: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_png: Option<String>,
     pub grammar: String,
     pub user_text: String,

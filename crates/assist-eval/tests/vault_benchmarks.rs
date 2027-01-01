@@ -262,6 +262,7 @@ fn execution_scoring_verifies_real_seeded_vault_outcomes_and_comparison_gates() 
                 id: c.id.clone(),
                 pred_ir: ir.clone(),
                 decision_prob_bps: Some(10_000),
+                clarify_prob_bps: None,
                 alternate_ir: None,
                 chat_reply: chat.map(str::to_owned),
             }

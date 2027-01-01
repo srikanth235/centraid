@@ -94,3 +94,315 @@
 {"family":"read_income_account","group":"A","register":"plain","text":"How much came into {acct} in {month}?"}
 {"family":"read_income_account","group":"A","register":"conversational","text":"Could you add up the income in my {acct} account for {month}?"}
 {"family":"read_income_account","group":"A","register":"indirect","text":"I am checking my {month} credits. What was my total income on {acct}?"}
+{"family": "read_person_met", "group": "A", "register": "terse", "text": "how know {p}"}
+{"family": "read_person_met", "group": "A", "register": "terse", "text": "{p} origin story"}
+{"family": "read_person_met", "group": "A", "register": "terse", "text": "first met {p}"}
+{"family": "read_person_met", "group": "A", "register": "plain", "text": "How did I first meet {p}?"}
+{"family": "read_person_met", "group": "A", "register": "plain", "text": "Tell me where {p} and I crossed paths."}
+{"family": "read_person_met", "group": "A", "register": "plain", "text": "Look up how I got introduced to {p}."}
+{"family": "read_person_met", "group": "A", "register": "plain", "text": "Show my note on where I met {p}."}
+{"family": "read_person_met", "group": "A", "register": "conversational", "text": "My memory is blanking on {p}, where did we run into each other first?"}
+{"family": "read_person_met", "group": "A", "register": "conversational", "text": "Someone asked how I know {p} and I drew a blank. What do I have saved?"}
+{"family": "read_person_met", "group": "A", "register": "conversational", "text": "Wait, was {p} from school or work? Check how we met."}
+{"family": "read_person_met", "group": "A", "register": "conversational", "text": "Before I reply to {p}, remind me where we connected originally."}
+{"family": "read_person_met", "group": "A", "register": "indirect", "text": "I am curious how {p} ended up in my contacts."}
+{"family": "read_person_met", "group": "A", "register": "indirect", "text": "Check the backstory I recorded for {p}."}
+{"family": "read_person_met", "group": "A", "register": "indirect", "text": "If I wrote down how I met {p}, pull that up."}
+{"family": "read_person_met", "group": "A", "register": "implicit", "text": "{p} — how we met"}
+{"family": "read_person_met", "group": "A", "register": "regional", "text": "Mind checking where I bumped into {p} first?"}
+{"family": "read_album_named", "group": "A", "register": "terse", "text": "got {album} album"}
+{"family": "read_album_named", "group": "A", "register": "terse", "text": "find album {album}"}
+{"family": "read_album_named", "group": "A", "register": "terse", "text": "check {album} collection"}
+{"family": "read_album_named", "group": "A", "register": "plain", "text": "Do I have a photo album named {album}?"}
+{"family": "read_album_named", "group": "A", "register": "plain", "text": "See if the album {album} exists in Photos."}
+{"family": "read_album_named", "group": "A", "register": "plain", "text": "Look for an album titled {album}."}
+{"family": "read_album_named", "group": "A", "register": "plain", "text": "Tell me whether {album} is already an album."}
+{"family": "read_album_named", "group": "A", "register": "conversational", "text": "Before I create a duplicate, check if there is already a {album} album."}
+{"family": "read_album_named", "group": "A", "register": "conversational", "text": "I thought I organized pictures into {album} earlier—is it in there?"}
+{"family": "read_album_named", "group": "A", "register": "conversational", "text": "Could you double-check whether I set up an album called {album}?"}
+{"family": "read_album_named", "group": "A", "register": "conversational", "text": "Not sure if I renamed it or deleted it, do I still have {album}?"}
+{"family": "read_album_named", "group": "A", "register": "indirect", "text": "I want to verify whether {album} exists under my albums."}
+{"family": "read_album_named", "group": "A", "register": "indirect", "text": "Can you confirm if {album} is one of my saved albums?"}
+{"family": "read_album_named", "group": "A", "register": "indirect", "text": "Search my photo albums for anything titled {album}."}
+{"family": "read_album_named", "group": "A", "register": "implicit", "text": "album check: {album}"}
+{"family": "read_album_named", "group": "A", "register": "regional", "text": "Have a quick look if I have got a {album} album."}
+{"family": "read_rule_merchant", "group": "A", "register": "terse", "text": "{shop} auto rule"}
+{"family": "read_rule_merchant", "group": "A", "register": "terse", "text": "merchant rule {shop}"}
+{"family": "read_rule_merchant", "group": "A", "register": "terse", "text": "check rule {shop}"}
+{"family": "read_rule_merchant", "group": "A", "register": "plain", "text": "Show my money rule matching {shop}."}
+{"family": "read_rule_merchant", "group": "A", "register": "plain", "text": "Which rule applies to charges from {shop}?"}
+{"family": "read_rule_merchant", "group": "A", "register": "plain", "text": "Look up the category rule saved for {shop}."}
+{"family": "read_rule_merchant", "group": "A", "register": "plain", "text": "Check if I have a rule configured for {shop}."}
+{"family": "read_rule_merchant", "group": "A", "register": "conversational", "text": "Every time {shop} shows up it lands somewhere odd—what rule do I have for it?"}
+{"family": "read_rule_merchant", "group": "A", "register": "conversational", "text": "Did I ever automate categorizing {shop} receipts?"}
+{"family": "read_rule_merchant", "group": "A", "register": "conversational", "text": "Before making a new rule, pull up whatever I already set for {shop}."}
+{"family": "read_rule_merchant", "group": "A", "register": "conversational", "text": "Could you check my saved merchant rules to see what {shop} maps to?"}
+{"family": "read_rule_merchant", "group": "A", "register": "indirect", "text": "I want to inspect the rule handling {shop} payments."}
+{"family": "read_rule_merchant", "group": "A", "register": "indirect", "text": "See if there is an existing auto-category rule for {shop}."}
+{"family": "read_rule_merchant", "group": "A", "register": "indirect", "text": "Pull the rule details tied to {shop}."}
+{"family": "read_rule_merchant", "group": "A", "register": "implicit", "text": "{shop} categorization rule"}
+{"family": "read_rule_merchant", "group": "A", "register": "regional", "text": "Give us a look at the rule covering {shop}."}
+{"family": "read_txn_since_weekday", "group": "A", "register": "terse", "text": "outflow since {wd}"}
+{"family": "read_txn_since_weekday", "group": "A", "register": "terse", "text": "{wd} to now spend"}
+{"family": "read_txn_since_weekday", "group": "A", "register": "terse", "text": "spent from {wd}"}
+{"family": "read_txn_since_weekday", "group": "A", "register": "plain", "text": "Total my spending starting on {wd}."}
+{"family": "read_txn_since_weekday", "group": "A", "register": "plain", "text": "What is my combined spending since {wd}?"}
+{"family": "read_txn_since_weekday", "group": "A", "register": "plain", "text": "Sum up everything I spent between {wd} and today."}
+{"family": "read_txn_since_weekday", "group": "A", "register": "plain", "text": "Show how much money I spent from {wd} through now."}
+{"family": "read_txn_since_weekday", "group": "A", "register": "conversational", "text": "It feels like a pricey week—what have I spent since {wd}?"}
+{"family": "read_txn_since_weekday", "group": "A", "register": "conversational", "text": "Starting from {wd} up until right now, how much did I shell out?"}
+{"family": "read_txn_since_weekday", "group": "A", "register": "conversational", "text": "Could you tally up all my expenses from {wd} onward?"}
+{"family": "read_txn_since_weekday", "group": "A", "register": "conversational", "text": "Since {wd} came around, where does my spending total sit?"}
+{"family": "read_txn_since_weekday", "group": "A", "register": "indirect", "text": "I want to review my outgoing total beginning {wd}."}
+{"family": "read_txn_since_weekday", "group": "A", "register": "indirect", "text": "Give me the cumulative spend from {wd} up to today."}
+{"family": "read_txn_since_weekday", "group": "A", "register": "indirect", "text": "Figure out how much I have spent since {wd}."}
+{"family": "read_txn_since_weekday", "group": "A", "register": "implicit", "text": "running spend from {wd}"}
+{"family": "read_txn_since_weekday", "group": "A", "register": "regional", "text": "Reckon what I spent from {wd} up till now?"}
+{"family": "read_month_transfers", "group": "A", "register": "terse", "text": "{month} account transfers"}
+{"family": "read_month_transfers", "group": "A", "register": "terse", "text": "show transfers {month}"}
+{"family": "read_month_transfers", "group": "A", "register": "terse", "text": "moved money {month}"}
+{"family": "read_month_transfers", "group": "A", "register": "plain", "text": "Show all transfers recorded in {month}."}
+{"family": "read_month_transfers", "group": "A", "register": "plain", "text": "Find every internal transfer from {month}."}
+{"family": "read_month_transfers", "group": "A", "register": "plain", "text": "Display transfers between my accounts during {month}."}
+{"family": "read_month_transfers", "group": "A", "register": "plain", "text": "Pull up money movements marked as transfers in {month}."}
+{"family": "read_month_transfers", "group": "A", "register": "conversational", "text": "I shifted cash around a few times in {month}—can you list those transfers?"}
+{"family": "read_month_transfers", "group": "A", "register": "conversational", "text": "Show me just the transfers from {month}, not regular purchases."}
+{"family": "read_month_transfers", "group": "A", "register": "conversational", "text": "Could you pull every transfer entry posted during {month}?"}
+{"family": "read_month_transfers", "group": "A", "register": "conversational", "text": "Help me reconcile {month} by listing all transfers between accounts."}
+{"family": "read_month_transfers", "group": "A", "register": "indirect", "text": "I need to inspect which {month} items were internal transfers."}
+{"family": "read_month_transfers", "group": "A", "register": "indirect", "text": "Filter my {month} ledger down to transfers only."}
+{"family": "read_month_transfers", "group": "A", "register": "indirect", "text": "Let me check the account-to-account transfers logged for {month}."}
+{"family": "read_month_transfers", "group": "A", "register": "implicit", "text": "internal transfers — {month}"}
+{"family": "read_month_transfers", "group": "A", "register": "regional", "text": "Pop up the transfers I made in {month}."}
+{"family": "read_spend_without_transfers", "group": "A", "register": "terse", "text": "{month} net spend"}
+{"family": "read_spend_without_transfers", "group": "A", "register": "terse", "text": "real spend {month}"}
+{"family": "read_spend_without_transfers", "group": "A", "register": "terse", "text": "{month} true outflow"}
+{"family": "read_spend_without_transfers", "group": "A", "register": "plain", "text": "How much did I spend in {month} not counting transfers?"}
+{"family": "read_spend_without_transfers", "group": "A", "register": "plain", "text": "Sum up my {month} expenses excluding internal transfers."}
+{"family": "read_spend_without_transfers", "group": "A", "register": "plain", "text": "Give me total spending for {month} with transfers left out."}
+{"family": "read_spend_without_transfers", "group": "A", "register": "plain", "text": "Calculate my actual {month} spend without transfers."}
+{"family": "read_spend_without_transfers", "group": "A", "register": "conversational", "text": "Transfers always inflate the numbers—what did I really spend in {month}?"}
+{"family": "read_spend_without_transfers", "group": "A", "register": "conversational", "text": "If we strip out account transfers, where did {month} spending finish?"}
+{"family": "read_spend_without_transfers", "group": "A", "register": "conversational", "text": "Could you add up what I genuinely spent across all accounts in {month}?"}
+{"family": "read_spend_without_transfers", "group": "A", "register": "conversational", "text": "I paid off my card in {month}, so leave transfers out and total my spend."}
+{"family": "read_spend_without_transfers", "group": "A", "register": "indirect", "text": "I want my clean spending total for {month}, excluding transfers."}
+{"family": "read_spend_without_transfers", "group": "A", "register": "indirect", "text": "Show the non-transfer expense sum for {month}."}
+{"family": "read_spend_without_transfers", "group": "A", "register": "indirect", "text": "Measure my real {month} outlay after skipping transfers."}
+{"family": "read_spend_without_transfers", "group": "A", "register": "implicit", "text": "{month} spend (no transfers)"}
+{"family": "read_spend_without_transfers", "group": "A", "register": "regional", "text": "Tally up my proper spending in {month} minus transfers."}
+{"family": "read_category_month", "group": "A", "register": "terse", "text": "{month} {cat} outlay"}
+{"family": "read_category_month", "group": "A", "register": "terse", "text": "spend on {cat} {month}"}
+{"family": "read_category_month", "group": "A", "register": "terse", "text": "{cat} amount {month}"}
+{"family": "read_category_month", "group": "A", "register": "plain", "text": "Sum up my {cat} spending during {month}."}
+{"family": "read_category_month", "group": "A", "register": "plain", "text": "How much did I spend under {cat} in {month}?"}
+{"family": "read_category_month", "group": "A", "register": "plain", "text": "Show the total cost of {cat} for {month}."}
+{"family": "read_category_month", "group": "A", "register": "plain", "text": "Give me the sum of {cat} expenses in {month}."}
+{"family": "read_category_month", "group": "A", "register": "conversational", "text": "Just checking my budget—what did {cat} add up to in {month}?"}
+{"family": "read_category_month", "group": "A", "register": "conversational", "text": "Could you tally everything I put on {cat} during {month}?"}
+{"family": "read_category_month", "group": "A", "register": "conversational", "text": "Feel like {cat} crept up in {month}; what was the total?"}
+{"family": "read_category_month", "group": "A", "register": "conversational", "text": "Tell me how much money went toward {cat} throughout {month}."}
+{"family": "read_category_month", "group": "A", "register": "indirect", "text": "I want the combined {month} figure for {cat}."}
+{"family": "read_category_month", "group": "A", "register": "indirect", "text": "Check where my {cat} expenses landed for {month}."}
+{"family": "read_category_month", "group": "A", "register": "indirect", "text": "Pull the {month} total specifically for {cat}."}
+{"family": "read_category_month", "group": "A", "register": "implicit", "text": "{cat} sum — {month}"}
+{"family": "read_category_month", "group": "A", "register": "regional", "text": "What did {cat} set me back in {month}?"}
+{"family": "read_income_account", "group": "A", "register": "terse", "text": "{month} deposits {acct}"}
+{"family": "read_income_account", "group": "A", "register": "terse", "text": "inflow {acct} {month}"}
+{"family": "read_income_account", "group": "A", "register": "terse", "text": "{acct} earned {month}"}
+{"family": "read_income_account", "group": "A", "register": "plain", "text": "Total all income deposited into {acct} during {month}."}
+{"family": "read_income_account", "group": "A", "register": "plain", "text": "How much money came into my {acct} account in {month}?"}
+{"family": "read_income_account", "group": "A", "register": "plain", "text": "Show the sum of {month} inflows for {acct}."}
+{"family": "read_income_account", "group": "A", "register": "plain", "text": "Calculate total {month} income on {acct}."}
+{"family": "read_income_account", "group": "A", "register": "conversational", "text": "I am balancing my cash flow—what landed in {acct} in {month}?"}
+{"family": "read_income_account", "group": "A", "register": "conversational", "text": "Could you add up every deposit that hit {acct} during {month}?"}
+{"family": "read_income_account", "group": "A", "register": "conversational", "text": "Check how much income arrived in {acct} across {month}."}
+{"family": "read_income_account", "group": "A", "register": "conversational", "text": "Let me know the total inflow sitting under {acct} for {month}."}
+{"family": "read_income_account", "group": "A", "register": "indirect", "text": "I need the {month} income figure tied to {acct}."}
+{"family": "read_income_account", "group": "A", "register": "indirect", "text": "Measure what was credited to {acct} in {month}."}
+{"family": "read_income_account", "group": "A", "register": "indirect", "text": "Pull the sum of incoming money on {acct} for {month}."}
+{"family": "read_income_account", "group": "A", "register": "implicit", "text": "{acct} inflows — {month}"}
+{"family": "read_income_account", "group": "A", "register": "regional", "text": "How much came through into {acct} in {month}?"}
+{"family": "multi_pair_star_task", "group": "A", "register": "terse", "text": "add tasks {a}, {b}; star {which}"}
+{"family": "multi_pair_star_task", "group": "A", "register": "terse", "text": "tasks {a} & {b}, favorite {which}"}
+{"family": "multi_pair_star_task", "group": "A", "register": "terse", "text": "two reminders {a}, {b}, star {which}"}
+{"family": "multi_pair_star_task", "group": "A", "register": "plain", "text": "Make two reminders, {a} and {b}, and star the {which} one."}
+{"family": "multi_pair_star_task", "group": "A", "register": "plain", "text": "Add a task for {a} and another for {b}, then favorite the {which}."}
+{"family": "multi_pair_star_task", "group": "A", "register": "plain", "text": "Create reminders {a} and {b}, starring the {which} task."}
+{"family": "multi_pair_star_task", "group": "A", "register": "plain", "text": "Save {a} and {b} as tasks and mark the {which} as starred."}
+{"family": "multi_pair_star_task", "group": "A", "register": "conversational", "text": "I have two things to remember: {a} and {b}. Put both in and star the {which}."}
+{"family": "multi_pair_star_task", "group": "A", "register": "conversational", "text": "Log {a} and {b} as separate tasks, and flag the {which} one with a star."}
+{"family": "multi_pair_star_task", "group": "A", "register": "conversational", "text": "Could you add {a} first, then {b}, and star whichever is {which}?"}
+{"family": "multi_pair_star_task", "group": "A", "register": "conversational", "text": "Set up reminders for {a} and {b}; the {which} one is extra important so star it."}
+{"family": "multi_pair_star_task", "group": "A", "register": "indirect", "text": "Track {a} and {b} under tasks, with a star applied to the {which}."}
+{"family": "multi_pair_star_task", "group": "A", "register": "indirect", "text": "I want both {a} and {b} saved as tasks, prioritizing the {which} with a star."}
+{"family": "multi_pair_star_task", "group": "A", "register": "indirect", "text": "Enter reminders for {a} and {b}, highlighting the {which}."}
+{"family": "multi_pair_star_task", "group": "A", "register": "implicit", "text": "tasks: {a} | {b} (star {which})"}
+{"family": "multi_pair_star_task", "group": "A", "register": "regional", "text": "Chuck in tasks for {a} and {b}, and give the {which} a star."}
+{"family": "mt_txn_account", "group": "A", "register": "terse", "text": "switch account to {acct}"}
+{"family": "mt_txn_account", "group": "A", "register": "terse", "text": "reassign {acct}"}
+{"family": "mt_txn_account", "group": "A", "register": "terse", "text": "put on {acct}"}
+{"family": "mt_txn_account", "group": "A", "register": "plain", "text": "Update that transaction's account to {acct}."}
+{"family": "mt_txn_account", "group": "A", "register": "plain", "text": "Assign that payment to {acct} instead."}
+{"family": "mt_txn_account", "group": "A", "register": "plain", "text": "Set the account on that entry to {acct}."}
+{"family": "mt_txn_account", "group": "A", "register": "plain", "text": "Switch the account of that charge to {acct}."}
+{"family": "mt_txn_account", "group": "A", "register": "conversational", "text": "Oops, I picked the wrong card—move that transaction to {acct}."}
+{"family": "mt_txn_account", "group": "A", "register": "conversational", "text": "That charge actually belongs on my {acct} account, can you fix it?"}
+{"family": "mt_txn_account", "group": "A", "register": "conversational", "text": "Wait, I paid that one out of {acct}. Please switch it over."}
+{"family": "mt_txn_account", "group": "A", "register": "conversational", "text": "Could you update that payment so it sits under {acct}?"}
+{"family": "mt_txn_account", "group": "A", "register": "indirect", "text": "The right account for that transaction is {acct}."}
+{"family": "mt_txn_account", "group": "A", "register": "indirect", "text": "Make sure that entry is linked to {acct} instead."}
+{"family": "mt_txn_account", "group": "A", "register": "indirect", "text": "Please correct that charge to use {acct}."}
+{"family": "mt_txn_account", "group": "A", "register": "implicit", "text": "flip payment account to {acct}"}
+{"family": "mt_txn_account", "group": "A", "register": "regional", "text": "Pop that payment onto {acct} instead."}
+{"family": "mt_txn_category", "group": "A", "register": "terse", "text": "recategorize {cat}"}
+{"family": "mt_txn_category", "group": "A", "register": "terse", "text": "relabel as {cat}"}
+{"family": "mt_txn_category", "group": "A", "register": "terse", "text": "tag as {cat}"}
+{"family": "mt_txn_category", "group": "A", "register": "plain", "text": "Reclassify that payment under {cat}."}
+{"family": "mt_txn_category", "group": "A", "register": "plain", "text": "Set the category of that transaction to {cat}."}
+{"family": "mt_txn_category", "group": "A", "register": "plain", "text": "Update that entry's category to {cat}."}
+{"family": "mt_txn_category", "group": "A", "register": "plain", "text": "Assign that expense to the {cat} category."}
+{"family": "mt_txn_category", "group": "A", "register": "conversational", "text": "Actually that belongs in {cat}, mind switching it?"}
+{"family": "mt_txn_category", "group": "A", "register": "conversational", "text": "Could you file that payment under {cat} instead?"}
+{"family": "mt_txn_category", "group": "A", "register": "conversational", "text": "Let's move that expense over to {cat}."}
+{"family": "mt_txn_category", "group": "A", "register": "conversational", "text": "That one was really {cat}—please recategorize it."}
+{"family": "mt_txn_category", "group": "A", "register": "indirect", "text": "I would rather count that payment under {cat}."}
+{"family": "mt_txn_category", "group": "A", "register": "indirect", "text": "File that transaction into {cat} for me."}
+{"family": "mt_txn_category", "group": "A", "register": "indirect", "text": "Please switch its category label to {cat}."}
+{"family": "mt_txn_category", "group": "A", "register": "implicit", "text": "cat -> {cat}"}
+{"family": "mt_txn_category", "group": "A", "register": "regional", "text": "Stick that charge under {cat}, cheers."}
+{"family": "reading_weight_at", "group": "A", "register": "terse", "text": "weight {num} kg {when}"}
+{"family": "reading_weight_at", "group": "A", "register": "terse", "text": "log {num}kg {when}"}
+{"family": "reading_weight_at", "group": "A", "register": "terse", "text": "{num} kilos {when}"}
+{"family": "reading_weight_at", "group": "A", "register": "plain", "text": "Add a weight reading of {num} kg {when}."}
+{"family": "reading_weight_at", "group": "A", "register": "plain", "text": "Save my body weight as {num} kg {when}."}
+{"family": "reading_weight_at", "group": "A", "register": "plain", "text": "Enter {num} kg into my weight log {when}."}
+{"family": "reading_weight_at", "group": "A", "register": "plain", "text": "Log a weigh-in of {num} kg for {when}."}
+{"family": "reading_weight_at", "group": "A", "register": "conversational", "text": "Stepped on the scale {when} and hit {num} kg—please log it."}
+{"family": "reading_weight_at", "group": "A", "register": "conversational", "text": "Can you record {num} kilos as my weight from {when}?"}
+{"family": "reading_weight_at", "group": "A", "register": "conversational", "text": "I forgot to save this earlier: {num} kg {when}."}
+{"family": "reading_weight_at", "group": "A", "register": "conversational", "text": "Got a weigh-in of {num} kg {when}, go ahead and save it."}
+{"family": "reading_weight_at", "group": "A", "register": "indirect", "text": "Track my {when} weight reading at {num} kg."}
+{"family": "reading_weight_at", "group": "A", "register": "indirect", "text": "Please add {num} kg to my weight history for {when}."}
+{"family": "reading_weight_at", "group": "A", "register": "indirect", "text": "Put down {num} kg under weight {when}."}
+{"family": "reading_weight_at", "group": "A", "register": "implicit", "text": "body weight: {num} kg ({when})"}
+{"family": "reading_weight_at", "group": "A", "register": "regional", "text": "Pop down {num} kilos for my weigh-in {when}."}
+{"family": "multi_txn_task_star", "group": "A", "register": "terse", "text": "spent {amt} {shop}; add task {t} {when}, star it"}
+{"family": "multi_txn_task_star", "group": "A", "register": "terse", "text": "log {amt} at {shop} + starred task {t} {when}"}
+{"family": "multi_txn_task_star", "group": "A", "register": "terse", "text": "{shop} {amt} expense, remind {t} {when} & star"}
+{"family": "multi_txn_task_star", "group": "A", "register": "plain", "text": "Log a {amt} expense at {shop}, add a task to {t} {when}, and star that task."}
+{"family": "multi_txn_task_star", "group": "A", "register": "plain", "text": "Record {amt} spent at {shop} and create a starred reminder to {t} {when}."}
+{"family": "multi_txn_task_star", "group": "A", "register": "plain", "text": "Save a payment of {amt} to {shop}, then remind me to {t} {when} and star it."}
+{"family": "multi_txn_task_star", "group": "A", "register": "plain", "text": "Enter {amt} at {shop} as spending, schedule a task {t} for {when}, and favorite it."}
+{"family": "multi_txn_task_star", "group": "A", "register": "plain", "text": "Track {amt} paid at {shop} and add a starred to-do to {t} {when}."}
+{"family": "multi_txn_task_star", "group": "A", "register": "conversational", "text": "Just paid {amt} at {shop}—log that expense, remind me to {t} {when}, and put a star on the reminder."}
+{"family": "multi_txn_task_star", "group": "A", "register": "conversational", "text": "Can you record {amt} for {shop} and also set a reminder to {t} {when}, starring the task?"}
+{"family": "multi_txn_task_star", "group": "A", "register": "conversational", "text": "I spent {amt} at {shop}; save it and create a reminder for {t} {when} with a star on it."}
+{"family": "multi_txn_task_star", "group": "A", "register": "conversational", "text": "Please log my {amt} {shop} purchase, then add {t} due {when} and flag it as a favorite."}
+{"family": "multi_txn_task_star", "group": "A", "register": "conversational", "text": "Track {amt} out at {shop}, make a task to {t} {when}, and star that reminder right away."}
+{"family": "multi_txn_task_star", "group": "A", "register": "indirect", "text": "Put {amt} at {shop} in spending and keep a starred task to {t} {when}."}
+{"family": "multi_txn_task_star", "group": "A", "register": "indirect", "text": "Save both my {amt} {shop} charge and a starred follow-up reminder {t} due {when}."}
+{"family": "multi_txn_task_star", "group": "A", "register": "indirect", "text": "I want {amt} recorded at {shop} alongside a starred task for {t} {when}."}
+{"family": "multi_txn_task_star", "group": "A", "register": "implicit", "text": "expense {amt} @ {shop} + task {t} ({when}) ★"}
+{"family": "multi_txn_task_star", "group": "A", "register": "implicit", "text": "{shop} {amt} out; {t} due {when} [star]"}
+{"family": "multi_txn_task_star", "group": "A", "register": "regional", "text": "Jot down {amt} spent at {shop} and chuck in a starred reminder to {t} {when}."}
+{"family": "multi_txn_task_star", "group": "A", "register": "regional", "text": "Pop {amt} at {shop} in my money log and star a task to {t} {when}."}
+{"family": "multi_event_task_note", "group": "A", "register": "terse", "text": "event {ev} {time}; task {t}; add {item} to {nt}"}
+{"family": "multi_event_task_note", "group": "A", "register": "terse", "text": "book {ev} {time}, remind {t}, {item} -> {nt}"}
+{"family": "multi_event_task_note", "group": "A", "register": "terse", "text": "schedule {ev} {time} + task {t} + {nt}: {item}"}
+{"family": "multi_event_task_note", "group": "A", "register": "plain", "text": "Schedule {ev} {time}, add a task to {t}, and append {item} to {nt}."}
+{"family": "multi_event_task_note", "group": "A", "register": "plain", "text": "Create event {ev} at {time}, make a reminder {t}, and put {item} on {nt}."}
+{"family": "multi_event_task_note", "group": "A", "register": "plain", "text": "Book {ev} for {time}, add {t} to my tasks, and list {item} in {nt}."}
+{"family": "multi_event_task_note", "group": "A", "register": "plain", "text": "Add {ev} to the calendar for {time}, create task {t}, and add {item} to the {nt} note."}
+{"family": "multi_event_task_note", "group": "A", "register": "plain", "text": "Put {ev} at {time} on my calendar, save task {t}, and append {item} to {nt}."}
+{"family": "multi_event_task_note", "group": "A", "register": "conversational", "text": "Let's do three things: put {ev} at {time}, remind me to {t}, and add {item} to my {nt} checklist."}
+{"family": "multi_event_task_note", "group": "A", "register": "conversational", "text": "Book {ev} for {time}, make sure there is a task to {t}, and jot {item} onto {nt}."}
+{"family": "multi_event_task_note", "group": "A", "register": "conversational", "text": "Could you schedule {ev} {time}, queue up a reminder to {t}, and tack {item} onto {nt}?"}
+{"family": "multi_event_task_note", "group": "A", "register": "conversational", "text": "Set up {ev} at {time}, remind me about {t}, and include {item} inside my {nt} note."}
+{"family": "multi_event_task_note", "group": "A", "register": "conversational", "text": "I need {ev} scheduled for {time}, a task saved for {t}, plus {item} added to {nt}."}
+{"family": "multi_event_task_note", "group": "A", "register": "indirect", "text": "Save {ev} for {time}, track {t} as a task, and note {item} on {nt}."}
+{"family": "multi_event_task_note", "group": "A", "register": "indirect", "text": "Handle all three: calendar {ev} {time}, task {t}, and checklist line {item} on {nt}."}
+{"family": "multi_event_task_note", "group": "A", "register": "indirect", "text": "Please get {ev} onto {time}, remind me to {t}, and toss {item} into {nt}."}
+{"family": "multi_event_task_note", "group": "A", "register": "implicit", "text": "cal: {ev} {time} | task: {t} | {nt} += {item}"}
+{"family": "multi_event_task_note", "group": "A", "register": "implicit", "text": "{ev} @ {time}; todo {t}; note {nt}: +{item}"}
+{"family": "multi_event_task_note", "group": "A", "register": "regional", "text": "Slot in {ev} at {time}, add a task for {t}, and pop {item} onto {nt}."}
+{"family": "multi_event_task_note", "group": "A", "register": "regional", "text": "Book {ev} for {time}, stick {t} in tasks, and chuck {item} onto {nt}."}
+{"family": "cf_trash_target", "group": "A", "register": "terse", "text": "bin that item"}
+{"family": "cf_trash_target", "group": "A", "register": "terse", "text": "trash this entry"}
+{"family": "cf_trash_target", "group": "A", "register": "terse", "text": "send it to trash"}
+{"family": "cf_trash_target", "group": "A", "register": "plain", "text": "Move that item to Trash."}
+{"family": "cf_trash_target", "group": "A", "register": "plain", "text": "Put this entry in the trash."}
+{"family": "cf_trash_target", "group": "A", "register": "plain", "text": "Trash the selected item for me."}
+{"family": "cf_trash_target", "group": "A", "register": "plain", "text": "Move it into the trash bin."}
+{"family": "cf_trash_target", "group": "A", "register": "plain", "text": "Clear this one out into Trash."}
+{"family": "cf_trash_target", "group": "A", "register": "conversational", "text": "I do not need that one anymore, go ahead and trash it."}
+{"family": "cf_trash_target", "group": "A", "register": "conversational", "text": "Can you send this entry over to Trash for me?"}
+{"family": "cf_trash_target", "group": "A", "register": "conversational", "text": "Let's move that one to Trash so it's out of my way."}
+{"family": "cf_trash_target", "group": "A", "register": "conversational", "text": "Could you toss this item into the trash bin?"}
+{"family": "cf_trash_target", "group": "A", "register": "conversational", "text": "Go ahead and put that one in Trash."}
+{"family": "cf_trash_target", "group": "A", "register": "indirect", "text": "I want that entry moved into Trash."}
+{"family": "cf_trash_target", "group": "A", "register": "indirect", "text": "Please tuck this item away in the trash."}
+{"family": "cf_trash_target", "group": "A", "register": "indirect", "text": "That one can go to Trash now."}
+{"family": "cf_trash_target", "group": "A", "register": "implicit", "text": "-> trash"}
+{"family": "cf_trash_target", "group": "A", "register": "implicit", "text": "bin it"}
+{"family": "cf_trash_target", "group": "A", "register": "regional", "text": "Chuck that one in the bin for me."}
+{"family": "cf_trash_target", "group": "A", "register": "regional", "text": "Stick this one in the trash, please."}
+{"family": "cf_txn_complete", "group": "A", "register": "terse", "text": "paid {amt} {shop}"}
+{"family": "cf_txn_complete", "group": "A", "register": "terse", "text": "log {amt} at {shop}"}
+{"family": "cf_txn_complete", "group": "A", "register": "terse", "text": "{shop} debit {amt}"}
+{"family": "cf_txn_complete", "group": "A", "register": "plain", "text": "Record spending {amt} at {shop} today."}
+{"family": "cf_txn_complete", "group": "A", "register": "plain", "text": "Add a {amt} purchase from {shop}."}
+{"family": "cf_txn_complete", "group": "A", "register": "plain", "text": "Log an expense of {amt} at {shop}."}
+{"family": "cf_txn_complete", "group": "A", "register": "plain", "text": "Save {amt} paid to {shop}."}
+{"family": "cf_txn_complete", "group": "A", "register": "plain", "text": "Track a {amt} payment at {shop}."}
+{"family": "cf_txn_complete", "group": "A", "register": "conversational", "text": "Just spent {amt} at {shop}, can you log that?"}
+{"family": "cf_txn_complete", "group": "A", "register": "conversational", "text": "I grabbed something at {shop} for {amt}, save it."}
+{"family": "cf_txn_complete", "group": "A", "register": "conversational", "text": "Put down {amt} for my {shop} bill today."}
+{"family": "cf_txn_complete", "group": "A", "register": "conversational", "text": "Could you add my {amt} debit from {shop}?"}
+{"family": "cf_txn_complete", "group": "A", "register": "conversational", "text": "Paid {amt} over at {shop}, add it to spending."}
+{"family": "cf_txn_complete", "group": "A", "register": "indirect", "text": "I want that {amt} {shop} charge tracked."}
+{"family": "cf_txn_complete", "group": "A", "register": "indirect", "text": "Enter my {shop} receipt totaling {amt}."}
+{"family": "cf_txn_complete", "group": "A", "register": "indirect", "text": "Add {amt} out at {shop} to the ledger."}
+{"family": "cf_txn_complete", "group": "A", "register": "implicit", "text": "{shop}: -{amt}"}
+{"family": "cf_txn_complete", "group": "A", "register": "implicit", "text": "spend {amt} // {shop}"}
+{"family": "cf_txn_complete", "group": "A", "register": "regional", "text": "Pop {amt} at {shop} onto my expenses."}
+{"family": "cf_txn_complete", "group": "A", "register": "regional", "text": "Chuck down {amt} spent at {shop}."}
+{"family": "cf_txn_missing_amount", "group": "A", "register": "terse", "text": "bought at {shop}"}
+{"family": "cf_txn_missing_amount", "group": "A", "register": "terse", "text": "log at {shop}"}
+{"family": "cf_txn_missing_amount", "group": "A", "register": "terse", "text": "{shop} expense"}
+{"family": "cf_txn_missing_amount", "group": "A", "register": "plain", "text": "Record spending at {shop} today."}
+{"family": "cf_txn_missing_amount", "group": "A", "register": "plain", "text": "Add a purchase from {shop}."}
+{"family": "cf_txn_missing_amount", "group": "A", "register": "plain", "text": "Log an expense at {shop}."}
+{"family": "cf_txn_missing_amount", "group": "A", "register": "plain", "text": "Save what I paid to {shop}."}
+{"family": "cf_txn_missing_amount", "group": "A", "register": "plain", "text": "Track a payment at {shop}."}
+{"family": "cf_txn_missing_amount", "group": "A", "register": "conversational", "text": "Just bought something at {shop}, can you log that?"}
+{"family": "cf_txn_missing_amount", "group": "A", "register": "conversational", "text": "I grabbed something at {shop}, save the charge."}
+{"family": "cf_txn_missing_amount", "group": "A", "register": "conversational", "text": "Put down my {shop} bill today."}
+{"family": "cf_txn_missing_amount", "group": "A", "register": "conversational", "text": "Could you add my latest debit from {shop}?"}
+{"family": "cf_txn_missing_amount", "group": "A", "register": "conversational", "text": "Paid over at {shop}, add it to spending."}
+{"family": "cf_txn_missing_amount", "group": "A", "register": "indirect", "text": "I want that {shop} charge tracked right away."}
+{"family": "cf_txn_missing_amount", "group": "A", "register": "indirect", "text": "Enter my {shop} receipt in my ledger."}
+{"family": "cf_txn_missing_amount", "group": "A", "register": "indirect", "text": "Add my outing at {shop} to spending."}
+{"family": "cf_txn_missing_amount", "group": "A", "register": "implicit", "text": "{shop}: spend entry"}
+{"family": "cf_txn_missing_amount", "group": "A", "register": "implicit", "text": "{shop} ledger charge"}
+{"family": "cf_txn_missing_amount", "group": "A", "register": "regional", "text": "Pop my {shop} shop onto my expenses."}
+{"family": "cf_txn_missing_amount", "group": "A", "register": "regional", "text": "Chuck down my spend at {shop}."}
+{"family": "cf_unsupported_money", "group": "A", "register": "terse", "text": "forecast {month} spend"}
+{"family": "cf_unsupported_money", "group": "A", "register": "terse", "text": "predict {month} bills"}
+{"family": "cf_unsupported_money", "group": "A", "register": "terse", "text": "export {month} csv"}
+{"family": "cf_unsupported_money", "group": "A", "register": "plain", "text": "Predict my total spending for next {month}."}
+{"family": "cf_unsupported_money", "group": "A", "register": "plain", "text": "Forecast what I will spend in {month}."}
+{"family": "cf_unsupported_money", "group": "A", "register": "plain", "text": "Export my {month} transactions to a CSV file."}
+{"family": "cf_unsupported_money", "group": "A", "register": "plain", "text": "Email my {month} expense report to my accountant."}
+{"family": "cf_unsupported_money", "group": "A", "register": "plain", "text": "Auto-pay all my recurring bills for {month}."}
+{"family": "cf_unsupported_money", "group": "A", "register": "conversational", "text": "Can you project how much I'll end up spending by the end of {month}?"}
+{"family": "cf_unsupported_money", "group": "A", "register": "conversational", "text": "Go ahead and push my {month} ledger out to a spreadsheet file."}
+{"family": "cf_unsupported_money", "group": "A", "register": "conversational", "text": "Could you cancel my bank subscription directly for {month}?"}
+{"family": "cf_unsupported_money", "group": "A", "register": "conversational", "text": "Predict what my grocery bill will hit next {month} using market trends."}
+{"family": "cf_unsupported_money", "group": "A", "register": "conversational", "text": "Send a PDF copy of my {month} money summary straight to my email."}
+{"family": "cf_unsupported_money", "group": "A", "register": "indirect", "text": "I want a live tax estimate computed on my {month} spending."}
+{"family": "cf_unsupported_money", "group": "A", "register": "indirect", "text": "Please link directly to my bank portal and download {month} statements."}
+{"family": "cf_unsupported_money", "group": "A", "register": "indirect", "text": "Run a credit-score impact simulation on my {month} card balances."}
+{"family": "cf_unsupported_money", "group": "A", "register": "implicit", "text": "{month} spending forecast"}
+{"family": "cf_unsupported_money", "group": "A", "register": "implicit", "text": "bank sync {month} statements"}
+{"family": "cf_unsupported_money", "group": "A", "register": "regional", "text": "Have a stab at guessing my {month} outflow ahead of time."}
+{"family": "cf_unsupported_money", "group": "A", "register": "regional", "text": "Shove my {month} spending report straight into an email."}

@@ -116,6 +116,7 @@ impl centraid_assist::model::Model for DevScriptModel {
             tokens_generated: u32::try_from(reply.split_whitespace().count().max(1)).unwrap_or(1),
             text: reply,
             decision_prob: Some(1.0),
+            clarify_prob: None,
         })
     }
 

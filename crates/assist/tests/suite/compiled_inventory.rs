@@ -242,45 +242,57 @@ fn compact_prompt_declares_exactly_the_read_add_edit_and_operation_fields() {
 
     let mut advertised = Inventory::new();
     let prefix = render_static_prefix();
-    let (_, inventory) = prefix.split_once("do(<kind>.edit(id=").unwrap();
-    for line in inventory
-        .lines()
-        .skip(1)
-        .take_while(|line| !line.starts_with("OPEN("))
-    {
+    let (_, body) = prefix.split_once("\nKINDS:\n").unwrap();
+    let (kinds_sec, rest) = body.split_once("\nOPS:\n").unwrap();
+    let (ops_sec, _) = rest.split_once("\nGUIDES (OPEN(\"<id>\")):\n").unwrap();
+    for line in kinds_sec.lines() {
+        let line = line.split(" // ").next().unwrap();
         let line = line.split(" (").next().unwrap();
-        if let Some((ops, rest)) = line.split_once('(') {
-            let (signature, _) = rest.split_once(')').unwrap();
-            for op in ops.split('|') {
-                assert!(
-                    advertised
-                        .insert(op.into(), unpack(signature).collect())
-                        .is_none(),
-                    "{op}"
-                );
-            }
-            continue;
-        }
-        let mut groups = line.split_ascii_whitespace();
-        let id = groups.next().unwrap();
-        for group in groups {
-            let (tags, fields) = group.split_once(':').unwrap();
-            for tag in tags.chars() {
-                let name = match tag {
-                    'R' => id.to_owned(),
-                    'A' => format!("{id}.add"),
-                    'E' => format!("{id}.edit"),
+        let mut parts = line.split_ascii_whitespace();
+        let id = parts.next().unwrap();
+        let all_caps: Vec<&str> = parts
+            .next()
+            .unwrap()
+            .trim_matches(['[', ']'])
+            .split(',')
+            .collect();
+        for group in parts {
+            let (label, fields) = group.split_once(':').unwrap();
+            let caps: Vec<&str> = if label == "all" {
+                all_caps.clone()
+            } else {
+                label.split('+').collect()
+            };
+            for cap in caps {
+                let name = match cap {
+                    "read" => id.to_owned(),
+                    "add" => format!("{id}.add"),
+                    "edit" => format!("{id}.edit"),
                     _ => panic!("{line}"),
                 };
                 let slots = advertised.entry(name).or_default();
-                if tag == 'E' {
+                if cap == "edit" {
                     slots.insert(("id", true));
                 }
                 for (field, starred) in unpack(fields) {
-                    assert!(slots.insert((field, tag == 'A' && starred)), "{line}");
+                    assert!(slots.insert((field, cap == "add" && starred)), "{line}");
                 }
             }
         }
+    }
+    for line in ops_sec.lines() {
+        if line.ends_with(':') {
+            continue;
+        }
+        let line = line.split(" // ").next().unwrap();
+        let (op, rest) = line.split_once('(').unwrap();
+        let (signature, _) = rest.split_once(')').unwrap();
+        assert!(
+            advertised
+                .insert(op.into(), unpack(signature).collect())
+                .is_none(),
+            "{op}"
+        );
     }
     assert_eq!(advertised, expected);
 }

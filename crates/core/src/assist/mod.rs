@@ -2190,6 +2190,7 @@ mod tests {
                 Ok(GenerateOutput {
                     text: self.ir.clone(),
                     decision_prob: Some(1.0),
+                    clarify_prob: None,
                     tokens_generated: 4,
                 })
             }
@@ -2336,6 +2337,7 @@ mod tests {
                 Ok(GenerateOutput {
                     text: self.0.clone(),
                     decision_prob: Some(1.0),
+                    clarify_prob: None,
                     tokens_generated: 4,
                 })
             }
@@ -2518,6 +2520,7 @@ mod tests {
             Ok(GenerateOutput {
                 text: "CHAT()".to_owned(),
                 decision_prob: Some(1.0),
+                clarify_prob: None,
                 tokens_generated: 1,
             })
         }

@@ -788,6 +788,12 @@ impl LlamaModel {
             .image_cache
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        let clarify_token = loaded
+            .weights
+            .vocab()
+            .tokenize(b"CLARIFY", false, false)
+            .into_iter()
+            .next();
         let mut session = Session {
             weights: &loaded.weights,
             vision: loaded.vision.as_mut(),
@@ -804,6 +810,8 @@ impl LlamaModel {
             branched: false,
             active_image_key: None,
             grammar,
+            clarify_token,
+            sampled_step: 0,
             chunk: self.config.chunk as usize,
             context_size,
             position: 0,
@@ -839,6 +847,8 @@ struct Session<'m> {
     branched: bool,
     active_image_key: Option<[u8; 32]>,
     grammar: Option<LlamaSampler>,
+    clarify_token: Option<LlamaToken>,
+    sampled_step: u32,
     chunk: usize,
     context_size: u32,
     position: i32,
@@ -1176,6 +1186,8 @@ impl Backend for Session<'_> {
     }
 
     fn sample(&mut self, need_probs: bool) -> Result<SampleResult<LlamaToken>, ModelError> {
+        let is_step0 = self.sampled_step == 0;
+        self.sampled_step = self.sampled_step.saturating_add(1);
         let logits = self.warm.context.get_logits();
         let Some(grammar) = self.grammar.as_mut() else {
             let (tok, raw_score) =
@@ -1195,6 +1207,7 @@ impl Backend for Session<'_> {
             return Ok(SampleResult {
                 token: tok,
                 prob,
+                clarify_prob: None,
                 runner_up: None,
             });
         };
@@ -1205,6 +1218,11 @@ impl Backend for Session<'_> {
         let allowed = |logit: f32| !(logit.is_infinite() && logit < 0.0);
         let best_allowed = one.data.first().is_some_and(|data| allowed(data.logit()));
         let need_fallback_branch = self.force_branch_on_first_choice && !self.branched;
+        let step0_clarify = if is_step0 && need_probs {
+            self.clarify_token
+        } else {
+            None
+        };
 
         // Removing grammar-disallowed tokens from the softmax denominator can only increase
         // `best`'s probability, so `full_prob >= 0.85` guarantees `P(best | grammar) >= 0.85`.
@@ -1213,6 +1231,7 @@ impl Backend for Session<'_> {
                 SampleResult {
                     token: best,
                     prob: None,
+                    clarify_prob: None,
                     runner_up: None,
                 }
             } else {
@@ -1223,6 +1242,7 @@ impl Backend for Session<'_> {
                     SampleResult {
                         token: tok,
                         prob: None,
+                        clarify_prob: None,
                         runner_up: None,
                     }
                 } else {
@@ -1234,6 +1254,7 @@ impl Backend for Session<'_> {
                     SampleResult {
                         token: tok,
                         prob: None,
+                        clarify_prob: None,
                         runner_up: None,
                     }
                 }
@@ -1241,9 +1262,36 @@ impl Backend for Session<'_> {
         } else {
             let (full_prob, z_all) = token_prob_and_denom(logits, score);
             if best_allowed && full_prob >= DECISION_PROB_THRESHOLD && !need_fallback_branch {
+                let clarify_prob = if let Some(ctok) = step0_clarify {
+                    if best == ctok {
+                        Some(full_prob)
+                    } else if let Some(c_logit) = usize::try_from(ctok.0)
+                        .ok()
+                        .and_then(|i| logits.get(i).copied())
+                    {
+                        let mut one_c = LlamaTokenDataArray::new(
+                            vec![LlamaTokenData::new(ctok, c_logit, 0.0)],
+                            false,
+                        );
+                        grammar.apply(&mut one_c);
+                        if one_c.data.first().is_some_and(|d| allowed(d.logit()))
+                            && z_all > 0.0
+                            && z_all.is_finite()
+                        {
+                            Some((f64::from(c_logit - score).exp() / z_all) as f32)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
                 SampleResult {
                     token: best,
                     prob: Some(full_prob),
+                    clarify_prob,
                     runner_up: None,
                 }
             } else {
@@ -1266,8 +1314,11 @@ impl Backend for Session<'_> {
                     && (fast_candidates.len() >= 2
                         || (!need_fallback_branch && fast_candidates.len() == 1))
                 {
-                    let (chosen, did_branch) =
-                        select_from_candidates(&fast_candidates, need_fallback_branch)?;
+                    let (chosen, did_branch) = select_from_candidates(
+                        &fast_candidates,
+                        need_fallback_branch,
+                        step0_clarify,
+                    )?;
                     self.branched |= did_branch;
                     chosen
                 } else {
@@ -1275,7 +1326,7 @@ impl Backend for Session<'_> {
                     grammar.apply(&mut all);
                     let candidates = collect_allowed_candidates(&all.data, allowed);
                     let (chosen, did_branch) =
-                        select_from_candidates(&candidates, need_fallback_branch)?;
+                        select_from_candidates(&candidates, need_fallback_branch, step0_clarify)?;
                     self.branched |= did_branch;
                     chosen
                 }
@@ -1435,12 +1486,31 @@ fn collect_allowed_candidates(
 fn select_from_candidates(
     candidates: &[(usize, f32)],
     need_fallback_branch: bool,
+    clarify_token: Option<LlamaToken>,
 ) -> Result<(SampleResult<LlamaToken>, bool), ModelError> {
     let top = sampling::top_k_probs(candidates, 2);
     let rank = usize::from(need_fallback_branch && top.len() > 1);
     let chosen = top
         .get(rank)
         .ok_or_else(|| ModelError::Engine("grammar allows no token here".to_owned()))?;
+    let clarify_prob = clarify_token.and_then(|ctok| {
+        let cid = usize::try_from(ctok.0).ok()?;
+        let (_, c_logit) = candidates.iter().copied().find(|&(id, _)| id == cid)?;
+        let max_logit = candidates
+            .iter()
+            .map(|&(_, l)| l)
+            .fold(f32::NEG_INFINITY, f32::max);
+        let denom: f64 = candidates
+            .iter()
+            .filter(|&&(_, l)| l.is_finite())
+            .map(|&(_, l)| f64::from(l - max_logit).exp())
+            .sum();
+        if denom > 0.0 && denom.is_finite() {
+            Some((f64::from(c_logit - max_logit).exp() / denom) as f32)
+        } else {
+            None
+        }
+    });
     let runner_up = if rank == 0 {
         top.get(1).map(|alt| {
             (
@@ -1455,6 +1525,7 @@ fn select_from_candidates(
         SampleResult {
             token: LlamaToken::new(i32::try_from(chosen.id).unwrap_or(i32::MAX)),
             prob: Some(chosen.prob),
+            clarify_prob,
             runner_up,
         },
         rank > 0,

@@ -31,6 +31,7 @@ fn output(text: &str, prob: f32) -> GenerateOutput {
     GenerateOutput {
         text: text.to_owned(),
         decision_prob: Some(prob),
+        clarify_prob: None,
         tokens_generated: 4,
     }
 }

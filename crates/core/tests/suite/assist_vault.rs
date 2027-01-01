@@ -42,6 +42,7 @@ impl Model for Script {
         Ok(GenerateOutput {
             text,
             decision_prob: Some(0.99),
+            clarify_prob: None,
             tokens_generated: 1,
         })
     }

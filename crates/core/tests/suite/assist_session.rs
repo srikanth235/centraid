@@ -25,6 +25,7 @@ impl Model for ChatModel {
         Ok(GenerateOutput {
             text: reply.to_owned(),
             decision_prob: Some(0.95),
+            clarify_prob: None,
             tokens_generated: 1,
         })
     }
@@ -78,6 +79,7 @@ impl Model for ProposesOnce {
             return Ok(GenerateOutput {
                 text: "do(task.add(title='Buy lemons'))".to_owned(),
                 decision_prob: Some(0.99),
+                clarify_prob: None,
                 tokens_generated: 1,
             });
         }

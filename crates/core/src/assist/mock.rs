@@ -95,6 +95,7 @@ fn output(text: String) -> GenerateOutput {
         tokens_generated: u32::try_from(text.split_whitespace().count()).unwrap_or(u32::MAX),
         text,
         decision_prob: Some(1.0),
+        clarify_prob: None,
     }
 }
 

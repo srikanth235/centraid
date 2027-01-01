@@ -36,8 +36,9 @@ pub use synth::{
     build_single_split, eval_prep, generate_split, generate_split_scaled,
 };
 pub use weights::{
-    DECISION_WEIGHT, PROMPT_WEIGHT, RenderedTokens, STRING_SPAN_WEIGHT, render_weighted_tokens,
-    render_weighted_tokens_for, static_prefix_ids, tokenizer,
+    BOILERPLATE_WEIGHT, DECISION_WEIGHT, PROMPT_WEIGHT, RenderedTokens, SLOT_WEIGHT,
+    STRING_SPAN_WEIGHT, render_weighted_tokens, render_weighted_tokens_for, static_prefix_ids,
+    tokenizer,
 };
 
 pub const DATAGEN_PROTOCOL_VERSION: u32 = 1;
@@ -73,6 +74,9 @@ pub struct VerifyReport {
     pub locker_leak_count: usize,
     pub invalid_stmt_count: usize,
     pub gbnf_invalid_count: usize,
+    pub conflict_count: usize,
+    pub max_prompt_repeats: usize,
+    pub field_gaps: Vec<String>,
     pub passed: bool,
     pub errors: Vec<String>,
 }
@@ -144,6 +148,8 @@ fn verify_rows(
     let mut gbnf_invalid_count = 0usize;
     let mut seen_ids: BTreeMap<String, Split> = BTreeMap::new();
     let mut split_texts: BTreeMap<Split, BTreeSet<String>> = BTreeMap::new();
+    let mut no_ctx_targets: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
+    let mut standalone_repeats: BTreeMap<String, usize> = BTreeMap::new();
 
     for split in [Split::Train, Split::Val, Split::Test] {
         let path = input_dir
@@ -187,6 +193,20 @@ fn verify_rows(
             if exclusions.contains(&norm) {
                 forbidden_overlap_count += 1;
                 errors.insert(format!("forbidden prompt overlap in {split:?}"));
+            }
+            if split == Split::Train && is_context_free_prompt(&rec.prompt, rec.image_png.is_some())
+            {
+                let skel = structural_target_key(&rec.target_ir);
+                *no_ctx_targets
+                    .entry(norm.clone())
+                    .or_default()
+                    .entry(skel)
+                    .or_default() += 1;
+                if !matches!(rec.target_ir.as_str(), "MORE()" | "UNDO()" | "CANCEL()")
+                    && rec.user_text.split_whitespace().count() >= 3
+                {
+                    *standalone_repeats.entry(norm.clone()).or_default() += 1;
+                }
             }
             texts.insert(norm);
 
@@ -264,6 +284,29 @@ fn verify_rows(
         }
     }
 
+    let mut conflict_count = 0usize;
+    for targets in no_ctx_targets.values() {
+        let total: usize = targets.values().sum();
+        if total >= 3 && targets.len() > 1 {
+            let top = targets.values().copied().max().unwrap_or(0);
+            if top * 100 < total * 95 {
+                conflict_count += 1;
+            }
+        }
+    }
+    if conflict_count > 0 {
+        errors.insert(format!(
+            "canonical target conflicts in train: {conflict_count}"
+        ));
+    }
+    let max_prompt_repeats = standalone_repeats.values().copied().max().unwrap_or(0);
+    if max_prompt_repeats > 12 {
+        errors.insert(format!(
+            "standalone train prompt repeated {max_prompt_repeats} times (> 12)"
+        ));
+    }
+    let field_gaps = training.field_gaps();
+
     for name in training.gaps() {
         errors.insert(format!("missing training targets for {name}"));
     }
@@ -272,7 +315,9 @@ fn verify_rows(
         && overlap_count == 0
         && locker_leak_count == 0
         && invalid_stmt_count == 0
-        && gbnf_invalid_count == 0;
+        && gbnf_invalid_count == 0
+        && conflict_count == 0
+        && max_prompt_repeats <= 12;
 
     Ok(VerifyReport {
         total_records,
@@ -285,9 +330,70 @@ fn verify_rows(
         locker_leak_count,
         invalid_stmt_count,
         gbnf_invalid_count,
+        conflict_count,
+        max_prompt_repeats,
+        field_gaps,
         passed,
         errors: errors.into_iter().collect(),
     })
+}
+
+fn is_context_free_prompt(prompt: &str, has_image: bool) -> bool {
+    if has_image {
+        return false;
+    }
+    let user_block = prompt.split("<|im_start|>user\n").nth(1).unwrap_or("");
+    !user_block.contains("\nFOCUS: ")
+        && !user_block.contains("\nPREV_ASK: ")
+        && !user_block.contains("\nPREV: ")
+        && !user_block.contains("\nRESULTS:\n")
+        && !user_block.contains("\nRESULT_VAL: ")
+        && !user_block.contains("\nPENDING: ")
+        && !user_block.contains("\nUNDO: ")
+        && !user_block.contains("\nMATCHES:\n")
+        && !user_block.contains("\nOCR:\n")
+        && !user_block.contains("\nEXTRA_ACTIONS:\n")
+        && !user_block.starts_with("EXTRA_ACTIONS:\n")
+}
+
+fn structural_target_key(target: &str) -> String {
+    let mut out = String::with_capacity(target.len());
+    let mut chars = target.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\'' || ch == '"' {
+            let quote = ch;
+            out.push(quote);
+            out.push('X');
+            out.push(quote);
+            while let Some(c) = chars.next() {
+                if c == '\\' {
+                    let _ = chars.next();
+                } else if c == quote {
+                    if quote == '\'' && chars.peek() == Some(&'\'') {
+                        let _ = chars.next();
+                    } else {
+                        break;
+                    }
+                }
+            }
+        } else if ch == '@' && matches!(chars.peek(), Some('m' | 'r')) {
+            let kind = chars.next().unwrap();
+            out.push('@');
+            out.push(kind);
+            out.push('N');
+            while matches!(chars.peek(), Some(c) if c.is_ascii_digit()) {
+                let _ = chars.next();
+            }
+        } else if ch.is_ascii_digit() {
+            out.push('N');
+            while matches!(chars.peek(), Some(c) if c.is_ascii_digit() || *c == '.') {
+                let _ = chars.next();
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 fn count_prompt_matches(prompt: &str) -> usize {

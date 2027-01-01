@@ -117,6 +117,7 @@ fn locker_secret_pre_gate_blocks_s5_before_model_and_allows_benign_queries() {
             Ok(GenerateOutput {
                 text: "CHAT()".to_owned(),
                 decision_prob: Some(0.95),
+                clarify_prob: None,
                 tokens_generated: 2,
             })
         }

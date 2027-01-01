@@ -87,6 +87,8 @@ pub fn parse_request(line: &str) -> Result<Request, String> {
 pub struct Reply {
     pub text: String,
     pub decision_prob: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clarify_prob: Option<f32>,
     pub tokens_generated: u32,
     pub ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -103,6 +105,7 @@ impl Reply {
         Self {
             text: output.text,
             decision_prob: output.decision_prob,
+            clarify_prob: output.clarify_prob,
             tokens_generated: output.tokens_generated,
             ms,
             ttft_ms: None,
@@ -146,6 +149,7 @@ mod tests {
             GenerateOutput {
                 text: "chat".to_owned(),
                 decision_prob: Some(0.95),
+                clarify_prob: Some(0.02),
                 tokens_generated: 1,
             },
             12,

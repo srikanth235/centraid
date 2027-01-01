@@ -68,6 +68,7 @@ impl Model for ScriptedModel {
             text,
             tokens_generated: 4,
             decision_prob: self.prob,
+            clarify_prob: None,
         })
     }
 
@@ -76,6 +77,7 @@ impl Model for ScriptedModel {
             text: a.clone(),
             tokens_generated: 4,
             decision_prob: Some(0.2),
+            clarify_prob: None,
         }))
     }
 }
@@ -988,6 +990,7 @@ fn round6_chat_strips_thinking_tags() {
             Ok(GenerateOutput {
                 text,
                 decision_prob: Some(0.98),
+                clarify_prob: None,
                 tokens_generated: 8,
             })
         }
@@ -1715,6 +1718,7 @@ fn round8_phase_a_and_b_regressions() {
                 text,
                 tokens_generated: 4,
                 decision_prob: Some(0.95),
+                clarify_prob: None,
             })
         }
         fn alternate(&self, _req: &GenerateRequest) -> Result<Option<GenerateOutput>, ModelError> {
@@ -2748,6 +2752,7 @@ fn round11_phase1_gbnf_guards_calc_currency_and_clarify() {
                 text,
                 tokens_generated: 4,
                 decision_prob: Some(1.0),
+                clarify_prob: None,
             })
         }
     }

@@ -73,6 +73,7 @@ pub struct GenerateOutput {
     pub text: String,
     /// Decision-token probability used for conditional `beam=2` fallback (`prob < 0.85`).
     pub decision_prob: Option<f32>,
+    pub clarify_prob: Option<f32>,
     pub tokens_generated: u32,
 }
 

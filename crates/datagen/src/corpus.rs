@@ -198,19 +198,31 @@ mod tests {
             "mt_txn_account",
             "mt_txn_category",
             "reading_weight_at",
+            "multi_txn_task_star",
+            "multi_event_task_note",
+            "cf_trash_target",
+            "cf_txn_complete",
+            "cf_txn_missing_amount",
+            "cf_unsupported_money",
         ];
-        assert_eq!(b.total(), 16_479 + 96);
+        assert_eq!(b.total(), 16_479 + 408);
         assert_eq!(b.families().len(), 372 + training_only.len());
+        let expected_registers = BTreeSet::from([
+            "terse",
+            "plain",
+            "conversational",
+            "indirect",
+            "implicit",
+            "regional",
+        ]);
         for family in training_only {
-            let registers = b
-                .get(family, Split::Train)
+            let entries = b.get(family, Split::Train);
+            assert!(entries.len() >= 20, "{family}: {}", entries.len());
+            let registers = entries
                 .iter()
                 .map(|e| e.register.as_str())
                 .collect::<BTreeSet<_>>();
-            assert_eq!(
-                registers,
-                BTreeSet::from(["terse", "plain", "conversational", "indirect"])
-            );
+            assert_eq!(registers, expected_registers, "{family}");
         }
 
         let mut exact_by_group: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();

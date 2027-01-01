@@ -173,6 +173,7 @@ pub fn render_dynamic_prompt_with_head(ctx: &PromptContext<'_>) -> (String, usiz
             out.push('\n');
         }
     }
+    out.push_str("USER: ");
     out.push_str(&vault_text(ctx.user_text));
     out.push_str(ASSISTANT_START);
     (out, head)

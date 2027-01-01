@@ -4,10 +4,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use centraid_assist_eval::{
-    DEFAULT_MIN_Z, EvalReport, VaultEvalReport, compare_reports, compare_vault_reports,
-    evaluate_replay_predictions_at, load_eval_cases_jsonl, load_predictions_jsonl,
-    load_vault_gold_jsonl, load_vault_inputs_jsonl, load_vault_predictions_jsonl,
-    score_predictions, verify_inputs_match_gold,
+    DEFAULT_MIN_Z, EvalReport, VaultEvalReport, calibrate_report, compare_reports,
+    compare_vault_reports, evaluate_replay_predictions_at, load_eval_cases_jsonl,
+    load_predictions_jsonl, load_vault_gold_jsonl, load_vault_inputs_jsonl,
+    load_vault_predictions_jsonl, score_predictions, verify_inputs_match_gold,
 };
 use clap::{Parser, Subcommand};
 
@@ -123,6 +123,13 @@ enum Command {
         min_z: f64,
         #[arg(long)]
         promotion: bool,
+    },
+    /// Sweep confidence and clarify-competition thresholds on a VaultEvalReport.
+    VaultCalibrate {
+        #[arg(long)]
+        report: PathBuf,
+        #[arg(long, default_value_t = 2.0)]
+        wrong_penalty: f64,
     },
 }
 
@@ -298,6 +305,14 @@ fn run(cmd: Command) -> anyhow::Result<bool> {
                 .map_err(anyhow::Error::msg)?;
             println!("{}", serde_json::to_string_pretty(&comparison)?);
             return Ok(comparison.passed);
+        }
+        Command::VaultCalibrate {
+            report,
+            wrong_penalty,
+        } => {
+            let eval_report: VaultEvalReport = read_report(&report)?;
+            let calibration = calibrate_report(&eval_report, wrong_penalty);
+            println!("{}", serde_json::to_string_pretty(&calibration)?);
         }
     }
     Ok(true)

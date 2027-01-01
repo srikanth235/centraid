@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use centraid_domain::chat::{
     ArgumentRule, KindSchema, ReadScope, argument_rule, field_priority_rank, kinds,
@@ -65,15 +65,24 @@ impl AssistSchema {
 
     #[must_use]
     pub fn render_static_prefix(&self) -> String {
+        let sel = centraid_domain::chat_dialect::SELECT_KW;
         let mut lines = vec![
             "<|im_start|>system".to_owned(),
-            "One Centraid statement. Never invent. CLARIFY() if ambiguous, missing target/date or unsupported.".to_owned(),
-            centraid_domain::chat_dialect::READS_SYNTAX_GUIDE.to_owned(),
-            centraid_domain::chat_dialect::SCALAR_SYNTAX_GUIDE.to_owned(),
-            "during(t), [NOT] about('text'|@mN), [NOT] ref('name'|@mN|it). Ignore unrelated MATCHES.".to_owned(),
-            centraid_domain::chat_dialect::WRITES_SYNTAX_GUIDE.to_owned(),
-            "MORE() CHAT() UNDO() CANCEL()".to_owned(),
-            "kind R=read A=do(<kind>.add(...)) E=do(<kind>.edit(id=..., ...)) *=required on add or explicit op. d=date m=money in major units n=number b=bool id/r=ref. S=sort G=group V=avg/min/max T=V+sum. task=reminder. split={category_id=ref, amount=m, flow=in|out, ?memo=text}.".to_owned(),
+            "Map USER to one Centraid statement. Never invent fields, ops, or values.".to_owned(),
+            "RULES:".to_owned(),
+            format!("- Lookup -> {sel} ... (use fitting @mN; ignore unrelated MATCHES)."),
+            format!("- Change -> {}", centraid_domain::chat_dialect::WRITES_SYNTAX_GUIDE),
+            format!("- Calc -> {}", centraid_domain::chat_dialect::SCALAR_SYNTAX_GUIDE),
+            "- Secrets (password, PIN, CVV, expiry, 2FA, passkey) -> OPEN(\"locker.wall\").".to_owned(),
+            "- Chat, drafting, greetings, trivia -> CHAT().".to_owned(),
+            "- Ambiguous target, missing slot/date, unsupported -> CLARIFY().".to_owned(),
+            "- Trash: entity.trash; permanent: entity.purge; cancel event: event.cancel.".to_owned(),
+            "- Money excludes transfers by default (transfer = true if asked); spend: flow = 'out', income: 'in'; filter with about('...').".to_owned(),
+            format!("READ: {}", centraid_domain::chat_dialect::READS_SYNTAX_GUIDE),
+            "FILTER: during(t), [NOT] about('text'|@mN), [NOT] ref('name'|@mN|it), IS [NOT] NULL".to_owned(),
+            "CONTROL: MORE() | UNDO() | CANCEL() | CHAT() | CLARIFY() | OPEN(\"id\")".to_owned(),
+            format!("SCHEMA: [read,add,edit] allow {sel}, <kind>.add, <kind>.edit(id=ref,...). *=required. money=major units; id/*_id=ref; task=reminder; split={{category_id=ref, amount=money, flow=in|out, ?memo=text}}."),
+            "KINDS:".to_owned(),
         ];
         let mut ordinary = BTreeSet::new();
         for kind in kinds() {
@@ -84,44 +93,129 @@ impl AssistSchema {
                 .edit
                 .is_some_and(|a| self.action(&a.op).is_some() && ordinary.insert(a.op.as_str()));
             if kind.table.is_some() || add || edit {
-                lines.push(render_kind(kind, add, edit));
+                let gloss = if matches!(kind.id, "txn" | "touch" | "task" | "container") {
+                    kind.add
+                        .and_then(|a| self.action(&a.op))
+                        .map(|card| card.gloss.as_str())
+                } else {
+                    None
+                };
+                lines.push(render_kind(kind, add, edit, gloss));
             }
         }
-        let mut operations: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+        let mut destructive_ops = Vec::new();
+        let mut lifecycle_ops = Vec::new();
+        let mut domain_ops = Vec::new();
         for card in &self.actions {
             if ordinary.contains(card.op.as_str()) {
                 continue;
             }
-            let fields: Vec<_> = card
-                .fields
-                .iter()
-                .map(|f| render_field(&f.name, &f.field_type, f.required))
-                .collect();
-            let mut signature = format!("({})", fields.join(","));
-            if let ArgumentRule::AtLeastOne(keys) = argument_rule(&card.op) {
-                signature.push_str(" needs ");
-                signature.push_str(&keys.join(" or "));
+            let rendered = render_explicit_op(card);
+            if card.destructive {
+                destructive_ops.push(rendered);
+            } else if card.op.starts_with("entity.")
+                || card.op.starts_with("flag.")
+                || card.op.starts_with("tag.")
+                || matches!(
+                    card.op.as_str(),
+                    "event.cancel" | "task.complete" | "task.reopen" | "task.cancel"
+                )
+            {
+                lifecycle_ops.push(rendered);
+            } else {
+                domain_ops.push(rendered);
             }
-            operations.entry(signature).or_default().push(&card.op);
         }
-        for (signature, ops) in operations {
-            lines.push(format!("{}{signature}", ops.join("|")));
+        lines.push("OPS:".to_owned());
+        if !destructive_ops.is_empty() {
+            lines.push("DESTRUCTIVE (irreversible):".to_owned());
+            lines.extend(destructive_ops);
         }
-        lines.push(format!(
-            "OPEN(\"id\"): {}",
-            self.guides
-                .iter()
-                .map(|g| g.id.as_str())
-                .collect::<Vec<_>>()
-                .join(" ")
-        ));
-        lines.push("<|im_end|>".to_owned());
+        if !lifecycle_ops.is_empty() {
+            lines.push("LIFECYCLE:".to_owned());
+            lines.extend(lifecycle_ops);
+        }
+        if !domain_ops.is_empty() {
+            lines.push("DOMAIN OPS:".to_owned());
+            lines.extend(domain_ops);
+        }
+        lines.push("GUIDES (OPEN(\"<id>\")):".to_owned());
+        for guide in &self.guides {
+            lines.push(format!("{} // {}", guide.id, guide.gloss));
+        }
+        lines.extend([
+            "EXAMPLES:".to_owned(),
+            format!(
+                "\"groceries last month\" -> {}",
+                centraid_domain::chat_dialect::select_where(
+                    "sum(amount)",
+                    "txn",
+                    "flow = 'out' AND about('groceries') AND during('last month')",
+                )
+            ),
+            "\"paid 42 at cafe\" -> do(txn.add(title='Cafe', amount=42, flow=out))".to_owned(),
+            "\"18% of 2450\" -> EVAL 18% * 2450".to_owned(),
+            "\"card pin\" -> OPEN(\"locker.wall\")".to_owned(),
+            "\"delete it\" (no focus) -> CLARIFY()".to_owned(),
+            "<|im_end|>".to_owned(),
+        ]);
         lines.join("\n")
     }
 }
 
-fn render_kind(kind: &KindSchema, add: bool, edit: bool) -> String {
-    let mut line = kind.id.to_owned();
+fn render_explicit_op(card: &ActionCard) -> String {
+    let fields: Vec<_> = card
+        .fields
+        .iter()
+        .map(|f| render_field(&f.name, &f.field_type, f.required))
+        .collect();
+    let mut line = format!("{}({})", card.op, fields.join(","));
+    if let ArgumentRule::AtLeastOne(keys) = argument_rule(&card.op) {
+        line.push_str(" needs ");
+        line.push_str(&keys.join(" or "));
+    }
+    if matches!(
+        card.op.as_str(),
+        "entity.move" | "entity.trash" | "entity.purge" | "note.append"
+    ) {
+        line.push_str(" // ");
+        line.push_str(&card.gloss);
+    }
+    line
+}
+
+fn format_cap_label(tags: &str, all_caps: &str) -> String {
+    if all_caps.len() > 1 && tags == all_caps {
+        return "all".to_owned();
+    }
+    let mut names = Vec::with_capacity(tags.len());
+    for ch in tags.chars() {
+        names.push(match ch {
+            'R' => "read",
+            'A' => "add",
+            'E' => "edit",
+            _ => continue,
+        });
+    }
+    names.join("+")
+}
+
+fn render_kind(kind: &KindSchema, add: bool, edit: bool, gloss: Option<&str>) -> String {
+    let mut cap_tags = String::new();
+    let mut cap_names = Vec::new();
+    if kind.table.is_some() {
+        cap_tags.push('R');
+        cap_names.push("read");
+    }
+    if add {
+        cap_tags.push('A');
+        cap_names.push("add");
+    }
+    if edit {
+        cap_tags.push('E');
+        cap_names.push("edit");
+    }
+    let mut line = format!("{} [{}]", kind.id, cap_names.join(","));
     let mut groups: Vec<(String, Vec<String>)> = Vec::new();
     for field in kind.fields() {
         if field.name == "id" {
@@ -161,7 +255,7 @@ fn render_kind(kind: &KindSchema, add: bool, edit: bool) -> String {
             let required = tags.contains('A') && field.required_on_add();
             let mut slot = render_field(field.name, &ty, required);
             if !targets.is_empty() {
-                slot.push_str(&format!(":r[{}]", targets.join("|")));
+                slot.push_str(&format!(":ref[{}]", targets.join("|")));
             }
             if ty == FieldType::Number
                 && let Some(unit) = field
@@ -173,28 +267,6 @@ fn render_kind(kind: &KindSchema, add: bool, edit: bool) -> String {
             {
                 slot.push_str(&format!("[{unit}]"));
             }
-            if tags.contains('R')
-                && let Some(c) = field.read
-            {
-                let mut ops = String::new();
-                if c.order.is_some() {
-                    ops.push('S');
-                }
-                if !c.groups.is_empty() {
-                    ops.push('G');
-                }
-                if !c.reductions.is_empty() {
-                    ops.push(if c.reductions.contains(&"sum") {
-                        'T'
-                    } else {
-                        'V'
-                    });
-                }
-                if !ops.is_empty() {
-                    slot.push(':');
-                    slot.push_str(&ops);
-                }
-            }
             if let Some((_, fields)) = groups.iter_mut().find(|(key, _)| *key == tags) {
                 fields.push(slot);
             } else {
@@ -204,7 +276,7 @@ fn render_kind(kind: &KindSchema, add: bool, edit: bool) -> String {
     }
     for (tags, names) in groups {
         line.push(' ');
-        line.push_str(&tags);
+        line.push_str(&format_cap_label(&tags, &cap_tags));
         line.push(':');
         line.push_str(&names.join(","));
     }
@@ -224,6 +296,10 @@ fn render_kind(kind: &KindSchema, add: bool, edit: bool) -> String {
     {
         line.push_str(&format!(" (add allows {key} alone)"));
     }
+    if let Some(gloss) = gloss {
+        line.push_str(" // ");
+        line.push_str(gloss);
+    }
     line
 }
 
@@ -235,12 +311,12 @@ fn render_field(name: &str, ty: &FieldType, required: bool) -> String {
     };
     let suffix = match ty {
         FieldType::Text => "",
-        FieldType::Date => ":d",
-        FieldType::Money => ":m",
-        FieldType::Number => ":n",
-        FieldType::Bool => ":b",
+        FieldType::Date => ":date",
+        FieldType::Money => ":money",
+        FieldType::Number => ":num",
+        FieldType::Bool => ":bool",
         FieldType::EntityRef if name == "id" || name.ends_with("_id") => "",
-        FieldType::EntityRef => ":r",
+        FieldType::EntityRef => ":ref",
         FieldType::TextList(_) => ":list",
         FieldType::RefList(_) => ":[ref]",
         FieldType::Splits(_) => ":[split]",
@@ -699,20 +775,36 @@ mod tests {
     fn compact_prompt_declares_each_kind_once_and_keeps_explicit_operations() {
         let schema = AssistSchema::compiled();
         let prefix = schema.render_static_prefix();
-        assert!(prefix.contains("do(<kind>.add("));
-        assert!(prefix.contains("do(<kind>.edit(id="));
+        assert!(prefix.contains("<kind>.add"));
+        assert!(prefix.contains("<kind>.edit(id="));
         assert!(prefix.contains("Use during(t) alone for a summary."));
         assert!(prefix.contains("Money rules with a category only."));
+        let (_, body) = prefix.split_once("\nKINDS:\n").unwrap();
+        let (kinds_sec, rest) = body.split_once("\nOPS:\n").unwrap();
+        let (ops_sec, rest) = rest.split_once("\nGUIDES (OPEN(\"<id>\")):\n").unwrap();
+        let (guides_sec, _) = rest.split_once("\nEXAMPLES:\n").unwrap();
+        let (destructive_sec, non_destructive_sec) = ops_sec.split_once("\nLIFECYCLE:\n").unwrap();
+        assert!(destructive_sec.contains("entity.purge("));
+        assert!(!destructive_sec.contains("entity.trash("));
+        assert!(non_destructive_sec.contains("entity.trash("));
         for kind in kinds() {
-            let signature = render_kind(kind, kind.add.is_some(), kind.edit.is_some());
+            let gloss = if matches!(kind.id, "txn" | "touch" | "task" | "container") {
+                kind.add
+                    .and_then(|a| schema.action(&a.op))
+                    .map(|card| card.gloss.as_str())
+            } else {
+                None
+            };
+            let signature = render_kind(kind, kind.add.is_some(), kind.edit.is_some(), gloss);
             assert_eq!(
-                prefix.lines().filter(|s| *s == signature).count(),
+                kinds_sec.lines().filter(|s| *s == signature).count(),
                 1,
                 "{}",
                 kind.id
             );
             for action in [kind.add, kind.edit].into_iter().flatten() {
-                assert!(!prefix.contains(&format!("{}(", action.op)));
+                assert!(!kinds_sec.contains(&format!("{}(", action.op)));
+                assert!(!ops_sec.contains(&format!("{}(", action.op)));
             }
         }
         let document = kinds().iter().find(|k| k.id == "document").unwrap();
@@ -730,10 +822,10 @@ mod tests {
             "txn.split",
             "tag.add",
         ] {
-            let matching: Vec<_> = prefix
+            let matching: Vec<_> = ops_sec
                 .lines()
                 .filter_map(|line| line.split_once('('))
-                .filter(|(names, _)| names.split('|').any(|name| name == op))
+                .filter(|(name, _)| *name == op)
                 .collect();
             assert_eq!(matching.len(), 1, "{op}");
             let action = schema.action(op).unwrap();
@@ -748,14 +840,14 @@ mod tests {
                 "{op}"
             );
         }
-        assert!(prefix.contains("m=money in major units"));
-        assert!(prefix.contains("priority:n[0-9]"));
+        assert!(prefix.contains("money=major units"));
+        assert!(prefix.contains("priority:num[0-9]"));
         assert!(prefix.contains("flow[in|out]"));
         assert!(!prefix.contains("_minor"));
         assert!(prefix.contains("needs amount or carry"));
         assert!(prefix.contains("add allows due alone"));
         for guide in &schema.guides {
-            assert!(prefix.contains(&guide.id));
+            assert!(guides_sec.contains(&format!("{} // {}", guide.id, guide.gloss)));
         }
         assert!(!prefix.contains("locker_item"));
     }
