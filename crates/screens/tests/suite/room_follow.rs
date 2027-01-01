@@ -3007,7 +3007,8 @@ fn a_local_clear_and_a_local_change_stand_while_other_phone_fields_keep_updating
                 format!("Record {n}")
             );
             if system == "contacts" {
-                let person = read(&handle, &people_reads::BY_ID, &args).remove(0);
+                let person =
+                    read(&handle, &people_reads::BY_ID, &args.clone().int("now", NOW)).remove(0);
                 assert_eq!(person.org, None);
                 assert_eq!(person.role, Some(format!("Role {n}")));
             } else {
@@ -3029,7 +3030,9 @@ fn a_local_clear_and_a_local_change_stand_while_other_phone_fields_keep_updating
         shell.open(&format!("{route}/{id}"));
         shell.tap_id(&format!("phone-says/{}/{field}", source.id));
         let latest = if system == "contacts" {
-            read(&handle, &people_reads::BY_ID, &args).remove(0).org
+            read(&handle, &people_reads::BY_ID, &args.clone().int("now", NOW))
+                .remove(0)
+                .org
         } else {
             read(&handle, &calendar::BY_ID, &args).remove(0).location
         };

@@ -175,6 +175,14 @@ struct Source {
 }
 
 impl Source {
+    fn by_entity_index(&self, index: &str) -> String {
+        self.from.replacen(
+            "entity e JOIN",
+            &format!("entity e INDEXED BY {index} CROSS JOIN"),
+            1,
+        )
+    }
+
     fn of(kind: &View) -> Self {
         let facts = match kind.id {
             "note" => "substr(t.body,1,512)",
@@ -1676,11 +1684,7 @@ pub fn matched(predicate: &Predicate) -> Result<Matched> {
     } else if by_txn {
         "txn t INDEXED BY txn_by_day CROSS JOIN entity e ON e.id=t.id".to_owned()
     } else if source.entity {
-        source.from.replacen(
-            "entity e JOIN",
-            "entity e INDEXED BY entity_by_updated CROSS JOIN",
-            1,
-        )
+        source.by_entity_index("entity_by_updated")
     } else {
         source.from.clone()
     };
@@ -1850,10 +1854,7 @@ impl Matched {
             OrderKey::Value => return self.ranked_measurement(after, descending, back, limit),
             OrderKey::Title => {
                 if src.title == "e.title" {
-                    from = self.ordered_from(&format!(
-                        "entity e INDEXED BY entity_by_title_nocase CROSS JOIN {} t ON t.id=e.id",
-                        self.kind.table
-                    ));
+                    from = self.ordered_from(&src.by_entity_index("entity_by_title_nocase"));
                     title_tie = true;
                 } else if src.title == "t.sort_title" {
                     from = self.ordered_from(
@@ -1883,10 +1884,7 @@ impl Matched {
                     ("txn", "amount") => format!("ABS({})", self.amount_expr()),
                     ("task", "priority") => "nullif(t.priority,0)".to_owned(),
                     (_, "created_at") => {
-                        from = self.ordered_from(&format!(
-                            "entity e INDEXED BY entity_by_created CROSS JOIN {} t ON t.id=e.id",
-                            self.kind.table
-                        ));
+                        from = self.ordered_from(&src.by_entity_index("entity_by_created"));
                         value
                     }
                     ("event", "starts") => {
